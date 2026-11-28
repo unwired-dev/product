@@ -325,8 +325,9 @@ mail server** for a reviewed provider, **The mail server** for any other.
   iPad.
 - On iPhone, iPad and the Mac, live iCloud Mail and Seznam Email mailboxes answered
   real meeting requests through the app, and each organizer received one
-  `METHOD:REPLY`; on iPhone, so did a mailbox on the controlled standards server
-  entered by hand. See the [run records](imap-mailboxes.md#certification-runs-through-the-app).
+  `METHOD:REPLY`. On iPhone, the app also answered a synthetic meeting request from a
+  mailbox on the controlled standards server entered by hand, and its organizer received
+  one `METHOD:REPLY`. See the [run records](imap-mailboxes.md#certification-runs-through-the-app).
 - A mailbox removed while its response is sending on the Mac, iPhone and iPad,
   and a real Gmail
   organizer receiving the response remain required before release. Only revoking
