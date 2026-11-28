@@ -64,7 +64,7 @@ export function SidebarToggle() {
             style={styles.toggle}>
             <SFSymbol
               name="sidebar.leading"
-              color={colors.textSecondary}
+              color={colors.textPrimary}
             />
           </View>
         </RNHostView>
