@@ -2487,6 +2487,49 @@ password manager by running
   of these was investigated. **Accept**, refused and unconfirmed responses, Undo, offline
   and relaunch, cancelled invitations and series revisions on a live mailbox, the
   controlled standards server and Add to Calendar were not run.
+- **2026-11-28, iPhone meeting invitation response on the controlled standards server
+  ([#3146](https://github.com/unwired-dev/product/issues/3146)).** Target: Expo client,
+  Release build without a Mock Mail Session, ad hoc signed for the Simulator, on a new
+  iPhone 18 Pro Simulator on iOS 27.0, with the development Convex deployment. Build: the
+  app source of `17fe0cfae2134b027f14517ac24fbacf95848daa`. Toolchain: Xcode 27.2 (27B52).
+  Server: the [controlled standards server](#controlled-standards-server) image (Dovecot
+  2.3.19 and Postfix 3.7.11) on Docker Engine 29.9.3, with its ports published on the
+  Mac's loopback address only and a certificate for `mail.localhost` from a certificate
+  authority made for the run, which only this Simulator trusted
+  (`simctl keychain add-root-cert`). Operator: agent. The Product Sign-In password and the
+  Recovery Key were read at run time from the approved password manager and went in through
+  the Simulator's pasteboard as in the steps above; the synthetic mailboxes' password is
+  the image's own. **Sign in with Google** showed the system prompt for
+  `accounts.google.com`; Product Sign-In found the certification Product Account, and the
+  iPhone was unlocked with its Recovery Key. **Other IMAP Account** connected
+  `alex@example.test` with the servers entered by hand: IMAP `mail.localhost` on the port
+  published for 993 (TLS), and SMTP `mail.localhost` on the port published for 465 with
+  **SSL/TLS**. Before it connected, `sam@example.test`, as organizer, sent it one meeting
+  request over SMTP from outside the app, whose body was one `text/calendar;
+  method=REQUEST` part. Result: pass. The request opened in the reader with the
+  invitation card, **Invited, You, {address} · IMAP**, **Not answered yet** and
+  **Accept**, **Maybe** and **Decline**. After **Accept**, the server received the
+  submission 10 seconds later, at the end of the Undo Send Window, and the card's next
+  recorded read, 29 seconds after the press, showed **Accepted. The mail server accepted
+  your response…**. Over IMAP, the organizer's Inbox held exactly one message, a
+  `METHOD:REPLY` with the invitation's UID, the attendee's address and
+  `PARTSTAT=ACCEPTED`, whose `In-Reply-To` named the request's Message-ID; the
+  responder's `Sent` folder held exactly one copy with the same Message-ID, and the app's
+  Sent folder listed it. The server logs showed every IMAP login on 993 over TLS, the app's
+  only SMTP login on 465, for this response, and no connection to 143. Afterwards **Sign Out of This Device**
+  returned the app to Welcome, the Simulator was deleted, and the container, its image and
+  the run's certificate authority and keys were removed. `simulator-credentials.zsh scan`
+  then found neither the password nor the Recovery Key in `~/.agent-device`,
+  `~/Library/Logs`, T3 Code's device directory, the shell history, this checkout's
+  `artifacts` with this run's DerivedData, the operator's scratch files or this run's
+  session transcripts, nor in the 6,194 files written to the temporary directories since
+  the run began. Limitations: the form accepts only host names with a dot, so the server
+  was entered as `mail.localhost`, which resolves to the loopback address, not
+  `localhost`. Entering a port other than 465 switched SMTP security to **STARTTLS**, and
+  **SSL/TLS** was chosen again by hand. The queued, **Waiting to send** and **Sending**
+  states were not recorded. This is not provider certification. **Maybe**, **Decline**,
+  refused and unconfirmed responses, Undo, offline and relaunch, cancelled invitations and
+  series revisions, Add to Calendar, Mac and iPad were not run on this server.
 
 Real iCloud Mail and Seznam Email organizing, IDLE and Sent filing qualification, through
 the app on both hosts, remains required before release
