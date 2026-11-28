@@ -1038,8 +1038,9 @@ export function SignInNotice({
           {message}
         </Text>
       </View>
-      {/* The system button, with the pill as its label (#3147). A text size changed while the
-          banner shows keeps the hosted label's old size; a fresh host measures it again. */}
+      {/* The system button, with the pill as its label (#3147), which wraps within the banner. A
+          text size changed while the banner shows keeps the hosted label's old size; a fresh host
+          measures it again. */}
       <Host
         key={fontScale}
         matchContents
@@ -1050,7 +1051,9 @@ export function SignInNotice({
             buttonStyle('plain'),
             spokenLabel(accessibilityLabel ?? action),
           ]}>
-          <RNHostView matchContents>
+          <RNHostView
+            boundedByHost
+            matchContents>
             <View
               accessibilityElementsHidden
               style={[

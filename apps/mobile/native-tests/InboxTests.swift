@@ -3743,9 +3743,30 @@ final class InboxTests: XCTestCase {
       for _ in 0..<5 where !repair.isHittable { app.swipeUp() }
       XCTAssertTrue(repair.isHittable)
       capture("Mailboxes connection needs its password")
-      // #3147: the banner's system button opens Email Accounts, where the password is entered.
+      // #3147: a short drag that starts on the banner's system button and comes to rest scrolls
+      // Mailboxes and fires nothing; a tap opens Email Accounts, where the password is entered.
+      let emailAccounts = app.buttons["Add an IMAP Mailbox"]
+      let start = repair.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      start.press(
+        forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 30)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+      XCTAssertFalse(emailAccounts.waitForExistence(timeout: 3), "A drag fired the banner's button")
       repair.tap()
-      XCTAssertTrue(app.buttons["Add an IMAP Mailbox"].waitForExistence(timeout: 15))
+      XCTAssertTrue(emailAccounts.waitForExistence(timeout: 15))
+      // At the largest text size the button's label wraps within the window.
+      app.launchArguments += [
+        "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+      ]
+      app.terminate()
+      app.launch()
+      waitUntil({ app.buttons["Account"].exists || app.buttons["Back to Mailboxes"].exists },
+        timeout: 30)
+      showMailboxes()
+      XCTAssertTrue(repair.waitForExistence(timeout: 20))
+      for _ in 0..<10 where !repair.isHittable { app.swipeUp() }
+      XCTAssertTrue(repair.isHittable)
+      XCTAssertLessThanOrEqual(repair.frame.maxX, app.windows.firstMatch.frame.maxX)
+      capture("Mailboxes connection needs its password at the largest text size")
     } else {
       showSidebar(app)
       app.buttons["All Inboxes"].tap()
