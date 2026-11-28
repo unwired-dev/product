@@ -3743,6 +3743,9 @@ final class InboxTests: XCTestCase {
       for _ in 0..<5 where !repair.isHittable { app.swipeUp() }
       XCTAssertTrue(repair.isHittable)
       capture("Mailboxes connection needs its password")
+      // #3147: the banner's system button opens Email Accounts, where the password is entered.
+      repair.tap()
+      XCTAssertTrue(app.buttons["Add an IMAP Mailbox"].waitForExistence(timeout: 15))
     } else {
       showSidebar(app)
       app.buttons["All Inboxes"].tap()
