@@ -163,7 +163,14 @@ through the Gmail journey above, sent directly through the owning connection.
 - The card names an Outlook.com, Hotmail, Live or MSN address's provider
   **Outlook.com** and any other Microsoft address's **Microsoft 365**, as in
   **{address} · Outlook.com** and **Outlook.com confirmed it sent your
-  response…**. Other states keep the Gmail copy with that name.
+  response…**. Other states keep the Gmail copy with that name, except one.
+- When Microsoft refused the mailbox's grant, for a response or for the mailbox,
+  the card reads **{provider} needs your permission** and **Sign in to {address}
+  again and allow sending mail. Nothing has been sent.**, with **Sign In…**
+  ([#3136](https://github.com/unwired-dev/product/issues/3136)), as the
+  connection's **Microsoft needs your permission again** does. An organization's
+  restriction on sending (state M4 on the #1278 boards) is not told apart: Graph
+  answers it with the same 403 as a missing grant.
 
 ## IMAP
 
@@ -325,7 +332,9 @@ mail server** for a reviewed provider, **The mail server** for any other.
   iPad.
 - On iPhone, iPad and the Mac, live iCloud Mail and Seznam Email mailboxes answered
   real meeting requests through the app, and each organizer received one
-  `METHOD:REPLY`; see the [run records](imap-mailboxes.md#certification-runs-through-the-app).
+  `METHOD:REPLY`. On iPhone, the app also answered a synthetic meeting request from a
+  mailbox on the controlled standards server entered by hand, and its organizer received
+  one `METHOD:REPLY`. See the [run records](imap-mailboxes.md#certification-runs-through-the-app).
 - A mailbox removed while its response is sending on the Mac, iPhone and iPad,
   and a real Gmail
   organizer receiving the response remain required before release. Only revoking
