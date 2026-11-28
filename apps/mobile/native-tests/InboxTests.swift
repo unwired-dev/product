@@ -3828,8 +3828,7 @@ final class InboxTests: XCTestCase {
     // the commands; Cancel closes the palette.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
-    press("Move to", in: app)
-    app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Move to…")).firstMatch.tap()
+    submit("Move to", into: query, in: app)
     waitForFocus(app.textFields["Choose a folder"])
     app.buttons["Back to commands"].tap()
     waitForFocus(query)
