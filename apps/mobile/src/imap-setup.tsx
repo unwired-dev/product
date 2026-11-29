@@ -23,9 +23,9 @@ import {
 } from '@private-email/mail-core/imap-setup';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { AnnouncedAlert, SFSymbol } from './design.tsx';
+import { AnnouncedAlert, MenuButton, SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { ProviderList, ProviderRow } from './onboarding.tsx';
 import { registrationStyles as styles } from './registration-styles.ts';
@@ -55,15 +55,15 @@ const formStyles = StyleSheet.create({
   },
   label: { ...textStyles.body, width: 104 },
   input: { ...textStyles.body, flex: 1, minHeight: 44 },
-  choices: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s },
-  choice: {
+  // The chosen security where a field's text starts, then the pop-up's chevron at the row's end.
+  popUp: { flex: 1, alignSelf: 'stretch' },
+  popUpLabel: {
     minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.m,
-    borderRadius: 44 / 2,
-    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s,
   },
-  choiceLabel: { ...textStyles.subheadline },
+  popUpValue: { ...textStyles.body, flex: 1 },
   actions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
@@ -534,44 +534,34 @@ function ManualSending({
           style={[formStyles.label, { color: colors.textPrimary }]}>
           {t('imap.securityLabel')}
         </Text>
-        <View
-          accessibilityRole="radiogroup"
-          style={formStyles.choices}>
-          {securities.map((choice) => {
-            const selected = choice === security;
-            return (
-              <Pressable
-                key={choice}
-                accessibilityLabel={`${t('imap.smtpSecurity')}: ${t(`imap.security.${choice}`)}`}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected }}
-                onPress={() => {
+        <MenuButton
+          accessibilityLabel={`${t('imap.smtpSecurity')}: ${t(`imap.security.${security}`)}`}
+          sections={[
+            {
+              items: securities.map((choice) => ({
+                key: choice,
+                title: t(`imap.security.${choice}`),
+                symbol: '',
+                checked: choice === security,
+                run: () => {
                   onSecurity(choice);
-                }}
-                style={[
-                  formStyles.choice,
-                  {
-                    backgroundColor: selected
-                      ? colors.accentFill
-                      : colors.fillQuiet,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    formStyles.choiceLabel,
-                    {
-                      color: selected
-                        ? colors.accentOnFill
-                        : colors.textPrimary,
-                      fontWeight: selected ? '600' : '400',
-                    },
-                  ]}>
-                  {t(`imap.security.${choice}`)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+                },
+              })),
+            },
+          ]}
+          style={formStyles.popUp}>
+          <View style={formStyles.popUpLabel}>
+            <Text
+              style={[formStyles.popUpValue, { color: colors.textPrimary }]}>
+              {t(`imap.security.${security}`)}
+            </Text>
+            <SFSymbol
+              name="chevron.down"
+              size={13}
+              color={colors.textSecondary}
+            />
+          </View>
+        </MenuButton>
       </View>
       {field({
         name: 'smtpUsername',

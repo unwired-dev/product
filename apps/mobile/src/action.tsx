@@ -17,8 +17,7 @@ const styles = StyleSheet.create({
 });
 
 // A text button: pressed fills, disabled greys. Composer actions are padded
-// controls at the body size of its fields; list actions, such as online search, keep the reader's
-// alignment at the body size of the list's notices.
+// controls at the body size of its fields.
 export function Action({
   label,
   accessibilityLabel,
@@ -34,7 +33,7 @@ export function Action({
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly expanded?: boolean;
-  readonly variant?: 'reader' | 'composer' | 'list';
+  readonly variant?: 'reader' | 'composer';
 }) {
   const colors = usePalette();
   let color = destructive ? colors.statusDestructive : colors.accentInk;
@@ -63,7 +62,7 @@ export function Action({
           ]}>
           <Text
             style={[
-              variant === 'reader' ? textStyles.subheadline : textStyles.body,
+              variant === 'composer' ? textStyles.body : textStyles.subheadline,
               { color },
             ]}>
             {label}

@@ -25,7 +25,6 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -419,67 +418,54 @@ export function MailProfilesSettings({
     <>
       <SettingsGroup title={t('profiles.settings.profiles')}>
         {ids.map((id) => (
-          <Pressable
+          <SettingsActionRow
             key={id}
-            accessibilityRole="button"
-            accessibilityLabel={nameOf(id)}
-            accessibilityHint={profileConnections(t, mailboxes, id)}
-            accessibilityState={{ selected: id === selected }}
-            accessibilityValue={
+            label={nameOf(id)}
+            hint={profileConnections(t, mailboxes, id)}
+            selected={id === selected}
+            value={
               id === startup && choices !== undefined
-                ? { text: t('profiles.startup') }
+                ? t('profiles.startup')
                 : undefined
             }
+            disabled={false}
             onPress={() => {
               setChosen(id);
-            }}
-            // iPhone's frames keep the selected Profile on the group's quiet fill; the group
-            // below it is titled by its name.
-            style={
-              settingsColumns &&
-              id === selected && {
-                backgroundColor: colors.accentSelectionSubtle,
-              }
-            }>
-            {({ pressed }) => (
-              <>
-                {/* Pressed stacks on the selected fill, as the approved frames draw it. */}
-                {pressed ? (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      StyleSheet.absoluteFill,
-                      { backgroundColor: colors.accentSelectionSubtle },
-                    ]}
-                  />
+            }}>
+            {/* iPhone's frames keep the selected Profile on the group's quiet fill; the group
+                below it is titled by its name. */}
+            <View
+              style={
+                settingsColumns &&
+                id === selected && {
+                  backgroundColor: colors.accentSelectionSubtle,
+                }
+              }>
+              <SettingsRow
+                icon={
+                  <View style={styles.monogramInset}>
+                    <ProfileMonogram
+                      name={nameOf(id)}
+                      style={styleOf(id)}
+                      size={settingsColumns ? 28 : 30}
+                    />
+                  </View>
+                }
+                title={nameOf(id)}
+                subtitle={profileConnections(t, mailboxes, id)}>
+                {id === startup && choices !== undefined ? (
+                  <Text style={[styles.value, { color: colors.textSecondary }]}>
+                    {t('profiles.startup')}
+                  </Text>
                 ) : null}
-                <SettingsRow
-                  icon={
-                    <View style={styles.monogramInset}>
-                      <ProfileMonogram
-                        name={nameOf(id)}
-                        style={styleOf(id)}
-                        size={settingsColumns ? 28 : 30}
-                      />
-                    </View>
-                  }
-                  title={nameOf(id)}
-                  subtitle={profileConnections(t, mailboxes, id)}>
-                  {id === startup && choices !== undefined ? (
-                    <Text
-                      style={[styles.value, { color: colors.textSecondary }]}>
-                      {t('profiles.startup')}
-                    </Text>
-                  ) : null}
-                  <SFSymbol
-                    name="chevron.right"
-                    size={12}
-                    color={colors.textSecondary}
-                  />
-                </SettingsRow>
-              </>
-            )}
-          </Pressable>
+                <SFSymbol
+                  name="chevron.right"
+                  size={12}
+                  color={colors.textSecondary}
+                />
+              </SettingsRow>
+            </View>
+          </SettingsActionRow>
         ))}
         <SettingsActionRow
           label={t('profiles.add')}

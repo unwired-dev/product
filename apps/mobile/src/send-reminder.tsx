@@ -12,6 +12,7 @@ import {
   Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   background,
   buttonBorderShape,
   buttonStyle,
@@ -41,7 +42,6 @@ import { Fragment, useEffect, useState } from 'react';
 import {
   AccessibilityInfo,
   Keyboard,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -125,32 +125,42 @@ function CancelButton({ onPress }: { readonly onPress: () => void }) {
   );
 }
 
-// A row of the choices as the system button's label, so the system draws its press (#3135). A text
-// size changed while the choices are open keeps the hosted row's old height; a fresh host measures
-// it again.
+// A row of the choices as the system button's label, so the system draws its press (#3135). The
+// iPad popover's chosen row is filled and carries the selected trait (#3157). A text size changed
+// while the choices are open keeps the hosted row's old height; a fresh host measures it again.
 function RowButton({
   label,
+  selected = false,
   onPress,
   children,
 }: {
   readonly label: string;
+  readonly selected?: boolean;
   readonly onPress: () => void;
   readonly children: ReactNode;
 }) {
   const { fontScale } = useWindowDimensions();
+  const colors = usePalette();
   return (
     <Host
       key={fontScale}
       matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
-        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        modifiers={[
+          buttonStyle('plain'),
+          spokenLabel(label),
+          ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+        ]}>
         <RNHostView
           boundedByHost
           matchContents={{ vertical: true }}>
           <View
             accessibilityElementsHidden
-            style={styles.row}>
+            style={[
+              styles.row,
+              selected && { backgroundColor: colors.accentSelectionSubtle },
+            ]}>
             {children}
           </View>
         </RNHostView>
@@ -459,34 +469,18 @@ function ReminderChoices({
     return (
       <Fragment key={choice}>
         {separator(index)}
-        {popover ? (
-          <Pressable
-            accessibilityLabel={`${title}, ${when}`}
-            accessibilityRole="radio"
-            accessibilityState={{ checked }}
-            onPress={() => {
+        <RowButton
+          label={`${title}, ${when}`}
+          selected={popover && checked}
+          onPress={() => {
+            if (popover) {
               setSelected(dueAt);
-            }}
-            style={({ pressed }) => [
-              styles.row,
-              {
-                backgroundColor:
-                  pressed || checked
-                    ? colors.accentSelectionSubtle
-                    : 'transparent',
-              },
-            ]}>
-            {content}
-          </Pressable>
-        ) : (
-          <RowButton
-            label={`${title}, ${when}`}
-            onPress={() => {
+            } else {
               choose(dueAt);
-            }}>
-            {content}
-          </RowButton>
-        )}
+            }
+          }}>
+          {content}
+        </RowButton>
       </Fragment>
     );
   });

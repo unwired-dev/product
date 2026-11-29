@@ -115,10 +115,12 @@ Dark and System as checkmark rows in a Settings group (#2168). `@expo/ui`
 `pickerStyle('inline')` as a wheel outside a `Form` or `List`. Inside a `Form`
 it draws the checkmark rows, but a `Form` has no content height: in a
 `Host matchContents` within the Settings page's `ScrollView` it collapses to
-zero, and a fixed height breaks Dynamic Type. So `appearance-settings.tsx`
-keeps three `Pressable` rows with radio state and a checkmark. Delete them for
-the inline `Picker` once Settings pages are a native `Form` (#1053) or `Host`
-sizes a `Form` to its content.
+zero, and a fixed height breaks Dynamic Type. So `appearance-settings.tsx`,
+and List density's Comfortable and Compact in `list-density.tsx`, draw each
+choice as a system `Button` row (`SettingsActionRow`) with a checkmark, the
+chosen one carrying the selected trait (#3154). Replace them with the inline
+`Picker` once Settings pages are a native `Form` (#1053) or `Host` sizes a
+`Form` to its content.
 
 ## Skills
 
