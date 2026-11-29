@@ -80,8 +80,9 @@ backend keeps the run's encrypted records in the same Keychain service, so new
 accounts present a Recovery Key and relaunches keep their keys. Like Convex, it
 admits only the device that created an account's keys; any other device waits as a
 Pending Device without Gmail authorization until it is admitted. In
-`registration-enrollment`, a synthetic trusted device already holds the account
-keys and an encrypted mailbox. It approves the app's request with the code the
+`registration-enrollment`, a synthetic trusted device, listed as an iPad, already
+holds the account keys, an encrypted mailbox and its own activity report, which
+native code sealed with those keys. It approves the app's request with the code the
 relay reads from that Keychain, standing in for a person typing it on another
 device. It seals the approval in TypeScript with pure JavaScript HPKE
 (`@noble/*`, bundled only into Mock Mail Session builds), which the native

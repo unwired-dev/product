@@ -556,6 +556,7 @@ export function SettingsRow({
   subtitleTone,
   subtitleLines,
   separated = true,
+  accessibilityLabel,
   children,
 }: {
   readonly icon?: string | ReactElement;
@@ -569,9 +570,13 @@ export function SettingsRow({
   readonly subtitleLines?: number;
   // Without a hairline above, such as between the choices of one question.
   readonly separated?: boolean;
+  // Read as one element in place of the title and subtitle; trailing controls stay apart.
+  readonly accessibilityLabel?: string | undefined;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
+  // Each Label is its own accessibility element; a row read as one draws plain text under it.
+  const Line = accessibilityLabel === undefined ? Label : Text;
   return (
     <View style={styles.row}>
       {separated ? <Hairline /> : null}
@@ -583,8 +588,14 @@ export function SettingsRow({
       ) : (
         icon
       )}
-      <View style={[styles.rowText, disabled && { opacity: 0.4 }]}>
-        <Label
+      <View
+        accessible={accessibilityLabel !== undefined}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole={
+          accessibilityLabel === undefined ? undefined : 'text'
+        }
+        style={[styles.rowText, disabled && { opacity: 0.4 }]}>
+        <Line
           style={[
             textStyles.body,
             {
@@ -598,9 +609,9 @@ export function SettingsRow({
             },
           ]}>
           {title}
-        </Label>
+        </Line>
         {subtitle === undefined ? null : (
-          <Label
+          <Line
             style={[
               textStyles.subheadline,
               {
@@ -612,7 +623,7 @@ export function SettingsRow({
             ]}
             numberOfLines={subtitleLines}>
             {subtitle}
-          </Label>
+          </Line>
         )}
       </View>
       {children === undefined ? null : (

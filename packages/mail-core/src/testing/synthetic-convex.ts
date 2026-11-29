@@ -179,6 +179,21 @@ const trustedDevice = {
     },
     updatedAt: 1,
   },
+  // Its own Trusted Device and the activity it last reported, an iPad on 18 November 2026.
+  id: 'synthetic-trusted-device',
+  activity: {
+    payloadIdentifier: 'device.b48660afa44c6eb20f4edecf42391fd2',
+    encryptedPayload: {
+      algorithm: 'AES-GCM-256',
+      ciphertextBase64:
+        '92y42v9LnI5era5/SxlE2ju17xFlQmmi4Vj+fOXlw57A+Ak23jCr2CDbQR6r6JS2lk4eLjVOEwJMoLmA8/+GMCdE1OgEZo7pjHUivklaBXZncYwLRjf6Ce89F6WLqA==',
+      keyVersion: 1,
+      nonceBase64: 'wh9tJyc7TgZvfJFt',
+      schemaVersion: 1,
+      tagBase64: 'JRDf0HVYAx+WTUK29hoU3A==',
+    },
+    updatedAt: 1,
+  },
 } as const;
 // The other device of the `registration-revocation` account, which this device removes, with the
 // Curve25519 public key of 32 bytes of 7 that only the synthetic iPad would hold.
@@ -277,6 +292,7 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
           ];
           next.records[trustedDevice.account] = {
             [trustedDevice.mailbox.payloadIdentifier]: trustedDevice.mailbox,
+            [trustedDevice.activity.payloadIdentifier]: trustedDevice.activity,
           };
         });
       }
@@ -395,10 +411,24 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
         };
       });
 
-      // This device and, until it is removed, the iPad; other sessions remove nothing.
-      const trustedDevices = ({ trustedDeviceId }: Product) => {
+      // The iPad until it is removed; in enrollment, the iPad that approves this device on its own
+      // account, which has reported its activity. Other sessions have no other device.
+      const otherDevice = (account: string) => {
+        if (removable && !state.removed.includes(iPad.id)) {
+          return { id: iPad.id, deviceEncryptionPublicKey: iPad.key };
+        }
+        return approving && account === trustedDevice.account
+          ? { id: trustedDevice.id }
+          : undefined;
+      };
+      // This device and the other one; a session without another device lists none.
+      const trustedDevices = ({
+        productAccountId,
+        trustedDeviceId,
+      }: Product) => {
         const key = state.deviceKeys[trustedDeviceId];
-        return !removable || state.removed.includes(iPad.id)
+        const other = otherDevice(productAccountId);
+        return other === undefined
           ? []
           : [
               {
@@ -412,12 +442,11 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
                   : { deviceEncryptionPublicKey: key }),
               },
               {
-                id: iPad.id,
+                ...other,
                 displayName: 'iPad',
                 registeredAt: 1_788_220_800_000,
                 lastSeenAt: 1_788_220_800_000,
                 platform: 'ios',
-                deviceEncryptionPublicKey: iPad.key,
               },
             ];
       };

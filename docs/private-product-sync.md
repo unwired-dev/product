@@ -402,12 +402,12 @@ until its sign-in renews. Each device reports its kind and when it was last acti
 Trusted Device Record that the other Trusted Devices open and the backend cannot
 ([ADR 0079](adr/0079-report-trusted-device-kind-and-activity-in-sealed-records.md)).
 It writes the record when it synchronizes and its record is missing, unreadable,
-names another kind or is at least 15 minutes old. On iPhone and iPad each row shows
-the kind's symbol, the name and a second line: **This iPhone** or **This iPad**
-with **Current Device** for the device in hand, **Last active** with the exact time
-for a device that has reported, and **Added** with its date and a neutral symbol for
-one that has not. VoiceOver reads each row as one element, with Remove as its
-action. The Mac still lists only the other devices.
+names another kind or is at least 15 minutes old. Each row shows the kind's symbol,
+the name and a second line: **This iPhone**, **This iPad** or **This Mac** with
+**Current Device** for the device in hand, **Last active** with the exact time for
+a device that has reported, and **Added** with its date and a neutral symbol for
+one that has not. VoiceOver reads each row as one element; on iPhone and iPad it
+offers Remove as the row's action, and on the Mac Remove stays the row's button.
 
 ## Removing a Trusted Device
 

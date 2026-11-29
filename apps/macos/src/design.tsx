@@ -48,6 +48,7 @@ const NativeSymbol = requireNativeComponent<
     readonly name: string;
     readonly size: number;
     readonly semibold?: boolean | undefined;
+    readonly monochrome?: boolean | undefined;
     readonly color: ColorValue;
   }
 >('UnwiredSymbol');
@@ -240,12 +241,15 @@ export function SFSymbol({
   color,
   size = 16,
   semibold,
+  monochrome,
   style,
 }: {
   readonly name: string;
   readonly color: ColorValue;
   readonly size?: number;
   readonly semibold?: boolean | undefined;
+  // Every layer in the color, for a symbol whose default rendering is hierarchical.
+  readonly monochrome?: boolean | undefined;
   // A slot other than the square of its point size, the symbol centred in it.
   readonly style?: StyleProp<ViewStyle>;
 }) {
@@ -256,6 +260,7 @@ export function SFSymbol({
       name={name}
       size={size}
       semibold={semibold}
+      monochrome={monochrome}
       color={color}
       style={[{ width: size, height: size }, style]}
     />

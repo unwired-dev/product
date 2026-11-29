@@ -585,12 +585,12 @@
   },
   "revocation": {
     "title": "Trusted Devices",
-    "description": "These other devices can read your private data. Remove one you no longer use, or one that was lost or stolen.",
     "added": "Added {{date}}",
     "footer": "Your devices hold the keys for sync. Approve a new device from one you already trust.",
     "currentDevice": "Current Device",
     "thisIphone": "This iPhone",
     "thisIpad": "This iPad",
+    "thisMac": "This Mac",
     "lastActiveToday": "Last active today at {{time}}",
     "lastActiveYesterday": "Last active yesterday at {{time}}",
     "lastActive": "Last active {{date}}",
