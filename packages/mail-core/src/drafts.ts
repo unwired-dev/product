@@ -2767,7 +2767,10 @@ export function createDrafts(
         setDownloading(id, { received, size });
       }
     };
-    reporting.set(id, heard);
+    // An import cancelled before its download starts reports nothing.
+    if (importing.has(id)) {
+      reporting.set(id, heard);
+    }
     const fetched = yield* Effect.promise(async () => {
       try {
         return await download(heard);

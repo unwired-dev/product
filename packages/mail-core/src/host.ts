@@ -337,12 +337,8 @@ export function createHost(
   const progressing = new Map<string, ReadProgress>();
 
   // One provider read native code can cancel by its request name when `signal` aborts, and that
-  // reports its progress to `progress` under that name.
+  // reports its progress to `progress` under that name. The name is opaque: it carries no mailbox.
   const cancellable = async (
-    {
-      connection,
-      generation,
-    }: Readonly<{ connection: string; generation: string }>,
     {
       signal,
       progress,
@@ -353,7 +349,7 @@ export function createHost(
     read: (request: string) => Promise<unknown>,
   ) => {
     nextRead += 1;
-    const request = `${connection}:${generation}:${nextRead}`;
+    const request = `read-${nextRead}`;
     const cancel = () => {
       native().cancelGmailRequest(request);
     };
@@ -451,14 +447,14 @@ export function createHost(
   const gmailMailboxes = createMailboxes(
     {
       gmailRequest: (path, query, { signal, progress, ...mailbox }) =>
-        cancellable(mailbox, { signal, progress }, (request) => {
+        cancellable({ signal, progress }, (request) => {
           const scope = named(mailbox, request, progress);
           return observe('sync', 'sync-failed', () =>
             native().gmailRequest(path, query, scope),
           );
         }),
       graphRequest: (url, { signal, progress, ...mailbox }) =>
-        cancellable(mailbox, { signal, progress }, (request) => {
+        cancellable({ signal, progress }, (request) => {
           const scope = named(mailbox, request, progress);
           return observe('sync', 'sync-failed', () =>
             native().graphRequest(url, scope),
@@ -509,7 +505,7 @@ export function createHost(
         ),
       imapHistory: (mailbox, request) => native().imapHistory(mailbox, request),
       imapMessage: ({ signal, ...mailbox }, message) =>
-        cancellable(mailbox, { signal }, (request) => {
+        cancellable({ signal }, (request) => {
           const scope = { ...mailbox, request };
           return native().imapMessage(scope, message);
         }),
