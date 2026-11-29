@@ -943,7 +943,7 @@ export function AccountCard({
 // A row that runs one action: the system button, with the row as its label and its spoken name,
 // value, hint and, for the chosen row of a choice list, the selected trait. The button dims the row
 // while it is disabled, to half strength; the frames draw a disabled row at 45%, so the row adds
-// 90%. The hairline stays outside the button, at full strength.
+// 90%. The hairline stays outside the button, at full strength, drawn over a selected row's fill.
 export function SettingsActionRow({
   label,
   value,
@@ -966,7 +966,6 @@ export function SettingsActionRow({
 }) {
   return (
     <View>
-      <Hairline />
       <Host
         {...hostProps}
         matchContents={{ vertical: true }}>
@@ -991,6 +990,7 @@ export function SettingsActionRow({
           </RNHostView>
         </SwiftUIButton>
       </Host>
+      <Hairline />
     </View>
   );
 }

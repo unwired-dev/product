@@ -30,7 +30,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -355,39 +354,42 @@ export function SignatureSettings({
           const failed =
             signatureFailure === id ? t('signatures.changeFailed') : undefined;
           return (
-            <Pressable
+            <SettingsActionRow
               key={id}
-              accessibilityLabel={address}
-              accessibilityRole="button"
-              accessibilityState={{ selected: id === editing.id }}
-              accessibilityValue={{ text: summary }}
+              label={address}
+              value={summary}
+              selected={id === editing.id}
+              disabled={false}
               onPress={() => {
                 setChosen(id);
-              }}
-              style={({ pressed }) =>
-                (pressed || (settingsColumns && id === editing.id)) && {
-                  backgroundColor: colors.accentSelectionSubtle,
-                }
-              }>
-              {/* iPad shows the first line after the address, iPhone below it, as the frames do. */}
-              <SettingsRow
-                title={address}
-                subtitle={settingsColumns ? failed : (failed ?? summary)}
-                subtitleTone={failed === undefined ? undefined : 'warning'}>
-                {settingsColumns ? (
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.summary, { color: colors.textSecondary }]}>
-                    {summary}
-                  </Text>
-                ) : null}
-                <SFSymbol
-                  name="chevron.right"
-                  size={12}
-                  color={colors.textSecondary}
-                />
-              </SettingsRow>
-            </Pressable>
+              }}>
+              <View
+                style={
+                  settingsColumns &&
+                  id === editing.id && {
+                    backgroundColor: colors.accentSelectionSubtle,
+                  }
+                }>
+                {/* iPad shows the first line after the address, iPhone below it, as the frames do. */}
+                <SettingsRow
+                  title={address}
+                  subtitle={settingsColumns ? failed : (failed ?? summary)}
+                  subtitleTone={failed === undefined ? undefined : 'warning'}>
+                  {settingsColumns ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.summary, { color: colors.textSecondary }]}>
+                      {summary}
+                    </Text>
+                  ) : null}
+                  <SFSymbol
+                    name="chevron.right"
+                    size={12}
+                    color={colors.textSecondary}
+                  />
+                </SettingsRow>
+              </View>
+            </SettingsActionRow>
           );
         })}
       </SettingsGroup>

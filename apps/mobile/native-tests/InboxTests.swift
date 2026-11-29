@@ -1353,6 +1353,8 @@ final class InboxTests: XCTestCase {
     let primary = app.buttons["Primary Profile"]
     XCTAssertTrue(primary.waitForExistence(timeout: 15))
     XCTAssertEqual(primary.value as? String, "Startup Profile")
+    // Each Profile row is a system button; the chosen one carries the selected trait (#3165).
+    XCTAssertTrue(primary.isSelected)
     let portraitWidth = primary.frame.width
     if UIDevice.current.userInterfaceIdiom == .phone {
       XCTAssertTrue(app.navigationBars["Profiles"].exists)
@@ -3677,6 +3679,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(identity.waitForExistence(timeout: 15))
     XCTAssertEqual(identity.value as? String, "None")
     identity.tap()
+    // Each address row is a system button; the chosen one carries the selected trait (#3165).
+    waitUntil({ identity.isSelected }, timeout: 10)
     let signature = app.textViews.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Signature for \(address)")
     ).firstMatch
