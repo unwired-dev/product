@@ -8,6 +8,7 @@ import {
   Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   accessibilityHint,
   accessibilityLabel as spokenLabel,
   accessibilityValue,
@@ -940,13 +941,14 @@ export function AccountCard({
 }
 
 // A row that runs one action: the system button, with the row as its label and its spoken name,
-// value and hint. The button dims the row while it is disabled, to half strength; the frames draw
-// a disabled row at 45%, so the row adds 90%. The hairline stays outside the button, at full
-// strength.
+// value, hint and, for the chosen row of a choice list, the selected trait. The button dims the row
+// while it is disabled, to half strength; the frames draw a disabled row at 45%, so the row adds
+// 90%. The hairline stays outside the button, at full strength.
 export function SettingsActionRow({
   label,
   value,
   hint,
+  selected = false,
   disabled,
   onPress,
   children,
@@ -955,6 +957,7 @@ export function SettingsActionRow({
   readonly label: string;
   readonly value?: string | undefined;
   readonly hint?: string | undefined;
+  readonly selected?: boolean;
   readonly disabled: boolean;
   readonly onPress: () => void;
   readonly children: ReactElement;
@@ -975,6 +978,7 @@ export function SettingsActionRow({
             spokenLabel(label),
             ...(value === undefined ? [] : [accessibilityValue(value)]),
             ...(hint === undefined ? [] : [accessibilityHint(hint)]),
+            ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
           ]}>
           <RNHostView matchContents={{ vertical: true }}>
             <RowHairline value={false}>

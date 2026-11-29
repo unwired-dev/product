@@ -1,12 +1,16 @@
 import type { Sections } from '@private-email/mail-core/mailboxes';
 
 import { createContext, use, useEffect, useSyncExternalStore } from 'react';
-import { Pressable } from 'react-native';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { inboxPreferences } from './registration.ts';
-import { settingsColumns, SettingsGroup, SettingsRow } from './settings.tsx';
+import {
+  SettingsActionRow,
+  settingsColumns,
+  SettingsGroup,
+  SettingsRow,
+} from './settings.tsx';
 import { usePalette } from './theme.ts';
 
 export const InboxPreferencesContext = createContext(inboxPreferences);
@@ -57,17 +61,14 @@ export function ListDensitySettings({ profile }: { readonly profile: string }) {
       title={t('listDensity.title')}
       footer={t('listDensity.footer')}>
       {choices.map((each) => (
-        <Pressable
+        <SettingsActionRow
           key={each}
-          accessibilityLabel={t(`listDensity.${each}`)}
-          accessibilityRole="radio"
-          accessibilityState={{ checked: each === density }}
+          label={t(`listDensity.${each}`)}
+          selected={each === density}
+          disabled={false}
           onPress={() => {
             void store.setListDensity(profile, each);
-          }}
-          style={({ pressed }) =>
-            pressed && { backgroundColor: colors.accentSelectionSubtle }
-          }>
+          }}>
           <SettingsRow title={t(`listDensity.${each}`)}>
             {each === density ? (
               <SFSymbol
@@ -77,7 +78,7 @@ export function ListDensitySettings({ profile }: { readonly profile: string }) {
               />
             ) : null}
           </SettingsRow>
-        </Pressable>
+        </SettingsActionRow>
       ))}
     </SettingsGroup>
   );
