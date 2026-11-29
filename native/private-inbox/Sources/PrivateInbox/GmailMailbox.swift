@@ -803,7 +803,8 @@ enum GmailTransport {
 struct GmailRequestInterrupted: Error {}
 
 // One response's status and body, refused once it exceeds the limit, whether its length is
-// declared or streamed. `progress` hears the bytes received so far, at most every 100 ms.
+// declared or streamed. `progress` hears a successful answer's bytes received so far, at most
+// every 100 ms.
 final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let limit: Int
   private let progress: (@Sendable (Int) -> Void)?
@@ -865,7 +866,9 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
       }
       data.append(chunk)
       let now = ContinuousClock.now
-      guard progress != nil, reported.map({ now - $0 >= .milliseconds(100) }) ?? true else {
+      guard progress != nil, status == 200,
+        reported.map({ now - $0 >= .milliseconds(100) }) ?? true
+      else {
         return (false, nil)
       }
       reported = now
