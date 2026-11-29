@@ -43,11 +43,11 @@ const preferences = () => {
     );
 };
 
-// The checked rows of Settings › Appearance › List density.
+// The selected rows of Settings › Appearance › List density.
 const checked = (app: Awaited<ReturnType<typeof render>>) =>
   app
-    .getAllByRole('radio')
-    .filter((row) => row.props.accessibilityState?.checked === true)
+    .getAllByRole('button')
+    .filter((row) => row.props.accessibilityState?.selected === true)
     .map((row) => row.props.accessibilityLabel);
 
 // The window's text size, which a test sets before it renders.
@@ -107,7 +107,7 @@ describe('settings › Appearance › List density', () => {
     const footer = app.queryByText(
       'Compact shows one preview line. Rows grow with Text Size.',
     );
-    await fireEvent.press(app.getByRole('radio', { name: 'Compact' }));
+    await fireEvent.press(app.getByRole('button', { name: 'Compact' }));
     await waitFor(() => {
       expect(checked(app)).toStrictEqual(['Compact']);
     });

@@ -445,14 +445,12 @@ final class InboxTests: XCTestCase {
           return !dark.isEmpty && !dark.contains(!expected)
         }, timeout: 10)
     }
-    // React Native announces a radio row's role and state as its value.
+    // Each row is a system button; the chosen one carries the selected trait (#3154).
     func row(_ name: String) -> XCUIElement {
-      app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@ AND value BEGINSWITH %@", name, "radio button"))
-        .firstMatch
+      app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
     func checked(_ name: String) {
-      waitUntil({ row(name).value as? String == "radio button, checked" }, timeout: 10)
+      waitUntil({ row(name).isSelected }, timeout: 10)
     }
     func choose(_ name: String) {
       row(name).tap()

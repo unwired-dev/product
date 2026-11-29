@@ -1,16 +1,16 @@
 import type { TurboModule } from 'react-native';
 
 import { useState } from 'react';
-import {
-  Appearance,
-  Pressable,
-  Settings,
-  TurboModuleRegistry,
-} from 'react-native';
+import { Appearance, Settings, TurboModuleRegistry } from 'react-native';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
-import { settingsColumns, SettingsGroup, SettingsRow } from './settings.tsx';
+import {
+  SettingsActionRow,
+  settingsColumns,
+  SettingsGroup,
+  SettingsRow,
+} from './settings.tsx';
 import { usePalette } from './theme.ts';
 
 // The user defaults key the choice is kept under, on this device only.
@@ -41,7 +41,8 @@ export function restoreAppearance() {
   }
 }
 
-// Settings › Appearance: Light, Dark or System, kept on this device only.
+// Settings › Appearance: Light, Dark or System, kept on this device only. Each row is a system
+// button; the chosen one is selected.
 export function AppearanceSettings() {
   const { t } = useLocalization();
   const colors = usePalette();
@@ -52,19 +53,16 @@ export function AppearanceSettings() {
       title={t('appearance.title')}
       footer={t('appearance.iosDetail')}>
       {choices.map((each) => (
-        <Pressable
+        <SettingsActionRow
           key={each}
-          accessibilityLabel={t(`appearance.${each}`)}
-          accessibilityRole="radio"
-          accessibilityState={{ checked: each === choice }}
+          label={t(`appearance.${each}`)}
+          selected={each === choice}
+          disabled={false}
           onPress={() => {
             Settings.set({ [key]: each });
             apply(each);
             setChoice(each);
-          }}
-          style={({ pressed }) =>
-            pressed && { backgroundColor: colors.accentSelectionSubtle }
-          }>
+          }}>
           <SettingsRow title={t(`appearance.${each}`)}>
             {/* The frames draw the checkmark as the rows' value, at their text size. */}
             {each === choice ? (
@@ -75,7 +73,7 @@ export function AppearanceSettings() {
               />
             ) : null}
           </SettingsRow>
-        </Pressable>
+        </SettingsActionRow>
       ))}
     </SettingsGroup>
   );

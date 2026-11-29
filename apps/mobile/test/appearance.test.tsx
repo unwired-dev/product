@@ -6,11 +6,11 @@ import {
   restoreAppearance,
 } from '../src/appearance-settings.tsx';
 
-// The checked rows of Settings › Appearance.
+// The selected rows of Settings › Appearance.
 const checked = (app: Awaited<ReturnType<typeof render>>) =>
   app
-    .getAllByRole('radio')
-    .filter((row) => row.props.accessibilityState?.checked === true)
+    .getAllByRole('button')
+    .filter((row) => row.props.accessibilityState?.selected === true)
     .map((row) => row.props.accessibilityLabel);
 
 describe('settings › Appearance', () => {
@@ -23,13 +23,13 @@ describe('settings › Appearance', () => {
     const footer = first.queryByText(
       'System follows iOS. Increase Contrast and Reduce Transparency apply in every choice.',
     );
-    await fireEvent.press(first.getByRole('radio', { name: 'Dark' }));
+    await fireEvent.press(first.getByRole('button', { name: 'Dark' }));
     const chosen = checked(first);
     await first.unmount();
     restoreAppearance();
     const relaunched = await render(<AppearanceSettings />);
     const kept = checked(relaunched);
-    await fireEvent.press(relaunched.getByRole('radio', { name: 'System' }));
+    await fireEvent.press(relaunched.getByRole('button', { name: 'System' }));
     expect({
       initial,
       footer: footer !== null,
