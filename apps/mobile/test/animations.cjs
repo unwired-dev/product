@@ -178,7 +178,14 @@ jest.mock('@expo/ui/swift-ui', () => {
     return React.createElement(
       Pressable,
       {
-        accessibilityRole: 'button',
+        // The link trait reads a button as a link.
+        accessibilityRole: modifiers?.some(
+          (each) =>
+            each.$type === 'accessibilityAddTraits' &&
+            each.traits.includes('isLink'),
+        )
+          ? 'link'
+          : 'button',
         accessibilityLabel: modifiers?.find(
           (each) => each.$type === 'accessibilityLabel',
         )?.label,
@@ -332,6 +339,10 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
     identifier,
   }),
   accessibilityLabel: (label) => ({ $type: 'accessibilityLabel', label }),
+  accessibilityRemoveTraits: (traits) => ({
+    $type: 'accessibilityRemoveTraits',
+    traits,
+  }),
   accessibilityHint: (hint) => ({ $type: 'accessibilityHint', hint }),
   accessibilityValue: (value) => ({ $type: 'accessibilityValue', value }),
   background: (style, shape) => ({ $type: 'background', style, shape }),
@@ -370,6 +381,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
   },
   tag: (tag) => ({ $type: 'tag', tag }),
   tint: (tint) => ({ $type: 'tint', tint }),
+  underline: (params) => ({ $type: 'underline', ...params }),
   presentationBackground: (style) => ({
     $type: 'presentationBackground',
     style,
