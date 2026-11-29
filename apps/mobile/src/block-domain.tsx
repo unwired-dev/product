@@ -82,6 +82,7 @@ const styles = StyleSheet.create({
     paddingVertical: metric(13, 10),
   },
   switchRow: { minHeight: metric(56, 40) },
+  unchosen: { opacity: 0 },
   // Shrinks to the row, so a long domain wraps as the frames draw it.
   text: { flex: 1, flexShrink: 1, gap: metric(2, 2) },
   body: compact ? textStyles.body : typography.ipadList.body,
@@ -281,14 +282,16 @@ function BlockDomainForm({
                     <Text style={[styles.body, styles.text, primary]}>
                       {label}
                     </Text>
-                    {subdomains === value ? (
+                    {/* Both rows keep the mark's space, so choosing one never rewraps its title
+                        inside the host's measured height. */}
+                    <View style={subdomains !== value && styles.unchosen}>
                       <SFSymbol
                         name="checkmark"
                         // The frames' mark is about 11pt of ink on iPhone and 10pt on iPad.
                         size={compact ? 13.5 : 11}
                         color={colors.textSecondary}
                       />
-                    ) : null}
+                    </View>
                   </View>
                 </RNHostView>
               </SwiftUIButton>
