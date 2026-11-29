@@ -3,7 +3,6 @@ import { trustedDevicesOf } from '@private-email/mail-core/registration';
 import type { Device, Setup } from './device-trust-fixture.ts';
 import type { RegistrationFlow } from './registration-flow-fixture.ts';
 
-import { offline } from '../src/testing/registration-product-sync-state.ts';
 import { removeTrustedDevice } from '../src/testing/registration-vault.ts';
 import {
   account,
@@ -507,7 +506,11 @@ describe('device revocation', () => {
       vi.spyOn(vault, 'call').mockImplementation((request) =>
         // oxlint-disable-next-line vitest/no-conditional-in-test -- The external boundary refuses only roster reads; every other real flow step still runs.
         request.path === 'productAccount:listTrustedDevices'
-          ? Promise.reject(offline())
+          ? Promise.reject(
+              Object.assign(new Error('Roster unavailable'), {
+                code: 'offline',
+              }),
+            )
           : call(request),
       );
       const settled = await settle(flow, key);
