@@ -4545,18 +4545,19 @@ final class InboxTests: XCTestCase {
     let subtitle = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Alle Posteingänge · ")
     ).firstMatch
+    // The hint's title and detail are one element.
+    let hint = app.otherElements.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Zum Öffnen der Befehle in der Kopfzeile")
+    ).firstMatch
     assertLaidOut([
-      app.navigationBars.buttons["BackButton"], title, subtitle,
-      app.staticTexts["Zum Öffnen der Befehle in der Kopfzeile nach unten wischen"],
+      app.navigationBars.buttons["BackButton"], title, subtitle, hint,
       app.buttons["Hinweis ausblenden"],
     ])
     XCTAssertLessThan(subtitle.frame.height, title.frame.height)
     attachScreen("Inbox", of: app, to: self)
     // #3190: the hint's Dismiss, a system button, retires the hint.
     app.buttons["Hinweis ausblenden"].tap()
-    XCTAssertTrue(
-      app.staticTexts["Zum Öffnen der Befehle in der Kopfzeile nach unten wischen"]
-        .waitForNonExistence(timeout: 10))
+    XCTAssertTrue(hint.waitForNonExistence(timeout: 10))
 
     // Thread: the summary and the toolbar hold.
     jordan.tap()
