@@ -1176,12 +1176,17 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(own.waitForExistence(timeout: 10))
     XCTAssertFalse(other.exists)
     // #3169: Search Mail Servers is a system button; a short drag of the list from it starts
-    // nothing.
+    // nothing. The drag passes the list's pan threshold but ends inside the button's 44 pt target,
+    // so it is released on the button whether or not the list moved.
     let servers = app.buttons["Search Mail Servers for “plan”"]
     XCTAssertTrue(servers.waitForExistence(timeout: 10))
+    XCTAssertTrue(servers.isHittable)
     let start = servers.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)))
-    XCTAssertFalse(servers.waitForNonExistence(timeout: 3))
+    start.press(
+      forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertFalse(
+      servers.waitForNonExistence(timeout: 3), "A drag from Search Mail Servers started the search")
     if !app.keyboards.firstMatch.exists {
       search.tap()
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
