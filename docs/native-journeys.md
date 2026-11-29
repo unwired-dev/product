@@ -535,7 +535,9 @@ leaves the Inbox, **Undo** brings it back, and the journey reopens it to archive
 and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment.
 
 After its relaunch, that journey ends in Settings › Appearance
-([#2210](https://github.com/unwired-dev/product/issues/2210)). System and
+([#2210](https://github.com/unwired-dev/product/issues/2210)). Each choice row is a
+system button, and the journey reads the chosen one by its selected trait
+([#3154](https://github.com/unwired-dev/product/issues/3154)). System and
 Comfortable are checked, and both footers show. Under System, the Inbox and
 then Settings follow the device's appearance as the journey switches it. Light, with the device Dark,
 then Dark, with the device Light, turn Settings and the Inbox light, then dark.
