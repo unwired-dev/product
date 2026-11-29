@@ -2527,6 +2527,11 @@ final class InboxTests: XCTestCase {
     let item = app.buttons[destination]
     XCTAssertTrue(item.waitForExistence(timeout: 15))
     item.tap()
+    // iPad's sidebar items are system buttons; the shown destination carries the selected trait
+    // (#3166).
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      waitUntil({ item.isSelected }, timeout: 10)
+    }
   }
 
   // Assistance in the editor needs Mail Assistance Enablement; this build's model is synthetic.
@@ -3966,8 +3971,6 @@ final class InboxTests: XCTestCase {
       openSettings(destination, in: app)
       if phone {
         XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 10))
-      } else {
-        waitUntil { app.buttons[destination].firstMatch.isSelected }
       }
     }
     for destination in [
