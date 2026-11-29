@@ -254,8 +254,8 @@ final class InboxTests: XCTestCase {
       buttons: ["Cancel", "Copy Link", "Proceed"])
     // #3161: a listed link is a system button read as a link. A long press opens its menu without
     // following it, and the menu's Open Link asks for the same confirmation.
-    XCTAssertEqual(bodyLink.elementType, .link)
     attachScreen("Link list", of: app, to: self)
+    XCTAssertEqual(bodyLink.elementType, .link)
     bodyLink.press(forDuration: 1.2)
     let openLink = app.buttons["Open Link"]
     XCTAssertTrue(openLink.waitForExistence(timeout: 10))
