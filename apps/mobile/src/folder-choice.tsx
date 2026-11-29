@@ -27,7 +27,7 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
-import { Button, MenuButton, SFSymbol } from './design.tsx';
+import { Button, InlineButtons, MenuButton, SFSymbol } from './design.tsx';
 import { ipad } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -92,10 +92,12 @@ export function FolderChoice({
     <>
       {children === undefined ? (
         <View style={styles.choose}>
-          <Button
-            label={t('mailboxes.folders.choose')}
-            onPress={open}
-          />
+          <InlineButtons value>
+            <Button
+              label={t('mailboxes.folders.choose')}
+              onPress={open}
+            />
+          </InlineButtons>
         </View>
       ) : (
         children(open)

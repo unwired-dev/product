@@ -1811,6 +1811,16 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Remove Reminder"].exists)
     XCTAssertTrue(app.otherElements["composer-overlay"].exists, "Setting a reminder closed the composer")
     capture("Draft with a Send Reminder")
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      // #3202, #3077: Change is a system button in the composer sheet; a swipe released early from
+      // it opens nothing.
+      let change = app.buttons["Change"]
+      let rest = settledFrame(of: change)
+      swipeReleasedEarly(from: change.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      XCTAssertEqual(settledFrame(of: change), rest, "The composer moved after a swipe released early")
+      XCTAssertFalse(
+        app.buttons["Choose Date and Time…"].exists, "A swipe released early from Change opened the times")
+    }
 
     // #2979: Change, then Choose Date and Time…, shows the system calendar from the stored
     // reminder. Today at 8:00 has passed later in the day, so Set Reminder waits; tomorrow sets it.
