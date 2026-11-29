@@ -1147,7 +1147,8 @@ place and sets no reminder ([#3135](https://github.com/unwired-dev/product/issue
 line must name the device's time zone in full, such as "Times in Central European
 Standard Time (Prague)" ([#2147](https://github.com/unwired-dev/product/issues/2147)). The captures are
 named "Send menu", "Remind Me to Send sheet" or "popover" and "Draft with a Send
-Reminder". **Change** then opens **Choose Date and Time…**, whose system calendar
+Reminder". On iPhone a downward swipe released early from **Change**, a system button in the
+composer sheet, opens nothing ([#3202](https://github.com/unwired-dev/product/issues/3202)). **Change** then opens **Choose Date and Time…**, whose system calendar
 starts at the stored reminder ("Choose Date and Time"); from 8:00, today's date
 shows the passed-time message with **Set Reminder** dimmed ("Choose Date and
 Time, time has passed"), and Return sets the day after tomorrow, which the
