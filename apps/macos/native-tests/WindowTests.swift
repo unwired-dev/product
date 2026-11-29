@@ -188,8 +188,9 @@ final class WindowTests: XCTestCase {
         .waitForExistence(timeout: 15))
     XCTAssertTrue(settings.buttons["Remove iPad"].exists)
     XCTAssertTrue(text("Your devices hold the keys for sync.", in: settings).exists)
-    // The rows' parts, their kind symbols too, are read only within each row's own element.
-    for part in ["This device", "This Mac", "Current Device", "iPad", "Laptop computer"] {
+    // The rows' parts are read only within each row's own element, and no symbol is an image.
+    XCTAssertEqual(settings.images.count, 0)
+    for part in ["This device", "This Mac", "Current Device", "iPad"] {
       XCTAssertEqual(rows.matching(NSPredicate(format: "label == %@", part)).count, 0, part)
     }
     XCTAssertEqual(rows.matching(NSPredicate(format: "label BEGINSWITH %@", detail)).count, 0)

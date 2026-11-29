@@ -412,13 +412,16 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
       });
 
       // This device and, until it is removed, the iPad; in enrollment, the iPad that approves this
-      // device, which has reported its activity. Other sessions list no devices.
-      const trustedDevices = ({ trustedDeviceId }: Product) => {
+      // device on its own account, which has reported its activity. Other sessions list no devices.
+      const trustedDevices = ({
+        productAccountId,
+        trustedDeviceId,
+      }: Product) => {
         const key = state.deviceKeys[trustedDeviceId];
         const other =
           removable && !state.removed.includes(iPad.id)
             ? { id: iPad.id, deviceEncryptionPublicKey: iPad.key }
-            : approving
+            : approving && productAccountId === trustedDevice.account
               ? { id: trustedDevice.id }
               : undefined;
         return other === undefined
