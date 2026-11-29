@@ -146,6 +146,9 @@ const scrim = 'rgba(0, 0, 0, 0.3)';
 const popoverWidth = (width: number) => (width > 1000 ? 460 : 420);
 // iPadOS draws a window's controls in its navigation bar's row, outside the safe area.
 const windowControlsRow = 50;
+// The esc key cap's 16pt line grows no taller than the ~30pt inside the query field's 36pt focus
+// ring (#3198).
+const keyCapScale = 1.85;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
@@ -735,6 +738,7 @@ function Palette({
                   onPress={close}>
                   <View style={styles.escapeTarget}>
                     <Text
+                      maxFontSizeMultiplier={keyCapScale}
                       style={[
                         styles.keyCap,
                         {
