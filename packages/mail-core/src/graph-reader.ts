@@ -16,7 +16,11 @@ import type {
   MailboxScope,
   PendingAction,
 } from './mailbox-document.ts';
-import type { GmailInvalidPage, NativeGraphMailbox } from './mailbox-read.ts';
+import type {
+  GmailInvalidPage,
+  NativeGraphMailbox,
+  ReadProgress,
+} from './mailbox-read.ts';
 import type { GmailPart } from './message-body.ts';
 import type {
   CategoryChange,
@@ -54,6 +58,7 @@ import {
   sameMailbox,
 } from './mailbox-document.ts';
 import {
+  decodedProgress,
   GmailNotFound,
   providerRead,
   providerWrite,
@@ -212,15 +217,21 @@ export function createGraphReader(
   const quiet = new WeakSet<GraphCheckpoint>();
   // The new Inbox mail each document's delta page brought, which its commit reports.
   const arrivals = new WeakMap<MailboxDocument, readonly GmailMessage[]>();
-  // One Graph read; a delta link Graph no longer accepts is GmailInvalidPage.
+  // One Graph read; a delta link Graph no longer accepts is GmailInvalidPage. `progress` hears
+  // how many bytes of Graph's answer arrived.
   const graphRead =
-    (scope: MailboxScope) =>
+    (scope: MailboxScope, progress?: ReadProgress) =>
     <A>(
       url: string,
       decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>,
     ) =>
       providerRead(
-        (signal) => native.graphRequest(url, { ...scope, signal }),
+        (signal) =>
+          native.graphRequest(url, {
+            ...scope,
+            signal,
+            ...(progress === undefined ? {} : { progress }),
+          }),
         (status) =>
           status === 410 || (status === 400 && url.includes('/delta?')),
         decode,
@@ -228,12 +239,12 @@ export function createGraphReader(
 
   // A Graph read of a resource that is not a delta round.
   const graphGet =
-    (scope: MailboxScope) =>
+    (scope: MailboxScope, progress?: ReadProgress) =>
     <A>(
       url: string,
       decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>,
     ) =>
-      graphRead(scope)(url, decode).pipe(
+      graphRead(scope, progress)(url, decode).pipe(
         Effect.catchTag('GmailInvalidPage', Effect.die),
       );
 
@@ -448,12 +459,14 @@ export function createGraphReader(
 
   // A Graph attachment's bytes. Graph declares approximate attachment sizes, so the decoded bytes
   // report their own.
+  // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
   const partData = Effect.fnUntraced(function* (
     scope: MailboxScope,
     id: string,
     attachmentId: string,
+    progress: ReadProgress | undefined,
   ) {
-    const file = yield* graphGet(scope)(
+    const file = yield* graphGet(scope, decodedProgress(progress))(
       graphAttachment(id, attachmentId),
       decodeGraphFile,
     );
@@ -1222,14 +1235,20 @@ export function createGraphReader(
       sameGraphViews(base.views ?? [], saved.views ?? []) &&
       sameGraphHistory(base.graphHistory, saved.graphHistory),
     // Graph serves only attachments separately; its body parts are inline, as Gmail's small ones.
-    partData: (scope: MailboxScope, id: string, part: GmailPart) => {
+    // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
+    partData: (
+      scope: MailboxScope,
+      id: string,
+      part: GmailPart,
+      progress?: ReadProgress,
+    ) => {
       const attachmentId = part.body?.attachmentId;
       if (attachmentId === graphCalendar) {
         return calendarData(scope, id);
       }
       return attachmentId === undefined
         ? Effect.succeed({ data: part.body?.data ?? '', size: part.body?.size })
-        : partData(scope, id, attachmentId);
+        : partData(scope, id, attachmentId, progress);
     },
     // Graph reads inline images only for a full read, as Gmail returns part data only then.
     fullMessage: (scope: MailboxScope, id: string) => fullMessage(scope, id),

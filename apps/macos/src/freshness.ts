@@ -1,6 +1,6 @@
 import { pushCovers } from '@private-email/mail-core/freshness';
 import { previewInbox } from '@private-email/mail-core/registration-mode';
-import { AppState } from 'react-native';
+import { AppState, NativeEventEmitter } from 'react-native';
 
 import {
   followBadge,
@@ -8,7 +8,9 @@ import {
   followWakes,
   freshness,
   gmailMailboxes,
+  native,
   notifications,
+  readProgress,
   wakes,
 } from './registration.ts';
 
@@ -23,6 +25,11 @@ export const keepGmailFresh = () => {
   if (!previewInbox) {
     gmailMailboxes.watch();
     followWakes();
+    // A forwarded file's download reports its progress to the Draft.
+    new NativeEventEmitter(native()).addListener(
+      'mailboxReadProgress',
+      readProgress,
+    );
     followBadge();
     followReminderNotifications();
     AppState.addEventListener('change', (state) => {
