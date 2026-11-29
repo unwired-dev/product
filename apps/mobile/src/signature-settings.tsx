@@ -358,6 +358,7 @@ export function SignatureSettings({
               key={id}
               label={address}
               value={summary}
+              hint={failed}
               selected={id === editing.id}
               disabled={false}
               onPress={() => {

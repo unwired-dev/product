@@ -4610,17 +4610,19 @@ describe('product registration', () => {
     expect(within(editor()).getByText('Alex')).toBeVisible();
     expect(within(editor()).queryByText('Cancelled')).toBeNull();
 
-    // A refused edit keeps the stored signature, shows it again and says so in the row, the
-    // system button's label.
+    // A refused edit keeps the stored signature, shows it again and says so in the row; VoiceOver
+    // reads it as the row's hint.
     synthetic.backend.offline = true;
     await type('Offline');
     await leave();
-    await expect(
-      screen.findByText(
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'alex@example.invalid' }),
+      ).toHaveProp(
+        'accessibilityHint',
         'Your signature change wasn’t saved. Check your connection and try again.',
-        { includeHiddenElements: true },
-      ),
-    ).resolves.toBeOnTheScreen();
+      );
+    });
     expect(within(editor()).getByText('Alex')).toBeVisible();
     expect(signatures()[0]).toStrictEqual(['alex@example.invalid', signed]);
     // A refused Delete shows the stored signature again, though the editor keeps focus.
