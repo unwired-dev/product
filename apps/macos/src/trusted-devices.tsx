@@ -195,7 +195,7 @@ export function TrustedDevices({
         return (
           <SettingsRow
             key={device.id}
-            // The frames draw each kind's symbol 11pt, in an 18 by 13 slot.
+            // The frames draw each kind's symbol 11pt and monochrome, in an 18 by 13 slot.
             icon={
               <SFSymbol
                 name={
@@ -204,6 +204,7 @@ export function TrustedDevices({
                     : symbols[device.kind]
                 }
                 color={colors.accentInk}
+                monochrome
                 size={11}
                 style={kindSlot}
               />
@@ -228,7 +229,7 @@ export function TrustedDevices({
                 accessibilityElementsHidden
                 style={[
                   textStyles.body,
-                  { color: colors.textSecondary, fontWeight: '500' },
+                  { color: colors.labelSecondary, fontWeight: '500' },
                 ]}>
                 {t('revocation.currentDevice')}
               </Text>

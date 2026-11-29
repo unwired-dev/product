@@ -16,7 +16,8 @@ const settingsButton = (label: string) => (
 );
 
 describe('trusted devices', () => {
-  const now = new Date(2026, 10, 21, 9, 30).getTime();
+  // UTC, as the test formatter is, so today stays today in every host time zone.
+  const now = Date.UTC(2026, 10, 21, 9, 30);
 
   it('lists the Mac in hand, a device that reported its activity and one that has not, each read by VoiceOver as one element', async () => {
     expect.hasAssertions();
@@ -36,8 +37,8 @@ describe('trusted devices', () => {
     const synthetic = await createRegistrationScenario('registration-success');
     const store = createRegistration(synthetic.vault);
     await store.restore();
-    const today = new Date(2026, 10, 21, 9, 12);
-    const earlier = new Date(2026, 10, 13, 8, 0);
+    const today = new Date(Date.UTC(2026, 10, 21, 9, 12));
+    const earlier = new Date(Date.UTC(2026, 10, 13, 8, 0));
     const registeredAt = Date.UTC(2026, 8, 1);
     await render(
       <TrustedDevices
@@ -86,17 +87,24 @@ describe('trusted devices', () => {
         includeHiddenElements: true,
       }),
     ).toBeOnTheScreen();
+    const activeToday = english('revocation.lastActiveToday', {
+      time: dates.time.format(today),
+    });
+    const activeEarlier = english('revocation.lastActive', {
+      date: dates.header(english, earlier, now),
+    });
+    const addedLine = english('revocation.added', { date: added });
     for (const label of [
       `Mac, Mara’s MacBook Pro, Current Device, ${english('revocation.thisMac')}`,
-      `iPhone, Mara’s iPhone, ${english('revocation.lastActiveToday', {
-        time: dates.time.format(today),
-      })}`,
-      `iPad, iPad Air, ${english('revocation.lastActive', {
-        date: dates.header(english, earlier, now),
-      })}`,
-      `Old iPhone, ${english('revocation.added', { date: added })}`,
+      `iPhone, Mara’s iPhone, ${activeToday}`,
+      `iPad, iPad Air, ${activeEarlier}`,
+      `Old iPhone, ${addedLine}`,
     ]) {
       expect(screen.getByLabelText(label)).toBeVisible();
+    }
+    // Each row draws its second line, not only its label.
+    for (const line of [activeToday, activeEarlier, addedLine]) {
+      expect(screen.getByText(line)).toBeOnTheScreen();
     }
     // Only the other devices can be removed.
     for (const name of ['Mara’s iPhone', 'iPad Air', 'Old iPhone']) {

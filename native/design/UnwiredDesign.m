@@ -52,11 +52,17 @@ RCT_EXPORT_VIEW_PROPERTY(accessibilityElementsHidden, BOOL)
 
 // A symbol at its point size, as Apple draws toolbar symbols, with unusually large glyphs such as
 // envelope.open or xmark.bin held to 1.25× that size, so a toolbar's icons read as one size.
-static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight weight)
+// Monochrome draws every layer in the tint, as the frames draw symbols whose default is hierarchical.
+static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight weight, BOOL monochrome)
 {
+  NSImageSymbolConfiguration *configuration =
+      [NSImageSymbolConfiguration configurationWithPointSize:size weight:weight];
+  if (monochrome) {
+    configuration = [configuration
+        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationPreferringMonochrome]];
+  }
   NSImage *image = [[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]
-      imageWithSymbolConfiguration:
-          [NSImageSymbolConfiguration configurationWithPointSize:size weight:weight]];
+      imageWithSymbolConfiguration:configuration];
   CGFloat largest = MAX(image.size.width, image.size.height);
   CGFloat limit = size * 1.25;
   if (largest > limit) {
@@ -70,6 +76,7 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 @property (nonatomic) CGFloat size;
 @property (nonatomic, copy) NSString *symbolScale;
 @property (nonatomic) BOOL semibold;
+@property (nonatomic) BOOL monochrome;
 @property (nonatomic, strong) NSColor *color;
 @end
 
@@ -87,11 +94,13 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 - (void)setSize:(CGFloat)size { _size = size; [self render]; }
 - (void)setSymbolScale:(NSString *)symbolScale { _symbolScale = [symbolScale copy]; [self render]; }
 - (void)setSemibold:(BOOL)semibold { _semibold = semibold; [self render]; }
+- (void)setMonochrome:(BOOL)monochrome { _monochrome = monochrome; [self render]; }
 - (void)setColor:(NSColor *)color { _color = color; self.contentTintColor = color; }
 - (void)render
 {
   self.image = self.name == nil ? nil
-      : UnwiredSymbolImage(self.name, self.size, self.semibold ? NSFontWeightSemibold : NSFontWeightRegular);
+      : UnwiredSymbolImage(self.name, self.size, self.semibold ? NSFontWeightSemibold : NSFontWeightRegular,
+                           self.monochrome);
 }
 @end
 
@@ -281,6 +290,7 @@ typedef UIView UnwiredPlatformView;
 @property (nonatomic) CGFloat size;
 @property (nonatomic, copy) NSString *symbolScale;
 @property (nonatomic) BOOL semibold;
+@property (nonatomic) BOOL monochrome;
 @property (nonatomic, strong) UIColor *color;
 @end
 
@@ -296,6 +306,7 @@ typedef UIView UnwiredPlatformView;
 - (void)setSize:(CGFloat)size { _size = size; [self render]; }
 - (void)setSymbolScale:(NSString *)symbolScale { _symbolScale = [symbolScale copy]; [self render]; }
 - (void)setSemibold:(BOOL)semibold { _semibold = semibold; [self render]; }
+- (void)setMonochrome:(BOOL)monochrome { _monochrome = monochrome; [self render]; }
 - (void)setColor:(UIColor *)color { _color = color; self.tintColor = color; }
 - (void)render
 {
@@ -311,6 +322,10 @@ typedef UIView UnwiredPlatformView;
                                                       weight:self.semibold ? UIImageSymbolWeightSemibold
                                                                            : UIImageSymbolWeightRegular
                                                        scale:scale];
+  if (self.monochrome) {
+    configuration = [configuration
+        configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationPreferringMonochrome]];
+  }
   self.image = self.name == nil ? nil
       : [UIImage systemImageNamed:self.name withConfiguration:configuration];
 }
@@ -1364,7 +1379,7 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
     shown.image = [NSImage imageWithSystemSymbolName:self.symbol accessibilityDescription:nil];
     if (self.toolbar) {
       // Drawn as UnwiredSymbolView draws the toolbar's buttons.
-      shown.image = UnwiredSymbolImage(self.symbol, 14, NSFontWeightRegular);
+      shown.image = UnwiredSymbolImage(self.symbol, 14, NSFontWeightRegular, NO);
     }
   }
   // A pull-down shows its first item, which its menu leaves out.
@@ -1885,6 +1900,7 @@ RCT_EXPORT_VIEW_PROPERTY(name, NSString)
 RCT_EXPORT_VIEW_PROPERTY(size, CGFloat)
 RCT_EXPORT_VIEW_PROPERTY(symbolScale, NSString)
 RCT_EXPORT_VIEW_PROPERTY(semibold, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(monochrome, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(color, UIColor)
 - (UnwiredPlatformView *)view { return [UnwiredSymbolView new]; }
 @end
