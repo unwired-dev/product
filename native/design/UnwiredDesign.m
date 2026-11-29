@@ -335,12 +335,26 @@ typedef UIView UnwiredPlatformView;
 #endif
 
 #if !TARGET_OS_OSX
-// Search's scope control fills its chosen segment with accent/fill (Expo UI's
-// `selectedSegmentTintColor`), which no SwiftUI or Expo UI API pairs with a label colour, so the
-// chosen label takes accent/on-fill, white in both appearances, keeping the system font. It holds for
-// every UISegmentedControl: another one must fill its chosen segment too, or its label goes unseen
-// on the Light thumb. Delete it once Expo UI sets the chosen label's colour.
+// Segmented controls, such as Search's scope, fill the chosen segment with accent/fill (#3A3D44
+// Light, #6A6E78 Dark, as packages/mail-core/src/theme.ts sets it) and write its label in
+// accent/on-fill, white in both appearances, keeping the system font. SwiftUI and Expo UI set no
+// label colour, and Expo UI's fill lands a frame after the control appears, so both are set here,
+// before any control enters a window. Delete it once Expo UI sets both.
 @interface UnwiredSegmentedControlAppearance : NSObject
+@end
+
+@implementation UnwiredSegmentedControlAppearance
++ (void)load
+{
+  UISegmentedControl *control = UISegmentedControl.appearance;
+  control.selectedSegmentTintColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+    return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+               ? [UIColor colorWithRed:0x6A / 255.0 green:0x6E / 255.0 blue:0x78 / 255.0 alpha:1]
+               : [UIColor colorWithRed:0x3A / 255.0 green:0x3D / 255.0 blue:0x44 / 255.0 alpha:1];
+  }];
+  [control setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.whiteColor}
+                         forState:UIControlStateSelected];
+}
 @end
 
 @implementation UnwiredSegmentedControlAppearance

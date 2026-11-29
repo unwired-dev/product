@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { Host, Picker, Text as SwiftUIText } from '@expo/ui/swift-ui';
-import { createModifier, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
+import { controlSize, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import {
   inboxCommands,
   sidebarCommands,
@@ -75,8 +75,8 @@ export function HeadingTitle({
 }
 
 // Search's choice between the shown mailbox and every Inbox of the Profile: the system segmented
-// control, its chosen segment in the selected chip's graphite with the white label
-// `UnwiredDesign.m` gives it.
+// control, its chosen segment in the selected chip's graphite with a white label, as
+// `UnwiredDesign.m` draws every segmented control.
 export function SearchScope({
   all,
   onAll,
@@ -84,7 +84,6 @@ export function SearchScope({
   readonly all: boolean;
   readonly onAll: (all: boolean) => void;
 }) {
-  const colors = usePalette();
   const { t } = useLocalization();
   return (
     <Host
@@ -95,13 +94,8 @@ export function SearchScope({
         onSelectionChange={(chosen: string) => {
           onAll(chosen === 'all');
         }}
-        modifiers={[
-          pickerStyle('segmented'),
-          // SwiftUI's `tint` leaves a segmented control's thumb alone; Expo UI sets it on UIKit's.
-          createModifier('selectedSegmentTintColor', {
-            color: colors.accentFill,
-          }),
-        ]}>
+        // The system's extra large size keeps a 44pt touch target.
+        modifiers={[pickerStyle('segmented'), controlSize('extraLarge')]}>
         <SwiftUIText modifiers={[tag('all')]}>
           {t('search.allMailboxes')}
         </SwiftUIText>
