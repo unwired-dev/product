@@ -3,6 +3,11 @@ import type { ViewScope } from '@private-email/mail-core/mailboxes';
 import type { ReactNode, RefObject } from 'react';
 import type { TextInputInstance } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   inboxMessages,
@@ -16,13 +21,13 @@ import {
   Keyboard,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
 import type { useInboxFilter } from './inbox-filters.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 
-import { Action } from './action.tsx';
 import { useCommandPalette, usePaletteHeader } from './command-palette.tsx';
 import { SearchToolbar, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import {
@@ -45,7 +50,7 @@ import { ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import { useGmailSearch } from './mailbox.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
-import { usePalette } from './theme.ts';
+import { textStyles, usePalette } from './theme.ts';
 
 // How far UIKit floats the toolbar's open search field above the keyboard.
 const fieldLift = 10;
@@ -420,6 +425,52 @@ function searchingScope(
     : (only?.address ?? scopeName);
 }
 
+// A mail server search action as the system button, with its accent text as the label (#3169). It
+// spans the column, so the hosted label wraps at the width it is measured at; under No Results the
+// label is centred like the text above it. The host keeps the hosted label within the height it
+// first measured, so a longer query, a narrower column or a text size changed while the results
+// show would clip the label; a fresh host for each label, width and text size measures it again.
+function SearchAction({
+  label,
+  centered = false,
+  onPress,
+}: {
+  readonly label: string;
+  readonly centered?: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  return (
+    <View
+      style={styles.noticeAction}
+      onLayout={(event) => {
+        setWidth(Math.round(event.nativeEvent.layout.width));
+      }}>
+      <Host
+        key={`${fontScale} ${width} ${label}`}
+        matchContents={{ vertical: true }}>
+        <SwiftUIButton
+          onPress={onPress}
+          modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+          <RNHostView
+            boundedByHost
+            matchContents={{ vertical: true }}>
+            <View
+              accessibilityElementsHidden
+              style={[styles.searchAction, centered && styles.centered]}>
+              <Text style={[textStyles.body, { color: colors.accentInk }]}>
+                {label}
+              </Text>
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
+  );
+}
+
 // Gmail's own search, asked for explicitly below the results saved on this device, which it never
 // replaces. Each mailbox that Gmail could not search says why. While the mail servers are searched,
 // Searching names the scope.
@@ -427,10 +478,12 @@ function OnlineResults({
   search,
   query,
   scope,
+  centered = false,
 }: {
   readonly search: ReturnType<typeof useGmailSearch>;
   readonly query: string;
   readonly scope: string;
+  readonly centered?: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -440,15 +493,13 @@ function OnlineResults({
   }
   if (found === undefined && !searching) {
     return (
-      <View style={styles.noticeAction}>
-        <Action
-          variant="list"
-          label={t('search.online', { query })}
-          onPress={() => {
-            void search.search();
-          }}
-        />
-      </View>
+      <SearchAction
+        label={t('search.online', { query })}
+        centered={centered}
+        onPress={() => {
+          void search.search();
+        }}
+      />
     );
   }
   return (
@@ -475,26 +526,20 @@ function OnlineResults({
         </View>
       ) : null}
       {!searching && found !== undefined && found.next.size > 0 ? (
-        <View style={styles.noticeAction}>
-          <Action
-            variant="list"
-            label={t('search.more')}
-            onPress={() => {
-              void search.more();
-            }}
-          />
-        </View>
+        <SearchAction
+          label={t('search.more')}
+          onPress={() => {
+            void search.more();
+          }}
+        />
       ) : null}
       {!searching && found !== undefined && found.failures.length > 0 ? (
-        <View style={styles.noticeAction}>
-          <Action
-            variant="list"
-            label={t('search.retry')}
-            onPress={() => {
-              void search.search();
-            }}
-          />
-        </View>
+        <SearchAction
+          label={t('search.retry')}
+          onPress={() => {
+            void search.search();
+          }}
+        />
       ) : null}
     </View>
   );
@@ -542,6 +587,7 @@ export function SearchFooter({
   useOutcomeAnnouncement(noResults ? title : undefined, true);
   const online = (
     <OnlineResults
+      centered={noResults}
       query={query}
       search={search}
       scope={searchingScope(t, {
