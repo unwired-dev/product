@@ -3491,6 +3491,8 @@ final class InboxTests: XCTestCase {
     app.buttons["Continue"].tap()
     app.buttons["Sign in with Apple"].tap()
     XCTAssertTrue(app.buttons["Gmail"].waitForExistence(timeout: 15))
+    // #3139: each provider row is a system button.
+    capture("Mailbox providers")
     app.buttons["Gmail"].tap()
     XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
     enter(
@@ -3507,6 +3509,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Add an IMAP Mailbox"].waitForExistence(timeout: 15))
     app.buttons["Add an IMAP Mailbox"].tap()
     XCTAssertTrue(app.buttons["Other IMAP Account"].waitForExistence(timeout: 15))
+    capture("IMAP providers")
     app.buttons["Other IMAP Account"].tap()
     // #2189: an address at a catalogued provider fills in its servers and says so; clearing it
     // empties them again for manual entry.
@@ -4560,13 +4563,19 @@ final class InboxTests: XCTestCase {
     let subtitle = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Alle Posteingänge · ")
     ).firstMatch
+    // The hint's title and detail are one element.
+    let hint = app.otherElements.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Zum Öffnen der Befehle in der Kopfzeile")
+    ).firstMatch
     assertLaidOut([
-      app.navigationBars.buttons["BackButton"], title, subtitle,
-      app.staticTexts["Zum Öffnen der Befehle in der Kopfzeile nach unten wischen"],
+      app.navigationBars.buttons["BackButton"], title, subtitle, hint,
       app.buttons["Hinweis ausblenden"],
     ])
     XCTAssertLessThan(subtitle.frame.height, title.frame.height)
     attachScreen("Inbox", of: app, to: self)
+    // #3190: the hint's Dismiss, a system button, retires the hint.
+    app.buttons["Hinweis ausblenden"].tap()
+    XCTAssertTrue(hint.waitForNonExistence(timeout: 10))
 
     // Thread: the summary and the toolbar hold.
     jordan.tap()

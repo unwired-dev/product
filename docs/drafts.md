@@ -906,7 +906,12 @@ reopening, **Undo** and **Discard** work as for any Draft.
   is saved, since native mailbox requests and Draft saves wait in one queue. The message stays
   read until those downloads settle, also once its reader closed. While a file downloads its row
   shows **Importing…** with **Cancel**, and Send waits for it; a relaunch meanwhile leaves it
-  **Not added**, as for any interrupted import. A Downloaded
+  **Not added**, as for any interrupted import. Once Gmail or Microsoft reports how much of the
+  file arrived, the row reads **Downloading 1.9 of 3.1 MB**, the bytes received of the listed
+  size, with a progress bar under it, which VoiceOver reads with the row
+  ([#3181](https://github.com/unwired-dev/product/issues/3181)). Native code reports only the
+  bytes received for the request that asked, at most every 100 ms; IMAP downloads report none
+  yet. A Downloaded
   Attachment saved before its mailbox's generation changed, as after each Mac
   activation, is downloaded again. A forward also
   copies the message's resolved Inline Images into its quoted text. They import like other

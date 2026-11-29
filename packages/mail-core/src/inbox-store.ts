@@ -35,6 +35,7 @@ import type {
   GmailMissingScope,
   NativeGmailRequests,
   NativeGraphMailbox,
+  ReadProgress,
 } from './mailbox-read.ts';
 import type {
   BodyDocument,
@@ -2450,10 +2451,13 @@ export function createInboxStore(
   // A received attachment's bytes from Gmail, read again from the current message so a changed
   // or removed attachment is never mistaken for the listed one. Only base64url data decoding to
   // exactly its size is returned: Gmail's declared size, or the decoded size of Graph's bytes.
+  // `received` hears the attachment's bytes received so far.
+  // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
   const fetchAttachment = Effect.fnUntraced(function* (
     scope: MailboxScope,
     id: string,
     listedAttachment: NonNullable<BodyDocument['attachments']>[number],
+    received: ReadProgress | undefined,
   ) {
     // Locating the attachment needs no inline images from Graph.
     const payload = yield* boundedMessage(scope, id).pipe(
@@ -2465,7 +2469,7 @@ export function createInboxStore(
     if (current === undefined) {
       return yield* new GmailNotFound();
     }
-    const downloaded = yield* partData(scope, id, current.part).pipe(
+    const downloaded = yield* partData(scope, id, current.part, received).pipe(
       Effect.catchIf(
         (failure) => failure.cause === 'body size',
         () => Effect.fail(new AttachmentDamaged()),
@@ -2481,10 +2485,14 @@ export function createInboxStore(
     owner: () => owner,
     readable: (id) => readable(id),
     listed: (id) => documents.get(id)?.attachments,
-    fetch: (scope, id, attachment) =>
+    // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
+    fetch: (scope, id, attachment, received) =>
       Effect.acquireUseRelease(
         shared.begin,
-        () => bodyLoads.withPermit(fetchAttachment(scope, id, attachment)),
+        () =>
+          bodyLoads.withPermit(
+            fetchAttachment(scope, id, attachment, received),
+          ),
         () => shared.end,
       ),
     failed: (failure, reading, id) => {

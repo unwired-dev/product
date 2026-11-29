@@ -20,6 +20,7 @@ import {
 import { SyntheticApple, SyntheticGoogle } from './synthetic-gmail.ts';
 import { SyntheticMicrosoft } from './synthetic-graph.ts';
 import {
+  SyntheticProgress,
   SyntheticRefusal,
   SyntheticScenario,
   refuse,
@@ -208,6 +209,9 @@ export const answerSyntheticRegistration = (
     const { id, operation, payload } = request.value;
     const exit = await runtime.runPromiseExit(
       answer(operation, payload).pipe(
+        Effect.provideService(SyntheticProgress, (received) => {
+          relay.progress(id, received);
+        }),
         Effect.provideService(References.LogToStderr, true),
       ),
     );

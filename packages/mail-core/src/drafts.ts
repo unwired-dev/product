@@ -11,6 +11,7 @@ import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
 import type { SlashTool } from './assistance.ts';
+import type { DownloadProgress } from './attachment-downloads.ts';
 import type {
   Draft,
   OutboxEntry,
@@ -925,10 +926,11 @@ export type AssetSource =
       file: string;
     }>;
 // Downloads a received attachment again for Try Again, never rejecting: an attachment it cannot
-// download is `unavailable`. Its file stays on the device until `release`.
-export type Download = () => Promise<
-  Readonly<{ source: AssetSource; release: () => void }>
->;
+// download is `unavailable`. Its file stays on the device until `release`. `progress` hears the
+// bytes received so far of the file's listed size.
+export type Download = (
+  progress?: DownloadProgress,
+) => Promise<Readonly<{ source: AssetSource; release: () => void }>>;
 export type PickedFile = Readonly<{
   name: string;
   type: string;
@@ -1596,6 +1598,15 @@ export function createDrafts(
   // Imports running in this account's session, which the composer offers to cancel; an
   // 'importing' asset outside it was interrupted. Replaced on change, so hosts can subscribe.
   let importing: ReadonlySet<string> = new Set<string>();
+  // The bytes received so far of each running import's download, by asset, once its provider
+  // reports them. Replaced on change, so hosts can subscribe.
+  let downloading: ReadonlyMap<
+    string,
+    Readonly<{ received: number; size: number }>
+  > = new Map();
+  // The download progress handler of each running import's current run, by asset; reports from a
+  // stopped run are dropped.
+  const reporting = new Map<string, DownloadProgress>();
   // Imports cancelled while native code was still copying them; their bytes are discarded.
   const cancelled = new Set<string>();
   // Open editors replace an asset in their own history before the store changes it, so their
@@ -2524,12 +2535,39 @@ export function createDrafts(
       }),
     );
 
+  // Records an import's download progress, or forgets it without `progress`.
+  const setDownloading = (
+    id: string,
+    progress?: Readonly<{ received: number; size: number }>,
+  ) => {
+    if (progress === undefined && !downloading.has(id)) {
+      return;
+    }
+    const next = new Map(downloading);
+    if (progress === undefined) {
+      next.delete(id);
+    } else {
+      next.set(id, progress);
+    }
+    downloading = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
   const setImporting = (id: string, running: boolean) => {
     const next = new Set(importing);
     if (running) {
       next.add(id);
     } else {
       next.delete(id);
+      // A stopped import's download progress goes with it.
+      reporting.delete(id);
+      if (downloading.has(id)) {
+        const shown = new Map(downloading);
+        shown.delete(id);
+        downloading = shown;
+      }
     }
     importing = next;
     for (const listener of listeners) {
@@ -2724,12 +2762,30 @@ export function createDrafts(
       return source;
     }
     // A download that rejects, as when the message can no longer be read, finds no file.
-    const fetched = yield* Effect.promise(() =>
-      download().catch(() => ({
-        source: { kind: 'unavailable' } satisfies AssetSource,
-        release: () => undefined,
-      })),
-    );
+    const heard: DownloadProgress = (received, size) => {
+      if (reporting.get(id) === heard) {
+        setDownloading(id, { received, size });
+      }
+    };
+    // An import cancelled before its download starts reports nothing.
+    if (importing.has(id)) {
+      reporting.set(id, heard);
+    }
+    const fetched = yield* Effect.promise(async () => {
+      try {
+        return await download(heard);
+      } catch {
+        return {
+          source: { kind: 'unavailable' } satisfies AssetSource,
+          release: () => undefined,
+        };
+      } finally {
+        if (reporting.get(id) === heard) {
+          reporting.delete(id);
+          setDownloading(id);
+        }
+      }
+    });
     if (fetched.source.kind === 'received') {
       holders.add({ id, release: fetched.release });
     }
@@ -3106,6 +3162,8 @@ export function createDrafts(
     if (importing.size > 0) {
       importing = new Set();
     }
+    downloading = new Map();
+    reporting.clear();
     releaseHolders();
     publish(next === undefined ? { kind: 'closed' } : { kind: 'loading' });
     if (started && next !== undefined) {
@@ -3234,6 +3292,8 @@ export function createDrafts(
       runLogged(deliveryCleanup(generation, id)),
     // Imports running now, by asset; an 'importing' asset outside it was interrupted.
     getImports: () => importing,
+    // The bytes received so far of each running import's download, by asset.
+    getDownloads: () => downloading,
     // Failed imports Try Again can read again, by asset.
     getRetries: () => retries,
     // A new asset for a file, importing until its bytes are stored.

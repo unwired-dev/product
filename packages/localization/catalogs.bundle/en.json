@@ -1480,6 +1480,7 @@
         "checking": "Checking…",
         "importing": "Importing…",
         "importingProgress": "Importing… {{percent, number}}%",
+        "downloading": "Downloading {{received}} of {{size}}",
         "interrupted": "Not added: adding was interrupted",
         "cancelled": "Not added: cancelled",
         "tooLarge": "Not added: too large for Drafts on this device",

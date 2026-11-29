@@ -6,7 +6,7 @@ import {
   registerTaskAsync,
 } from 'expo-background-task';
 import { defineTask } from 'expo-task-manager';
-import { AppState } from 'react-native';
+import { AppState, NativeEventEmitter } from 'react-native';
 
 import { deliverAdmitted } from './delivery.ts';
 import {
@@ -16,7 +16,9 @@ import {
   followWakes,
   freshness,
   gmailMailboxes,
+  native,
   notifications,
+  readProgress,
 } from './registration.ts';
 
 const task = 'dev.unwired.mail.gmail-freshness';
@@ -57,6 +59,11 @@ export const followOpenedDrafts = (open: OpenDraft) => {
 // only its routed mailbox once registration verifies.
 if (!previewInbox) {
   followWakes();
+  // A forwarded file's download reports its progress to the Draft.
+  new NativeEventEmitter(native()).addListener(
+    'mailboxReadProgress',
+    readProgress,
+  );
   // The App Icon Badge follows the Inbox wherever synchronization runs, foreground or background,
   // and permission changed in the system's settings while the app was away.
   followBadge();
