@@ -915,8 +915,10 @@ Jest; the synthetic Gmail layer does not create labels.
 `testSheetSwipes` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testSheetSwipes` on iPhone; iPad, whose presenters there are popovers, skips it
 ([#2898](https://github.com/unwired-dev/product/issues/2898)). It connects the synthetic Gmail
-mailbox. In the Inbox it turns **Filter** on and opens **Filters**, clears **Unread** and takes
-the same swipes from **Apply**, a system button
+mailbox. In the Inbox it turns **Filter** on and opens **Filters**. A downward swipe released
+early from **Unread**, a system button that reads as selected while checked
+([#3194](https://github.com/unwired-dev/product/issues/3194)), keeps the sheet and leaves it
+checked; a tap clears it. The journey then takes the same swipes from **Apply**, a system button
 ([#3127](https://github.com/unwired-dev/product/issues/3127)): the swipe released early neither
 applies nor closes, the completed one discards, and a tap on **Apply** then applies the edit,
 turning the filter off. It then opens a message. The Reply sheet, its **Labels** sheet and that sheet's

@@ -10,6 +10,7 @@ import {
   Button as SwiftUIButton,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   buttonStyle,
   accessibilityLabel as spokenLabel,
 } from '@expo/ui/swift-ui/modifiers';
@@ -17,11 +18,11 @@ import { filterMessages } from '@private-email/mail-core/mailboxes';
 import { radius, spacing, typography } from '@private-email/mail-core/theme';
 import { Fragment, use, useMemo, useState } from 'react';
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -144,6 +145,7 @@ const styles = StyleSheet.create({
     paddingVertical: ipad ? spacing.m : 13,
   },
   rowIcon: { width: 22, alignItems: 'center' },
+  unchecked: { opacity: 0 },
   rowName: {
     ...(ipad
       ? { ...typography.ipadList.title3Emphasized, fontWeight: '400' }
@@ -177,7 +179,8 @@ function RowLabel({
   );
 }
 
-// A criterion chosen among others, checked by a trailing checkmark.
+// A criterion chosen among others: a system button, checked by a trailing checkmark and the
+// selected trait.
 function CheckRow({
   icon,
   label,
@@ -190,29 +193,44 @@ function CheckRow({
   readonly onChange: (checked: boolean) => void;
 }) {
   const colors = usePalette();
+  // A text size changed while Filters is open keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked }}
-      onPress={() => {
-        onChange(!checked);
-      }}
-      style={({ pressed }) => [
-        styles.row,
-        pressed && { backgroundColor: colors.accentSelectionSubtle },
-      ]}>
-      <RowLabel
-        icon={icon}
-        label={label}
-      />
-      {checked ? (
-        <SFSymbol
-          name="checkmark"
-          color={colors.accentInk}
-        />
-      ) : null}
-    </Pressable>
+    <Host
+      key={fontScale}
+      matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        onPress={() => {
+          onChange(!checked);
+        }}
+        modifiers={[
+          buttonStyle('plain'),
+          spokenLabel(label),
+          ...(checked ? [accessibilityAddTraits(['isSelected'])] : []),
+        ]}>
+        <RNHostView
+          boundedByHost
+          matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={styles.row}>
+            <RowLabel
+              icon={icon}
+              label={label}
+            />
+            {/* Every row keeps the mark's space, so checking one never rewraps its title inside
+                the host's measured height. */}
+            <View style={!checked && styles.unchecked}>
+              <SFSymbol
+                name="checkmark"
+                color={colors.accentInk}
+              />
+            </View>
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
   );
 }
 
