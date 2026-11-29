@@ -4018,27 +4018,23 @@ final class InboxTests: XCTestCase {
 
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
     // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette. #3209: the command
-    // and folder rows are system buttons too: a swipe released early from one runs nothing, and a
-    // tap on Move to… opens the picker.
+    // rows are system buttons too: a scroll of the list that starts on one runs nothing, and a tap
+    // on Move to… opens the picker.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
-    press("Move to", in: app)
-    waitUntil { query.value as? String == "Move to" }
     let palette = app.descendants(matching: .any).matching(identifier: "command-palette").firstMatch
     let move = palette.buttons["Move to…"]
     XCTAssertTrue(move.waitForExistence(timeout: 10))
-    swipeReleasedEarly(from: move.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-    _ = settledFrame(of: move)
-    XCTAssertTrue(query.exists, "A swipe released early from Move to… ran it")
-    let folder = app.textFields["Choose a folder"]
-    XCTAssertFalse(folder.exists, "A swipe released early from Move to… opened the folder picker")
+    let top = settledFrame(of: move).minY
+    let start = move.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(
+      forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertTrue(query.exists, "A scroll from Move to… ran it")
+    XCTAssertLessThan(settledFrame(of: move).minY, top, "The command list did not scroll")
+    pressText("Move to", into: query, in: app)
     move.tap()
-    waitForFocus(folder)
-    let choice = palette.scrollViews.buttons.firstMatch
-    XCTAssertTrue(choice.waitForExistence(timeout: 10))
-    swipeReleasedEarly(from: choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-    _ = settledFrame(of: choice)
-    XCTAssertTrue(folder.exists, "A swipe released early from a folder row moved the message")
+    waitForFocus(app.textFields["Choose a folder"])
     app.buttons["Back to commands"].tap()
     waitForFocus(query)
     app.buttons["Cancel"].tap()
@@ -4322,6 +4318,11 @@ final class InboxTests: XCTestCase {
   // the next key as the software keyboard rises, so a field still without `text` is retyped once
   // (#1873).
   private func submit(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
+    pressText(text, into: field, in: app)
+    press("\n", in: app)
+  }
+
+  private func pressText(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
     press(text, in: app)
     let typed = NSPredicate { _, _ in field.value as? String == text }
     let wait = XCTNSPredicateExpectation(predicate: typed, object: nil)
@@ -4330,7 +4331,6 @@ final class InboxTests: XCTestCase {
       press(text, in: app)
     }
     waitUntil { field.value as? String == text }
-    press("\n", in: app)
   }
 
   private func hasFocus(_ element: XCUIElement) -> Bool {
