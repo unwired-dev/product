@@ -243,7 +243,9 @@ attachments and VIP senders — so they are not offered.
 search below the saved results. Typing never asks Gmail; once there is a query,
 **Search Mail Servers for “…”** sends it to Gmail unchanged, with Gmail's search semantics
 and operators, for each Gmail mailbox in the [chosen view](#gmail-mailboxes): one
-mailbox, or every mailbox under **All Inboxes**. The API search excludes spam and trash, including the bodies and mail that left the Inbox.
+mailbox, or every mailbox under **All Inboxes**. On iPhone and iPad it, **More from Mail
+Servers** and **Try Again** are system buttons
+([#3169](https://github.com/unwired-dev/product/issues/3169)). The API search excludes spam and trash, including the bodies and mail that left the Inbox.
 
 - **Results.** They appear under **From mail servers**, after the saved results, which stay
   as they were. Each mailbox returns 20 results per page, newest first across
