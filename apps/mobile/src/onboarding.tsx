@@ -180,6 +180,7 @@ const styles = StyleSheet.create({
   action: {
     minHeight: 52,
     flexDirection: 'row',
+    gap: spacing.s,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.l,
@@ -708,19 +709,23 @@ export function OnboardingAction({
                 ],
                 { backgroundColor: background, opacity: disabled ? 0.8 : 1 },
               ]}>
-              <Text
-                style={[
-                  styles.actionLabel,
-                  ipad &&
-                    (fill === 'apple'
-                      ? styles.ipadAppleLabel
-                      : styles.ipadActionLabel),
-                  ipad && fill === 'brand' && { fontWeight: '600' },
-                  { color: ink },
-                ]}>
-                {/* The frames set the Apple logo as SF Pro's own glyph, a space before the label. */}
-                {fill === 'apple' ? `\uF8FF ${label}` : label}
-              </Text>
+              {/* The frames set the Apple logo as SF Pro's own glyph, 9pt (iPad 10pt) before the
+                  label. */}
+              {(fill === 'apple' ? ['\uF8FF', label] : [label]).map((text) => (
+                <Text
+                  key={text}
+                  style={[
+                    styles.actionLabel,
+                    ipad &&
+                      (fill === 'apple'
+                        ? styles.ipadAppleLabel
+                        : styles.ipadActionLabel),
+                    ipad && fill === 'brand' && { fontWeight: '600' },
+                    { color: ink },
+                  ]}>
+                  {text}
+                </Text>
+              ))}
             </View>
           </View>
         </RNHostView>
