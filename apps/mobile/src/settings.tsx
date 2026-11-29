@@ -1060,7 +1060,10 @@ function Hairline() {
     return null;
   }
   return (
-    <View style={[styles.separator, { backgroundColor: colors.separator }]} />
+    <View
+      pointerEvents="none"
+      style={[styles.separator, { backgroundColor: colors.separator }]}
+    />
   );
 }
 

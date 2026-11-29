@@ -1262,6 +1262,9 @@ final class InboxTests: XCTestCase {
     let work = app.buttons["Work"].firstMatch
     work.tap()
     XCTAssertTrue(color.waitForExistence(timeout: 10))
+    // The selected trait moves with the choice (#3165).
+    XCTAssertTrue(work.isSelected)
+    XCTAssertFalse(app.buttons["Primary Profile"].isSelected)
     for (popUp, value) in [(color, "Graphite"), (icon, "First Letter")] {
       XCTAssertEqual(popUp.value as? String, value)
       XCTAssertGreaterThanOrEqual(popUp.frame.height, 44)
