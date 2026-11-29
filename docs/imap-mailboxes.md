@@ -56,7 +56,7 @@ The form shows both endpoints it will contact before **Connect**. iCloud Mail an
 Fastmail require an app-specific password, which signs in to both IMAP and SMTP; the
 form says so. The Other IMAP Account form adds an **Incoming (IMAP)** group for the
 user name, server and port, and an **Outgoing (SMTP)** group: server,
-port, **SSL/TLS** or **STARTTLS**, and optionally an SMTP user name and password when
+port, a **Security** pop-up for **SSL/TLS** or **STARTTLS**, and optionally an SMTP user name and password when
 they differ from the incoming ones. Wrapping guidance beside each SMTP credential
 field explains the incoming default even after a value is entered. Every connection uses **Secure Mail Transport**:
 TLS 1.2 or newer and certificate verification against the system's trusted roots with

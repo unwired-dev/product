@@ -422,6 +422,21 @@ describe('product registration', () => {
     const type = async (label: string, value: string) => {
       await fireEvent.changeText(screen.getByLabelText(label), value);
     };
+    // SMTP security's pop-up, and choosing one of its items as the system menu does.
+    const securityMenu = () => screen.getByLabelText(/^SMTP security: /u);
+    const chooseSecurity = async (title: string) => {
+      const menu = securityMenu();
+      const sections: ReadonlyArray<{
+        items: ReadonlyArray<{ id: string; title: string; checked?: boolean }>;
+      }> = menu.props.sections;
+      const items = sections.flatMap((section) => section.items);
+      const item = items.find((each) => each.title === title);
+      assert.ok(item !== undefined);
+      await act(async () => {
+        await fireEvent(menu, 'select', { nativeEvent: { id: item.id } });
+      });
+      return items.map((each) => [each.title, each.checked]);
+    };
     // The form's server settings and the note that says they were found.
     const form = () => ({
       ...Object.fromEntries(
@@ -434,9 +449,7 @@ describe('product registration', () => {
           'SMTP user name, same as incoming if blank',
         ].map((label) => [label, screen.getByLabelText(label).props.value]),
       ),
-      security: screen
-        .getAllByRole('radio', { checked: true })
-        .map(({ props }) => props.accessibilityLabel),
+      security: securityMenu().props.accessibilityLabel,
       found: screen
         .queryAllByText(/^Found server settings for/u)
         .map(({ props }) => props.children),
@@ -463,6 +476,14 @@ describe('product registration', () => {
     await type('Email address', 'mara@posteo.de');
     await pause();
     const edited = form();
+    // The pop-up's menu checks the chosen security, and choosing another changes it.
+    const securityItems = await chooseSecurity('STARTTLS');
+    const chosen = [
+      form().security,
+      securityMenu().props.sections[0].items.map(
+        ({ checked }: { checked?: boolean }) => checked,
+      ),
+    ];
     await type('Password', 'synthetic-app-password');
     await press('Connect');
     expect({
@@ -471,6 +492,8 @@ describe('product registration', () => {
       discovered,
       icloud,
       edited,
+      securityItems,
+      chosen,
       lookups,
       setups,
     }).toStrictEqual({
@@ -481,7 +504,7 @@ describe('product registration', () => {
         'SMTP server': 'smtp.seznam.cz',
         'SMTP port': '465',
         'SMTP user name, same as incoming if blank': '',
-        security: ['SMTP security: SSL/TLS'],
+        security: 'SMTP security: SSL/TLS',
         found: [
           'Found server settings for seznam.cz. Port and security are filled in for you.',
         ],
@@ -493,7 +516,7 @@ describe('product registration', () => {
         'SMTP server': '',
         'SMTP port': '465',
         'SMTP user name, same as incoming if blank': '',
-        security: ['SMTP security: SSL/TLS'],
+        security: 'SMTP security: SSL/TLS',
         found: [],
       },
       discovered: {
@@ -503,7 +526,7 @@ describe('product registration', () => {
         'SMTP server': 'posteo.de',
         'SMTP port': '465',
         'SMTP user name, same as incoming if blank': '',
-        security: ['SMTP security: SSL/TLS'],
+        security: 'SMTP security: SSL/TLS',
         found: [
           'Found server settings for posteo.de. Port and security are filled in for you.',
         ],
@@ -515,7 +538,7 @@ describe('product registration', () => {
         'SMTP server': 'smtp.mail.me.com',
         'SMTP port': '587',
         'SMTP user name, same as incoming if blank': 'mara@icloud.com',
-        security: ['SMTP security: STARTTLS'],
+        security: 'SMTP security: STARTTLS',
         found: [
           'Found server settings for icloud.com. Port and security are filled in for you.',
         ],
@@ -529,9 +552,14 @@ describe('product registration', () => {
         'SMTP server': 'smtp.mail.me.com',
         'SMTP port': '465',
         'SMTP user name, same as incoming if blank': 'mara@icloud.com',
-        security: ['SMTP security: SSL/TLS'],
+        security: 'SMTP security: SSL/TLS',
         found: [],
       },
+      securityItems: [
+        ['SSL/TLS', true],
+        ['STARTTLS', false],
+      ],
+      chosen: ['SMTP security: STARTTLS', [false, true]],
       // Only an uncatalogued address the person stopped at is looked up, and not once a server
       // setting changed.
       lookups: ['example.org', 'posteo.de'],
@@ -545,7 +573,7 @@ describe('product registration', () => {
           smtp: {
             host: 'smtp.mail.me.com',
             port: 465,
-            security: 'tls',
+            security: 'starttls',
             username: 'mara@icloud.com',
           },
         },
@@ -3928,13 +3956,15 @@ describe('product registration', () => {
         return screen.findByRole('header', { name: title });
       };
       await sheet();
-      const choice = (name: string) => screen.getByRole('radio', { name });
+      const choice = (name: string) =>
+        screen.getByRole('button', { name }).props.accessibilityState
+          ?.selected === true;
       expect({
         from: screen.getByText(
           'From “Oliver Park” <oliver@mail.example.invalid>',
         ),
-        subdomains: choice('mail.example.invalid and its subdomains').props
-          .accessibilityState.checked,
+        subdomains: choice('mail.example.invalid and its subdomains'),
+        only: choice('mail.example.invalid only'),
         rule: screen.getByText(
           'Blocks @mail.example.invalid and every subdomain',
         ),
@@ -3947,15 +3977,14 @@ describe('product registration', () => {
       }).toStrictEqual({
         from: expect.anything(),
         subdomains: true,
+        only: false,
         rule: expect.anything(),
         keeps: expect.anything(),
         exempt: expect.anything(),
         exempting: true,
       });
       // The domain alone leaves out the contact at its subdomain.
-      await act(async () => {
-        await fireEvent.press(choice('mail.example.invalid only'));
-      });
+      await press('mail.example.invalid only');
       expect({
         rule: screen.getByText('Blocks @mail.example.invalid only'),
         keeps: screen.getByText(
@@ -4032,9 +4061,7 @@ describe('product registration', () => {
         'Contacts couldn’t be read, so new mail from your contacts at mail.example.invalid and its subdomains will go to Trash too.',
         expect.anything(),
       );
-      await act(async () => {
-        await fireEvent.press(choice('mail.example.invalid only'));
-      });
+      await press('mail.example.invalid only');
       expect(
         screen.getByText(
           'Contacts couldn’t be read, so new mail from your contacts at mail.example.invalid would go to Trash too. To read them again, choose Block, then Try Again.',
@@ -4071,23 +4098,16 @@ describe('product registration', () => {
       await sheet();
       await expect(screen.findByText(warning)).resolves.toBeVisible();
       failing.mockRestore();
-      await act(async () => {
-        await fireEvent.press(choice('mail.example.invalid only'));
-      });
+      await press('mail.example.invalid only');
       await confirm(0);
       await waitFor(() => {
         expect(screen.getByRole('button', { name: title })).toBeEnabled();
       });
       expect({
-        only: choice('mail.example.invalid only').props.accessibilityState
-          .checked,
+        only: choice('mail.example.invalid only'),
         warning: screen.queryByText(/Contacts couldn’t be read/u),
       }).toStrictEqual({ only: true, warning: null });
-      await act(async () => {
-        await fireEvent.press(
-          choice('mail.example.invalid and its subdomains'),
-        );
-      });
+      await press('mail.example.invalid and its subdomains');
       expect(screen.getByLabelText('Contacts at This Domain')).toBeVisible();
       await press(title);
       await waitFor(() => {
@@ -4610,15 +4630,19 @@ describe('product registration', () => {
     expect(within(editor()).getByText('Alex')).toBeVisible();
     expect(within(editor()).queryByText('Cancelled')).toBeNull();
 
-    // A refused edit keeps the stored signature, shows it again and says so.
+    // A refused edit keeps the stored signature, shows it again and says so in the row; VoiceOver
+    // reads it as the row's hint.
     synthetic.backend.offline = true;
     await type('Offline');
     await leave();
-    await expect(
-      screen.findByText(
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'alex@example.invalid' }),
+      ).toHaveProp(
+        'accessibilityHint',
         'Your signature change wasn’t saved. Check your connection and try again.',
-      ),
-    ).resolves.toBeVisible();
+      );
+    });
     expect(within(editor()).getByText('Alex')).toBeVisible();
     expect(signatures()[0]).toStrictEqual(['alex@example.invalid', signed]);
     // A refused Delete shows the stored signature again, though the editor keeps focus.

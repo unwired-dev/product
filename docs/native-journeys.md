@@ -509,7 +509,11 @@ open message's sender, chooses **Block Sender…**, and confirms
 then lists the address as `0 since`. The journey then chooses **Block Domain…**
 from the same menu ([#2816](https://github.com/unwired-dev/product/issues/2816)),
 whose sheet `Block example.invalid` offers the domain with its subdomains, and
-blocks it. Settings › Blocked Senders lists the domain, **With subdomains**,
+blocks it. Its two choices are system buttons
+([#3155](https://github.com/unwired-dev/product/issues/3155)): the chosen one is
+selected, a downward swipe released early from **example.invalid only** leaves the
+choice, and a tap on it changes the rule to `Blocks @example.invalid only` before
+the journey chooses the subdomains again. Settings › Blocked Senders lists the domain, **With subdomains**,
 above the address; **Edit** switches to **Done** and back, and a swipe's
 **Delete** on each leaves **No Blocked Senders**. Closing Settings returns to
 the open message on iPad; iPhone reopens it from the Inbox. iPad opens Settings
@@ -840,7 +844,8 @@ device.
 
 It then checks the steps of the [Mac journey](#mac-imap-spam-and-trash-folder-journey)
 on iPhone and iPad, including the catalogued provider's filled-in servers and found note
-([#2189](https://github.com/unwired-dev/product/issues/2189)), with these differences. Settings names the connection's folders
+([#2189](https://github.com/unwired-dev/product/issues/2189)) and the SMTP **Security** pop-up, whose system
+menu changes it to **STARTTLS** and back ([#3162](https://github.com/unwired-dev/product/issues/3162)), with these differences. Settings names the connection's folders
 as the iPhone row's value and as the iPad row's summary beside its button. Close
 dismisses the sheet and Save saves it; the iPhone row opens the sheet from Settings,
 the iPad row's Change… button does. Each step's capture is named with the
@@ -875,7 +880,9 @@ Unread** then makes the menu offer **Mark as Read**. The captures "More menu" an
 after Mark as Unread" are named with the appearance.
 
 Settings › Signatures then lists the IMAP Sending Identity with None
-([#2059](https://github.com/unwired-dev/product/issues/2059)). Its signature is typed,
+([#2059](https://github.com/unwired-dev/product/issues/2059)). Its row is a system button
+that carries the selected trait once chosen
+([#3165](https://github.com/unwired-dev/product/issues/3165)). Its signature is typed,
 made bold and stored when the editor is left; the row shows its first line, Delete
 clears it, and the list passes an accessibility audit.
 
