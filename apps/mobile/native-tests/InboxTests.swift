@@ -3472,6 +3472,21 @@ final class InboxTests: XCTestCase {
     ] {
       enter(value, into: app.textFields[field], in: app)
     }
+    // #3162: SMTP security is a system pop-up; choosing from its menu changes the row's value.
+    if app.keyboards.firstMatch.exists { press("\n", in: app) }
+    let tls = app.buttons["SMTP security: SSL/TLS"]
+    let starttls = app.buttons["SMTP security: STARTTLS"]
+    for _ in 0..<5 where !tls.isHittable { app.swipeUp() }
+    capture("SMTP security pop-up")
+    tls.tap()
+    XCTAssertTrue(app.buttons["STARTTLS"].firstMatch.waitForExistence(timeout: 10))
+    capture("SMTP security menu")
+    app.buttons["STARTTLS"].firstMatch.tap()
+    XCTAssertTrue(starttls.waitForExistence(timeout: 10))
+    starttls.tap()
+    XCTAssertTrue(app.buttons["SSL/TLS"].firstMatch.waitForExistence(timeout: 10))
+    app.buttons["SSL/TLS"].firstMatch.tap()
+    XCTAssertTrue(tls.waitForExistence(timeout: 10))
     let password = app.secureTextFields["Password"]
     focus(password) { self.hasFocus(password) }
     password.typeText("synthetic")
