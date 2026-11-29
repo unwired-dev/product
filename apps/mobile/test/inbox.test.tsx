@@ -2119,6 +2119,70 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
+  it('keeps an IMAP archive’s Undo toast while the move is sent, and Undo pressed then waits for it', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.deliver('INBOX', { subject: 'Lunch on Friday' });
+    // The server holds the move until the test lets it answer.
+    let answer = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let moving = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapMove: async (...request) => {
+        moving = true;
+        await held;
+        return imap.native.imapMove(...request);
+      },
+    });
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'home-mailbox')}>
+        <Inbox
+          onSelect={() => undefined}
+          selected={undefined}
+        />
+      </InboxProvider>,
+    );
+    try {
+      await act(inbox.load);
+      await act(async () => {
+        await fireEvent(
+          await screen.findByRole('button', { name: /Lunch on Friday/u }),
+          'accessibilityAction',
+          { nativeEvent: { actionName: 'archive' } },
+        );
+      });
+      await waitFor(() => {
+        expect(moving).toBe(true);
+      });
+      const toast = within(screen.getByTestId('list-notice'));
+      expect(toast.getByText('Archived: “Lunch on Friday”.')).toBeVisible();
+      await act(async () => {
+        await fireEvent.press(toast.getByRole('button', { name: 'Undo' }));
+      });
+      expect(screen.queryByText('Lunch on Friday')).toBeNull();
+
+      // Once the server says where it moved the message, the waiting Undo moves it back.
+      answer();
+      await waitFor(() => {
+        expect(
+          screen.getByRole('button', { name: /Lunch on Friday/u }),
+        ).toBeVisible();
+        expect(imap.server.changes).toStrictEqual([
+          expect.stringMatching(/^move INBOX \d+ Archive$/u),
+          expect.stringMatching(/^move Archive \d+ INBOX$/u),
+        ]);
+      });
+    } finally {
+      answer();
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('organizes mail from the reader and the row, keeping an offline archive until Undo', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -2291,9 +2355,17 @@ describe('connected Gmail Inbox', () => {
     await waitFor(() => {
       expect(gmail.labelsOf(other)).toStrictEqual(['TRASH']);
     });
+    // The outcome and its Undo are the toast above the search bar, not an alert (#3141).
     expect(
-      screen.getByText('Moved to Trash: “Tickets for Lisbon”.'),
-    ).toHaveProp('accessibilityRole', 'text');
+      within(screen.getByTestId('list-notice')).getByText(
+        'Moved to Trash: “Tickets for Lisbon”.',
+      ),
+    ).not.toHaveProp('accessibilityRole', 'alert');
+    expect(
+      within(screen.getByTestId('list-notice')).getByRole('button', {
+        name: 'Undo',
+      }),
+    ).toBeVisible();
     expect(
       screen.getByText('Moved to Trash: “Tickets for Lisbon”.'),
     ).not.toHaveProp('accessibilityLiveRegion');

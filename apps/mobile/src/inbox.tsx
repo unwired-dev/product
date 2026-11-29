@@ -110,7 +110,7 @@ import {
   useSavedBodies,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
-import { OrganizeStatus } from './organize-status.tsx';
+import { OrganizeStatus, OrganizeToast } from './organize-status.tsx';
 import {
   OutboxRow,
   forgetRetired,
@@ -1683,7 +1683,18 @@ export function Inbox({
             field={search}
             filter={filtering}
             hidden={composing !== undefined}
-            notice={outboxActions.toast}
+            notice={
+              <>
+                {outboxActions.toast}
+                {searchedMailboxes.map((mailbox) => (
+                  <MailboxScope
+                    key={mailbox.id}
+                    id={mailbox.id}>
+                    <OrganizeToast />
+                  </MailboxScope>
+                ))}
+              </>
+            }
             onCompose={onCompose}
             ready={ready}
             scope={scope}
