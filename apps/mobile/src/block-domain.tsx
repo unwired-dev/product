@@ -7,6 +7,7 @@ import {
   Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   background,
   buttonStyle,
   contentShape,
@@ -19,6 +20,7 @@ import {
   presentationDetents,
   presentationSizing,
   shapes,
+  accessibilityLabel as spokenLabel,
 } from '@expo/ui/swift-ui/modifiers';
 import {
   addressesAtDomain,
@@ -34,7 +36,6 @@ import {
   AccessibilityInfo,
   Alert,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -222,6 +223,9 @@ function BlockDomainForm({
   const secondary = { color: colors.textSecondary };
   const detail = { color: colors.textDetail };
   const quiet = { backgroundColor: colors.fillQuiet };
+  // A text size changed while the sheet is open keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   const choices = [
     { value: true, label: t('blockedSenders.withSubdomains', { domain }) },
     { value: false, label: t('blockedSenders.domainOnly', { domain }) },
@@ -246,37 +250,49 @@ function BlockDomainForm({
         contentContainerStyle={styles.content}>
         <View style={[styles.group, quiet]}>
           {choices.map(({ value, label }, index) => (
-            <Pressable
-              key={label}
-              accessibilityLabel={label}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: subdomains === value }}
-              focusable
-              onPress={() => {
-                setSubdomains(value);
-              }}
-              style={({ pressed }) => [
-                styles.row,
-                pressed && { backgroundColor: colors.accentSelectionSubtle },
-              ]}>
-              {compact && index > 0 ? (
-                <View
-                  style={[
-                    styles.separator,
-                    { backgroundColor: colors.separator },
-                  ]}
-                />
-              ) : null}
-              <Text style={[styles.body, styles.text, primary]}>{label}</Text>
-              {subdomains === value ? (
-                <SFSymbol
-                  name="checkmark"
-                  // The frames' mark is about 11pt of ink on iPhone and 10pt on iPad.
-                  size={compact ? 13.5 : 11}
-                  color={colors.textSecondary}
-                />
-              ) : null}
-            </Pressable>
+            <Host
+              key={`${label}-${fontScale}`}
+              matchContents={{ vertical: true }}>
+              <SwiftUIButton
+                onPress={() => {
+                  setSubdomains(value);
+                }}
+                modifiers={[
+                  buttonStyle('plain'),
+                  spokenLabel(label),
+                  ...(subdomains === value
+                    ? [accessibilityAddTraits(['isSelected'])]
+                    : []),
+                ]}>
+                <RNHostView
+                  boundedByHost
+                  matchContents={{ vertical: true }}>
+                  <View
+                    accessibilityElementsHidden
+                    style={styles.row}>
+                    {compact && index > 0 ? (
+                      <View
+                        style={[
+                          styles.separator,
+                          { backgroundColor: colors.separator },
+                        ]}
+                      />
+                    ) : null}
+                    <Text style={[styles.body, styles.text, primary]}>
+                      {label}
+                    </Text>
+                    {subdomains === value ? (
+                      <SFSymbol
+                        name="checkmark"
+                        // The frames' mark is about 11pt of ink on iPhone and 10pt on iPad.
+                        size={compact ? 13.5 : 11}
+                        color={colors.textSecondary}
+                      />
+                    ) : null}
+                  </View>
+                </RNHostView>
+              </SwiftUIButton>
+            </Host>
           ))}
         </View>
         <Text

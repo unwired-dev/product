@@ -191,6 +191,13 @@ jest.mock('@expo/ui/swift-ui', () => {
           )?.value;
           return value === undefined ? undefined : { text: value };
         })(),
+        accessibilityState: modifiers?.some(
+          (each) =>
+            each.$type === 'accessibilityAddTraits' &&
+            each.traits.includes('isSelected'),
+        )
+          ? { selected: true }
+          : undefined,
         onPress,
         disabled: modifiers?.some(
           (each) => each.$type === 'disabled' && each.disabled,

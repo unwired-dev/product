@@ -576,6 +576,25 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     XCTAssertTrue(text("Blocks @example.invalid and every subdomain", in: app).exists)
     attachScreen("Block Domain sheet", of: app, to: self)
+    // #3155: the choices are system buttons, the chosen one selected. A swipe released early from
+    // one leaves the choice; a tap chooses it.
+    let subdomains = app.buttons["example.invalid and its subdomains"]
+    let only = app.buttons["example.invalid only"]
+    XCTAssertTrue(subdomains.isSelected)
+    XCTAssertFalse(only.isSelected)
+    _ = settledFrame(of: only)
+    swipeReleasedEarly(from: only.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    _ = settledFrame(of: only)
+    XCTAssertTrue(title.exists, "A swipe released early closed the Block Domain sheet")
+    XCTAssertFalse(only.isSelected, "A swipe released early chose example.invalid only")
+    only.tap()
+    XCTAssertTrue(text("Blocks @example.invalid only", in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(only.isSelected)
+    XCTAssertFalse(subdomains.isSelected)
+    attachScreen("Block Domain sheet with the domain only", of: app, to: self)
+    subdomains.tap()
+    XCTAssertTrue(
+      text("Blocks @example.invalid and every subdomain", in: app).waitForExistence(timeout: 5))
     app.buttons["Block example.invalid"].tap()
     XCTAssertTrue(title.waitForNonExistence(timeout: 10))
     XCTAssertTrue(sender.exists)
