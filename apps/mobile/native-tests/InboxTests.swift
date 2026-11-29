@@ -6627,6 +6627,7 @@ final class InboxTests: XCTestCase {
       XCTAssertLessThan(apply.frame.width, app.windows.firstMatch.frame.width / 2)
     }
     try audit(app, "Filters")
+    attachScreen("Filters with Unread checked", of: app, to: self)
     // Clearing Unread alone would turn filtering off once applied, so the summary proves the
     // dismissal discarded it.
     clearUnread()
