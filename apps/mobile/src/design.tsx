@@ -17,6 +17,7 @@ import type {
 
 import {
   Host,
+  RNHostView,
   Button as SwiftUIButton,
   Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
@@ -47,6 +48,7 @@ import {
   requireNativeComponent,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -408,8 +410,8 @@ const styles = StyleSheet.create({
   },
   signInMessage: { flexDirection: 'row', alignItems: 'center', gap: spacing.m },
   signInText: { ...textStyles.subheadlineEmphasized },
-  signInButton: {
-    alignSelf: 'flex-start',
+  signInButton: { alignSelf: 'flex-start' },
+  signInPill: {
     minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: 14,
@@ -1018,9 +1020,9 @@ export function Notice({
 }
 
 // The iPhone frames' Authorization Needed banner: its message in emphasized Subheadline beside the
-// warning symbol, and the action that fixes it, such as Sign In…, in a content-coloured pill
-// beneath. `accessibilityLabel` names the action's mailbox where several banners can show; `style`
-// places it.
+// warning symbol, and the action that fixes it, such as Sign In…, a system button drawn as a
+// content-coloured pill beneath. `accessibilityLabel` names the action's mailbox where several
+// banners can show; `style` places it.
 export function SignInNotice({
   message,
   action,
@@ -1035,6 +1037,7 @@ export function SignInNotice({
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const colors = usePalette();
+  const { fontScale } = useWindowDimensions();
   return (
     <View
       style={[
@@ -1053,22 +1056,35 @@ export function SignInNotice({
           {message}
         </Text>
       </View>
-      <Pressable
-        accessibilityLabel={accessibilityLabel}
-        accessibilityRole="button"
-        onPress={onPress}
-        style={({ pressed }) => [
-          styles.signInButton,
-          {
-            backgroundColor: pressed
-              ? colors.accentSelectionSubtle
-              : colors.surfaceContent,
-          },
-        ]}>
-        <Text style={[styles.signInText, { color: colors.accentInk }]}>
-          {action}
-        </Text>
-      </Pressable>
+      {/* The system button, with the pill as its label (#3147), which wraps within the banner. A
+          text size changed while the banner shows keeps the hosted label's old size; a fresh host
+          measures it again. */}
+      <Host
+        key={fontScale}
+        matchContents
+        style={styles.signInButton}>
+        <SwiftUIButton
+          onPress={onPress}
+          modifiers={[
+            buttonStyle('plain'),
+            spokenLabel(accessibilityLabel ?? action),
+          ]}>
+          <RNHostView
+            boundedByHost
+            matchContents>
+            <View
+              accessibilityElementsHidden
+              style={[
+                styles.signInPill,
+                { backgroundColor: colors.surfaceContent },
+              ]}>
+              <Text style={[styles.signInText, { color: colors.accentInk }]}>
+                {action}
+              </Text>
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
     </View>
   );
 }
