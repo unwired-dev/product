@@ -410,8 +410,8 @@ describe('preview Inbox', () => {
       expect(sheet.getByRole('header', { name: 'Filters' })).toBeVisible();
       // A single mailbox offers no mailboxes to leave out.
       expect(sheet.queryByText('Include Mail From')).toBeNull();
-      const unread = sheet.getByRole('checkbox', { name: 'Unread' });
-      expect(unread).toBeChecked();
+      const unread = sheet.getByRole('button', { name: 'Unread' });
+      expect(unread).toBeSelected();
       // Leaving the sheet discards its edits and restores the applied criterion.
       await fireEvent.press(unread);
       await fireEvent(
@@ -423,8 +423,8 @@ describe('preview Inbox', () => {
         screen.getByRole('button', { name: 'Filtered by Unread' }),
       );
       const reopened = within(screen.getByTestId('bottom-sheet'));
-      expect(reopened.getByRole('checkbox', { name: 'Unread' })).toBeChecked();
-      await fireEvent.press(reopened.getByRole('checkbox', { name: 'Unread' }));
+      expect(reopened.getByRole('button', { name: 'Unread' })).toBeSelected();
+      await fireEvent.press(reopened.getByRole('button', { name: 'Unread' }));
       await fireEvent(
         reopened.getByLabelText('Only Mail from Today'),
         'valueChange',
@@ -534,15 +534,15 @@ describe('preview Inbox', () => {
       expect(popover.getByTestId('filters')).toHaveStyle({ width: 420 });
       expect(popover.getByRole('header', { name: 'Filters' })).toBeVisible();
       // Resizing the window keeps the popover and its edits; iOS keeps it on the control.
-      await fireEvent.press(popover.getByRole('checkbox', { name: 'Unread' }));
+      await fireEvent.press(popover.getByRole('button', { name: 'Unread' }));
       await act(() => {
         Dimensions.set({ window: { ...window, width: 1024, height: 768 } });
       });
       expect(
-        within(screen.getByTestId('popover')).getByRole('checkbox', {
+        within(screen.getByTestId('popover')).getByRole('button', {
           name: 'Unread',
         }),
-      ).toHaveProp('accessibilityState', { checked: false });
+      ).not.toBeSelected();
       // Dismissing it discards the edits.
       await fireEvent(screen.getByTestId('popover'), 'accessibilityEscape');
       expect(screen.queryByTestId('popover')).toBeNull();
@@ -554,7 +554,7 @@ describe('preview Inbox', () => {
         bar.getByRole('button', { name: 'Filtered by Unread' }),
       );
       await fireEvent.press(
-        within(screen.getByTestId('popover')).getByRole('checkbox', {
+        within(screen.getByTestId('popover')).getByRole('button', {
           name: 'Unread',
         }),
       );
