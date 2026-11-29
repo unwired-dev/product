@@ -425,14 +425,17 @@ function searchingScope(
     : (only?.address ?? scopeName);
 }
 
-// A mail server search action as the system button, with its accent text as the label (#3169). A
-// text size changed while the results show keeps the hosted label's old size; a fresh host measures
-// it again.
+// A mail server search action as the system button, with its accent text as the label (#3169). It
+// spans the column, so the hosted label wraps at the width it is measured at; under No Results the
+// label is centred like the text above it. A text size changed while the results show keeps the
+// hosted label's old size; a fresh host measures it again.
 function SearchAction({
   label,
+  centered = false,
   onPress,
 }: {
   readonly label: string;
+  readonly centered?: boolean;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
@@ -449,7 +452,7 @@ function SearchAction({
           matchContents={{ vertical: true }}>
           <View
             accessibilityElementsHidden
-            style={styles.searchAction}>
+            style={[styles.searchAction, centered && styles.centered]}>
             <Text style={[textStyles.body, { color: colors.accentInk }]}>
               {label}
             </Text>
@@ -467,10 +470,12 @@ function OnlineResults({
   search,
   query,
   scope,
+  centered = false,
 }: {
   readonly search: ReturnType<typeof useGmailSearch>;
   readonly query: string;
   readonly scope: string;
+  readonly centered?: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -483,6 +488,7 @@ function OnlineResults({
       <View style={styles.noticeAction}>
         <SearchAction
           label={t('search.online', { query })}
+          centered={centered}
           onPress={() => {
             void search.search();
           }}
@@ -579,6 +585,7 @@ export function SearchFooter({
   useOutcomeAnnouncement(noResults ? title : undefined, true);
   const online = (
     <OnlineResults
+      centered={noResults}
       query={query}
       search={search}
       scope={searchingScope(t, {
