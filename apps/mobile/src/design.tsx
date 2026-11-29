@@ -903,7 +903,12 @@ export function Toast({
         matchContents
         style={styles.toastAction}>
         <SwiftUIButton
-          onPress={onAction}
+          // A press the system delivers once the toast starts to close does nothing.
+          onPress={() => {
+            if (open) {
+              onAction();
+            }
+          }}
           modifiers={[
             buttonStyle('plain'),
             ...(accessibilityLabel === undefined
