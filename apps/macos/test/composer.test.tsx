@@ -8201,6 +8201,48 @@ describe('replying to and forwarding from the reader', () => {
     ).resolves.toBeOnTheScreen();
   });
 
+  it("shows a forwarded file's download progress while its provider serves it", async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const message = gmail.deliver({
+      subject: 'Notes',
+      content: { text: 'Notes attached.' },
+    });
+    storage.readSavedAttachments(gmail.savedFiles);
+    // Gmail reports 8 bytes of its base64 answer, 6 of the file's 12, then holds the rest.
+    const request = gmail.native.gmailRequest;
+    const served = deferred();
+    gmail.native.gmailRequest = async (path, query, owner) => {
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the attachment read reports progress.
+      if (path.includes('/attachments/')) {
+        owner.progress?.(8);
+        await served.promise;
+      }
+      return request(path, query, owner);
+    };
+    const drafts = createDrafts(storage.native, registration);
+    await render(
+      <ReaderApp
+        drafts={drafts}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+      />,
+    );
+    await press('Forward');
+    await expect(
+      screen.findByLabelText('notes.txt, Downloading 6 of 12 bytes'),
+    ).resolves.toBeOnTheScreen();
+    await act(async () => {
+      served.resolve(undefined);
+    });
+    await expect(
+      screen.findByLabelText('notes.txt, 12 bytes'),
+    ).resolves.toBeOnTheScreen();
+  });
+
   it('shows a rejected response in scrolling content and permits retry', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

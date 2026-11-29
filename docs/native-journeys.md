@@ -525,6 +525,13 @@ to the dimmed top half above the Labels sheet
 alert, the sender menu, the Block Domain sheet, the list and its edit mode are
 kept as attachments.
 
+In the same message, each link below the body is a system button read as a link
+([#3161](https://github.com/unwired-dev/product/issues/3161)): a tap asks in the
+system alert, a long press on **garden plan** opens its menu (**Open Link** and
+**Copy Link**) without following the link, and the menu's **Open Link** asks for
+the same confirmation, which the journey cancels. The link list and its menu are
+kept as attachments.
+
 Back in that message, the journey chooses **Pin**
 ([#2343](https://github.com/unwired-dev/product/issues/2343)): from the
 toolbar's last group on iPad and from the Reply sheet on iPhone; the reader then
@@ -536,7 +543,9 @@ Before archiving that message, the journey chooses **Move to Spam**
 ([#2662](https://github.com/unwired-dev/product/issues/2662)): from More on iPad,
 where it follows the read state, and from the Reply sheet on iPhone. The row
 leaves the Inbox, **Undo** brings it back, and the journey reopens it to archive
-and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment.
+and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment,
+and so is the archive's outcome with **Undo** in the glass toast above the search
+bar ([#3141](https://github.com/unwired-dev/product/issues/3141)).
 
 After its relaunch, that journey ends in Settings › Appearance
 ([#2210](https://github.com/unwired-dev/product/issues/2210)). Each choice row is a
@@ -849,7 +858,9 @@ menu changes it to **STARTTLS** and back ([#3162](https://github.com/unwired-dev
 as the iPhone row's value and as the iPad row's summary beside its button. Close
 dismisses the sheet and Save saves it; the iPhone row opens the sheet from Settings,
 the iPad row's Change… button does. Each step's capture is named with the
-appearance, for comparison with the approved frames. VoiceOver speech is not covered.
+appearance, for comparison with the approved frames; they include onboarding's and
+IMAP setup's provider lists, whose rows are system buttons
+([#3139](https://github.com/unwired-dev/product/issues/3139)). VoiceOver speech is not covered.
 On iPhone, the new connection's Enter the Password… and Remove… are full-width rows
 below its address, and Email Accounts passes an accessibility audit
 ([#1929](https://github.com/unwired-dev/product/issues/1929)).
@@ -892,7 +903,10 @@ connection's sidebar header names the problem, its Inbox row does not, and the A
 Inboxes subtitle ends in **IMAP needs sign-in**; on iPhone the header names it too, the
 Inbox row does not, and a banner above the folders offers **Enter the Password…**
 ([#2099](https://github.com/unwired-dev/product/issues/2099)). Each is captured with the
-appearance.
+appearance. On iPhone a short drag that starts on the banner's system button and comes to rest
+fires nothing, and a tap opens Email Accounts; relaunched at the largest text size, the button
+stays within the window and is captured again
+([#3147](https://github.com/unwired-dev/product/issues/3147)).
 
 ## iPhone and iPad New Label journey
 

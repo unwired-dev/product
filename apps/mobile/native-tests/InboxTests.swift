@@ -252,6 +252,21 @@ final class InboxTests: XCTestCase {
       title: "This link may not be what it seems",
       destination: "https://seeds.example.invalid/order",
       buttons: ["Cancel", "Copy Link", "Proceed"])
+    // #3161: a listed link is a system button read as a link. A long press opens its menu without
+    // following it, and the menu's Open Link asks for the same confirmation.
+    attachScreen("Link list", of: app, to: self)
+    XCTAssertEqual(bodyLink.elementType, .link)
+    bodyLink.press(forDuration: 1.2)
+    let openLink = app.buttons["Open Link"]
+    XCTAssertTrue(openLink.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Copy Link"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists, "A long press followed the link")
+    attachScreen("Link menu", of: app, to: self)
+    openLink.tap()
+    let confirmation = app.alerts["Open this link in your browser?"]
+    XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+    confirmation.buttons["Cancel"].tap()
+    XCTAssertTrue(confirmation.waitForNonExistence(timeout: 10))
     verifyRichBodyCanvas(app)
     // #966: a tap on the body closes an open menu or sheet without following the link. iPhone's
     // More lists only Message Zoom… (#3105): its Reply sheet offers the actions and opens Gmail's
@@ -367,6 +382,9 @@ final class InboxTests: XCTestCase {
     assertGmailActionsSettled(app)
     XCTAssertTrue(app.buttons["Undo"].exists)
     XCTAssertFalse(starred.exists)
+    // #3141: the outcome and its Undo are the glass toast above the search bar.
+    XCTAssertTrue(text("Archived", in: app).exists)
+    attachScreen("Archive Undo toast", of: app, to: self)
     app.buttons["Undo"].tap()
     XCTAssertTrue(starred.waitForExistence(timeout: 15))
     assertGmailActionsSettled(app)
@@ -3476,6 +3494,8 @@ final class InboxTests: XCTestCase {
     app.buttons["Continue"].tap()
     app.buttons["Sign in with Apple"].tap()
     XCTAssertTrue(app.buttons["Gmail"].waitForExistence(timeout: 15))
+    // #3139: each provider row is a system button.
+    capture("Mailbox providers")
     app.buttons["Gmail"].tap()
     XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
     enter(
@@ -3492,6 +3512,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Add an IMAP Mailbox"].waitForExistence(timeout: 15))
     app.buttons["Add an IMAP Mailbox"].tap()
     XCTAssertTrue(app.buttons["Other IMAP Account"].waitForExistence(timeout: 15))
+    capture("IMAP providers")
     app.buttons["Other IMAP Account"].tap()
     // #2189: an address at a catalogued provider fills in its servers and says so; clearing it
     // empties them again for manual entry.
@@ -3810,6 +3831,30 @@ final class InboxTests: XCTestCase {
       for _ in 0..<5 where !repair.isHittable { app.swipeUp() }
       XCTAssertTrue(repair.isHittable)
       capture("Mailboxes connection needs its password")
+      // #3147: a short drag that starts on the banner's system button and comes to rest scrolls
+      // Mailboxes and fires nothing; a tap opens Email Accounts, where the password is entered.
+      let emailAccounts = app.buttons["Add an IMAP Mailbox"]
+      let start = repair.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      start.press(
+        forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 30)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+      XCTAssertFalse(emailAccounts.waitForExistence(timeout: 3), "A drag fired the banner's button")
+      repair.tap()
+      XCTAssertTrue(emailAccounts.waitForExistence(timeout: 15))
+      // At the largest text size the button's label wraps within the window.
+      app.launchArguments += [
+        "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+      ]
+      app.terminate()
+      app.launch()
+      waitUntil({ app.buttons["Account"].exists || app.buttons["Back to Mailboxes"].exists },
+        timeout: 30)
+      showMailboxes()
+      XCTAssertTrue(repair.waitForExistence(timeout: 20))
+      for _ in 0..<10 where !repair.isHittable { app.swipeUp() }
+      XCTAssertTrue(repair.isHittable)
+      XCTAssertLessThanOrEqual(repair.frame.maxX, app.windows.firstMatch.frame.maxX)
+      capture("Mailboxes connection needs its password at the largest text size")
     } else {
       showSidebar(app)
       app.buttons["All Inboxes"].tap()
@@ -4521,13 +4566,19 @@ final class InboxTests: XCTestCase {
     let subtitle = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Alle Posteingänge · ")
     ).firstMatch
+    // The hint's title and detail are one element.
+    let hint = app.otherElements.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Zum Öffnen der Befehle in der Kopfzeile")
+    ).firstMatch
     assertLaidOut([
-      app.navigationBars.buttons["BackButton"], title, subtitle,
-      app.staticTexts["Zum Öffnen der Befehle in der Kopfzeile nach unten wischen"],
+      app.navigationBars.buttons["BackButton"], title, subtitle, hint,
       app.buttons["Hinweis ausblenden"],
     ])
     XCTAssertLessThan(subtitle.frame.height, title.frame.height)
     attachScreen("Inbox", of: app, to: self)
+    // #3190: the hint's Dismiss, a system button, retires the hint.
+    app.buttons["Hinweis ausblenden"].tap()
+    XCTAssertTrue(hint.waitForNonExistence(timeout: 10))
 
     // Thread: the summary and the toolbar hold.
     jordan.tap()

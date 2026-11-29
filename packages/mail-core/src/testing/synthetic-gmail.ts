@@ -11,6 +11,7 @@ import type { Reply, RequestURL, SyntheticRefusal } from './synthetic-relay.ts';
 import { allMail, inView } from '../gmail-actions.ts';
 import { historyPageSize } from '../gmail-history.ts';
 import {
+  SyntheticProgress,
   SyntheticScenario,
   refuse,
   reply,
@@ -318,10 +319,20 @@ const identity = (subject: string, granted: boolean) => ({
   subject,
   scopes: granted ? [gmailScope] : [],
 });
-// The `registration-forward` mailbox adds a message whose attachment downloads slowly, so a forward
-// of it opens while the file is still importing.
+// The `registration-forward` mailbox adds a message whose 3.1 MB attachment downloads over 30
+// seconds, reporting its progress each second, so a forward of it opens while the file is still
+// downloading.
 const forwardFile = 'budget-csv';
-const forwardDelay = '30 seconds';
+const forwardSeconds = 30;
+const served = Effect.fnUntraced(function* (answer: Reply) {
+  const progress = yield* SyntheticProgress;
+  for (let second = 1; second < forwardSeconds; second += 1) {
+    yield* Effect.sleep('1 second');
+    progress(Math.floor((answer.body.length * second) / forwardSeconds));
+  }
+  yield* Effect.sleep('1 second');
+  return answer;
+});
 const syntheticForward: Readonly<Record<string, SyntheticGmailMessage>> = {
   '19a0c0ffee000051': {
     from: 'Priya Natarajan <priya@example.invalid>',
@@ -330,7 +341,7 @@ const syntheticForward: Readonly<Record<string, SyntheticGmailMessage>> = {
     internalDate: '1759500000000',
     labelIds: ['INBOX', 'UNREAD'],
     text: 'The Q4 budget is attached.',
-    file: 'Team,Budget\nDesign,12000\nEngineering,48000\n',
+    file: `Team,Budget\n${'Engineering,48000\n'.repeat(180_000)}`,
   },
 };
 // The `registration-unsubscribe` mailbox adds three newsletters with one-click unsubscribe offers.
@@ -684,7 +695,7 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
           const file = messages[segments.at(-3) ?? '']?.file;
           return file === undefined
             ? Effect.succeed(missing)
-            : Effect.delay(reply(200, encoded(file)), forwardDelay);
+            : reply(200, encoded(file)).pipe(Effect.flatMap(served));
         },
         // The Inbox and search list the Inbox messages, the first two then the rest on a second
         // page; another view lists its messages as Gmail does, Spam and Trash only with

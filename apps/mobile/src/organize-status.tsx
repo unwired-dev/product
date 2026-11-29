@@ -6,9 +6,10 @@ import {
 } from '@private-email/mail-core/gmail-actions';
 import { imapActionCopy } from '@private-email/mail-core/imap-actions';
 import { spacing } from '@private-email/mail-core/theme';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 
+import { Toast } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { useInbox, useInboxActions, useProviderName } from './mailbox.tsx';
 import { ActionButton } from './organize-action-button.tsx';
@@ -27,24 +28,135 @@ const styles = StyleSheet.create({
 
 // Each notice object is announced once, whichever provider's store made it.
 const announced = new WeakSet();
+// Outcomes whose Undo was pressed before it could run; they outlast a toast that remounts, as it
+// does when iPad moves its bar between the list and the window.
+const pressed = new WeakSet<object>();
+
+// The symbols the organizing actions show; any other move shows a folder.
+const symbols: Readonly<Record<string, string>> = {
+  archive: 'archivebox',
+  trash: 'trash',
+  spam: 'xmark.bin',
+};
+
+// The latest change that took a message out of the Inbox while Undo can reverse it, which the
+// toast shows instead of the notice (#3141). An IMAP move is still shown while it is being sent,
+// when its Undo waits (`ready`) for the server to say where the message went.
+function useUndoable() {
+  const state = useInbox();
+  const store = useInboxActions();
+  const { t } = useLocalization();
+  const provider = useProviderName();
+  if (state.kind !== 'ready') {
+    return undefined;
+  }
+  const shown = (notice: Parameters<typeof gmailActionCopy>[1]) => ({
+    notice,
+    message: gmailActionCopy(t, notice, provider),
+    symbol: symbols[notice.action.kind] ?? 'folder',
+  });
+  if ('imap' in state && 'openFolder' in store) {
+    const { notice } = state;
+    return notice?.kind === 'done' &&
+      notice.action.kind !== 'restore' &&
+      'destination' in notice.action &&
+      (state.undo || state.organizing?.includes(notice.message.id) === true)
+      ? {
+          ...shown(notice),
+          ready: state.undo,
+          undo: () => {
+            void store.undo();
+          },
+        }
+      : undefined;
+  }
+  if (!('sync' in state) || !('resolvePending' in store)) {
+    return undefined;
+  }
+  const { notice } = state;
+  const undo =
+    notice?.kind === 'done'
+      ? restoreAfter(notice.action, notice.message.labels)
+      : undefined;
+  return notice === undefined || undo === undefined
+    ? undefined
+    : {
+        ...shown(notice),
+        ready: true,
+        undo: () => {
+          void store.organize(notice.message, undo);
+        },
+      };
+}
+
+// The mailbox's latest change that left the Inbox, with Undo, as the glass toast above the search
+// bar. It stays until the next outcome replaces it, as the notice did; a press while an IMAP move
+// is still being sent waits for its Undo.
+export function OrganizeToast() {
+  const { t } = useLocalization();
+  const undoable = useUndoable();
+  // The words outlast the toast so it can fade out.
+  const [said, setSaid] = useState(undoable);
+  if (
+    undoable !== undefined &&
+    (undoable.notice !== said?.notice || undoable.message !== said.message)
+  ) {
+    setSaid(undoable);
+  }
+  useEffect(() => {
+    if (undoable?.ready === true && pressed.delete(undoable.notice)) {
+      undoable.undo();
+    }
+  }, [undoable]);
+  const shown = undoable ?? said;
+  if (shown === undefined) {
+    return null;
+  }
+  return (
+    <Toast
+      open={undoable !== undefined}
+      symbol={shown.symbol}
+      message={shown.message}
+      action={t('gmailActions.undo')}
+      onAction={() => {
+        if (undoable?.ready === true) {
+          undoable.undo();
+        } else if (undoable !== undefined) {
+          pressed.add(undoable.notice);
+        }
+      }}
+    />
+  );
+}
 
 // The latest organizing outcome for the mailbox's provider, and changes that still wait for it.
-export function OrganizeStatus() {
+// An outcome with Undo is left to the toast unless the bar that holds it is hidden.
+export function OrganizeStatus({ toast }: { readonly toast: boolean }) {
   const store = useInboxActions();
   return 'openFolder' in store ? (
-    <ImapOrganizeStatus inbox={store} />
+    <ImapOrganizeStatus
+      inbox={store}
+      toast={toast}
+    />
   ) : (
-    <GmailOrganizeStatus />
+    <GmailOrganizeStatus toast={toast} />
   );
 }
 
 // An IMAP change's outcome, Undo while a move can still be reversed, and changes saved on this
 // device while the server cannot be reached.
-function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
+function ImapOrganizeStatus({
+  inbox,
+  toast,
+}: {
+  readonly inbox: ImapInbox;
+  readonly toast: boolean;
+}) {
   const state = useInbox();
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
+  const toasted = useUndoable() !== undefined && toast;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
@@ -63,25 +175,16 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
     (imap.status === 'retry' || imap.status === 'authentication');
   return (
     <View style={styles.status}>
-      {notice === undefined ? null : (
+      {notice === undefined || toasted ? null : (
         <Text
           accessibilityRole={notice.kind === 'done' ? 'text' : 'alert'}
           style={[styles.secondary, { color: colors.textPrimary }]}>
           {imapActionCopy(t, notice, provider)}
         </Text>
       )}
-      {imap.undo ? (
-        <View style={styles.bar}>
-          <ActionButton
-            label={t('gmailActions.undo')}
-            onPress={() => {
-              void inbox.undo();
-            }}
-          />
-        </View>
-      ) : null}
       {imap.blocked === undefined ? null : (
         <ActionButton
+          wide
           label={t('gmailActions.discardChange')}
           onPress={() => {
             if (imap.blocked !== undefined) {
@@ -100,12 +203,13 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
 }
 
 // A Gmail or Microsoft change's outcome, and changes that still wait for the provider.
-function GmailOrganizeStatus() {
+function GmailOrganizeStatus({ toast }: { readonly toast: boolean }) {
   const state = useInbox();
   const store = useInboxActions();
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
+  const toasted = useUndoable() !== undefined && toast;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it
@@ -125,16 +229,12 @@ function GmailOrganizeStatus() {
   ) {
     return null;
   }
-  const undo =
-    notice === undefined
-      ? undefined
-      : restoreAfter(notice.action, notice.message.labels);
   const waiting =
     state.pending > 0 &&
     (state.sync === 'retry' || state.sync === 'authentication');
   return (
     <View style={styles.status}>
-      {notice === undefined ? null : (
+      {notice === undefined || toasted ? null : (
         // Keep refusal semantics; the effect above owns the explicit announcement.
         <Text
           accessibilityRole={notice.kind === 'done' ? 'text' : 'alert'}
@@ -142,16 +242,6 @@ function GmailOrganizeStatus() {
           {gmailActionCopy(t, notice, provider)}
         </Text>
       )}
-      {notice?.kind === 'done' && undo !== undefined ? (
-        <View style={styles.bar}>
-          <ActionButton
-            label={t('gmailActions.undo')}
-            onPress={() => {
-              void store.organize(notice.message, undo);
-            }}
-          />
-        </View>
-      ) : null}
       {state.saving > 0 ? (
         <Text
           accessibilityRole="alert"

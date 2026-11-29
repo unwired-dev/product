@@ -201,7 +201,7 @@ import {
   useProfile,
   useSendReminders,
 } from './mailbox.tsx';
-import { fileSize } from './message-body.tsx';
+import { fileSize, sizeAmount } from './message-body.tsx';
 import { AssistanceContext } from './message-summary.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { ReminderBanner, SendMenu } from './send-reminder.tsx';
@@ -1332,14 +1332,21 @@ export function Recipients({
   );
 }
 
+// The fraction a running import's bar shows: its download's, once its provider reports bytes.
+const shownProgress = (
+  progress: number | undefined,
+  download: Readonly<{ received: number; size: number }> | undefined,
+) => (download === undefined ? progress : download.received / download.size);
+
 // What a Draft's file or image is on this device now.
 const assetStatus = (
   t: Translate,
-  size: (bytes: number) => string,
+  format: Intl.NumberFormat,
   {
     asset,
     running,
     progress,
+    download,
     checking,
     preview,
   }: Readonly<{
@@ -1347,6 +1354,8 @@ const assetStatus = (
     running: boolean;
     // The fraction of a running import read so far, once native code reports it.
     progress: number | undefined;
+    // The bytes received so far of a running import's download, once its provider reports them.
+    download: Readonly<{ received: number; size: number }> | undefined;
     checking: boolean;
     preview: AssetPreview | undefined;
   }>,
@@ -1362,14 +1371,20 @@ const assetStatus = (
       preview?.kind === 'locked'
     ) {
       return t(`drafts.assets.status.${preview.kind}`, {
-        size: size(asset.size),
+        size: fileSize(t, format, asset.size),
       });
     }
-    return size(asset.size);
+    return fileSize(t, format, asset.size);
   }
   if (asset.state === 'importing') {
     if (!running) {
       return t('drafts.assets.status.interrupted');
+    }
+    if (download !== undefined) {
+      return t('drafts.assets.status.downloading', {
+        received: sizeAmount(format, download.received, download.size),
+        size: fileSize(t, format, download.size),
+      });
     }
     return progress === undefined
       ? t('drafts.assets.status.importing')
@@ -1769,6 +1784,7 @@ function AssetRow({
   editable,
   inline,
   running,
+  download,
   check,
   width,
   onRemove,
@@ -1781,6 +1797,8 @@ function AssetRow({
   readonly asset: Asset;
   readonly inline: boolean;
   readonly running: boolean;
+  // The bytes received so far of a running import's download, once its provider reports them.
+  readonly download: Readonly<{ received: number; size: number }> | undefined;
   // Given for a file that wasn't added and whose source can be read again.
   readonly onTryAgain: (() => void) | undefined;
   readonly editable: boolean;
@@ -1810,10 +1828,11 @@ function AssetRow({
       onPreview?.(asset.id, uri ?? null);
     }
   }, [asset.id, inline, onPreview, uri]);
-  const status = assetStatus(t, (bytes) => fileSize(t, sizeFormat, bytes), {
+  const status = assetStatus(t, sizeFormat, {
     asset,
     running,
     progress,
+    download,
     checking,
     preview,
   });
@@ -1873,7 +1892,7 @@ function AssetRow({
           preview={preview}
           failed={asset.state === 'failed'}
           status={status}
-          progress={progress}
+          progress={shownProgress(progress, download)}
         />
       </View>
       {preview?.kind === 'locked' || preview?.kind === 'incomplete' ? (
@@ -1957,6 +1976,7 @@ export function DraftAssets({
   const { t } = useLocalization();
   const running = useSyncExternalStore(store.subscribe, store.getImports);
   const retries = useSyncExternalStore(store.subscribe, store.getRetries);
+  const downloads = useSyncExternalStore(store.subscribe, store.getDownloads);
   const attachments = draft.attachments ?? [];
   const images = [
     ...new Map(
@@ -1991,6 +2011,7 @@ export function DraftAssets({
             }
           : {})}
         running={running.has(asset.id)}
+        download={downloads.get(asset.id)}
         onTryAgain={
           asset.state === 'failed' && retries.has(asset.id)
             ? () => {

@@ -25,6 +25,7 @@ import type {
   NativeMailTemplateSync,
   NativeMailTemplates,
 } from './mail-templates.ts';
+import type { ReadProgress } from './mailbox-read.ts';
 import type { Mailboxes, NativeGmailMailboxes } from './mailboxes.ts';
 import type { NativeNotifications } from './notifications.ts';
 import type { NativeDeliveryClaim } from './outbox.ts';
@@ -70,6 +71,27 @@ const decodeReportingResponse = Schema.decodeUnknownOption(
     body: Schema.optionalKey(Schema.String),
   }),
 );
+// A read's progress as native code reports it: the bytes of its answer received so far.
+const decodeReadProgress = Schema.decodeUnknownOption(
+  Schema.Struct({
+    request: Schema.String,
+    received: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+);
+// The fields of a named read's scope: asking native code to report progress when it has a handler.
+const named = (
+  mailbox: Readonly<{
+    connection: string;
+    address: string;
+    generation: string;
+  }>,
+  request: string,
+  progress: ReadProgress | undefined,
+) => ({
+  ...mailbox,
+  request,
+  ...(progress === undefined ? {} : { reportProgress: true }),
+});
 const failedEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ status: Schema.Literal('error') })),
 );
@@ -311,23 +333,33 @@ export function createHost(
   );
 
   let nextRead = 0;
+  // Names this host's reads apart from a reloaded host's still running in the same process.
+  const reads = Math.random().toString(36).slice(2);
+  // Each running read's progress handler, by request name.
+  const progressing = new Map<string, ReadProgress>();
 
-  // One provider read native code can cancel by its request name when `signal` aborts.
+  // One provider read native code can cancel by its request name when `signal` aborts, and that
+  // reports its progress to `progress` under that name. The name is opaque: it carries no mailbox.
   const cancellable = async (
     {
-      connection,
-      generation,
-    }: Readonly<{ connection: string; generation: string }>,
-    signal: Readonly<AbortSignal> | undefined,
+      signal,
+      progress,
+    }: Readonly<{
+      signal?: Readonly<AbortSignal> | undefined;
+      progress?: ReadProgress | undefined;
+    }>,
     read: (request: string) => Promise<unknown>,
   ) => {
     nextRead += 1;
-    const request = `${connection}:${generation}:${nextRead}`;
+    const request = `read-${reads}-${nextRead}`;
     const cancel = () => {
       native().cancelGmailRequest(request);
     };
     if (signal?.aborted === true) {
       throw new Error('The mailbox request was cancelled.');
+    }
+    if (progress !== undefined) {
+      progressing.set(request, progress);
     }
     const pending = read(request);
     signal?.addEventListener('abort', cancel, { once: true });
@@ -335,6 +367,7 @@ export function createHost(
       return await pending;
     } finally {
       signal?.removeEventListener('abort', cancel);
+      progressing.delete(request);
     }
   };
 
@@ -415,16 +448,16 @@ export function createHost(
   // connection or owner leaves.
   const gmailMailboxes = createMailboxes(
     {
-      gmailRequest: (path, query, { signal, ...mailbox }) =>
-        cancellable(mailbox, signal, (request) => {
-          const scope = { ...mailbox, request };
+      gmailRequest: (path, query, { signal, progress, ...mailbox }) =>
+        cancellable({ signal, progress }, (request) => {
+          const scope = named(mailbox, request, progress);
           return observe('sync', 'sync-failed', () =>
             native().gmailRequest(path, query, scope),
           );
         }),
-      graphRequest: (url, { signal, ...mailbox }) =>
-        cancellable(mailbox, signal, (request) => {
-          const scope = { ...mailbox, request };
+      graphRequest: (url, { signal, progress, ...mailbox }) =>
+        cancellable({ signal, progress }, (request) => {
+          const scope = named(mailbox, request, progress);
           return observe('sync', 'sync-failed', () =>
             native().graphRequest(url, scope),
           );
@@ -474,7 +507,7 @@ export function createHost(
         ),
       imapHistory: (mailbox, request) => native().imapHistory(mailbox, request),
       imapMessage: ({ signal, ...mailbox }, message) =>
-        cancellable(mailbox, signal, (request) => {
+        cancellable({ signal }, (request) => {
           const scope = { ...mailbox, request };
           return native().imapMessage(scope, message);
         }),
@@ -697,6 +730,13 @@ export function createHost(
         errorReporting.load(),
       ]);
       return started;
+    },
+    // Hands a native `mailboxReadProgress` event, `{ request, received }`, to its running read.
+    readProgress: (event: unknown) => {
+      const read = decodeReadProgress(event);
+      if (Option.isSome(read)) {
+        progressing.get(read.value.request)?.(read.value.received);
+      }
     },
     // Reads push wakes for the life of the process; a later call starts no second reader.
     followWakes: () => {

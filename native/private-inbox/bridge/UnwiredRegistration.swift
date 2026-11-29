@@ -822,8 +822,9 @@ final class UnwiredRegistration: RCTEventEmitter {
 extension UnwiredRegistration {
   override static func requiresMainQueueSetup() -> Bool { true }
 
-  // A running Draft import's progress, `{ id, fraction }`, while JavaScript listens.
-  override func supportedEvents() -> [String]! { ["draftImportProgress"] }
+  // A running Draft import's progress, `{ id, fraction }`, and a mailbox read's,
+  // `{ request, received }`, while JavaScript listens.
+  override func supportedEvents() -> [String]! { ["draftImportProgress", "mailboxReadProgress"] }
   override func startObserving() { listening = true }
   override func stopObserving() { listening = false }
 
@@ -1253,11 +1254,27 @@ extension UnwiredRegistration {
       reject("unavailable", "Microsoft mail could not be reached.", nil)
       return
     }
+    let progress = readProgress(scope, request)
     mailbox("graphRequest", resolve, reject: reject, request: request) {
       let (connection, address, generation) = try Self.scope(scope)
       return try await $0.graph(
         url: url, connection: connection, address: address, generation: generation,
-        gate: Self.operations)
+        gate: Self.operations, progress: progress)
+    }
+  }
+
+  // With `reportProgress` in its scope, a named read reports the bytes of its answer received so far as
+  // `mailboxReadProgress`, `{ request, received }`, while JavaScript listens.
+  private func readProgress(_ scope: [String: Any], _ request: String?) -> (
+    @Sendable (Int) -> Void
+  )? {
+    guard scope["reportProgress"] as? Bool == true, let request else { return nil }
+    return { received in
+      self.queue.async {
+        guard self.listening else { return }
+        self.sendEvent(
+          withName: "mailboxReadProgress", body: ["request": request, "received": received])
+      }
     }
   }
 
@@ -1276,6 +1293,7 @@ extension UnwiredRegistration {
       reject("unavailable", "Gmail could not be reached.", nil)
       return
     }
+    let progress = readProgress(scope, request)
     mailbox("gmailRequest", resolve, reject: reject, request: request) {
       let (connection, address, generation) = try Self.scope(scope)
       // Name-value pairs, so repeated parameters keep their order.
@@ -1287,7 +1305,7 @@ extension UnwiredRegistration {
       }
       return try await $0.gmail(
         path: path, query: items, connection: connection, address: address,
-        generation: generation, gate: Self.operations)
+        generation: generation, gate: Self.operations, progress: progress)
     }
   }
 

@@ -110,7 +110,7 @@ import {
   useSavedBodies,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
-import { OrganizeStatus } from './organize-status.tsx';
+import { OrganizeStatus, OrganizeToast } from './organize-status.tsx';
 import {
   OutboxRow,
   forgetRetired,
@@ -248,7 +248,14 @@ function SyncNotice({ address }: { readonly address: string | undefined }) {
 }
 
 // One mailbox's storage, synchronization and organizing status.
-function MailboxStatus({ address }: { readonly address: string | undefined }) {
+function MailboxStatus({
+  address,
+  toast,
+}: {
+  readonly address: string | undefined;
+  // Whether the floating bar, and the toast above it, are shown.
+  readonly toast: boolean;
+}) {
   const state = useInbox();
   const actions = useInboxActions();
   const { t } = useLocalization();
@@ -273,7 +280,7 @@ function MailboxStatus({ address }: { readonly address: string | undefined }) {
       ) : null}
       <SyncNotice address={address} />
       <ImapNotice address={address} />
-      <OrganizeStatus />
+      <OrganizeStatus toast={toast} />
     </>
   );
 }
@@ -1550,6 +1557,7 @@ export function Inbox({
                         id={mailbox.id}>
                         <MailboxStatus
                           address={several ? mailbox.address : undefined}
+                          toast={composing === undefined}
                         />
                       </MailboxScope>
                     ))}
@@ -1683,7 +1691,18 @@ export function Inbox({
             field={search}
             filter={filtering}
             hidden={composing !== undefined}
-            notice={outboxActions.toast}
+            notice={
+              <>
+                {outboxActions.toast}
+                {searchedMailboxes.map((mailbox) => (
+                  <MailboxScope
+                    key={mailbox.id}
+                    id={mailbox.id}>
+                    <OrganizeToast />
+                  </MailboxScope>
+                ))}
+              </>
+            }
             onCompose={onCompose}
             ready={ready}
             scope={scope}
