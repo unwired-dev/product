@@ -440,11 +440,13 @@ function SearchAction({
   return (
     <Host
       key={fontScale}
-      matchContents>
+      matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
         modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
-        <RNHostView matchContents>
+        <RNHostView
+          boundedByHost
+          matchContents={{ vertical: true }}>
           <View
             accessibilityElementsHidden
             style={styles.searchAction}>

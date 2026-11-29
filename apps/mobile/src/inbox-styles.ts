@@ -234,11 +234,7 @@ export const styles = StyleSheet.create({
   },
   notice: { ...textStyles.body, padding: spacing.xl },
   // The text action's own target supplies the rest of a notice's height.
-  noticeAction: {
-    alignItems: 'flex-start',
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.s,
-  },
+  noticeAction: { paddingHorizontal: spacing.xl, paddingVertical: spacing.s },
   searchAction: { minHeight: 44, justifyContent: 'center' },
   mailbox: { ...textStyles.footnote },
 });

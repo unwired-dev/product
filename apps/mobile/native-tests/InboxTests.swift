@@ -1175,8 +1175,18 @@ final class InboxTests: XCTestCase {
         .firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(own.waitForExistence(timeout: 10))
     XCTAssertFalse(other.exists)
-    // #2549: while the field has focus, one tap on Search Mail Servers starts the server search.
+    // #3169: Search Mail Servers is a system button; a short drag of the list from it starts
+    // nothing.
     let servers = app.buttons["Search Mail Servers for “plan”"]
+    XCTAssertTrue(servers.waitForExistence(timeout: 10))
+    let start = servers.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)))
+    XCTAssertFalse(servers.waitForNonExistence(timeout: 3))
+    if !app.keyboards.firstMatch.exists {
+      search.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    }
+    // #2549: while the field has focus, one tap on Search Mail Servers starts the server search.
     XCTAssertTrue(servers.waitForExistence(timeout: 10))
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     servers.tap()
