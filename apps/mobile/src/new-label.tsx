@@ -11,6 +11,7 @@ import {
   Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   accessibilityLabel as spokenLabel,
   background,
   buttonBorderShape,
@@ -33,7 +34,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -80,6 +80,7 @@ const styles = StyleSheet.create({
   separator: { height: StyleSheet.hairlineWidth, marginLeft: 16 },
   // A label's row: its name and check, then on iPad the Move to that label.
   choice: { flexDirection: 'row', alignItems: 'stretch' },
+  choiceButton: { flex: 1 },
   choiceName: {
     flex: 1,
     flexDirection: 'row',
@@ -89,6 +90,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   choiceTitle: { flex: 1 },
+  unchecked: { opacity: 0 },
   move: { width: 52 },
   moveSymbol: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   header: {
@@ -240,7 +242,9 @@ export function LabelChoices({
   const { t } = useLocalization();
   const primary = { color: colors.textPrimary };
   const quiet = { backgroundColor: colors.fillQuiet };
-  const pressedRow = { backgroundColor: colors.accentSelectionSubtle };
+  // A text size changed while the list is open keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   return (
     <View style={compact ? styles.form : styles.panel}>
       <LabelsHeader />
@@ -269,31 +273,48 @@ export function LabelChoices({
                     />
                   ) : null}
                   <View style={styles.choice}>
-                    <Pressable
-                      accessibilityLabel={label.name}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked }}
-                      focusable
-                      onPress={() => {
-                        onToggle(label.id, checked);
-                      }}
-                      style={({ pressed }) => [
-                        styles.row,
-                        styles.choiceName,
-                        pressed && pressedRow,
-                      ]}>
-                      <Text
-                        style={[styles.rowTitle, styles.choiceTitle, primary]}>
-                        {label.name}
-                      </Text>
-                      {checked ? (
-                        <SFSymbol
-                          name="checkmark"
-                          color={colors.textPrimary}
-                          semibold
-                        />
-                      ) : null}
-                    </Pressable>
+                    <Host
+                      key={fontScale}
+                      style={styles.choiceButton}
+                      matchContents={{ vertical: true }}>
+                      <SwiftUIButton
+                        onPress={() => {
+                          onToggle(label.id, checked);
+                        }}
+                        modifiers={[
+                          buttonStyle('plain'),
+                          spokenLabel(label.name),
+                          ...(checked
+                            ? [accessibilityAddTraits(['isSelected'])]
+                            : []),
+                        ]}>
+                        <RNHostView
+                          boundedByHost
+                          matchContents={{ vertical: true }}>
+                          <View
+                            accessibilityElementsHidden
+                            style={[styles.row, styles.choiceName]}>
+                            <Text
+                              style={[
+                                styles.rowTitle,
+                                styles.choiceTitle,
+                                primary,
+                              ]}>
+                              {label.name}
+                            </Text>
+                            {/* Every row keeps the mark's space, so toggling never rewraps its
+                                name inside the host's measured height. */}
+                            <View style={!checked && styles.unchecked}>
+                              <SFSymbol
+                                name="checkmark"
+                                color={colors.textPrimary}
+                                semibold
+                              />
+                            </View>
+                          </View>
+                        </RNHostView>
+                      </SwiftUIButton>
+                    </Host>
                     {onMove === undefined ? null : (
                       <Host style={styles.move}>
                         <SwiftUIButton

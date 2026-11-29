@@ -2306,9 +2306,9 @@ describe('product registration', () => {
     expect(filters.getByText('Include Mail From')).toBeVisible();
     await act(async () => {
       await fireEvent.press(
-        filters.getByRole('checkbox', { name: 'other@example.invalid' }),
+        filters.getByRole('button', { name: 'other@example.invalid' }),
       );
-      await fireEvent.press(filters.getByRole('checkbox', { name: 'Unread' }));
+      await fireEvent.press(filters.getByRole('button', { name: 'Unread' }));
     });
     await press('Apply Filters');
     await expect(

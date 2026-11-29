@@ -4702,6 +4702,16 @@ final class InboxTests: XCTestCase {
     app.buttons["Labels"].tap()
     let newLabel = app.buttons["New Label…"]
     XCTAssertTrue(newLabel.waitForExistence(timeout: 10))
+    // #3195: a label is a system button, selected while the message has it; a tap applies it and
+    // the next removes it.
+    let travel = app.buttons["Travel"]
+    XCTAssertTrue(travel.waitForExistence(timeout: 10))
+    XCTAssertFalse(travel.isSelected)
+    travel.tap()
+    waitUntil({ travel.isSelected }, timeout: 10)
+    attachScreen("Labels with Travel applied", of: app, to: self)
+    travel.tap()
+    waitUntil({ !travel.isSelected }, timeout: 10)
     newLabel.tap()
     let name = app.textFields["Label name"]
     XCTAssertTrue(name.waitForExistence(timeout: 10))
@@ -4800,22 +4810,28 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(sheet) did not open again")
     }
     // #3127: a swipe released early from the Filters sheet's Apply, a system button, neither
-    // applies the edit nor closes the sheet; a tap on Apply applies it.
+    // applies the edit nor closes the sheet; a tap on Apply applies it. #3194: one released early
+    // from Unread, a system button too, leaves it checked; a tap clears it.
     let filter = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "Filter")).firstMatch
     filter.tap()
     let summary = app.buttons["Filtered by Unread"]
     XCTAssertTrue(summary.waitForExistence(timeout: 10))
     let apply = app.buttons["Apply Filters"]
-    let unread = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", "Unread")).firstMatch
+    let unread = app.buttons["Unread"]
     let openFilters = {
       if apply.exists { return }
       summary.tap()
       XCTAssertTrue(unread.waitForExistence(timeout: 10))
+      XCTAssertTrue(unread.isSelected)
+      _ = self.settledFrame(of: unread)
+      self.swipeReleasedEarly(from: unread.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      _ = self.settledFrame(of: unread)
+      XCTAssertTrue(apply.exists, "A swipe released early from Unread closed the Filters sheet")
+      XCTAssertTrue(unread.isSelected, "A swipe released early from Unread cleared it")
       // Clearing Unread turns the filter off once applied.
       unread.tap()
-      self.waitUntil { unread.value as? String == "checkbox, unchecked" }
+      self.waitUntil { !unread.isSelected }
     }
     swipes("Filters sheet from Apply", from: apply, shown: apply, open: openFilters)
     _ = settledFrame(of: apply)
@@ -4846,6 +4862,19 @@ final class InboxTests: XCTestCase {
     swipes("Labels sheet from New Label…", from: newLabel, shown: newLabel) {
       if !newLabel.exists { openLabels() }
     }
+    // #3195: a label row is a system button too; a swipe released early from it neither applies
+    // its label nor moves the sheet.
+    if !newLabel.exists { openLabels() }
+    let travelLabel = app.buttons["Travel"]
+    XCTAssertTrue(travelLabel.waitForExistence(timeout: 10))
+    XCTAssertFalse(travelLabel.isSelected)
+    let labelsRest = settledFrame(of: newLabel)
+    swipeReleasedEarly(
+      from: travelLabel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(
+      settledFrame(of: newLabel), labelsRest, "Labels sheet moved after a swipe released early")
+    XCTAssertFalse(travelLabel.isSelected, "A swipe released early applied Travel")
+    attachScreen("Labels sheet from a label after a swipe released early", of: app, to: self)
     swipes("New Label sheet", from: heading, shown: name, typing: true) {
       if !newLabel.exists { openLabels() }
       newLabel.tap()
@@ -6616,8 +6645,7 @@ final class InboxTests: XCTestCase {
     let unreadSummary = app.buttons["Filtered by Unread"]
     XCTAssertTrue(unreadSummary.waitForExistence(timeout: 10))
     let apply = app.buttons["Apply Filters"]
-    let unread = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Unread"))
-      .firstMatch
+    let unread = app.buttons["Unread"]
     let today = app.switches["Only Mail from Today"]
     func open() {
       unreadSummary.tap()
@@ -6626,9 +6654,9 @@ final class InboxTests: XCTestCase {
     }
     // Confirms the edit landed, so a later discard is not passing on an unchanged filter.
     func clearUnread() {
-      XCTAssertEqual(unread.value as? String, "checkbox, checked")
+      XCTAssertTrue(unread.isSelected)
       unread.tap()
-      waitUntil { unread.value as? String == "checkbox, unchecked" }
+      waitUntil { !unread.isSelected }
     }
     func dismiss() {
       if pad {
@@ -6649,6 +6677,7 @@ final class InboxTests: XCTestCase {
       XCTAssertLessThan(apply.frame.width, app.windows.firstMatch.frame.width / 2)
     }
     try audit(app, "Filters")
+    attachScreen("Filters with Unread checked", of: app, to: self)
     // Clearing Unread alone would turn filtering off once applied, so the summary proves the
     // dismissal discarded it.
     clearUnread()
