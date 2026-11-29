@@ -3827,6 +3827,17 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("Outlook update 003 body.", in: app).waitForExistence(timeout: 15))
     try audit(app, "Reader", monograms: 1)
 
+    // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
+    // the commands; Cancel closes the palette.
+    openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
+    waitForFocus(query)
+    submit("Move to", into: query, in: app)
+    waitForFocus(app.textFields["Choose a folder"])
+    app.buttons["Back to commands"].tap()
+    waitForFocus(query)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+
     // Reply from the palette opens a Draft with nothing focused. Typing extends its subject, Tab
     // moves on to the recipients, and the body takes typing once touched.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
