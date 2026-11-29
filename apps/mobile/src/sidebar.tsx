@@ -251,10 +251,10 @@ const styles = StyleSheet.create({
   editIcon: { width: 20, alignItems: 'center' },
   compactSlot: { width: 26, alignItems: 'center' },
   handle: { alignSelf: 'stretch', justifyContent: 'center' },
-  label: { ...typography.ipadList.body, flex: 1 },
-  compactLabel: { ...textStyles.body, flex: 1 },
+  label: { ...typography.ipadList.body },
+  compactLabel: { ...textStyles.body },
   // A hosted multiline label needs an intrinsic flex basis so Yoga measures its wrapped height.
-  wrappingLabel: { flexBasis: 'auto' },
+  wrappingLabel: { flexGrow: 1, flexShrink: 1 },
   compactCount: { ...textStyles.subheadline },
   count: { ...typography.ipadList.body },
   // As the frames draw it, Settings sits 6.9pt beneath their 1.15pt rule and 11.2pt above the
@@ -420,7 +420,10 @@ function Item({
   const value =
     status ?? (count === 0 ? undefined : t('mailboxes.unread', { count }));
   return (
-    <Host matchContents={{ vertical: true }}>
+    // The list already applies the safe area; a second inset would move a scrolling row's label.
+    <Host
+      ignoreSafeArea="container"
+      matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
         modifiers={[
@@ -447,7 +450,7 @@ function Item({
               numberOfLines={large ? 0 : 1}
               style={[
                 compact ? styles.compactLabel : styles.label,
-                large && styles.wrappingLabel,
+                large ? styles.wrappingLabel : styles.grow,
                 selected && { fontWeight: '600' },
                 { color: colors.textPrimary },
               ]}>
@@ -954,7 +957,7 @@ const editLabel = (header: boolean) => {
       styles.grow,
     ];
   }
-  return compact ? styles.compactLabel : styles.label;
+  return [compact ? styles.compactLabel : styles.label, styles.grow];
 };
 
 // A row in Edit mode: the checkmark that shows or hides it, its symbol and name, and the handle
