@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import * as Predicate from 'effect/Predicate';
 import * as Schema from 'effect/Schema';
 
-import type { SyncFailure } from './mailbox-read.ts';
+import type { ReadProgress, SyncFailure } from './mailbox-read.ts';
 import type { BodyDocument } from './message-body.ts';
 
 import { rejectionCode, runLogged } from './diagnostics.ts';
@@ -127,6 +127,20 @@ export const sameAttachment = (left: Descriptor, right: Descriptor) =>
 const attachmentKey = (id: string, locator: string) =>
   `${id.length}:${id}${locator}`;
 
+// Hears a download's bytes received so far of its listed size.
+export type DownloadProgress = (received: number, size: number) => void;
+
+// Hears a read's bytes as a download's, at most its listed size; an empty file has no progress.
+const sizedProgress = (
+  progress: DownloadProgress | undefined,
+  size: number,
+): ReadProgress | undefined =>
+  progress === undefined || size === 0
+    ? undefined
+    : (received) => {
+        progress(Math.min(received, size), size);
+      };
+
 // Each opened message's attachment downloads by message and locator, for one mailbox's Inbox. A saved
 // file belongs to the mailbox scope it was saved in; the Inbox discards it when its message
 // leaves memory. `fetch` reads the listed attachment's base64url bytes again from the provider,
@@ -148,10 +162,13 @@ export function createAttachmentDownloads<S extends Scope, E>(
     owner: () => number;
     readable: (id: string) => boolean;
     listed: (id: string) => readonly Descriptor[] | undefined;
+    // `progress` hears the attachment's bytes received so far.
+    // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
     fetch: (
       scope: S,
       id: string,
       attachment: Descriptor,
+      progress: ReadProgress | undefined,
     ) => Effect.Effect<
       Readonly<{ data: string; size?: number | undefined }>,
       E
@@ -227,11 +244,18 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // Downloads one listed attachment into private temporary storage, resolving once it settles; a
   // request while it runs returns the same Promise. Cancelling, closing the message or a change of
   // mailbox drops the result and deletes any file saved for it. `again` downloads it once more
-  // even when a file is saved, as when the device removed that file.
+  // even when a file is saved, as when the device removed that file. `progress` hears the bytes
+  // received so far of a download this request starts.
   const download = (
     id: string,
     locator: string,
-    { again = false }: Readonly<{ again?: boolean }> = {},
+    {
+      again = false,
+      progress,
+    }: Readonly<{
+      again?: boolean;
+      progress?: DownloadProgress | undefined;
+    }> = {},
   ): Promise<void> => {
     const key = attachmentKey(id, locator);
     const opened = scope();
@@ -286,7 +310,12 @@ export function createAttachmentDownloads<S extends Scope, E>(
         ),
         Effect.uninterruptible,
       );
-    const program = fetch(opened, id, attachment).pipe(
+    const program = fetch(
+      opened,
+      id,
+      attachment,
+      sizedProgress(progress, attachment.size),
+    ).pipe(
       // Only base64url data decoding to exactly its size is kept.
       Effect.flatMap(
         ({

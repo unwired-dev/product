@@ -15,9 +15,19 @@ import type {
   ViewStyle,
 } from 'react-native';
 
-import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  Host,
+  RNHostView,
+  Button as SwiftUIButton,
+  Text as SwiftUIText,
+} from '@expo/ui/swift-ui';
 import {
   buttonStyle,
+  contentShape,
+  font,
+  foregroundStyle,
+  frame as sized,
+  shapes,
   accessibilityLabel as spokenLabel,
 } from '@expo/ui/swift-ui/modifiers';
 import { menuState } from '@private-email/mail-core/context-menu';
@@ -347,13 +357,7 @@ const styles = StyleSheet.create({
   toastMessage: { ...textStyles.subheadlineEmphasized },
   toastDetail: { ...textStyles.footnote },
   // 6pt more before the action; its 44pt target extends 10pt above and below the 24pt content.
-  toastAction: {
-    minHeight: 44,
-    marginLeft: 6,
-    marginVertical: -10,
-    justifyContent: 'center',
-  },
-  toastActionLabel: { ...textStyles.headline },
+  toastAction: { marginLeft: 6, marginVertical: -10 },
   notice: {
     gap: spacing.s,
     paddingHorizontal: spacing.m,
@@ -896,22 +900,36 @@ export function Toast({
           <Text style={[styles.toastDetail, ink]}>{detail}</Text>
         )}
       </View>
-      <Pressable
-        accessibilityLabel={accessibilityLabel}
-        accessibilityRole="button"
-        onPress={onAction}
+      {/* The system button, with the action's text as its label (#3182). */}
+      <Host
+        matchContents
         style={styles.toastAction}>
-        <Text
-          style={[
-            styles.toastActionLabel,
-            {
-              color:
-                appearance === 'light' ? colors.accentInk : colors.textPrimary,
-            },
+        <SwiftUIButton
+          // A press the system delivers once the toast starts to close does nothing.
+          onPress={() => {
+            if (open) {
+              onAction();
+            }
+          }}
+          modifiers={[
+            buttonStyle('plain'),
+            ...(accessibilityLabel === undefined
+              ? []
+              : [spokenLabel(accessibilityLabel)]),
           ]}>
-          {action}
-        </Text>
-      </Pressable>
+          <SwiftUIText
+            modifiers={[
+              font({ textStyle: 'headline' }),
+              foregroundStyle(
+                appearance === 'light' ? colors.accentInk : colors.textPrimary,
+              ),
+              sized({ minHeight: 44 }),
+              contentShape(shapes.rectangle()),
+            ]}>
+            {action}
+          </SwiftUIText>
+        </SwiftUIButton>
+      </Host>
     </Animated.View>
   );
 }

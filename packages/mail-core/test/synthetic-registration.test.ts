@@ -1,7 +1,9 @@
 import * as Vitest from '@effect/vitest';
+import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Base64Url from 'effect/encoding/Base64Url';
 import * as Layer from 'effect/Layer';
+import * as Order from 'effect/Order';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
@@ -72,9 +74,11 @@ const approvalVector = {
 const attachment = 'attachment; filename=body.html';
 
 // One launch's relay over the run's state, as the native relay keeps it between launches.
+// `progress` hears each read's reported bytes.
 function launch(
   scenario: string,
   storage: { state: string | null; refuseSave?: boolean },
+  progress: (received: number) => void = () => undefined,
 ) {
   const listeners: Array<(value: unknown) => void> = [];
   const waiting = new Map<string, (outcome: Outcome) => void>();
@@ -88,6 +92,9 @@ function launch(
     },
     refuse: (id, code) => {
       waiting.get(id)?.({ code });
+    },
+    progress: (_id, received) => {
+      progress(received);
     },
     readState: () => Promise.resolve(storage.state),
     saveState: (state) => {
@@ -981,9 +988,12 @@ describe('the sync status mailbox', () => {
 });
 
 describe('the forward mailbox', () => {
-  it('lists an attachment it serves only after holding it, at its declared size', async () => {
+  it('lists an attachment it serves over 30 seconds with progress, at its declared size', async () => {
     expect.hasAssertions();
-    const ask = launch('registration-forward', { state: null });
+    const reported: number[] = [];
+    const ask = launch('registration-forward', { state: null }, (received) => {
+      reported.push(received);
+    });
     const gmail = (path: string) =>
       ask('google.gmail', {
         subject: 'synthetic-alternate-mailbox',
@@ -1028,14 +1038,21 @@ describe('the forward mailbox', () => {
       })();
       await vi.advanceTimersByTimeAsync(29_000);
       expect(answered).toBe(false);
+      expect(reported).toHaveLength(29);
       await vi.advanceTimersByTimeAsync(1000);
+      const outcome = await held;
+      // Each second's report grows, short of the whole answer.
+      expect(reported).toStrictEqual(
+        Arr.dedupe(Arr.sort(reported, Order.Number)),
+      );
+      expect(reported.at(-1)).toBeLessThan(String(outcome.reply).length);
       const served = decoded(
         exchange(
           Schema.fromJsonString(
             Schema.Struct({ size: Schema.Finite, data: Schema.String }),
           ),
         ),
-        await held,
+        outcome,
       ).body;
       expect(served.size).toBe(file?.body.size);
       expect(

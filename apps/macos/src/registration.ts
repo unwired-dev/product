@@ -25,6 +25,7 @@ export {
   notifications,
   start,
   followWakes,
+  readProgress,
   followBadge,
   followReminderNotifications,
   followNotificationActions,
@@ -35,6 +36,7 @@ interface SyntheticRegistrationModule extends TurboModule {
   readonly getConstants: () => Readonly<{ scenario?: unknown }>;
   readonly answer: (id: string, reply: string) => void;
   readonly refuse: (id: string, code: string) => void;
+  readonly progress: (id: string, received: number) => void;
   readonly readState: () => Promise<unknown>;
   readonly saveState: (state: string) => Promise<unknown>;
   readonly addListener: (eventName: string) => void;
@@ -56,6 +58,9 @@ if (answerSyntheticRegistration !== undefined) {
     },
     refuse: (id, code) => {
       relay.refuse(id, code);
+    },
+    progress: (id, received) => {
+      relay.progress(id, received);
     },
     readState: () => relay.readState(),
     saveState: (state) => relay.saveState(state),

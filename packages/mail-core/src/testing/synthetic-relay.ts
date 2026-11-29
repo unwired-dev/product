@@ -8,6 +8,13 @@ export class SyntheticScenario extends Context.Service<
   { readonly scenario: string; readonly launch: string }
 >()('@private-email/mail-core/testing/SyntheticScenario') {}
 
+// Hears how many bytes of the current request's answer native code has received, as the real
+// transport reports them.
+export const SyntheticProgress = Context.Reference<(received: number) => void>(
+  '@private-email/mail-core/testing/SyntheticProgress',
+  { defaultValue: () => () => undefined },
+);
+
 // What the real provider or backend would refuse with, by its fixed code.
 export class SyntheticRefusal extends Schema.TaggedError<
   SyntheticRefusal,
