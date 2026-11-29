@@ -4781,8 +4781,7 @@ final class InboxTests: XCTestCase {
     let summary = app.buttons["Filtered by Unread"]
     XCTAssertTrue(summary.waitForExistence(timeout: 10))
     let apply = app.buttons["Apply Filters"]
-    let unread = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@", "Unread")).firstMatch
+    let unread = app.buttons["Unread"]
     let openFilters = {
       if apply.exists { return }
       summary.tap()
@@ -6596,8 +6595,7 @@ final class InboxTests: XCTestCase {
     let unreadSummary = app.buttons["Filtered by Unread"]
     XCTAssertTrue(unreadSummary.waitForExistence(timeout: 10))
     let apply = app.buttons["Apply Filters"]
-    let unread = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Unread"))
-      .firstMatch
+    let unread = app.buttons["Unread"]
     let today = app.switches["Only Mail from Today"]
     func open() {
       unreadSummary.tap()
