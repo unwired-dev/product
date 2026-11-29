@@ -671,6 +671,27 @@ attachments. The Move Up and Move Down actions and Command-Option-Up and Down ar
 covered by the Mac Jest tests, and the Private Sync merge by the mail-core tests.
 Space and Return, VoiceOver speech and keyboard focus after a move are not covered.
 
+## Mac Trusted Devices journey
+
+The `testTrustedDevices` journey and its `Dark` variant run on a
+`registration-revocation` `Testing` build
+([#2800](https://github.com/unwired-dev/product/issues/2800)):
+
+```sh
+UNWIRED_MOCK_SCENARIO=registration-revocation \
+mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testTrustedDevices
+```
+
+It signs in with Google and confirms the Recovery Key. Account & Devices then lists
+the Mac in hand, read as one element ending **Current Device, This Mac**, and the
+synthetic iPad, which has not reported its kind, read as **iPad, Added …** with its
+**Remove iPad** button. The rows are kept as an attachment named with the appearance.
+Last activity, each kind's symbol and the absent Remove on the Mac in hand are covered
+by the Mac Jest tests.
+
 ## Mac composer recovery journey
 
 The `testComposerRecoveryAfterForceQuit` journey uses the same

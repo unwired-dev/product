@@ -556,6 +556,7 @@ export function SettingsRow({
   subtitleTone,
   subtitleLines,
   separated = true,
+  accessibilityLabel,
   children,
 }: {
   readonly icon?: string | ReactElement;
@@ -569,6 +570,8 @@ export function SettingsRow({
   readonly subtitleLines?: number;
   // Without a hairline above, such as between the choices of one question.
   readonly separated?: boolean;
+  // Read as one element in place of the title and subtitle; trailing controls stay apart.
+  readonly accessibilityLabel?: string | undefined;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
@@ -583,7 +586,10 @@ export function SettingsRow({
       ) : (
         icon
       )}
-      <View style={[styles.rowText, disabled && { opacity: 0.4 }]}>
+      <View
+        accessible={accessibilityLabel !== undefined}
+        accessibilityLabel={accessibilityLabel}
+        style={[styles.rowText, disabled && { opacity: 0.4 }]}>
         <Label
           style={[
             textStyles.body,

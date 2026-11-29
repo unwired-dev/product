@@ -126,6 +126,50 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(token.count, 1)
   }
 
+  // #2800: Account & Devices lists the Mac in hand with Current Device and the account's iPad,
+  // which has not reported its kind, with when it was added; each row reads as one element.
+  func testTrustedDevices() throws {
+    try trustedDevices(appearance: "Light")
+  }
+
+  func testTrustedDevicesDark() throws {
+    try trustedDevices(appearance: "Dark")
+  }
+
+  private func trustedDevices(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-revocation")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let first = app.windows["Inbox 1"]
+    XCTAssertTrue(first.buttons["Continue"].waitForExistence(timeout: 30))
+    first.buttons["Continue"].click()
+    first.buttons["Sign in with Google"].click()
+    XCTAssertTrue(recoveryKey(in: first).waitForExistence(timeout: 15))
+    let presented = recoveryKey(in: first).value as? String ?? ""
+    let entry = first.textFields["Last four characters"]
+    entry.click()
+    entry.typeText(String(presented.suffix(4)))
+    first.buttons["Confirm Recovery Key"].click()
+    let rows = first.descendants(matching: .any)
+    let current = rows.matching(
+      NSPredicate(format: "label ENDSWITH %@", ", Current Device, This Mac")
+    ).firstMatch
+    XCTAssertTrue(current.waitForExistence(timeout: 15))
+    XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, Added ")).firstMatch.exists)
+    XCTAssertTrue(first.buttons["Remove iPad"].exists)
+    let capture = XCTAttachment(screenshot: first.screenshot())
+    capture.name = "Trusted Devices rows (\(appearance))"
+    capture.lifetime = .keepAlways
+    add(capture)
+  }
+
   // #2789: / first in a body block opens the Slash Command Menu's Basic Blocks under it; typing
   // filters them, Down and Return set the block, and one Undo restores the typed query.
   func testSlashCommandMenu() throws {

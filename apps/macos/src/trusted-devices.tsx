@@ -2,6 +2,7 @@ import type {
   PrivateSync as PrivateSyncState,
   Registration,
   RevocationFailure,
+  TrustedDevice,
 } from '@private-email/mail-core/registration';
 
 import {
@@ -15,12 +16,12 @@ import { Text, TextInput } from 'react-native';
 
 import type { SettingsButton } from './settings.tsx';
 
-import { AnnouncedAlert, useConfirmation } from './design.tsx';
+import { AnnouncedAlert, useConfirmation, useNow } from './design.tsx';
 import { Label } from './label.tsx';
-import { useLocalization } from './localization.ts';
+import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { registrationStyles as styles } from './registration-styles.ts';
 import { SettingsBlock, SettingsGroup, SettingsRow } from './settings.tsx';
-import { usePalette } from './theme.ts';
+import { textStyles, usePalette } from './theme.ts';
 
 // A prepared removal happens only after its replacement Recovery Key is confirmed as saved.
 function RevocationProposal({
@@ -84,6 +85,13 @@ function RevocationProposal({
   );
 }
 
+// Each kind's symbol; a device that has not reported its kind shows a neutral one.
+const symbols = {
+  iphone: 'iphone',
+  ipad: 'ipad',
+  mac: 'laptopcomputer',
+} as const;
+
 // Removing another Trusted Device is confirmed here; the native side then asks for a new sign-in
 // and prepares the removal, which waits for its replacement Recovery Key to be confirmed.
 export function TrustedDevices({
@@ -112,6 +120,31 @@ export function TrustedDevices({
     () => new Intl.DateTimeFormat(settings.locale, { dateStyle: 'medium' }),
     [settings.locale],
   );
+  const dates = useMessageDateFormats();
+  const now = useNow();
+  // The Mac in hand says so; another device shows when it was last active, with its exact time, or
+  // when it was added until it reports.
+  const detail = (device: TrustedDevice) => {
+    if (device.current === true) {
+      return t('revocation.thisMac');
+    }
+    if (device.activeAt === undefined) {
+      return t('revocation.added', {
+        date: added.format(device.registeredAt),
+      });
+    }
+    const at = new Date(device.activeAt);
+    const day = dates.day(at.toISOString(), now);
+    if (day === 'today' || day === 'yesterday') {
+      return t(
+        day === 'today'
+          ? 'revocation.lastActiveToday'
+          : 'revocation.lastActiveYesterday',
+        { time: dates.time.format(at) },
+      );
+    }
+    return t('revocation.lastActive', { date: dates.header(t, at, now) });
+  };
   const { anchor, confirm } = useConfirmation();
   const proposal = revocationProposal(t, account);
   // A retained proposal stays confirmable after this device loses its encryption key, when it
@@ -119,11 +152,10 @@ export function TrustedDevices({
   if (!approves && proposal === undefined) {
     return null;
   }
-  // While a removal waits for confirmation, no other one starts. The Mac lists only the devices it
-  // can remove until its rows show the device in hand.
+  // While a removal waits for confirmation, no other one starts.
   const devices =
     account.privateSync === 'ready' && proposal === undefined
-      ? trustedDevicesOf(account).filter(({ current }) => current !== true)
+      ? trustedDevicesOf(account)
       : [];
   const notice = revocationNotice(t, account, failure);
   if (devices.length === 0 && notice === undefined && proposal === undefined) {
@@ -133,7 +165,7 @@ export function TrustedDevices({
     <SettingsGroup
       ref={anchor}
       title={t('revocation.title')}
-      footer={devices.length === 0 ? undefined : t('revocation.description')}>
+      footer={devices.length === 0 ? undefined : t('revocation.footer')}>
       {notice === undefined ? null : (
         <SettingsBlock>
           <AnnouncedAlert style={[styles.text, { color: colors.textPrimary }]}>
@@ -152,33 +184,62 @@ export function TrustedDevices({
           store={store}
         />
       )}
-      {devices.map((device) => (
-        <SettingsRow
-          key={device.id}
-          title={device.name}
-          subtitle={t('revocation.added', {
-            date: added.format(device.registeredAt),
-          })}>
-          {button(
-            t('revocation.remove', { name: device.name }),
-            async () => {
-              const owner = store.getSnapshot().snapshot;
-              if (
-                (await confirm({
-                  title: t('revocation.confirmTitle', { name: device.name }),
-                  detail: t('revocation.confirm', { name: device.name }),
-                  cancel: t('revocation.cancel'),
-                  action: t('revocation.remove', { name: device.name }),
-                })) &&
-                store.getSnapshot().snapshot === owner
-              ) {
-                await store.revokeTrustedDevice(device.id);
-              }
-            },
-            { title: t('settings.remove') },
-          )}
-        </SettingsRow>
-      ))}
+      {devices.map((device) => {
+        const subtitle = detail(device);
+        return (
+          <SettingsRow
+            key={device.id}
+            icon={
+              device.kind === undefined
+                ? 'laptopcomputer.and.iphone'
+                : symbols[device.kind]
+            }
+            title={device.name}
+            subtitle={subtitle}
+            // VoiceOver reads the kind, name, Current Device and second line as one element.
+            accessibilityLabel={[
+              device.kind === undefined
+                ? undefined
+                : t('revocation.kind', { context: device.kind }),
+              device.name,
+              device.current === true
+                ? t('revocation.currentDevice')
+                : undefined,
+              subtitle,
+            ]
+              .filter((part) => part !== undefined)
+              .join(', ')}>
+            {device.current === true ? (
+              <Text
+                accessibilityElementsHidden
+                style={[textStyles.body, { color: colors.textSecondary }]}>
+                {t('revocation.currentDevice')}
+              </Text>
+            ) : (
+              button(
+                t('revocation.remove', { name: device.name }),
+                async () => {
+                  const owner = store.getSnapshot().snapshot;
+                  if (
+                    (await confirm({
+                      title: t('revocation.confirmTitle', {
+                        name: device.name,
+                      }),
+                      detail: t('revocation.confirm', { name: device.name }),
+                      cancel: t('revocation.cancel'),
+                      action: t('revocation.remove', { name: device.name }),
+                    })) &&
+                    store.getSnapshot().snapshot === owner
+                  ) {
+                    await store.revokeTrustedDevice(device.id);
+                  }
+                },
+                { title: t('settings.remove') },
+              )
+            )}
+          </SettingsRow>
+        );
+      })}
     </SettingsGroup>
   );
 }

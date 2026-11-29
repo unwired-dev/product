@@ -713,10 +713,10 @@ app follows under the issue named:
   menu's rows draw AppKit text, which covers more ink than the Figma export at
   1×, and its Light glass edge is lighter than the frame's; the owner accepted
   both as native rendering (#2789).
-- **Trusted Devices:** iPhone and iPad rows show the device symbol, Current
-  Device and last activity (#2607), with the exact time where the iPhone frame
-  draws "3 days ago". The Mac rows and the disclosure chevron wait for the rest
-  of #2107.
+- **Trusted Devices:** the rows show the device symbol, Current Device and
+  last activity (#2607 on iPhone and iPad, #2800 on the Mac), with the exact
+  time where the frames draw "3 days ago". The disclosure chevron and the device
+  detail wait for the rest of #2107, so Remove stays on each other device's row.
 - **Recovery Key:** the Mac's Copy, Print… and Save to Passwords… wait for
   #2108; iPhone and iPad have Copy and Save to Files (#2616).
 - **Copy:** one name per action, Spam and Thread wait for #2083. The iPhone
