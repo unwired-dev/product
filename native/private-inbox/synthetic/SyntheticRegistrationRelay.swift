@@ -14,6 +14,8 @@
     @MainActor private static var waiting: [String: CheckedContinuation<Any, any Error>] = [:]
     // Requests asked before JavaScript listens.
     @MainActor private static var queued: [[String: Any]] = []
+    // The progress handler of each waiting provider read that has one.
+    @MainActor private static var progressing: [String: @Sendable (Int) -> Void] = [:]
 
     override static func requiresMainQueueSetup() -> Bool { true }
     override func supportedEvents() -> [String]! { ["request"] }
@@ -33,9 +35,11 @@
     // One synthetic provider or backend answer: the JSON value JavaScript replied with.
     @MainActor static func ask(_ operation: String, _ payload: [String: Any]) async throws -> Any {
       recordBodyRead(payload)
+      let progress = GmailTransport.progress
       return try await withCheckedThrowingContinuation { answer in
         let id = UUID().uuidString
         waiting[id] = answer
+        progressing[id] = progress
         queued.append(["id": id, "operation": operation, "payload": payload])
         flush()
       }
@@ -59,8 +63,14 @@
       queued = []
     }
 
+    // Bytes of a provider read's answer received so far, as the real transport reports them.
+    @objc(progress:received:) func progress(_ id: String, received: Double) {
+      Task { @MainActor in Self.progressing[id]?(Int(received)) }
+    }
+
     @objc(answer:reply:) func answer(_ id: String, reply: String) {
       Task { @MainActor in
+        Self.progressing.removeValue(forKey: id)
         Self.waiting.removeValue(forKey: id)?.resume(
           with: Result {
             try JSONSerialization.jsonObject(with: Data(reply.utf8), options: .fragmentsAllowed)
@@ -68,7 +78,10 @@
       }
     }
     @objc(refuse:code:) func refuse(_ id: String, code: String) {
-      Task { @MainActor in Self.waiting.removeValue(forKey: id)?.resume(throwing: Self.error(code)) }
+      Task { @MainActor in
+        Self.progressing.removeValue(forKey: id)
+        Self.waiting.removeValue(forKey: id)?.resume(throwing: Self.error(code))
+      }
     }
 
     // The synthetic backend's state, in the run's Keychain namespace so relaunches keep it.

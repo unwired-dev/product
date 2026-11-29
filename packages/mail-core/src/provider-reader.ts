@@ -17,6 +17,7 @@ import type {
   GmailInvalidPage,
   GmailMissingScope,
   GmailNotFound,
+  ReadProgress,
   SyncFailure,
 } from './mailbox-read.ts';
 import type { GmailPart } from './message-body.ts';
@@ -92,10 +93,13 @@ export interface ProviderReader {
     base: MailboxDocument,
     saved: MailboxDocument,
   ) => boolean;
+  // `progress` hears the file bytes received so far of a part served separately.
+  // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
   readonly partData: (
     scope: MailboxScope,
     id: string,
     part: GmailPart,
+    progress?: ReadProgress,
   ) => Effect.Effect<
     Readonly<{ data: string; size: number | undefined }>,
     SyncFailure | GmailNotFound

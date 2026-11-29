@@ -17,14 +17,15 @@ extension RegistrationStore {
   }
 
   // One Graph read for a Microsoft connection. Given the operation gate it holds, the read releases
-  // it while Microsoft renews its token and while Graph answers.
+  // it while Microsoft renews its token and while Graph answers. `progress` hears how many bytes of
+  // Graph's answer arrived.
   func graph(
     url value: String, connection id: String, address: String, generation expected: String,
-    gate: RegistrationOperationGate? = nil
+    gate: RegistrationOperationGate? = nil, progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     try await graphCall(
       url: Self.graphURL(value), method: "GET", body: nil, connection: id, address: address,
-      generation: expected, gate: gate)
+      generation: expected, gate: gate, progress: progress)
   }
 
   // The one Microsoft write: one message's read state, its Outlook categories, or its move to a
@@ -316,7 +317,7 @@ extension RegistrationStore {
   private func graphCall(
     url: URL, method: String, body: Data?, contentType: String = "application/json",
     connection id: String, address: String, generation expected: String, sending: Bool = false,
-    gate: RegistrationOperationGate? = nil
+    gate: RegistrationOperationGate? = nil, progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     let generation = mailboxGeneration(id)
     guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
@@ -369,8 +370,10 @@ extension RegistrationStore {
     }
     do {
       let request = {
-        try await microsoft.graph(
-          identity, url: url, method: method, body: body, contentType: contentType)
+        try await GmailTransport.$progress.withValue(progress) {
+          try await microsoft.graph(
+            identity, url: url, method: method, body: body, contentType: contentType)
+        }
       }
       (status, data) = try await outside(gate, request)
     } catch RegistrationError.unavailable where sending {

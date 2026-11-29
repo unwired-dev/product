@@ -846,6 +846,18 @@ export const fileSize = (
       });
 };
 
+// `bytes` in the unit `fileSize` shows `of` in, without the unit: the 1.9 of "1.9 of 3.1 MB".
+export const sizeAmount = (
+  format: Intl.NumberFormat,
+  bytes: number,
+  of: number,
+) => {
+  if (of < 1024) {
+    return format.format(bytes);
+  }
+  return format.format(bytes / (of < 1024 * 1024 ? 1024 : 1024 * 1024));
+};
+
 const attachmentStatus = (
   t: Translate,
   state: ReceivedAttachment['state'],

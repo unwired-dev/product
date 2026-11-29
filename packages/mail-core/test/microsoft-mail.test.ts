@@ -1,5 +1,6 @@
 import { english } from '@private-email/localization';
 
+import type { DownloadProgress } from '../src/attachment-downloads.ts';
 import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
 
 import { sendingMailboxes } from '../src/drafts.ts';
@@ -476,7 +477,18 @@ describe('reading Microsoft mail through Graph', () => {
       references: '<earlier@example.invalid>',
     });
 
-    await inbox.downloadAttachment(id, '0.1');
+    // Graph's base64 answer reports its progress as file bytes of the listed size.
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = async (url, mailbox) => {
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the attachment read reports progress.
+      if (url.includes('/attachments/')) {
+        mailbox.progress?.(16);
+      }
+      return request(url, mailbox);
+    };
+    const progress = vi.fn<DownloadProgress>();
+    await inbox.downloadAttachment(id, '0.1', { progress });
+    expect(progress).toHaveBeenCalledWith(12, notes.length + 120);
     expect(inbox.messageAttachments(id)?.[0]?.state).toStrictEqual({
       kind: 'downloaded',
     });

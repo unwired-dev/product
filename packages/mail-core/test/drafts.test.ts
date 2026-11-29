@@ -3884,7 +3884,7 @@ describe('adding files and images to Drafts', () => {
     });
 
     await expect(drafts.retryImport(plan.id)).resolves.toBe(true);
-    expect(download).toHaveBeenCalledWith();
+    expect(download).toHaveBeenCalledWith(expect.any(Function));
     expect(assetsOf(draft())).toMatchObject([
       { state: 'failed', notDownloaded: true },
     ]);
@@ -3920,7 +3920,7 @@ describe('adding files and images to Drafts', () => {
       [{ asset: plan, source: { kind: 'unavailable' }, download, keep: true }],
     );
     await vi.waitFor(() => {
-      expect(download).toHaveBeenCalledWith();
+      expect(download).toHaveBeenCalledWith(expect.any(Function));
     });
     await expect(drafts.cancelImport(plan.id)).resolves.toBe(true);
     fetched.resolve(undefined);

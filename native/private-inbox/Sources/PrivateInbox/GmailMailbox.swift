@@ -148,14 +148,14 @@ extension RegistrationStore {
   }
 
   // One Gmail read. Given the operation gate it holds, the read releases it while Google renews
-  // its token and while Gmail answers.
+  // its token and while Gmail answers. `progress` hears how many bytes of Gmail's answer arrived.
   func gmail(
     path: String, query: [URLQueryItem], connection: String, address: String, generation: String,
-    gate: RegistrationOperationGate? = nil
+    gate: RegistrationOperationGate? = nil, progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     try await gmail(
       url: Self.gmailURL(path: path, query: query), body: nil, connection: connection,
-      address: address, generation: generation, gate: gate)
+      address: address, generation: generation, gate: gate, progress: progress)
   }
 
   // A message's label change. This file writes the body, so only label identifiers cross from
@@ -286,7 +286,8 @@ extension RegistrationStore {
   private func gmail(
     url: URL, body: Data?, contentType: String = "application/json", method: String = "POST",
     connection id: String, address: String, generation expectedGeneration: String,
-    sending: Bool = false, gate: RegistrationOperationGate? = nil
+    sending: Bool = false, gate: RegistrationOperationGate? = nil,
+    progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     let generation = mailboxGeneration(id)
     // Work from before a removal or another verification is stale, whatever the connection's
@@ -351,8 +352,10 @@ extension RegistrationStore {
     }
     do {
       let request = {
-        try await self.provider.gmail(
-          identity, url: url, body: body, contentType: contentType, method: method)
+        try await GmailTransport.$progress.withValue(progress) {
+          try await self.provider.gmail(
+            identity, url: url, body: body, contentType: contentType, method: method)
+        }
       }
       (status, data) = try await outside(gate, request)
     } catch RegistrationError.unavailable where sending {
@@ -707,6 +710,9 @@ extension PrivateInboxStore.BodyTier {
 
 // The production Gmail and Graph HTTP adapter. Its caller supplies only the native-held credential.
 enum GmailTransport {
+  // Given while a provider read runs, receives how many bytes of its response have arrived.
+  @TaskLocal static var progress: (@Sendable (Int) -> Void)?
+
   static func send(
     token: String?, url: URL, body: Data?, session: URLSession,
     limit: Int = 40 * 1024 * 1024, contentType: String = "application/json",
@@ -724,7 +730,7 @@ enum GmailTransport {
     do {
       // Data arrives in URLSession's chunks, bounded as each one arrives, so a large response
       // never costs one async iteration per byte while the operation gate is held.
-      let receiver = BoundedResponse(limit: limit)
+      let receiver = BoundedResponse(limit: limit, progress: Self.progress)
       let task = session.dataTask(with: request)
       task.delegate = receiver
       return try await withTaskCancellationHandler {
@@ -797,17 +803,22 @@ enum GmailTransport {
 struct GmailRequestInterrupted: Error {}
 
 // One response's status and body, refused once it exceeds the limit, whether its length is
-// declared or streamed.
+// declared or streamed. `progress` hears the bytes received so far, at most every 100 ms.
 final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let limit: Int
+  private let progress: (@Sendable (Int) -> Void)?
   private let lock = NSLock()
   private var status: Int?
   private var data = Data()
   private var overflow = false
+  private var reported: ContinuousClock.Instant?
   private var continuation: CheckedContinuation<(Int, Data), any Error>?
   private var completion: Result<(Int, Data), any Error>?
 
-  init(limit: Int) { self.limit = limit }
+  init(limit: Int, progress: (@Sendable (Int) -> Void)? = nil) {
+    self.limit = limit
+    self.progress = progress
+  }
 
   // Redirects must not carry a mailbox bearer token to another host.
   func urlSession(
@@ -847,15 +858,21 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-    let refused = lock.withLock {
+    let (refused, received): (Bool, Int?) = lock.withLock {
       guard !overflow, data.count + chunk.count <= limit else {
         overflow = true
-        return true
+        return (true, nil)
       }
       data.append(chunk)
-      return false
+      let now = ContinuousClock.now
+      guard progress != nil, reported.map({ now - $0 >= .milliseconds(100) }) ?? true else {
+        return (false, nil)
+      }
+      reported = now
+      return (false, data.count)
     }
     if refused { dataTask.cancel() }
+    if let received { progress?(received) }
   }
 
   func urlSession(

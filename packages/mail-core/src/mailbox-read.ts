@@ -15,9 +15,24 @@ import {
   rejectionDiagnostic,
 } from './diagnostics.ts';
 
+// Hears how many bytes of a provider read have arrived so far.
+export type ReadProgress = (received: number) => void;
+
+// Hears a file's bytes received so far from the bytes of the base64 answer serving it, which
+// encodes three bytes in four characters.
+export const decodedProgress = (
+  progress: ReadProgress | undefined,
+): ReadProgress | undefined =>
+  progress === undefined
+    ? undefined
+    : (received) => {
+        progress(Math.floor((received * 3) / 4));
+      };
+
 // The native Registration module's Gmail requests. Native code attaches the Gmail credential.
 export interface NativeGmailRequests {
-  // Resolves `{ status, body }` for a read of `gmail/v1/users/me/<path>`.
+  // Resolves `{ status, body }` for a read of `gmail/v1/users/me/<path>`. `progress` hears how many
+  // bytes of Gmail's answer have arrived.
   readonly gmailRequest: (
     path: string,
     query: ReadonlyArray<readonly [string, string]>,
@@ -25,6 +40,7 @@ export interface NativeGmailRequests {
       address: string;
       generation: string;
       signal?: Readonly<AbortSignal>;
+      progress?: ReadProgress;
     }>,
   ) => Promise<unknown>;
   // Resolves `{ status, body }` for Gmail's modify of one message's labels.
@@ -65,13 +81,15 @@ export interface NativeGraphMailbox {
     mailbox: Readonly<{ address: string; generation: string }>,
   ) => Promise<unknown>;
   // Resolves `{ status, body }` for a Microsoft Graph read of the signed-in person's own mail at
-  // `url`; native code refuses any other URL.
+  // `url`; native code refuses any other URL. `progress` hears how many bytes of Graph's answer
+  // have arrived.
   readonly graphRequest: (
     url: string,
     mailbox: Readonly<{
       address: string;
       generation: string;
       signal?: Readonly<AbortSignal>;
+      progress?: ReadProgress;
     }>,
   ) => Promise<unknown>;
   // Applies one change to one of the signed-in person's own messages: its read state, its whole
