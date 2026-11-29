@@ -233,12 +233,6 @@ const split = jest.requireMock<{
   commands: { registry?: CommandRegistry };
 }>('react-native-screens/experimental');
 
-const touch = {
-  persist: () => undefined,
-  currentTarget: 1,
-  nativeEvent: { pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0 },
-};
-
 // Selection fills drawn in a row: its own and any stacked over it.
 function fills(row: ReturnType<typeof screen.getByRole>) {
   const filled = (node: typeof row) =>
@@ -1857,22 +1851,11 @@ describe('the mobile Profile Switcher', () => {
       // The Primary Profile keeps its name.
       expect(screen.queryByDisplayValue('Primary Profile')).toBeNull();
       await fireEvent.press(work);
-      // iPhone keeps the selected Profile on the group's fill; a press shows until release or cancel.
+      // iPhone keeps the selected Profile on the group's fill; the system button draws the press.
       const primary = screen.getByRole('button', { name: 'Primary Profile' });
       expect([fills(work), fills(primary)]).toStrictEqual([0, 0]);
       expect(work).toBeSelected();
-      await fireEvent(work, 'responderGrant', touch);
-      expect(fills(work)).toBe(1);
-      await fireEvent(work, 'responderRelease', touch);
-      await waitFor(() => {
-        expect(fills(work)).toBe(0);
-      });
-      await fireEvent(primary, 'responderGrant', touch);
-      expect(fills(primary)).toBe(1);
-      await fireEvent(primary, 'responderTerminate', touch);
-      await waitFor(() => {
-        expect(fills(primary)).toBe(0);
-      });
+      expect(primary).not.toBeSelected();
       const name = screen.getByDisplayValue('Work');
       expect(name).toHaveProp('accessibilityLabel', 'Name');
       await fireEvent.changeText(name, '  Office ');

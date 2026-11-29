@@ -15,6 +15,11 @@ import type {
   ViewStyle,
 } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   createCommandRegistry,
   createPaletteHint,
@@ -515,6 +520,33 @@ const firstEnabled = <T extends Readonly<{ disabled?: string | undefined }>>(
   items: readonly T[],
 ) => items.find(({ disabled }) => disabled === undefined);
 
+// A palette control as the system button, with its content as the label (#3149). A text size
+// changed while the palette is open keeps the hosted label's old size; a fresh host measures it again.
+function PaletteButton({
+  label,
+  onPress,
+  children,
+}: {
+  readonly label: string;
+  readonly onPress: () => void;
+  readonly children: ReactNode;
+}) {
+  const { fontScale } = useWindowDimensions();
+  return (
+    <Host
+      key={fontScale}
+      matchContents>
+      <SwiftUIButton
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        <RNHostView matchContents>
+          <View accessibilityElementsHidden>{children}</View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
+  );
+}
+
 // The open palette: a sheet attached to the top with the query focused and matching commands
 // beneath, or the choices of the command being completed. Closed, it stops taking input at once
 // while it fades away.
@@ -715,40 +747,41 @@ function Palette({
             )}
           </View>
           {anchor === undefined ? (
-            <Pressable
-              accessibilityRole="button"
+            <PaletteButton
+              label={t('common.cancel')}
               onPress={close}>
               <Text style={[styles.cancel, { color: colors.accentInk }]}>
                 {t('common.cancel')}
               </Text>
-            </Pressable>
+            </PaletteButton>
           ) : null}
         </View>
         {choosing === undefined ? null : (
           <View
             style={[styles.backRow, { borderBottomColor: colors.separator }]}>
-            <Pressable
-              accessibilityLabel={t('commands.backLabel')}
-              accessibilityRole="button"
+            <PaletteButton
+              label={t('commands.backLabel')}
               onPress={() => {
                 setChoosing(undefined);
-              }}
-              style={styles.back}>
-              <View
-                style={[
-                  styles.backPill,
-                  { backgroundColor: colors.fillQuiet },
-                ]}>
-                <SFSymbol
-                  name="chevron.left"
-                  color={colors.textPrimary}
-                  size={14}
-                />
-                <Text style={[styles.backText, { color: colors.textPrimary }]}>
-                  {t('commands.back')}
-                </Text>
+              }}>
+              <View style={styles.back}>
+                <View
+                  style={[
+                    styles.backPill,
+                    { backgroundColor: colors.fillQuiet },
+                  ]}>
+                  <SFSymbol
+                    name="chevron.left"
+                    color={colors.textPrimary}
+                    size={14}
+                  />
+                  <Text
+                    style={[styles.backText, { color: colors.textPrimary }]}>
+                    {t('commands.back')}
+                  </Text>
+                </View>
               </View>
-            </Pressable>
+            </PaletteButton>
             <Text style={[styles.choosing, { color: colors.textPrimary }]}>
               {choosing.choosing ?? choosing.title}
             </Text>

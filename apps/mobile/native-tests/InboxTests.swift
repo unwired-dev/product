@@ -268,9 +268,10 @@ final class InboxTests: XCTestCase {
     confirmation.buttons["Cancel"].tap()
     XCTAssertTrue(confirmation.waitForNonExistence(timeout: 10))
     verifyRichBodyCanvas(app)
-    // #966: a tap on the body closes an open menu or sheet without following the link. iPhone has
-    // no More (#1404): its Reply sheet offers the actions and opens Gmail's labels in a system
-    // sheet (#2781), whose dimmed top half the tap lands on, as the link can lie under the sheet.
+    // #966: a tap on the body closes an open menu or sheet without following the link. iPhone's
+    // More lists only Message Zoom… (#3105): its Reply sheet offers the actions and opens Gmail's
+    // labels in a system sheet (#2781), whose dimmed top half the tap lands on, as the link can lie
+    // under the sheet.
     let bodyText = app.webViews.links["garden plan"].firstMatch
     let phone = UIDevice.current.userInterfaceIdiom == .phone
     // The labels sheet's title reaches XCTest as a text inside a text of the same label.
@@ -278,7 +279,7 @@ final class InboxTests: XCTestCase {
     // iPad's More is the system menu, titled as the row menu names its actions.
     let panelItem = phone ? labels : app.buttons["Mark as Unread"]
     if phone {
-      XCTAssertFalse(app.buttons["More"].exists)
+      XCTAssertTrue(app.buttons["More"].exists)
       app.buttons["Reply"].tap()
       XCTAssertTrue(app.buttons["Reply All"].waitForExistence(timeout: 5))
       app.buttons["Labels"].tap()
@@ -589,6 +590,25 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(title.waitForExistence(timeout: 10))
     XCTAssertTrue(text("Blocks @example.invalid and every subdomain", in: app).exists)
     attachScreen("Block Domain sheet", of: app, to: self)
+    // #3155: the choices are system buttons, the chosen one selected. A swipe released early from
+    // one leaves the choice; a tap chooses it.
+    let subdomains = app.buttons["example.invalid and its subdomains"]
+    let only = app.buttons["example.invalid only"]
+    XCTAssertTrue(subdomains.isSelected)
+    XCTAssertFalse(only.isSelected)
+    _ = settledFrame(of: only)
+    swipeReleasedEarly(from: only.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    _ = settledFrame(of: only)
+    XCTAssertTrue(title.exists, "A swipe released early closed the Block Domain sheet")
+    XCTAssertFalse(only.isSelected, "A swipe released early chose example.invalid only")
+    only.tap()
+    XCTAssertTrue(text("Blocks @example.invalid only", in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(only.isSelected)
+    XCTAssertFalse(subdomains.isSelected)
+    attachScreen("Block Domain sheet with the domain only", of: app, to: self)
+    subdomains.tap()
+    XCTAssertTrue(
+      text("Blocks @example.invalid and every subdomain", in: app).waitForExistence(timeout: 5))
     app.buttons["Block example.invalid"].tap()
     XCTAssertTrue(title.waitForNonExistence(timeout: 10))
     XCTAssertTrue(sender.exists)
@@ -1190,8 +1210,23 @@ final class InboxTests: XCTestCase {
         .firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(own.waitForExistence(timeout: 10))
     XCTAssertFalse(other.exists)
-    // #2549: while the field has focus, one tap on Search Mail Servers starts the server search.
+    // #3169: Search Mail Servers is a system button; a short drag of the list from it starts
+    // nothing. The drag passes the list's pan threshold but ends inside the button's 44 pt target,
+    // so it is released on the button whether or not the list moved.
     let servers = app.buttons["Search Mail Servers for “plan”"]
+    XCTAssertTrue(servers.waitForExistence(timeout: 10))
+    XCTAssertTrue(servers.isHittable)
+    let start = servers.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(
+      forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertFalse(
+      servers.waitForNonExistence(timeout: 3), "A drag from Search Mail Servers started the search")
+    if !app.keyboards.firstMatch.exists {
+      search.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    }
+    // #2549: while the field has focus, one tap on Search Mail Servers starts the server search.
     XCTAssertTrue(servers.waitForExistence(timeout: 10))
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     servers.tap()
@@ -1275,8 +1310,14 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("Graphite", in: app).exists)
     XCTAssertTrue(text("First Letter", in: app).exists)
     let work = app.buttons["Work"].firstMatch
+    // XCUITest does not scroll a hosted SwiftUI button into view; the Mailboxes check left the
+    // Profile list under the navigation bar.
+    for _ in 0..<5 where !work.isHittable { app.swipeDown() }
     work.tap()
     XCTAssertTrue(color.waitForExistence(timeout: 10))
+    // The selected trait moves with the choice (#3165).
+    XCTAssertTrue(work.isSelected)
+    XCTAssertFalse(app.buttons["Primary Profile"].isSelected)
     for (popUp, value) in [(color, "Graphite"), (icon, "First Letter")] {
       XCTAssertEqual(popUp.value as? String, value)
       XCTAssertGreaterThanOrEqual(popUp.frame.height, 44)
@@ -1368,6 +1409,8 @@ final class InboxTests: XCTestCase {
     let primary = app.buttons["Primary Profile"]
     XCTAssertTrue(primary.waitForExistence(timeout: 15))
     XCTAssertEqual(primary.value as? String, "Startup Profile")
+    // Each Profile row is a system button; the chosen one carries the selected trait (#3165).
+    XCTAssertTrue(primary.isSelected)
     let portraitWidth = primary.frame.width
     if UIDevice.current.userInterfaceIdiom == .phone {
       XCTAssertTrue(app.navigationBars["Profiles"].exists)
@@ -1739,8 +1782,12 @@ final class InboxTests: XCTestCase {
     let expected = "Times in \(name) (\(city))"
     XCTAssertTrue(labelled(expected).exists, "Expected \"\(expected)\", found \"\(labelled("Times in ").label)\"")
     if UIDevice.current.userInterfaceIdiom == .pad {
-      // The popover selects Tomorrow Morning; Set Reminder sets it.
+      // The popover selects Tomorrow Morning; Set Reminder sets it. #3157: the times are system
+      // buttons, the chosen one selected.
       XCTAssertTrue(app.buttons["Cancel"].exists)
+      XCTAssertTrue(
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, ")).firstMatch
+          .isSelected)
       capture("Remind Me to Send popover")
       app.buttons["Set Reminder"].tap()
     } else {
@@ -2542,6 +2589,11 @@ final class InboxTests: XCTestCase {
     let item = app.buttons[destination]
     XCTAssertTrue(item.waitForExistence(timeout: 15))
     item.tap()
+    // iPad's sidebar items are system buttons; the shown destination carries the selected trait
+    // (#3166).
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      waitUntil({ item.isSelected }, timeout: 10)
+    }
   }
 
   // Assistance in the editor needs Mail Assistance Enablement; this build's model is synthetic.
@@ -3485,6 +3537,21 @@ final class InboxTests: XCTestCase {
     ] {
       enter(value, into: app.textFields[field], in: app)
     }
+    // #3162: SMTP security is a system pop-up; choosing from its menu changes the row's value.
+    if app.keyboards.firstMatch.exists { press("\n", in: app) }
+    let tls = app.buttons["SMTP security: SSL/TLS"]
+    let starttls = app.buttons["SMTP security: STARTTLS"]
+    for _ in 0..<5 where !tls.isHittable { app.swipeUp() }
+    capture("SMTP security pop-up")
+    tls.tap()
+    XCTAssertTrue(app.buttons["STARTTLS"].firstMatch.waitForExistence(timeout: 10))
+    capture("SMTP security menu")
+    app.buttons["STARTTLS"].firstMatch.tap()
+    XCTAssertTrue(starttls.waitForExistence(timeout: 10))
+    starttls.tap()
+    XCTAssertTrue(app.buttons["SSL/TLS"].firstMatch.waitForExistence(timeout: 10))
+    app.buttons["SSL/TLS"].firstMatch.tap()
+    XCTAssertTrue(tls.waitForExistence(timeout: 10))
     let password = app.secureTextFields["Password"]
     focus(password) { self.hasFocus(password) }
     password.typeText("synthetic")
@@ -3692,6 +3759,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(identity.waitForExistence(timeout: 15))
     XCTAssertEqual(identity.value as? String, "None")
     identity.tap()
+    // Each address row is a system button; the chosen one carries the selected trait (#3165).
+    waitUntil({ identity.isSelected }, timeout: 10)
     let signature = app.textViews.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Signature for \(address)")
     ).firstMatch
@@ -3837,6 +3906,17 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("Outlook update 003 body.", in: app).waitForExistence(timeout: 15))
     try audit(app, "Reader", monograms: 1)
 
+    // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
+    // the commands; Cancel closes the palette.
+    openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
+    waitForFocus(query)
+    submit("Move to", into: query, in: app)
+    waitForFocus(app.textFields["Choose a folder"])
+    app.buttons["Back to commands"].tap()
+    waitForFocus(query)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+
     // Reply from the palette opens a Draft with nothing focused. Typing extends its subject, Tab
     // moves on to the recipients, and the body takes typing once touched.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
@@ -3981,8 +4061,6 @@ final class InboxTests: XCTestCase {
       openSettings(destination, in: app)
       if phone {
         XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 10))
-      } else {
-        waitUntil { app.buttons[destination].firstMatch.isSelected }
       }
     }
     for destination in [

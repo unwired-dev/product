@@ -509,7 +509,11 @@ open message's sender, chooses **Block Sender…**, and confirms
 then lists the address as `0 since`. The journey then chooses **Block Domain…**
 from the same menu ([#2816](https://github.com/unwired-dev/product/issues/2816)),
 whose sheet `Block example.invalid` offers the domain with its subdomains, and
-blocks it. Settings › Blocked Senders lists the domain, **With subdomains**,
+blocks it. Its two choices are system buttons
+([#3155](https://github.com/unwired-dev/product/issues/3155)): the chosen one is
+selected, a downward swipe released early from **example.invalid only** leaves the
+choice, and a tap on it changes the rule to `Blocks @example.invalid only` before
+the journey chooses the subdomains again. Settings › Blocked Senders lists the domain, **With subdomains**,
 above the address; **Edit** switches to **Done** and back, and a swipe's
 **Delete** on each leaves **No Blocked Senders**. Closing Settings returns to
 the open message on iPad; iPhone reopens it from the Inbox. iPad opens Settings
@@ -847,7 +851,8 @@ device.
 
 It then checks the steps of the [Mac journey](#mac-imap-spam-and-trash-folder-journey)
 on iPhone and iPad, including the catalogued provider's filled-in servers and found note
-([#2189](https://github.com/unwired-dev/product/issues/2189)), with these differences. Settings names the connection's folders
+([#2189](https://github.com/unwired-dev/product/issues/2189)) and the SMTP **Security** pop-up, whose system
+menu changes it to **STARTTLS** and back ([#3162](https://github.com/unwired-dev/product/issues/3162)), with these differences. Settings names the connection's folders
 as the iPhone row's value and as the iPad row's summary beside its button. Close
 dismisses the sheet and Save saves it; the iPhone row opens the sheet from Settings,
 the iPad row's Change… button does. Each step's capture is named with the
@@ -882,7 +887,9 @@ Unread** then makes the menu offer **Mark as Read**. The captures "More menu" an
 after Mark as Unread" are named with the appearance.
 
 Settings › Signatures then lists the IMAP Sending Identity with None
-([#2059](https://github.com/unwired-dev/product/issues/2059)). Its signature is typed,
+([#2059](https://github.com/unwired-dev/product/issues/2059)). Its row is a system button
+that carries the selected trait once chosen
+([#3165](https://github.com/unwired-dev/product/issues/3165)). Its signature is typed,
 made bold and stored when the editor is left; the row shows its first line, Delete
 clears it, and the list passes an accessibility audit.
 
@@ -1097,7 +1104,8 @@ the iPad popover's **Set Reminder**, and the composer stays open with the Draft'
 banner, **Change** and **Remove Reminder**
 ([#2144](https://github.com/unwired-dev/product/issues/2144)). Before that, a downward swipe on
 the iPhone sheet released early from **Tomorrow Morning**, a system button, leaves the sheet in
-place and sets no reminder ([#3135](https://github.com/unwired-dev/product/issues/3135)). The choices' last
+place and sets no reminder ([#3135](https://github.com/unwired-dev/product/issues/3135)). In the iPad popover,
+**Tomorrow Morning** is a selected system button ([#3157](https://github.com/unwired-dev/product/issues/3157)). The choices' last
 line must name the device's time zone in full, such as "Times in Central European
 Standard Time (Prague)" ([#2147](https://github.com/unwired-dev/product/issues/2147)). The captures are
 named "Send menu", "Remind Me to Send sheet" or "popover" and "Draft with a Send
@@ -1206,7 +1214,10 @@ SwiftUI Edit button to fail Dynamic Type
 audit permits the unlabeled message-list-row view that some runs report
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
-under it, so its Composer audit permits that finding. Reply from the palette opens a Draft. Typing extends its
+under it, so its Composer audit permits that finding. In the reader, the palette's
+**Move to…** opens the folder picker, whose **Back to commands**, a system button, returns to
+the commands, and **Cancel** closes the palette
+([#3149](https://github.com/unwired-dev/product/issues/3149)). Reply from the palette opens a Draft. Typing extends its
 subject, Tab moves focus to its recipients, and the body takes typing.
 Shift-Option-Left selects the reply's last word for the Link Editor, opened from
 iPad's format bar as a popover and from iPhone's Format panel as a sheet. It

@@ -35,7 +35,6 @@ import {
 import { createContext, Fragment, use, useRef, useState } from 'react';
 import {
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -386,7 +385,8 @@ function AccountMonogram({
   );
 }
 
-// An iPad sidebar item: selection shows as fill and weight.
+// An iPad sidebar item: the system button, with the item as its label; selection shows as fill,
+// weight and the selected trait.
 function SidebarItem({
   icon,
   label,
@@ -401,35 +401,86 @@ function SidebarItem({
   const colors = usePalette();
   const large = useLargeText();
   return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.item,
-        (selected || pressed) && {
-          backgroundColor: colors.accentSelectionSubtle,
-        },
-      ]}>
-      <View style={[styles.itemIcon, { left: itemSymbolOffsets[icon] }]}>
-        <SFSymbol
-          name={icon}
-          size={itemSymbolSizes[icon] ?? ipadFrameSymbolSize}
-          color={colors.accentInk}
-        />
-      </View>
-      <Text
-        numberOfLines={large ? 0 : 1}
+    <SettingsActionRow
+      label={label}
+      selected={selected}
+      disabled={false}
+      onPress={onPress}>
+      <View
         style={[
-          type.title,
-          styles.grow,
-          selected && { fontWeight: '600' },
-          { color: colors.textPrimary },
+          styles.item,
+          selected && { backgroundColor: colors.accentSelectionSubtle },
         ]}>
-        {label}
-      </Text>
-    </Pressable>
+        <View style={[styles.itemIcon, { left: itemSymbolOffsets[icon] }]}>
+          <SFSymbol
+            name={icon}
+            size={itemSymbolSizes[icon] ?? ipadFrameSymbolSize}
+            color={colors.accentInk}
+          />
+        </View>
+        <Text
+          numberOfLines={large ? 0 : 1}
+          style={[
+            type.title,
+            large ? styles.wrappingLabel : styles.grow,
+            selected && { fontWeight: '600' },
+            { color: colors.textPrimary },
+          ]}>
+          {label}
+        </Text>
+      </View>
+    </SettingsActionRow>
+  );
+}
+
+// The iPad sidebar's account row, which opens Account & Devices: the system button, with the row
+// as its label; selection shows as fill and the selected trait.
+function SidebarAccount({
+  account,
+  selected,
+  onPress,
+}: {
+  readonly account: string;
+  readonly selected: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  // Names wrap at accessibility text sizes rather than truncate.
+  const large = useLargeText();
+  const lines = large ? 0 : 1;
+  return (
+    <SettingsActionRow
+      label={t('settings.destinations.account')}
+      selected={selected}
+      disabled={false}
+      onPress={onPress}>
+      <View
+        style={[
+          styles.account,
+          selected && { backgroundColor: colors.accentSelectionSubtle },
+        ]}>
+        <AccountMonogram
+          name={account}
+          size={37}
+        />
+        <View style={large ? styles.wrappingLabel : styles.grow}>
+          <Text
+            numberOfLines={lines}
+            style={[
+              type.title,
+              { fontWeight: '600', color: colors.textPrimary },
+            ]}>
+            {account}
+          </Text>
+          <Text
+            numberOfLines={lines}
+            style={[type.detail, { color: colors.textSecondary }]}>
+            {t('settings.destinations.account')}
+          </Text>
+        </View>
+      </View>
+    </SettingsActionRow>
   );
 }
 
@@ -605,79 +656,56 @@ export function SettingsWorkspace({
               onWelcome={onWelcome}
             />
           </View>
-          <ScrollView contentContainerStyle={styles.sidebarList}>
-            {onWelcome === undefined ? (
-              <>
-                <Pressable
-                  accessibilityLabel={t('settings.destinations.account')}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: selected === 'account' }}
-                  onPress={() => {
-                    onDestination('account');
-                  }}
-                  style={({ pressed }) => [
-                    styles.account,
-                    (selected === 'account' || pressed) && {
-                      backgroundColor: colors.accentSelectionSubtle,
-                    },
-                  ]}>
-                  <AccountMonogram
-                    name={account}
-                    size={37}
+          {/* Sidebar rows draw no hairlines. */}
+          <RowHairline value={false}>
+            <ScrollView contentContainerStyle={styles.sidebarList}>
+              {onWelcome === undefined ? (
+                <>
+                  <SidebarAccount
+                    account={account}
+                    selected={selected === 'account'}
+                    onPress={() => {
+                      onDestination('account');
+                    }}
                   />
-                  <View style={styles.grow}>
-                    <Text
-                      numberOfLines={lines}
-                      style={[
-                        type.title,
-                        { fontWeight: '600', color: colors.textPrimary },
-                      ]}>
-                      {account}
-                    </Text>
-                    <Text
-                      numberOfLines={lines}
-                      style={[type.detail, { color: colors.textSecondary }]}>
-                      {t('settings.destinations.account')}
-                    </Text>
-                  </View>
-                </Pressable>
-                {sections.map((section) => (
-                  <Fragment key={section.title}>
-                    <Text
-                      accessibilityRole="header"
-                      style={[
-                        styles.sectionHeader,
-                        { color: colors.textSecondary },
-                      ]}>
-                      {t(`settings.sections.${section.title}`)}
-                    </Text>
-                    {section.items.map((item) => (
-                      <SidebarItem
-                        key={item.id}
-                        icon={item.icon}
-                        label={t(`settings.destinations.${item.id}`)}
-                        selected={
-                          selected === item.id ||
-                          (selected === 'errorReporting' &&
-                            item.id === 'privacy')
-                        }
-                        onPress={() => {
-                          onDestination(item.id);
-                        }}
-                      />
-                    ))}
-                  </Fragment>
-                ))}
-              </>
-            ) : (
-              <SidebarItem
-                icon="hand.raised"
-                label={t('settings.destinations.privacy')}
-                selected
-                onPress={() => undefined}
-              />
-            )}
-          </ScrollView>
+                  {sections.map((section) => (
+                    <Fragment key={section.title}>
+                      <Text
+                        accessibilityRole="header"
+                        style={[
+                          styles.sectionHeader,
+                          { color: colors.textSecondary },
+                        ]}>
+                        {t(`settings.sections.${section.title}`)}
+                      </Text>
+                      {section.items.map((item) => (
+                        <SidebarItem
+                          key={item.id}
+                          icon={item.icon}
+                          label={t(`settings.destinations.${item.id}`)}
+                          selected={
+                            selected === item.id ||
+                            (selected === 'errorReporting' &&
+                              item.id === 'privacy')
+                          }
+                          onPress={() => {
+                            onDestination(item.id);
+                          }}
+                        />
+                      ))}
+                    </Fragment>
+                  ))}
+                </>
+              ) : (
+                <SidebarItem
+                  icon="hand.raised"
+                  label={t('settings.destinations.privacy')}
+                  selected
+                  onPress={() => undefined}
+                />
+              )}
+            </ScrollView>
+          </RowHairline>
         </View>
         <View style={styles.grow}>
           <AccountHeader
@@ -943,7 +971,7 @@ export function AccountCard({
 // A row that runs one action: the system button, with the row as its label and its spoken name,
 // value, hint and, for the chosen row of a choice list, the selected trait. The button dims the row
 // while it is disabled, to half strength; the frames draw a disabled row at 45%, so the row adds
-// 90%. The hairline stays outside the button, at full strength.
+// 90%. The hairline stays outside the button, at full strength, drawn over a selected row's fill.
 export function SettingsActionRow({
   label,
   value,
@@ -966,7 +994,6 @@ export function SettingsActionRow({
 }) {
   return (
     <View>
-      <Hairline />
       <Host
         {...hostProps}
         matchContents={{ vertical: true }}>
@@ -991,6 +1018,7 @@ export function SettingsActionRow({
           </RNHostView>
         </SwiftUIButton>
       </Host>
+      <Hairline />
     </View>
   );
 }
@@ -1060,7 +1088,10 @@ function Hairline() {
     return null;
   }
   return (
-    <View style={[styles.separator, { backgroundColor: colors.separator }]} />
+    <View
+      pointerEvents="none"
+      style={[styles.separator, { backgroundColor: colors.separator }]}
+    />
   );
 }
 
