@@ -674,7 +674,7 @@ Space and Return, VoiceOver speech and keyboard focus after a move are not cover
 ## Mac Trusted Devices journey
 
 The `testTrustedDevices` journey and its `Dark` variant run on a
-`registration-revocation` `Testing` build
+`registration-revocation` or a `registration-enrollment` `Testing` build
 ([#2800](https://github.com/unwired-dev/product/issues/2800)):
 
 ```sh
@@ -685,16 +685,18 @@ mise exec -- pnpm --filter @private-email/macos test:native \
   testTrustedDevices
 ```
 
-It signs in with Google, connects the other Google mailbox, confirms the Recovery Key
-and opens Settings, which shows Account & Devices. There the rows list the Mac in hand,
-read as one element **Mac, This device, Current Device, This Mac**, and the synthetic
-iPad, which has not reported its kind, read as **iPad, Added …** with its
-**Remove iPad** button, under the footer the approved frames draw. No row's title,
-second line or **Current Device** is read as an element of its own. The Settings window
-is kept as an attachment named with the appearance. The Mac Jest tests cover the rows' labels
-for a device that reported its activity today or earlier, and that the Mac in hand
-offers no Remove. The synthetic backend cannot seal another device's activity record,
-so the captures show no **Last active** row.
+With `registration-revocation` it signs in with Google, connects the other Google
+mailbox, confirms the Recovery Key and opens Settings, which shows Account & Devices.
+There the rows list the Mac in hand, read as one element
+**Mac, This device, Current Device, This Mac**, and the synthetic iPad, which has not
+reported its kind, read as **iPad, Added …** with its **Remove iPad** button, under the
+footer the approved frames draw. With `registration-enrollment` the synthetic iPad
+approves this Mac instead, and its row, with the iPad's symbol, reads
+**iPad, iPad, Last active …** from the activity report the fixture holds. No row's
+title, second line or **Current Device** is read as an element of its own. The Settings
+window is kept as an attachment named with the appearance. The Mac Jest tests cover
+the rows' labels for a device that reported its activity today or earlier, and that
+the Mac in hand offers no Remove.
 
 ## Mac composer recovery journey
 

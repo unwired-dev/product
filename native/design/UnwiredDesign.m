@@ -86,7 +86,8 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
   if ((self = [super initWithFrame:frame])) {
     self.imageScaling = NSImageScaleNone;
     self.imageAlignment = NSImageAlignCenter;
-    self.accessibilityElement = NO;
+    // AppKit reads the image through its cell, which would otherwise name the symbol.
+    self.cell.accessibilityElement = NO;
   }
   return self;
 }

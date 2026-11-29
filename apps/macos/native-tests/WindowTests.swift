@@ -126,8 +126,10 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(token.count, 1)
   }
 
-  // #2800: Account & Devices lists the Mac in hand with Current Device and the account's iPad,
-  // which has not reported its kind, with when it was added; each row reads as one element.
+  // #2800: Account & Devices lists the Mac in hand with Current Device and the account's iPad. In
+  // `registration-revocation` the iPad has not reported its kind and shows when it was added; in
+  // `registration-enrollment` it approves this Mac and shows when it was last active. Each row reads
+  // as one element.
   func testTrustedDevices() throws {
     try trustedDevices(appearance: "Light")
   }
@@ -139,7 +141,8 @@ final class WindowTests: XCTestCase {
   private func trustedDevices(appearance: String) throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
-    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-revocation")
+    let reported = environment["UNWIRED_TEST_SCENARIO"] == "registration-enrollment"
+    XCTAssertTrue(reported || environment["UNWIRED_TEST_SCENARIO"] == "registration-revocation")
     let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
@@ -151,14 +154,22 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(first.buttons["Continue"].waitForExistence(timeout: 30))
     first.buttons["Continue"].click()
     first.buttons["Sign in with Google"].click()
-    XCTAssertTrue(recoveryKey(in: first).waitForExistence(timeout: 15))
-    let presented = recoveryKey(in: first).value as? String ?? ""
-    first.buttons["Choose Another Google Mailbox"].click()
-    XCTAssertTrue(text("connected on this device", in: first).waitForExistence(timeout: 15))
-    let entry = first.textFields["Last four characters"]
-    entry.click()
-    entry.typeText(String(presented.suffix(4)))
-    first.buttons["Confirm Recovery Key"].click()
+    if reported {
+      XCTAssertTrue(text("Approve this device", in: first).waitForExistence(timeout: 15))
+      first.buttons["Check for Approval"].click()
+      XCTAssertTrue(text("Sync is on", in: first).waitForExistence(timeout: 15))
+      // Settings opens from a mailbox connected on this Mac.
+      first.buttons["Choose Another Google Mailbox"].click()
+    } else {
+      XCTAssertTrue(recoveryKey(in: first).waitForExistence(timeout: 15))
+      let presented = recoveryKey(in: first).value as? String ?? ""
+      first.buttons["Choose Another Google Mailbox"].click()
+      XCTAssertTrue(text("connected on this device", in: first).waitForExistence(timeout: 15))
+      let entry = first.textFields["Last four characters"]
+      entry.click()
+      entry.typeText(String(presented.suffix(4)))
+      first.buttons["Confirm Recovery Key"].click()
+    }
     // Settings opens on Account & Devices, the screen the approved frames draw.
     XCTAssertTrue(first.buttons["Settings"].waitForExistence(timeout: 20))
     first.buttons["Settings"].click()
@@ -169,14 +180,19 @@ final class WindowTests: XCTestCase {
       NSPredicate(format: "label == %@", "Mac, This device, Current Device, This Mac")
     ).firstMatch
     XCTAssertTrue(current.waitForExistence(timeout: 15))
-    XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, Added ")).firstMatch.exists)
+    // A reported iPad reads its kind before its name.
+    let detail = reported ? "Last active " : "Added "
+    let other = (reported ? "iPad, iPad, " : "iPad, ") + detail
+    XCTAssertTrue(
+      rows.matching(NSPredicate(format: "label BEGINSWITH %@", other)).firstMatch
+        .waitForExistence(timeout: 15))
     XCTAssertTrue(settings.buttons["Remove iPad"].exists)
     XCTAssertTrue(text("Your devices hold the keys for sync.", in: settings).exists)
-    // The rows' parts are read only within each row's own element.
-    for part in ["This device", "This Mac", "Current Device", "iPad"] {
+    // The rows' parts, their kind symbols too, are read only within each row's own element.
+    for part in ["This device", "This Mac", "Current Device", "iPad", "Laptop computer"] {
       XCTAssertEqual(rows.matching(NSPredicate(format: "label == %@", part)).count, 0, part)
     }
-    XCTAssertEqual(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "Added ")).count, 0)
+    XCTAssertEqual(rows.matching(NSPredicate(format: "label BEGINSWITH %@", detail)).count, 0)
     let capture = XCTAttachment(screenshot: settings.screenshot())
     capture.name = "Trusted Devices rows (\(appearance))"
     capture.lifetime = .keepAlways
