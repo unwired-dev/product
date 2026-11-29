@@ -252,6 +252,21 @@ final class InboxTests: XCTestCase {
       title: "This link may not be what it seems",
       destination: "https://seeds.example.invalid/order",
       buttons: ["Cancel", "Copy Link", "Proceed"])
+    // #3161: a listed link is a system button read as a link. A long press opens its menu without
+    // following it, and the menu's Open Link asks for the same confirmation.
+    attachScreen("Link list", of: app, to: self)
+    XCTAssertEqual(bodyLink.elementType, .link)
+    bodyLink.press(forDuration: 1.2)
+    let openLink = app.buttons["Open Link"]
+    XCTAssertTrue(openLink.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Copy Link"].exists)
+    XCTAssertFalse(app.alerts.firstMatch.exists, "A long press followed the link")
+    attachScreen("Link menu", of: app, to: self)
+    openLink.tap()
+    let confirmation = app.alerts["Open this link in your browser?"]
+    XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
+    confirmation.buttons["Cancel"].tap()
+    XCTAssertTrue(confirmation.waitForNonExistence(timeout: 10))
     verifyRichBodyCanvas(app)
     // #966: a tap on the body closes an open menu or sheet without following the link. iPhone's
     // More lists only Message Zoom… (#3105): its Reply sheet offers the actions and opens Gmail's
@@ -367,6 +382,9 @@ final class InboxTests: XCTestCase {
     assertGmailActionsSettled(app)
     XCTAssertTrue(app.buttons["Undo"].exists)
     XCTAssertFalse(starred.exists)
+    // #3141: the outcome and its Undo are the glass toast above the search bar.
+    XCTAssertTrue(text("Archived", in: app).exists)
+    attachScreen("Archive Undo toast", of: app, to: self)
     app.buttons["Undo"].tap()
     XCTAssertTrue(starred.waitForExistence(timeout: 15))
     assertGmailActionsSettled(app)

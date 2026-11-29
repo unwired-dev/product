@@ -525,6 +525,13 @@ to the dimmed top half above the Labels sheet
 alert, the sender menu, the Block Domain sheet, the list and its edit mode are
 kept as attachments.
 
+In the same message, each link below the body is a system button read as a link
+([#3161](https://github.com/unwired-dev/product/issues/3161)): a tap asks in the
+system alert, a long press on **garden plan** opens its menu (**Open Link** and
+**Copy Link**) without following the link, and the menu's **Open Link** asks for
+the same confirmation, which the journey cancels. The link list and its menu are
+kept as attachments.
+
 Back in that message, the journey chooses **Pin**
 ([#2343](https://github.com/unwired-dev/product/issues/2343)): from the
 toolbar's last group on iPad and from the Reply sheet on iPhone; the reader then
@@ -536,7 +543,9 @@ Before archiving that message, the journey chooses **Move to Spam**
 ([#2662](https://github.com/unwired-dev/product/issues/2662)): from More on iPad,
 where it follows the read state, and from the Reply sheet on iPhone. The row
 leaves the Inbox, **Undo** brings it back, and the journey reopens it to archive
-and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment.
+and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment,
+and so is the archive's outcome with **Undo** in the glass toast above the search
+bar ([#3141](https://github.com/unwired-dev/product/issues/3141)).
 
 After its relaunch, that journey ends in Settings › Appearance
 ([#2210](https://github.com/unwired-dev/product/issues/2210)). Each choice row is a

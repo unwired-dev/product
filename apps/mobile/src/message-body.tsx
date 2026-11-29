@@ -33,6 +33,10 @@ import {
   Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
+  accessibilityHint,
+  accessibilityIdentifier,
+  accessibilityRemoveTraits,
   background,
   buttonStyle,
   contentShape,
@@ -42,6 +46,7 @@ import {
   frame,
   padding,
   shapes,
+  underline,
 } from '@expo/ui/swift-ui/modifiers';
 import {
   inspectLink,
@@ -70,7 +75,6 @@ import {
   AccessibilityInfo,
   ActivityIndicator,
   Linking,
-  Pressable,
   ScrollView,
   Text,
   View,
@@ -320,31 +324,36 @@ function MessageLinks({
           ],
         },
       ]}>
-      <Pressable
-        testID="message-link-control"
-        accessibilityRole="link"
-        accessibilityLabel={link.text === '' ? link.href : link.text}
-        accessibilityHint={link.href}
-        focusable
-        onPress={() => {
-          onChoose(link);
-        }}
-        style={({ pressed }) => [
-          styles.linkControl,
-          {
-            backgroundColor: pressed
-              ? colors.accentSelectionSubtle
-              : 'transparent',
-          },
-        ]}>
-        <Text
-          style={[
-            styles.secondary,
-            { color: colors.accentInk, textDecorationLine: 'underline' },
+      {/* The system button, read as a link, with the system's press feedback and focus (#3161). */}
+      <Host matchContents={{ vertical: true }}>
+        <Button
+          onPress={() => {
+            onChoose(link);
+          }}
+          modifiers={[
+            buttonStyle('plain'),
+            accessibilityHint(link.href),
+            accessibilityAddTraits(['isLink']),
+            accessibilityRemoveTraits(['isButton']),
+            accessibilityIdentifier('message-link-control'),
           ]}>
-          {link.text === '' ? link.href : link.text}
-        </Text>
-      </Pressable>
+          <SwiftUIText
+            modifiers={[
+              font({ textStyle: 'subheadline' }),
+              foregroundStyle(colors.accentInk),
+              underline({ isActive: true, pattern: 'solid' }),
+              padding({ horizontal: 10 }),
+              frame({
+                maxWidth: Infinity,
+                minHeight: 44,
+                alignment: 'leading',
+              }),
+              contentShape(shapes.rectangle()),
+            ]}>
+            {link.text === '' ? link.href : link.text}
+          </SwiftUIText>
+        </Button>
+      </Host>
     </ContextMenu>
   ));
 }
