@@ -333,6 +333,8 @@ export function createHost(
   );
 
   let nextRead = 0;
+  // Names this host's reads apart from a reloaded host's still running in the same process.
+  const reads = Math.random().toString(36).slice(2);
   // Each running read's progress handler, by request name.
   const progressing = new Map<string, ReadProgress>();
 
@@ -349,7 +351,7 @@ export function createHost(
     read: (request: string) => Promise<unknown>,
   ) => {
     nextRead += 1;
-    const request = `read-${nextRead}`;
+    const request = `read-${reads}-${nextRead}`;
     const cancel = () => {
       native().cancelGmailRequest(request);
     };
