@@ -428,8 +428,8 @@ function searchingScope(
 // A mail server search action as the system button, with its accent text as the label (#3169). It
 // spans the column, so the hosted label wraps at the width it is measured at; under No Results the
 // label is centred like the text above it. The host keeps the hosted label within the height it
-// first measured, so a longer query or a text size changed while the results show would clip the
-// label; a fresh host for each label and text size measures it again.
+// first measured, so a longer query, a narrower column or a text size changed while the results
+// show would clip the label; a fresh host for each label, width and text size measures it again.
 function SearchAction({
   label,
   centered = false,
@@ -441,26 +441,33 @@ function SearchAction({
 }) {
   const colors = usePalette();
   const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
   return (
-    <Host
-      key={`${fontScale} ${label}`}
-      matchContents={{ vertical: true }}>
-      <SwiftUIButton
-        onPress={onPress}
-        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
-        <RNHostView
-          boundedByHost
-          matchContents={{ vertical: true }}>
-          <View
-            accessibilityElementsHidden
-            style={[styles.searchAction, centered && styles.centered]}>
-            <Text style={[textStyles.body, { color: colors.accentInk }]}>
-              {label}
-            </Text>
-          </View>
-        </RNHostView>
-      </SwiftUIButton>
-    </Host>
+    <View
+      style={styles.noticeAction}
+      onLayout={(event) => {
+        setWidth(Math.round(event.nativeEvent.layout.width));
+      }}>
+      <Host
+        key={`${fontScale} ${width} ${label}`}
+        matchContents={{ vertical: true }}>
+        <SwiftUIButton
+          onPress={onPress}
+          modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+          <RNHostView
+            boundedByHost
+            matchContents={{ vertical: true }}>
+            <View
+              accessibilityElementsHidden
+              style={[styles.searchAction, centered && styles.centered]}>
+              <Text style={[textStyles.body, { color: colors.accentInk }]}>
+                {label}
+              </Text>
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
   );
 }
 
@@ -486,15 +493,13 @@ function OnlineResults({
   }
   if (found === undefined && !searching) {
     return (
-      <View style={styles.noticeAction}>
-        <SearchAction
-          label={t('search.online', { query })}
-          centered={centered}
-          onPress={() => {
-            void search.search();
-          }}
-        />
-      </View>
+      <SearchAction
+        label={t('search.online', { query })}
+        centered={centered}
+        onPress={() => {
+          void search.search();
+        }}
+      />
     );
   }
   return (
@@ -521,24 +526,20 @@ function OnlineResults({
         </View>
       ) : null}
       {!searching && found !== undefined && found.next.size > 0 ? (
-        <View style={styles.noticeAction}>
-          <SearchAction
-            label={t('search.more')}
-            onPress={() => {
-              void search.more();
-            }}
-          />
-        </View>
+        <SearchAction
+          label={t('search.more')}
+          onPress={() => {
+            void search.more();
+          }}
+        />
       ) : null}
       {!searching && found !== undefined && found.failures.length > 0 ? (
-        <View style={styles.noticeAction}>
-          <SearchAction
-            label={t('search.retry')}
-            onPress={() => {
-              void search.search();
-            }}
-          />
-        </View>
+        <SearchAction
+          label={t('search.retry')}
+          onPress={() => {
+            void search.search();
+          }}
+        />
       ) : null}
     </View>
   );
