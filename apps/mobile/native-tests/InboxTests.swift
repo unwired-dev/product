@@ -4552,6 +4552,11 @@ final class InboxTests: XCTestCase {
     ])
     XCTAssertLessThan(subtitle.frame.height, title.frame.height)
     attachScreen("Inbox", of: app, to: self)
+    // #3190: the hint's Dismiss, a system button, retires the hint.
+    app.buttons["Hinweis ausblenden"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Zum Öffnen der Befehle in der Kopfzeile nach unten wischen"]
+        .waitForNonExistence(timeout: 10))
 
     // Thread: the summary and the toolbar hold.
     jordan.tap()
