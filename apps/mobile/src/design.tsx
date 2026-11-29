@@ -891,8 +891,10 @@ export function Toast({
         />
       </View>
       <View style={styles.toastText}>
+        {/* At most the two lines DESIGN.md gives a toast; VoiceOver reads it whole. */}
         <Text
           accessibilityLabel={messageLabel}
+          numberOfLines={2}
           style={[styles.toastMessage, ink]}>
           {message}
         </Text>

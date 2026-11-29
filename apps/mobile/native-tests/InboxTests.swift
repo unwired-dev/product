@@ -382,6 +382,9 @@ final class InboxTests: XCTestCase {
     assertGmailActionsSettled(app)
     XCTAssertTrue(app.buttons["Undo"].exists)
     XCTAssertFalse(starred.exists)
+    // #3141: the outcome and its Undo are the glass toast above the search bar.
+    XCTAssertTrue(text("Archived", in: app).exists)
+    attachScreen("Archive Undo toast", of: app, to: self)
     app.buttons["Undo"].tap()
     XCTAssertTrue(starred.waitForExistence(timeout: 15))
     assertGmailActionsSettled(app)

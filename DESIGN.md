@@ -416,7 +416,9 @@ form accessories, keyboards, status bar).
   message that does not fit one line wraps to a 64pt two-line toast. A toast
   that reports progress draws a 3pt bar 4pt above its bottom edge, `accent/fill`
   on a `fill/track` track. The Undo
-  Send toast offers Undo during the Undo Send Window. Window preferences follow the
+  Send toast offers Undo during the Undo Send Window. On iPhone and iPad a change
+  that took a message out of the Inbox shows its outcome as a toast with Undo
+  until the next outcome. Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows
