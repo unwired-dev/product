@@ -875,7 +875,9 @@ Unread** then makes the menu offer **Mark as Read**. The captures "More menu" an
 after Mark as Unread" are named with the appearance.
 
 Settings › Signatures then lists the IMAP Sending Identity with None
-([#2059](https://github.com/unwired-dev/product/issues/2059)). Its signature is typed,
+([#2059](https://github.com/unwired-dev/product/issues/2059)). Its row is a system button
+that carries the selected trait once chosen
+([#3165](https://github.com/unwired-dev/product/issues/3165)). Its signature is typed,
 made bold and stored when the editor is left; the row shows its first line, Delete
 clears it, and the list passes an accessibility audit.
 
