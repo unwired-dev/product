@@ -1136,23 +1136,21 @@ export function PaletteHint() {
           {t('commands.hintDetail')}
         </Text>
       </View>
-      <Pressable
-        accessibilityLabel={t('commands.dismissHint')}
-        accessibilityRole="button"
-        onPress={() => {
-          void hint.dismiss();
-        }}
-        style={[
-          styles.dismiss,
-          large && styles.dismissStacked,
-          { backgroundColor: colors.fillQuiet },
-        ]}>
-        <SFSymbol
-          name="xmark"
-          color={colors.textSecondary}
-          size={14}
-        />
-      </Pressable>
+      <View style={large ? styles.dismissStacked : undefined}>
+        <PaletteButton
+          label={t('commands.dismissHint')}
+          onPress={() => {
+            void hint.dismiss();
+          }}>
+          <View style={[styles.dismiss, { backgroundColor: colors.fillQuiet }]}>
+            <SFSymbol
+              name="xmark"
+              color={colors.textSecondary}
+              size={14}
+            />
+          </View>
+        </PaletteButton>
+      </View>
     </View>
   );
 }

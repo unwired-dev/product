@@ -171,7 +171,9 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 
 The iPhone German strings journey adds a Gmail mailbox to the Microsoft one,
 relaunches with `-interfaceLanguage de` and checks the Inbox, a Thread, a New
-Message with the keyboard up and Settings against the frames. Build the
+Message with the keyboard up and Settings against the frames. In the Inbox, the
+swipe hint's **Hinweis ausblenden**, a system button, retires the hint
+([#3190](https://github.com/unwired-dev/product/issues/3190)). Build the
 `registration-performance` Mock Mail Session as the
 [mobile entry point](mock-mail-sessions.md#mobile-entry-point) describes, then run it in Dark and in
 Light:
