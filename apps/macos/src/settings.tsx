@@ -575,6 +575,8 @@ export function SettingsRow({
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
+  // Each Label is its own accessibility element; a row read as one draws plain text under it.
+  const Line = accessibilityLabel === undefined ? Label : Text;
   return (
     <View style={styles.row}>
       {separated ? <Hairline /> : null}
@@ -589,8 +591,11 @@ export function SettingsRow({
       <View
         accessible={accessibilityLabel !== undefined}
         accessibilityLabel={accessibilityLabel}
+        accessibilityRole={
+          accessibilityLabel === undefined ? undefined : 'text'
+        }
         style={[styles.rowText, disabled && { opacity: 0.4 }]}>
-        <Label
+        <Line
           style={[
             textStyles.body,
             {
@@ -604,9 +609,9 @@ export function SettingsRow({
             },
           ]}>
           {title}
-        </Label>
+        </Line>
         {subtitle === undefined ? null : (
-          <Label
+          <Line
             style={[
               textStyles.subheadline,
               {
@@ -618,7 +623,7 @@ export function SettingsRow({
             ]}
             numberOfLines={subtitleLines}>
             {subtitle}
-          </Label>
+          </Line>
         )}
       </View>
       {children === undefined ? null : (

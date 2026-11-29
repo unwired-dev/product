@@ -688,9 +688,12 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 It signs in with Google and confirms the Recovery Key. Account & Devices then lists
 the Mac in hand, read as one element ending **Current Device, This Mac**, and the
 synthetic iPad, which has not reported its kind, read as **iPad, Added …** with its
-**Remove iPad** button. The rows are kept as an attachment named with the appearance.
-Last activity, each kind's symbol and the absent Remove on the Mac in hand are covered
-by the Mac Jest tests.
+**Remove iPad** button, under the footer the approved frames draw. No row's title,
+second line or **Current Device** is read as an element of its own. The rows are kept
+as an attachment named with the appearance. The Mac Jest tests cover the rows' labels
+for a device that reported its activity today or earlier, and that the Mac in hand
+offers no Remove. The synthetic backend cannot seal another device's activity record,
+so the captures show no **Last active** row.
 
 ## Mac composer recovery journey
 

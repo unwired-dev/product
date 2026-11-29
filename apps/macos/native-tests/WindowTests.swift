@@ -164,6 +164,12 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(current.waitForExistence(timeout: 15))
     XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, Added ")).firstMatch.exists)
     XCTAssertTrue(first.buttons["Remove iPad"].exists)
+    XCTAssertTrue(text("Your devices hold the keys for sync.", in: first).exists)
+    // The rows' parts are read only within each row's own element.
+    for part in ["This Mac", "Current Device", "iPad"] {
+      XCTAssertEqual(rows.matching(NSPredicate(format: "label == %@", part)).count, 0, part)
+    }
+    XCTAssertEqual(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "Added ")).count, 0)
     let capture = XCTAttachment(screenshot: first.screenshot())
     capture.name = "Trusted Devices rows (\(appearance))"
     capture.lifetime = .keepAlways
