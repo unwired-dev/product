@@ -844,7 +844,8 @@ device.
 
 It then checks the steps of the [Mac journey](#mac-imap-spam-and-trash-folder-journey)
 on iPhone and iPad, including the catalogued provider's filled-in servers and found note
-([#2189](https://github.com/unwired-dev/product/issues/2189)), with these differences. Settings names the connection's folders
+([#2189](https://github.com/unwired-dev/product/issues/2189)) and the SMTP **Security** pop-up, whose system
+menu changes it to **STARTTLS** and back ([#3162](https://github.com/unwired-dev/product/issues/3162)), with these differences. Settings names the connection's folders
 as the iPhone row's value and as the iPad row's summary beside its button. Close
 dismisses the sheet and Save saves it; the iPhone row opens the sheet from Settings,
 the iPad row's Change… button does. Each step's capture is named with the
