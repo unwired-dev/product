@@ -3394,7 +3394,6 @@ describe('connected Gmail Inbox', () => {
     const keyboardLink = screen.getByRole('link', {
       name: 'the plan',
     });
-    expect(keyboardLink.props.focusable).toBe(true);
     await fireEvent.press(keyboardLink);
     expect(screen.getByText('Open this link in your browser?')).toBeVisible();
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));

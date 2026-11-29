@@ -34,12 +34,6 @@ export const styles = StyleSheet.create({
   attachmentText: { flexShrink: 1, gap: 2 },
   attachmentName: { ...textStyles.subheadlineEmphasized },
   link: { textDecorationLine: 'underline' },
-  linkControl: {
-    borderRadius: radius.control,
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
   rich: { width: '100%' },
   hidden: { opacity: 0 },
   fill: { flex: 1 },
