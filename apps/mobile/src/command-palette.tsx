@@ -146,6 +146,9 @@ const scrim = 'rgba(0, 0, 0, 0.3)';
 const popoverWidth = (width: number) => (width > 1000 ? 460 : 420);
 // iPadOS draws a window's controls in its navigation bar's row, outside the safe area.
 const windowControlsRow = 50;
+// The esc key cap's 16pt line grows no taller than the ~30pt inside the query field's 36pt focus
+// ring (#3198).
+const keyCapScale = 1.85;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
@@ -178,16 +181,17 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   // The esc key cap's touch target reaches 44pt into the field's end padding without moving it, and
-  // leaves the query's end to the query, at every text size (#1873).
-  escape: {
+  // leaves the query's end to the query, at every text size (#1873). The system button's label
+  // sets the 44pt minimum and the 12pt end padding, which the slot's end margin takes back. The label
+  // has no vertical padding: where the field bounds the button, at large text sizes, it would push
+  // the key cap below the field's centre (#3198).
+  escape: { marginVertical: -spacing.m, marginEnd: -spacing.m },
+  escapeTarget: {
     minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'flex-end',
-    paddingVertical: spacing.m,
-    marginVertical: -spacing.m,
     paddingEnd: spacing.m,
-    marginEnd: -spacing.m,
   },
   // The commands on the frames' 16pt glass panel.
   popoverPanel: {
@@ -728,22 +732,25 @@ function Palette({
               value={choosing === undefined ? query : choiceQuery}
             />
             {anchor === undefined ? null : (
-              <Pressable
-                accessibilityLabel={t('common.cancel')}
-                accessibilityRole="button"
-                onPress={close}
-                style={styles.escape}>
-                <Text
-                  style={[
-                    styles.keyCap,
-                    {
-                      backgroundColor: colors.fillQuiet,
-                      color: colors.textSecondary,
-                    },
-                  ]}>
-                  {t('commands.escape')}
-                </Text>
-              </Pressable>
+              <View style={styles.escape}>
+                <PaletteButton
+                  label={t('common.cancel')}
+                  onPress={close}>
+                  <View style={styles.escapeTarget}>
+                    <Text
+                      maxFontSizeMultiplier={keyCapScale}
+                      style={[
+                        styles.keyCap,
+                        {
+                          backgroundColor: colors.fillQuiet,
+                          color: colors.textSecondary,
+                        },
+                      ]}>
+                      {t('commands.escape')}
+                    </Text>
+                  </View>
+                </PaletteButton>
+              </View>
             )}
           </View>
           {anchor === undefined ? (
