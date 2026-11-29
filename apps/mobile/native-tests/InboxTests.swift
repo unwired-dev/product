@@ -1279,8 +1279,14 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("Graphite", in: app).exists)
     XCTAssertTrue(text("First Letter", in: app).exists)
     let work = app.buttons["Work"].firstMatch
+    // XCUITest does not scroll a hosted SwiftUI button into view; the Mailboxes check left the
+    // Profile list under the navigation bar.
+    for _ in 0..<5 where !work.isHittable { app.swipeDown() }
     work.tap()
     XCTAssertTrue(color.waitForExistence(timeout: 10))
+    // The selected trait moves with the choice (#3165).
+    XCTAssertTrue(work.isSelected)
+    XCTAssertFalse(app.buttons["Primary Profile"].isSelected)
     for (popUp, value) in [(color, "Graphite"), (icon, "First Letter")] {
       XCTAssertEqual(popUp.value as? String, value)
       XCTAssertGreaterThanOrEqual(popUp.frame.height, 44)
@@ -1372,6 +1378,8 @@ final class InboxTests: XCTestCase {
     let primary = app.buttons["Primary Profile"]
     XCTAssertTrue(primary.waitForExistence(timeout: 15))
     XCTAssertEqual(primary.value as? String, "Startup Profile")
+    // Each Profile row is a system button; the chosen one carries the selected trait (#3165).
+    XCTAssertTrue(primary.isSelected)
     let portraitWidth = primary.frame.width
     if UIDevice.current.userInterfaceIdiom == .phone {
       XCTAssertTrue(app.navigationBars["Profiles"].exists)
@@ -3720,6 +3728,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(identity.waitForExistence(timeout: 15))
     XCTAssertEqual(identity.value as? String, "None")
     identity.tap()
+    // Each address row is a system button; the chosen one carries the selected trait (#3165).
+    waitUntil({ identity.isSelected }, timeout: 10)
     let signature = app.textViews.matching(
       NSPredicate(format: "label BEGINSWITH %@", "Signature for \(address)")
     ).firstMatch
