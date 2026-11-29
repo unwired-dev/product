@@ -253,9 +253,10 @@ final class InboxTests: XCTestCase {
       destination: "https://seeds.example.invalid/order",
       buttons: ["Cancel", "Copy Link", "Proceed"])
     verifyRichBodyCanvas(app)
-    // #966: a tap on the body closes an open menu or sheet without following the link. iPhone has
-    // no More (#1404): its Reply sheet offers the actions and opens Gmail's labels in a system
-    // sheet (#2781), whose dimmed top half the tap lands on, as the link can lie under the sheet.
+    // #966: a tap on the body closes an open menu or sheet without following the link. iPhone's
+    // More lists only Message Zoom… (#3105): its Reply sheet offers the actions and opens Gmail's
+    // labels in a system sheet (#2781), whose dimmed top half the tap lands on, as the link can lie
+    // under the sheet.
     let bodyText = app.webViews.links["garden plan"].firstMatch
     let phone = UIDevice.current.userInterfaceIdiom == .phone
     // The labels sheet's title reaches XCTest as a text inside a text of the same label.
@@ -263,7 +264,7 @@ final class InboxTests: XCTestCase {
     // iPad's More is the system menu, titled as the row menu names its actions.
     let panelItem = phone ? labels : app.buttons["Mark as Unread"]
     if phone {
-      XCTAssertFalse(app.buttons["More"].exists)
+      XCTAssertTrue(app.buttons["More"].exists)
       app.buttons["Reply"].tap()
       XCTAssertTrue(app.buttons["Reply All"].waitForExistence(timeout: 5))
       app.buttons["Labels"].tap()
