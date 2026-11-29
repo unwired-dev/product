@@ -4684,6 +4684,16 @@ final class InboxTests: XCTestCase {
     app.buttons["Labels"].tap()
     let newLabel = app.buttons["New Label…"]
     XCTAssertTrue(newLabel.waitForExistence(timeout: 10))
+    // #3195: a label is a system button, selected while the message has it; a tap applies it and
+    // the next removes it.
+    let travel = app.buttons["Travel"]
+    XCTAssertTrue(travel.waitForExistence(timeout: 10))
+    XCTAssertFalse(travel.isSelected)
+    travel.tap()
+    waitUntil({ travel.isSelected }, timeout: 10)
+    attachScreen("Labels with Travel applied", of: app, to: self)
+    travel.tap()
+    waitUntil({ !travel.isSelected }, timeout: 10)
     newLabel.tap()
     let name = app.textFields["Label name"]
     XCTAssertTrue(name.waitForExistence(timeout: 10))
@@ -4828,6 +4838,12 @@ final class InboxTests: XCTestCase {
     swipes("Labels sheet from New Label…", from: newLabel, shown: newLabel) {
       if !newLabel.exists { openLabels() }
     }
+    // #3195: a label row is a system button too; no swipe applies its label.
+    let travel = app.buttons["Travel"]
+    swipes("Labels sheet from a label", from: travel, shown: newLabel) {
+      if !newLabel.exists { openLabels() }
+    }
+    XCTAssertFalse(travel.isSelected, "A swipe applied Travel")
     swipes("New Label sheet", from: heading, shown: name, typing: true) {
       if !newLabel.exists { openLabels() }
       newLabel.tap()

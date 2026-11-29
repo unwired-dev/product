@@ -2212,11 +2212,11 @@ describe('connected Gmail Inbox', () => {
     ).toBeVisible();
     await act(async () => {
       await fireEvent.press(
-        screen.getByRole('checkbox', { name: 'Travel', checked: false }),
+        screen.getByRole('button', { name: 'Travel', selected: false }),
       );
     });
     expect(
-      screen.getByRole('checkbox', { name: 'Travel', checked: true }),
+      screen.getByRole('button', { name: 'Travel', selected: true }),
     ).toBeVisible();
     expect(screen.getByText('Labels: Travel')).toBeVisible();
     expect(gmail.labelsOf(oliver)).toStrictEqual(['INBOX', 'STARRED', travel]);
@@ -3113,7 +3113,7 @@ describe('connected Gmail Inbox', () => {
         selected: true,
       }),
     ).toBeDisabled();
-    expect(screen.queryByRole('checkbox', { name: 'Travel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Travel' })).toBeNull();
     await fireEvent.changeText(
       within(screen.getByTestId('move-sheet')).getByLabelText('Search'),
       'no such folder',

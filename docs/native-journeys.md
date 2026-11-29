@@ -904,8 +904,10 @@ stays within the window and is captured again
 `testNewLabel` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testNewLabel`. It connects the synthetic Gmail mailbox, opens a message and
 opens **New Label…** from its labels: from the Reply sheet's **Labels** on iPhone, from the
-toolbar's **Labels** on iPad ([#2441](https://github.com/unwired-dev/product/issues/2441)). It
-captures **Labels** empty, with **Apply** unavailable, and again with `Travel/Spain` typed and its
+toolbar's **Labels** on iPad ([#2441](https://github.com/unwired-dev/product/issues/2441)). Each
+label there is a system button ([#3195](https://github.com/unwired-dev/product/issues/3195)):
+**Travel** is not selected, a tap applies it and makes it selected, captured as "Labels with Travel
+applied", and the next tap removes it. It then opens **New Label…** and captures **Labels** empty, with **Apply** unavailable, and again with `Travel/Spain` typed and its
 **Create “Spain” inside “Travel”** row, each named with the appearance for comparison with the
 approved frames, then closes it with **Cancel**. The name is typed on the software keyboard, whose
 own delete and letter keys then edit it, and the name, **Cancel** and **Apply** stay in reach above
@@ -926,7 +928,7 @@ turning the filter off. It then opens a message. The Reply sheet, its **Labels**
 captured as "… after a swipe released early" with the appearance. A completed downward swipe
 then closes each one, and the same control opens it again. **New Label** opens with the software
 keyboard up: its first completed swipe lowers the keyboard and keeps the sheet, captured as
-"New Label sheet after a swipe lowered the keyboard", and the next closes it. The Reply sheet's **Close** and the Labels sheet's **New Label…** row, SwiftUI buttons, get the same swipes, and the Reply sheet's **Move to Spam** row, too low on the screen for the completed swipe, gets the swipe released early; none fires at the early release ([#3077](https://github.com/unwired-dev/product/issues/3077), [#3074](https://github.com/unwired-dev/product/issues/3074)); a tap on **Close** then closes the Reply sheet. **Cancel** then
+"New Label sheet after a swipe lowered the keyboard", and the next closes it. The Reply sheet's **Close**, the Labels sheet's **New Label…** row and its **Travel** label ([#3195](https://github.com/unwired-dev/product/issues/3195)), SwiftUI buttons, get the same swipes, after which **Travel** is still not applied, and the Reply sheet's **Move to Spam** row, too low on the screen for the completed swipe, gets the swipe released early; none fires at the early release ([#3077](https://github.com/unwired-dev/product/issues/3077), [#3074](https://github.com/unwired-dev/product/issues/3074)); a tap on **Close** then closes the Reply sheet. **Cancel** then
 closes **New Label**. The Move sheet, opened from the Reply sheet's **Move to…**, takes the same
 swipes from **Close** and **Back**, system buttons
 ([#3073](https://github.com/unwired-dev/product/issues/3073)), from its **Move to Travel** row, a
