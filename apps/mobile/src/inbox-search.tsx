@@ -3,6 +3,11 @@ import type { ViewScope } from '@private-email/mail-core/mailboxes';
 import type { ReactNode, RefObject } from 'react';
 import type { TextInputInstance } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   inboxMessages,
@@ -16,13 +21,13 @@ import {
   Keyboard,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
 import type { useInboxFilter } from './inbox-filters.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 
-import { Action } from './action.tsx';
 import { useCommandPalette, usePaletteHeader } from './command-palette.tsx';
 import { SearchToolbar, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import {
@@ -45,7 +50,7 @@ import { ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import { useGmailSearch } from './mailbox.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
-import { usePalette } from './theme.ts';
+import { textStyles, usePalette } from './theme.ts';
 
 // How far UIKit floats the toolbar's open search field above the keyboard.
 const fieldLift = 10;
@@ -420,6 +425,39 @@ function searchingScope(
     : (only?.address ?? scopeName);
 }
 
+// A mail server search action as the system button, with its accent text as the label (#3169). A
+// text size changed while the results show keeps the hosted label's old size; a fresh host measures
+// it again.
+function SearchAction({
+  label,
+  onPress,
+}: {
+  readonly label: string;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { fontScale } = useWindowDimensions();
+  return (
+    <Host
+      key={fontScale}
+      matchContents>
+      <SwiftUIButton
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        <RNHostView matchContents>
+          <View
+            accessibilityElementsHidden
+            style={styles.searchAction}>
+            <Text style={[textStyles.body, { color: colors.accentInk }]}>
+              {label}
+            </Text>
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
+  );
+}
+
 // Gmail's own search, asked for explicitly below the results saved on this device, which it never
 // replaces. Each mailbox that Gmail could not search says why. While the mail servers are searched,
 // Searching names the scope.
@@ -441,8 +479,7 @@ function OnlineResults({
   if (found === undefined && !searching) {
     return (
       <View style={styles.noticeAction}>
-        <Action
-          variant="list"
+        <SearchAction
           label={t('search.online', { query })}
           onPress={() => {
             void search.search();
@@ -476,8 +513,7 @@ function OnlineResults({
       ) : null}
       {!searching && found !== undefined && found.next.size > 0 ? (
         <View style={styles.noticeAction}>
-          <Action
-            variant="list"
+          <SearchAction
             label={t('search.more')}
             onPress={() => {
               void search.more();
@@ -487,8 +523,7 @@ function OnlineResults({
       ) : null}
       {!searching && found !== undefined && found.failures.length > 0 ? (
         <View style={styles.noticeAction}>
-          <Action
-            variant="list"
+          <SearchAction
             label={t('search.retry')}
             onPress={() => {
               void search.search();
