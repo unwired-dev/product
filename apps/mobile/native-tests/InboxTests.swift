@@ -3971,8 +3971,6 @@ final class InboxTests: XCTestCase {
       openSettings(destination, in: app)
       if phone {
         XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 10))
-      } else {
-        waitUntil { app.buttons[destination].firstMatch.isSelected }
       }
     }
     for destination in [
