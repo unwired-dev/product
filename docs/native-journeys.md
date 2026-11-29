@@ -892,7 +892,10 @@ connection's sidebar header names the problem, its Inbox row does not, and the A
 Inboxes subtitle ends in **IMAP needs sign-in**; on iPhone the header names it too, the
 Inbox row does not, and a banner above the folders offers **Enter the Password…**
 ([#2099](https://github.com/unwired-dev/product/issues/2099)). Each is captured with the
-appearance.
+appearance. On iPhone a short drag that starts on the banner's system button and comes to rest
+fires nothing, and a tap opens Email Accounts; relaunched at the largest text size, the button
+stays within the window and is captured again
+([#3147](https://github.com/unwired-dev/product/issues/3147)).
 
 ## iPhone and iPad New Label journey
 
