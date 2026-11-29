@@ -1814,10 +1814,12 @@ final class InboxTests: XCTestCase {
     if UIDevice.current.userInterfaceIdiom == .phone {
       // #3202, #3077: Change is a system button in the composer sheet; a swipe released early from
       // it opens nothing.
-      let change = app.buttons["Change"]
-      let rest = settledFrame(of: change)
-      swipeReleasedEarly(from: change.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-      XCTAssertEqual(settledFrame(of: change), rest, "The composer moved after a swipe released early")
+      // The drag may scroll the composer's content; the sheet stays where it was.
+      let sheet = app.otherElements["composer-overlay"]
+      let rest = settledFrame(of: sheet)
+      swipeReleasedEarly(
+        from: app.buttons["Change"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      XCTAssertEqual(settledFrame(of: sheet), rest, "The composer sheet moved after a swipe released early")
       XCTAssertFalse(
         app.buttons["Choose Date and Time…"].exists, "A swipe released early from Change opened the times")
     }
