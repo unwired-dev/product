@@ -509,7 +509,11 @@ open message's sender, chooses **Block Sender…**, and confirms
 then lists the address as `0 since`. The journey then chooses **Block Domain…**
 from the same menu ([#2816](https://github.com/unwired-dev/product/issues/2816)),
 whose sheet `Block example.invalid` offers the domain with its subdomains, and
-blocks it. Settings › Blocked Senders lists the domain, **With subdomains**,
+blocks it. Its two choices are system buttons
+([#3155](https://github.com/unwired-dev/product/issues/3155)): the chosen one is
+selected, a downward swipe released early from **example.invalid only** leaves the
+choice, and a tap on it changes the rule to `Blocks @example.invalid only` before
+the journey chooses the subdomains again. Settings › Blocked Senders lists the domain, **With subdomains**,
 above the address; **Edit** switches to **Done** and back, and a swipe's
 **Delete** on each leaves **No Blocked Senders**. Closing Settings returns to
 the open message on iPad; iPhone reopens it from the Inbox. iPad opens Settings

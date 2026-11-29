@@ -3928,13 +3928,15 @@ describe('product registration', () => {
         return screen.findByRole('header', { name: title });
       };
       await sheet();
-      const choice = (name: string) => screen.getByRole('radio', { name });
+      const choice = (name: string) =>
+        screen.getByRole('button', { name }).props.accessibilityState
+          ?.selected === true;
       expect({
         from: screen.getByText(
           'From “Oliver Park” <oliver@mail.example.invalid>',
         ),
-        subdomains: choice('mail.example.invalid and its subdomains').props
-          .accessibilityState.checked,
+        subdomains: choice('mail.example.invalid and its subdomains'),
+        only: choice('mail.example.invalid only'),
         rule: screen.getByText(
           'Blocks @mail.example.invalid and every subdomain',
         ),
@@ -3947,15 +3949,14 @@ describe('product registration', () => {
       }).toStrictEqual({
         from: expect.anything(),
         subdomains: true,
+        only: false,
         rule: expect.anything(),
         keeps: expect.anything(),
         exempt: expect.anything(),
         exempting: true,
       });
       // The domain alone leaves out the contact at its subdomain.
-      await act(async () => {
-        await fireEvent.press(choice('mail.example.invalid only'));
-      });
+      await press('mail.example.invalid only');
       expect({
         rule: screen.getByText('Blocks @mail.example.invalid only'),
         keeps: screen.getByText(
@@ -4032,9 +4033,7 @@ describe('product registration', () => {
         'Contacts couldn’t be read, so new mail from your contacts at mail.example.invalid and its subdomains will go to Trash too.',
         expect.anything(),
       );
-      await act(async () => {
-        await fireEvent.press(choice('mail.example.invalid only'));
-      });
+      await press('mail.example.invalid only');
       expect(
         screen.getByText(
           'Contacts couldn’t be read, so new mail from your contacts at mail.example.invalid would go to Trash too. To read them again, choose Block, then Try Again.',
@@ -4071,23 +4070,16 @@ describe('product registration', () => {
       await sheet();
       await expect(screen.findByText(warning)).resolves.toBeVisible();
       failing.mockRestore();
-      await act(async () => {
-        await fireEvent.press(choice('mail.example.invalid only'));
-      });
+      await press('mail.example.invalid only');
       await confirm(0);
       await waitFor(() => {
         expect(screen.getByRole('button', { name: title })).toBeEnabled();
       });
       expect({
-        only: choice('mail.example.invalid only').props.accessibilityState
-          .checked,
+        only: choice('mail.example.invalid only'),
         warning: screen.queryByText(/Contacts couldn’t be read/u),
       }).toStrictEqual({ only: true, warning: null });
-      await act(async () => {
-        await fireEvent.press(
-          choice('mail.example.invalid and its subdomains'),
-        );
-      });
+      await press('mail.example.invalid and its subdomains');
       expect(screen.getByLabelText('Contacts at This Domain')).toBeVisible();
       await press(title);
       await waitFor(() => {
