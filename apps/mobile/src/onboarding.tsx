@@ -354,7 +354,7 @@ export function Welcome({
   const reduced = useReducedMotion();
   // iPhone's footer height, which Welcome's content offsets.
   const [footer, setFooter] = useState(0);
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const breathing = restoring && !reduced;
   const ink = { color: colors.brandOnDeep };
   // Welcome's own content keeps its place while launch progress shows, unseen and unreachable.
@@ -373,12 +373,12 @@ export function Welcome({
     { icon: 'tray.2', text: t('onboarding.welcome.mailProfiles') },
     { icon: 'arrow.clockwise', text: t('onboarding.welcome.privateSync') },
   ];
-  // The system button, with the link as its label. A text size changed while Welcome is open keeps
-  // the hosted label's old height; a fresh host measures it again.
+  // The system button, with the link as its label. A text size or window width changed while
+  // Welcome is open keeps the hosted label's old height; a fresh host measures it again.
   const privacy =
     onPrivacy === undefined ? null : (
       <Host
-        key={fontScale}
+        key={`${fontScale} ${width}`}
         matchContents={{ vertical: true }}>
         <SwiftUIButton
           onPress={onPrivacy}
@@ -675,9 +675,9 @@ export function OnboardingAction({
     quiet: [ipad ? colors.fillQuiet : 'transparent', colors.textPrimary],
   } as const;
   const [background, ink] = fills[fill];
-  // A text size changed while the page is open keeps the hosted label's old height; a fresh host
-  // measures it again.
-  const { fontScale } = useWindowDimensions();
+  // A text size or window width changed while the page is open keeps the hosted label's old height;
+  // a fresh host measures it again.
+  const { fontScale, width } = useWindowDimensions();
   // iPad's 41.4pt Continue keeps a 44pt target: the label reaches past the capsule, which keeps
   // its place.
   const slop = ipad && fill === 'brand' ? (44 - 36 * ipadListScale) / 2 : 0;
@@ -685,7 +685,7 @@ export function OnboardingAction({
   // strength; the frames draw a disabled action at 40%, so the capsule adds 80%.
   return (
     <Host
-      key={fontScale}
+      key={`${fontScale} ${width}`}
       matchContents={{ vertical: true }}
       style={[
         { marginVertical: -slop },
