@@ -180,7 +180,6 @@ const styles = StyleSheet.create({
   action: {
     minHeight: 52,
     flexDirection: 'row',
-    gap: spacing.s,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.l,
