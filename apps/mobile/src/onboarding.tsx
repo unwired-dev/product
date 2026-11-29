@@ -348,6 +348,7 @@ export function Welcome({
   const reduced = useReducedMotion();
   // iPhone's footer height, which Welcome's content offsets.
   const [footer, setFooter] = useState(0);
+  const { fontScale } = useWindowDimensions();
   const breathing = restoring && !reduced;
   const ink = { color: colors.brandOnDeep };
   // Welcome's own content keeps its place while launch progress shows, unseen and unreachable.
@@ -366,10 +367,13 @@ export function Welcome({
     { icon: 'tray.2', text: t('onboarding.welcome.mailProfiles') },
     { icon: 'arrow.clockwise', text: t('onboarding.welcome.privateSync') },
   ];
-  // The system button, with the link as its label.
+  // The system button, with the link as its label. A text size changed while Welcome is open keeps
+  // the hosted label's old height; a fresh host measures it again.
   const privacy =
     onPrivacy === undefined ? null : (
-      <Host matchContents={{ vertical: true }}>
+      <Host
+        key={fontScale}
+        matchContents={{ vertical: true }}>
         <SwiftUIButton
           onPress={onPrivacy}
           modifiers={[
