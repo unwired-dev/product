@@ -430,14 +430,12 @@ final class InboxTests: XCTestCase {
           return !dark.isEmpty && !dark.contains(!expected)
         }, timeout: 10)
     }
-    // React Native announces a radio row's role and state as its value.
+    // Each row is a system button; the chosen one carries the selected trait (#3154).
     func row(_ name: String) -> XCUIElement {
-      app.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@ AND value BEGINSWITH %@", name, "radio button"))
-        .firstMatch
+      app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
     }
     func checked(_ name: String) {
-      waitUntil({ row(name).value as? String == "radio button, checked" }, timeout: 10)
+      waitUntil({ row(name).isSelected }, timeout: 10)
     }
     func choose(_ name: String) {
       row(name).tap()
@@ -1732,6 +1730,14 @@ final class InboxTests: XCTestCase {
       app.buttons["Set Reminder"].tap()
     } else {
       capture("Remind Me to Send sheet")
+      // #3135, #3077: the times are system buttons; a swipe released early from one sets nothing.
+      XCTAssertTrue(
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, ")).firstMatch
+          .exists)
+      let rest = settledFrame(of: tomorrow)
+      swipeReleasedEarly(from: tomorrow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      XCTAssertEqual(settledFrame(of: tomorrow), rest, "Remind Me to Send moved after a swipe released early")
+      XCTAssertFalse(labelled("Reminder for ").exists, "A swipe released early set a reminder")
       tomorrow.tap()
     }
     let banner = labelled("Reminder for tomorrow, ")
@@ -2521,6 +2527,11 @@ final class InboxTests: XCTestCase {
     let item = app.buttons[destination]
     XCTAssertTrue(item.waitForExistence(timeout: 15))
     item.tap()
+    // iPad's sidebar items are system buttons; the shown destination carries the selected trait
+    // (#3166).
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      waitUntil({ item.isSelected }, timeout: 10)
+    }
   }
 
   // Assistance in the editor needs Mail Assistance Enablement; this build's model is synthetic.
@@ -3963,8 +3974,6 @@ final class InboxTests: XCTestCase {
       openSettings(destination, in: app)
       if phone {
         XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 10))
-      } else {
-        waitUntil { app.buttons[destination].firstMatch.isSelected }
       }
     }
     for destination in [
@@ -4612,8 +4621,6 @@ final class InboxTests: XCTestCase {
     connectGmail(app)
     let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
-    rowan.tap()
-    XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
     let replyAll = app.buttons["Reply All"]
     // The Labels and New Label sheets share the Labels heading.
     let heading = app.staticTexts["Labels"].firstMatch
@@ -4669,6 +4676,31 @@ final class InboxTests: XCTestCase {
       open()
       XCTAssertTrue(shown.waitForExistence(timeout: 10), "\(sheet) did not open again")
     }
+    // #3127: a swipe released early from the Filters sheet's Apply, a system button, neither
+    // applies the edit nor closes the sheet; a tap on Apply applies it.
+    let filter = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Filter")).firstMatch
+    filter.tap()
+    let summary = app.buttons["Filtered by Unread"]
+    XCTAssertTrue(summary.waitForExistence(timeout: 10))
+    let apply = app.buttons["Apply Filters"]
+    let unread = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "Unread")).firstMatch
+    let openFilters = {
+      if apply.exists { return }
+      summary.tap()
+      XCTAssertTrue(unread.waitForExistence(timeout: 10))
+      // Clearing Unread turns the filter off once applied.
+      unread.tap()
+      self.waitUntil { unread.value as? String == "checkbox, unchecked" }
+    }
+    swipes("Filters sheet from Apply", from: apply, shown: apply, open: openFilters)
+    _ = settledFrame(of: apply)
+    apply.tap()
+    XCTAssertTrue(apply.waitForNonExistence(timeout: 5), "Apply did not close the Filters sheet")
+    XCTAssertTrue(summary.waitForNonExistence(timeout: 5), "Apply did not apply the edit")
+    rowan.tap()
+    XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
     swipes("Reply sheet", from: replyAll, shown: replyAll, open: openReply)
     // #3077, #3074: a swipe released early fires none of the SwiftUI buttons, Close, the tiles,
     // the rows or New Label…; a tap on Close still closes.

@@ -1,20 +1,28 @@
 import type { SplitDisplayMode } from 'react-native-screens/experimental';
 
-import { ipadListScale, radius } from '@private-email/mail-core/theme';
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
+import { ipadListScale } from '@private-email/mail-core/theme';
 import { createContext, use, useMemo, useState } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { usePalette } from './theme.ts';
 
+// The touch target reaches 6pt past the frame's toolbar-button box, which keeps its place.
+const slop = 6;
+
 const styles = StyleSheet.create({
+  host: { margin: -slop },
   toggle: {
-    width: 32 * ipadListScale,
-    height: 28 * ipadListScale,
+    width: 32 * ipadListScale + 2 * slop,
+    height: 28 * ipadListScale + 2 * slop,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.control * ipadListScale,
   },
 });
 
@@ -28,7 +36,7 @@ export const SidebarToggleContext = createContext<
 >(undefined);
 
 // The sidebar toggle, at the trailing end of the sidebar's top row while it shows, or beside the
-// list's command input while it hides.
+// list's command input while it hides: the system button, with the symbol as its label (#3143).
 export function SidebarToggle() {
   const sidebar = use(SidebarToggleContext);
   const colors = usePalette();
@@ -37,24 +45,31 @@ export function SidebarToggle() {
     return null;
   }
   return (
-    <Pressable
-      accessibilityLabel={t(
-        sidebar.shown ? 'native.hideSidebar' : 'native.showSidebar',
-      )}
-      accessibilityRole="button"
-      hitSlop={6}
-      onPress={() => {
-        sidebar.toggle();
-      }}
-      style={({ pressed }) => [
-        styles.toggle,
-        pressed && { backgroundColor: colors.accentSelectionSubtle },
-      ]}>
-      <SFSymbol
-        name="sidebar.leading"
-        color={colors.textSecondary}
-      />
-    </Pressable>
+    <Host
+      matchContents
+      style={styles.host}>
+      <SwiftUIButton
+        onPress={() => {
+          sidebar.toggle();
+        }}
+        modifiers={[
+          buttonStyle('plain'),
+          spokenLabel(
+            t(sidebar.shown ? 'native.hideSidebar' : 'native.showSidebar'),
+          ),
+        ]}>
+        <RNHostView matchContents>
+          <View
+            accessibilityElementsHidden
+            style={styles.toggle}>
+            <SFSymbol
+              name="sidebar.leading"
+              color={colors.textPrimary}
+            />
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
   );
 }
 

@@ -1717,9 +1717,9 @@ describe('the mobile Profile Switcher', () => {
       await fireEvent.press(
         await screen.findByRole('button', { name: 'Appearance' }),
       );
-      await fireEvent.press(screen.getByRole('radio', { name: 'Compact' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Compact' }));
       await waitFor(() => {
-        expect(screen.getByRole('radio', { name: 'Compact' })).toBeChecked();
+        expect(screen.getByRole('button', { name: 'Compact' })).toBeSelected();
       });
       expect([
         preferences.listDensity(workId),

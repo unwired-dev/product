@@ -535,7 +535,9 @@ leaves the Inbox, **Undo** brings it back, and the journey reopens it to archive
 and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment.
 
 After its relaunch, that journey ends in Settings › Appearance
-([#2210](https://github.com/unwired-dev/product/issues/2210)). System and
+([#2210](https://github.com/unwired-dev/product/issues/2210)). Each choice row is a
+system button, and the journey reads the chosen one by its selected trait
+([#3154](https://github.com/unwired-dev/product/issues/3154)). System and
 Comfortable are checked, and both footers show. Under System, the Inbox and
 then Settings follow the device's appearance as the journey switches it. Light, with the device Dark,
 then Dark, with the device Light, turn Settings and the Inbox light, then dark.
@@ -905,7 +907,11 @@ Jest; the synthetic Gmail layer does not create labels.
 `testSheetSwipes` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testSheetSwipes` on iPhone; iPad, whose presenters there are popovers, skips it
 ([#2898](https://github.com/unwired-dev/product/issues/2898)). It connects the synthetic Gmail
-mailbox and opens a message. The Reply sheet, its **Labels** sheet and that sheet's
+mailbox. In the Inbox it turns **Filter** on and opens **Filters**, clears **Unread** and takes
+the same swipes from **Apply**, a system button
+([#3127](https://github.com/unwired-dev/product/issues/3127)): the swipe released early neither
+applies nor closes, the completed one discards, and a tap on **Apply** then applies the edit,
+turning the filter off. It then opens a message. The Reply sheet, its **Labels** sheet and that sheet's
 **New Label…** sheet each stay in place at a downward swipe held short and released at rest,
 captured as "… after a swipe released early" with the appearance. A completed downward swipe
 then closes each one, and the same control opens it again. **New Label** opens with the software
@@ -1084,7 +1090,9 @@ menu, **Remind Me to Send…** lists **Next Week**, and **This Weekend** from Su
 ([#3001](https://github.com/unwired-dev/product/issues/3001)) and sets **Tomorrow Morning** from the iPhone sheet or with
 the iPad popover's **Set Reminder**, and the composer stays open with the Draft's
 banner, **Change** and **Remove Reminder**
-([#2144](https://github.com/unwired-dev/product/issues/2144)). The choices' last
+([#2144](https://github.com/unwired-dev/product/issues/2144)). Before that, a downward swipe on
+the iPhone sheet released early from **Tomorrow Morning**, a system button, leaves the sheet in
+place and sets no reminder ([#3135](https://github.com/unwired-dev/product/issues/3135)). The choices' last
 line must name the device's time zone in full, such as "Times in Central European
 Standard Time (Prague)" ([#2147](https://github.com/unwired-dev/product/issues/2147)). The captures are
 named "Send menu", "Remind Me to Send sheet" or "popover" and "Draft with a Send
