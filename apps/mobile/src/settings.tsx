@@ -433,6 +433,57 @@ function SidebarItem({
   );
 }
 
+// The iPad sidebar's account row, which opens Account & Devices: the system button, with the row
+// as its label; selection shows as fill and the selected trait.
+function SidebarAccount({
+  account,
+  selected,
+  onPress,
+}: {
+  readonly account: string;
+  readonly selected: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  // Names wrap at accessibility text sizes rather than truncate.
+  const large = useLargeText();
+  const lines = large ? 0 : 1;
+  return (
+    <SettingsActionRow
+      label={t('settings.destinations.account')}
+      selected={selected}
+      disabled={false}
+      onPress={onPress}>
+      <View
+        style={[
+          styles.account,
+          selected && { backgroundColor: colors.accentSelectionSubtle },
+        ]}>
+        <AccountMonogram
+          name={account}
+          size={37}
+        />
+        <View style={large ? styles.wrappingLabel : styles.grow}>
+          <Text
+            numberOfLines={lines}
+            style={[
+              type.title,
+              { fontWeight: '600', color: colors.textPrimary },
+            ]}>
+            {account}
+          </Text>
+          <Text
+            numberOfLines={lines}
+            style={[type.detail, { color: colors.textSecondary }]}>
+            {t('settings.destinations.account')}
+          </Text>
+        </View>
+      </View>
+    </SettingsActionRow>
+  );
+}
+
 // The iPad sidebar's glass Back: to Welcome before sign-in, otherwise to mail.
 function SidebarBack({
   navigation,
@@ -610,47 +661,13 @@ export function SettingsWorkspace({
             <ScrollView contentContainerStyle={styles.sidebarList}>
               {onWelcome === undefined ? (
                 <>
-                  <SettingsActionRow
-                    label={t('settings.destinations.account')}
+                  <SidebarAccount
+                    account={account}
                     selected={selected === 'account'}
-                    disabled={false}
                     onPress={() => {
                       onDestination('account');
-                    }}>
-                    <View
-                      style={[
-                        styles.account,
-                        selected === 'account' && {
-                          backgroundColor: colors.accentSelectionSubtle,
-                        },
-                      ]}>
-                      <AccountMonogram
-                        name={account}
-                        size={37}
-                      />
-                      <View
-                        style={
-                          lines === 0 ? styles.wrappingLabel : styles.grow
-                        }>
-                        <Text
-                          numberOfLines={lines}
-                          style={[
-                            type.title,
-                            { fontWeight: '600', color: colors.textPrimary },
-                          ]}>
-                          {account}
-                        </Text>
-                        <Text
-                          numberOfLines={lines}
-                          style={[
-                            type.detail,
-                            { color: colors.textSecondary },
-                          ]}>
-                          {t('settings.destinations.account')}
-                        </Text>
-                      </View>
-                    </View>
-                  </SettingsActionRow>
+                    }}
+                  />
                   {sections.map((section) => (
                     <Fragment key={section.title}>
                       <Text

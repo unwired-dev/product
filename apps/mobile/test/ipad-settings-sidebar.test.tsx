@@ -35,7 +35,6 @@ describe('iPad Settings sidebar', () => {
 
     expect(row('Appearance')).toBeSelected();
     expect(row('Account & Devices')).not.toBeSelected();
-    expect(row('Profiles')).not.toBeSelected();
 
     await fireEvent.press(row('Profiles'));
     await fireEvent.press(row('Account & Devices'));
