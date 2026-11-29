@@ -427,8 +427,9 @@ function searchingScope(
 
 // A mail server search action as the system button, with its accent text as the label (#3169). It
 // spans the column, so the hosted label wraps at the width it is measured at; under No Results the
-// label is centred like the text above it. A text size changed while the results show keeps the
-// hosted label's old size; a fresh host measures it again.
+// label is centred like the text above it. The host keeps the hosted label within the height it
+// first measured, so a longer query or a text size changed while the results show would clip the
+// label; a fresh host for each label and text size measures it again.
 function SearchAction({
   label,
   centered = false,
@@ -442,7 +443,7 @@ function SearchAction({
   const { fontScale } = useWindowDimensions();
   return (
     <Host
-      key={fontScale}
+      key={`${fontScale} ${label}`}
       matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
