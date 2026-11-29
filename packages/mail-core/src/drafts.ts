@@ -1604,6 +1604,9 @@ export function createDrafts(
     string,
     Readonly<{ received: number; size: number }>
   > = new Map();
+  // The download progress handler of each running import's current run, by asset; reports from a
+  // stopped run are dropped.
+  const reporting = new Map<string, DownloadProgress>();
   // Imports cancelled while native code was still copying them; their bytes are discarded.
   const cancelled = new Set<string>();
   // Open editors replace an asset in their own history before the store changes it, so their
@@ -2532,12 +2535,12 @@ export function createDrafts(
       }),
     );
 
-  // Records a running import's download progress, or forgets it without `progress`.
+  // Records an import's download progress, or forgets it without `progress`.
   const setDownloading = (
     id: string,
     progress?: Readonly<{ received: number; size: number }>,
   ) => {
-    if (progress === undefined ? !downloading.has(id) : !importing.has(id)) {
+    if (progress === undefined && !downloading.has(id)) {
       return;
     }
     const next = new Map(downloading);
@@ -2558,6 +2561,13 @@ export function createDrafts(
       next.add(id);
     } else {
       next.delete(id);
+      // A stopped import's download progress goes with it.
+      reporting.delete(id);
+      if (downloading.has(id)) {
+        const shown = new Map(downloading);
+        shown.delete(id);
+        downloading = shown;
+      }
     }
     importing = next;
     for (const listener of listeners) {
@@ -2752,18 +2762,25 @@ export function createDrafts(
       return source;
     }
     // A download that rejects, as when the message can no longer be read, finds no file.
+    const heard: DownloadProgress = (received, size) => {
+      if (reporting.get(id) === heard) {
+        setDownloading(id, { received, size });
+      }
+    };
+    reporting.set(id, heard);
     const fetched = yield* Effect.promise(async () => {
       try {
-        return await download((received, size) => {
-          setDownloading(id, { received, size });
-        });
+        return await download(heard);
       } catch {
         return {
           source: { kind: 'unavailable' } satisfies AssetSource,
           release: () => undefined,
         };
       } finally {
-        setDownloading(id);
+        if (reporting.get(id) === heard) {
+          reporting.delete(id);
+          setDownloading(id);
+        }
       }
     });
     if (fetched.source.kind === 'received') {
@@ -3143,6 +3160,7 @@ export function createDrafts(
       importing = new Set();
     }
     downloading = new Map();
+    reporting.clear();
     releaseHolders();
     publish(next === undefined ? { kind: 'closed' } : { kind: 'loading' });
     if (started && next !== undefined) {

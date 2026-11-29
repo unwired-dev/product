@@ -341,7 +341,7 @@ const syntheticForward: Readonly<Record<string, SyntheticGmailMessage>> = {
     internalDate: '1759500000000',
     labelIds: ['INBOX', 'UNREAD'],
     text: 'The Q4 budget is attached.',
-    file: `Team,Budget\n${'Engineering,48000\n'.repeat(172_000)}`,
+    file: `Team,Budget\n${'Engineering,48000\n'.repeat(180_000)}`,
   },
 };
 // The `registration-unsubscribe` mailbox adds three newsletters with one-click unsubscribe offers.

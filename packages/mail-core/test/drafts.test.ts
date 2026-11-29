@@ -3922,7 +3922,19 @@ describe('adding files and images to Drafts', () => {
     await vi.waitFor(() => {
       expect(download).toHaveBeenCalledWith(expect.any(Function));
     });
+    const report = (received: number) => {
+      download.mock.calls[0]?.[0]?.(received, 4);
+    };
+    report(2);
+    expect(drafts.getDownloads().get(plan.id)).toStrictEqual({
+      received: 2,
+      size: 4,
+    });
+    // Cancelling forgets the download's progress, and a later report from it shows nothing.
     await expect(drafts.cancelImport(plan.id)).resolves.toBe(true);
+    expect(drafts.getDownloads().has(plan.id)).toBe(false);
+    report(3);
+    expect(drafts.getDownloads().has(plan.id)).toBe(false);
     fetched.resolve(undefined);
     await vi.waitFor(() => {
       expect(release).toHaveBeenCalledWith();

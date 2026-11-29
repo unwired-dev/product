@@ -130,12 +130,12 @@ const attachmentKey = (id: string, locator: string) =>
 // Hears a download's bytes received so far of its listed size.
 export type DownloadProgress = (received: number, size: number) => void;
 
-// Hears a read's bytes as a download's, at most its listed size.
+// Hears a read's bytes as a download's, at most its listed size; an empty file has no progress.
 const sizedProgress = (
   progress: DownloadProgress | undefined,
   size: number,
 ): ReadProgress | undefined =>
-  progress === undefined
+  progress === undefined || size === 0
     ? undefined
     : (received) => {
         progress(Math.min(received, size), size);
