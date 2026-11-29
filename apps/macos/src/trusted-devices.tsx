@@ -16,7 +16,12 @@ import { Text, TextInput } from 'react-native';
 
 import type { SettingsButton } from './settings.tsx';
 
-import { AnnouncedAlert, useConfirmation, useNow } from './design.tsx';
+import {
+  AnnouncedAlert,
+  SFSymbol,
+  useConfirmation,
+  useNow,
+} from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { registrationStyles as styles } from './registration-styles.ts';
@@ -86,6 +91,7 @@ function RevocationProposal({
 }
 
 // Each kind's symbol; a device that has not reported its kind shows a neutral one.
+const kindSlot = { width: 18, height: 13 };
 const symbols = {
   iphone: 'iphone',
   ipad: 'ipad',
@@ -189,10 +195,18 @@ export function TrustedDevices({
         return (
           <SettingsRow
             key={device.id}
+            // The frames draw each kind's symbol 11pt, in an 18 by 13 slot.
             icon={
-              device.kind === undefined
-                ? 'laptopcomputer.and.iphone'
-                : symbols[device.kind]
+              <SFSymbol
+                name={
+                  device.kind === undefined
+                    ? 'laptopcomputer.and.iphone'
+                    : symbols[device.kind]
+                }
+                color={colors.accentInk}
+                size={11}
+                style={kindSlot}
+              />
             }
             title={device.name}
             subtitle={subtitle}
@@ -212,7 +226,10 @@ export function TrustedDevices({
             {device.current === true ? (
               <Text
                 accessibilityElementsHidden
-                style={[textStyles.body, { color: colors.textSecondary }]}>
+                style={[
+                  textStyles.body,
+                  { color: colors.textSecondary, fontWeight: '500' },
+                ]}>
                 {t('revocation.currentDevice')}
               </Text>
             ) : (

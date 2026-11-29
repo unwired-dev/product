@@ -153,24 +153,31 @@ final class WindowTests: XCTestCase {
     first.buttons["Sign in with Google"].click()
     XCTAssertTrue(recoveryKey(in: first).waitForExistence(timeout: 15))
     let presented = recoveryKey(in: first).value as? String ?? ""
+    first.buttons["Choose Another Google Mailbox"].click()
+    XCTAssertTrue(text("connected on this device", in: first).waitForExistence(timeout: 15))
     let entry = first.textFields["Last four characters"]
     entry.click()
     entry.typeText(String(presented.suffix(4)))
     first.buttons["Confirm Recovery Key"].click()
-    let rows = first.descendants(matching: .any)
+    // Settings opens on Account & Devices, the screen the approved frames draw.
+    XCTAssertTrue(first.buttons["Settings"].waitForExistence(timeout: 20))
+    first.buttons["Settings"].click()
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    let rows = settings.descendants(matching: .any)
     let current = rows.matching(
-      NSPredicate(format: "label ENDSWITH %@", ", Current Device, This Mac")
+      NSPredicate(format: "label == %@", "Mac, This device, Current Device, This Mac")
     ).firstMatch
     XCTAssertTrue(current.waitForExistence(timeout: 15))
     XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, Added ")).firstMatch.exists)
-    XCTAssertTrue(first.buttons["Remove iPad"].exists)
-    XCTAssertTrue(text("Your devices hold the keys for sync.", in: first).exists)
+    XCTAssertTrue(settings.buttons["Remove iPad"].exists)
+    XCTAssertTrue(text("Your devices hold the keys for sync.", in: settings).exists)
     // The rows' parts are read only within each row's own element.
-    for part in ["This Mac", "Current Device", "iPad"] {
+    for part in ["This device", "This Mac", "Current Device", "iPad"] {
       XCTAssertEqual(rows.matching(NSPredicate(format: "label == %@", part)).count, 0, part)
     }
     XCTAssertEqual(rows.matching(NSPredicate(format: "label BEGINSWITH %@", "Added ")).count, 0)
-    let capture = XCTAttachment(screenshot: first.screenshot())
+    let capture = XCTAttachment(screenshot: settings.screenshot())
     capture.name = "Trusted Devices rows (\(appearance))"
     capture.lifetime = .keepAlways
     add(capture)
