@@ -2125,16 +2125,13 @@ describe('connected Gmail Inbox', () => {
     imap.addFolder('Archive', ['archive']);
     imap.deliver('INBOX', { subject: 'Lunch on Friday' });
     // The server holds the move until the test lets it answer.
-    let answer = () => undefined as void;
-    const held = new Promise<void>((resolve) => {
-      answer = resolve;
-    });
+    const held = Promise.withResolvers<undefined>();
     let moving = false;
     const inbox = createImapInbox({
       ...imap.native,
       imapMove: async (...request) => {
         moving = true;
-        await held;
+        await held.promise;
         return imap.native.imapMove(...request);
       },
     });
@@ -2166,7 +2163,7 @@ describe('connected Gmail Inbox', () => {
       expect(screen.queryByText('Lunch on Friday')).toBeNull();
 
       // Once the server says where it moved the message, the waiting Undo moves it back.
-      answer();
+      held.resolve(undefined);
       await waitFor(() => {
         expect(
           screen.getByRole('button', { name: /Lunch on Friday/u }),
@@ -2177,7 +2174,7 @@ describe('connected Gmail Inbox', () => {
         ]);
       });
     } finally {
-      answer();
+      held.resolve(undefined);
       await cleanup();
       inbox.forget();
     }

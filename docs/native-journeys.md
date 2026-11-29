@@ -536,7 +536,9 @@ Before archiving that message, the journey chooses **Move to Spam**
 ([#2662](https://github.com/unwired-dev/product/issues/2662)): from More on iPad,
 where it follows the read state, and from the Reply sheet on iPhone. The row
 leaves the Inbox, **Undo** brings it back, and the journey reopens it to archive
-and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment.
+and undo again. The menu or sheet listing **Move to Spam** is kept as an attachment,
+and so is the archive's outcome with **Undo** in the glass toast above the search
+bar ([#3141](https://github.com/unwired-dev/product/issues/3141)).
 
 After its relaunch, that journey ends in Settings › Appearance
 ([#2210](https://github.com/unwired-dev/product/issues/2210)). Each choice row is a
