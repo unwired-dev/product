@@ -4838,12 +4838,19 @@ final class InboxTests: XCTestCase {
     swipes("Labels sheet from New Label…", from: newLabel, shown: newLabel) {
       if !newLabel.exists { openLabels() }
     }
-    // #3195: a label row is a system button too; no swipe applies its label.
-    let travel = app.buttons["Travel"]
-    swipes("Labels sheet from a label", from: travel, shown: newLabel) {
-      if !newLabel.exists { openLabels() }
-    }
-    XCTAssertFalse(travel.isSelected, "A swipe applied Travel")
+    // #3195: a label row is a system button too; a swipe released early from it neither applies
+    // its label nor moves the sheet.
+    if !newLabel.exists { openLabels() }
+    let travelLabel = app.buttons["Travel"]
+    XCTAssertTrue(travelLabel.waitForExistence(timeout: 10))
+    XCTAssertFalse(travelLabel.isSelected)
+    let labelsRest = settledFrame(of: newLabel)
+    swipeReleasedEarly(
+      from: travelLabel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(
+      settledFrame(of: newLabel), labelsRest, "Labels sheet moved after a swipe released early")
+    XCTAssertFalse(travelLabel.isSelected, "A swipe released early applied Travel")
+    attachScreen("Labels sheet from a label after a swipe released early", of: app, to: self)
     swipes("New Label sheet", from: heading, shown: name, typing: true) {
       if !newLabel.exists { openLabels() }
       newLabel.tap()
