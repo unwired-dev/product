@@ -478,7 +478,12 @@ describe('product registration', () => {
     const edited = form();
     // The pop-up's menu checks the chosen security, and choosing another changes it.
     const securityItems = await chooseSecurity('STARTTLS');
-    const chosen = form().security;
+    const chosen = [
+      form().security,
+      securityMenu().props.sections[0].items.map(
+        ({ checked }: { checked?: boolean }) => checked,
+      ),
+    ];
     await type('Password', 'synthetic-app-password');
     await press('Connect');
     expect({
@@ -554,7 +559,7 @@ describe('product registration', () => {
         ['SSL/TLS', true],
         ['STARTTLS', false],
       ],
-      chosen: 'SMTP security: STARTTLS',
+      chosen: ['SMTP security: STARTTLS', [false, true]],
       // Only an uncatalogued address the person stopped at is looked up, and not once a server
       // setting changed.
       lookups: ['example.org', 'posteo.de'],
