@@ -130,6 +130,17 @@ const attachmentKey = (id: string, locator: string) =>
 // Hears a download's bytes received so far of its listed size.
 export type DownloadProgress = (received: number, size: number) => void;
 
+// Hears a read's bytes as a download's, at most its listed size.
+const sizedProgress = (
+  progress: DownloadProgress | undefined,
+  size: number,
+): ReadProgress | undefined =>
+  progress === undefined
+    ? undefined
+    : (received) => {
+        progress(Math.min(received, size), size);
+      };
+
 // Each opened message's attachment downloads by message and locator, for one mailbox's Inbox. A saved
 // file belongs to the mailbox scope it was saved in; the Inbox discards it when its message
 // leaves memory. `fetch` reads the listed attachment's base64url bytes again from the provider,
@@ -303,11 +314,7 @@ export function createAttachmentDownloads<S extends Scope, E>(
       opened,
       id,
       attachment,
-      progress === undefined
-        ? undefined
-        : (received) => {
-            progress(Math.min(received, attachment.size), attachment.size);
-          },
+      sizedProgress(progress, attachment.size),
     ).pipe(
       // Only base64url data decoding to exactly its size is kept.
       Effect.flatMap(

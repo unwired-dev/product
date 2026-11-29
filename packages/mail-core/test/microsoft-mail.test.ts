@@ -1,6 +1,5 @@
 import { english } from '@private-email/localization';
 
-import type { DownloadProgress } from '../src/attachment-downloads.ts';
 import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
 
 import { sendingMailboxes } from '../src/drafts.ts';
@@ -486,7 +485,7 @@ describe('reading Microsoft mail through Graph', () => {
       }
       return request(url, mailbox);
     };
-    const progress = vi.fn<DownloadProgress>();
+    const progress = vi.fn<(received: number, size: number) => void>();
     await inbox.downloadAttachment(id, '0.1', { progress });
     expect(progress).toHaveBeenCalledWith(12, notes.length + 120);
     expect(inbox.messageAttachments(id)?.[0]?.state).toStrictEqual({
