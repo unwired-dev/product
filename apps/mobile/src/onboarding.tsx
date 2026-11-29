@@ -203,10 +203,17 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
     borderCurve: 'continuous',
   },
-  regularSignInAction: { minHeight: 46, maxWidth: 368 },
+  // The iPhone frames set Privacy & Data in Body, iPad's in Subheadline.
+  privacyLabel: ipad ? textStyles.subheadline : textStyles.body,
+  regularSignInAction: { minHeight: 46 },
+  regularSignInWidth: { maxWidth: 368 },
   actionLabel: { ...textStyles.headline },
   ipadActionLabel: { ...typography.ipadList.body },
-  ipadAppleLabel: { ...typography.ipadList.title3Emphasized },
+  // Like ipadTitle3, set without the system font's own -0.43pt tracking at that size.
+  ipadAppleLabel: {
+    ...typography.ipadList.title3Emphasized,
+    letterSpacing: 0.43,
+  },
   providers: {
     overflow: 'hidden',
     borderRadius: radius.mailboxGroup,
@@ -348,6 +355,7 @@ export function Welcome({
   const reduced = useReducedMotion();
   // iPhone's footer height, which Welcome's content offsets.
   const [footer, setFooter] = useState(0);
+  const { fontScale, width } = useWindowDimensions();
   const breathing = restoring && !reduced;
   const ink = { color: colors.brandOnDeep };
   // Welcome's own content keeps its place while launch progress shows, unseen and unreachable.
@@ -366,23 +374,31 @@ export function Welcome({
     { icon: 'tray.2', text: t('onboarding.welcome.mailProfiles') },
     { icon: 'arrow.clockwise', text: t('onboarding.welcome.privateSync') },
   ];
+  // The system button, with the link as its label. A text size or window width changed while
+  // Welcome is open keeps the hosted label's old height; a fresh host measures it again.
   const privacy =
     onPrivacy === undefined ? null : (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t('settings.destinations.privacy')}
-        disabled={restoring}
-        focusable={!restoring}
-        onPress={onPrivacy}
-        // The page is deep in both appearances, so the pressed fill takes the Dark value.
-        style={({ pressed }) => [
-          styles.privacy,
-          pressed && { backgroundColor: palette.dark.accentSelectionSubtle },
-        ]}>
-        <Text style={[textStyles.subheadline, ink]}>
-          {t('settings.destinations.privacy')}
-        </Text>
-      </Pressable>
+      <Host
+        key={`${fontScale} ${width}`}
+        matchContents={{ vertical: true }}>
+        <SwiftUIButton
+          onPress={onPrivacy}
+          modifiers={[
+            buttonStyle('plain'),
+            inactive(restoring),
+            spokenLabel(t('settings.destinations.privacy')),
+          ]}>
+          <RNHostView matchContents={{ vertical: true }}>
+            <View
+              accessibilityElementsHidden
+              style={styles.privacy}>
+              <Text style={[styles.privacyLabel, ink]}>
+                {t('settings.destinations.privacy')}
+              </Text>
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
     );
   const action = (
     <>
@@ -660,49 +676,66 @@ export function OnboardingAction({
     quiet: [ipad ? colors.fillQuiet : 'transparent', colors.textPrimary],
   } as const;
   const [background, ink] = fills[fill];
-  // Pressed, the Brand and Apple fills show at 80% (CC) and the quiet fill takes the selection tint.
-  const pressedFill =
-    fill === 'quiet' ? colors.accentSelectionSubtle : `${background}CC`;
+  // A text size or window width changed while the page is open keeps the hosted label's old height;
+  // a fresh host measures it again.
+  const { fontScale, width } = useWindowDimensions();
+  // iPad's 41.4pt Continue keeps a 44pt target: the label reaches past the capsule, which keeps
+  // its place.
+  const slop = ipad && fill === 'brand' ? (44 - 36 * ipadListScale) / 2 : 0;
+  // The system button, with the capsule as its label. It dims the capsule while disabled, to half
+  // strength; the frames draw a disabled action at 40%, so the capsule adds 80%.
   return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      focusable={!disabled}
-      // iPad's 41.4pt Continue keeps a 44pt target.
-      hitSlop={ipad && fill === 'brand' ? (44 - 36 * ipadListScale) / 2 : 0}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.action,
-        ipad && styles.regularAction,
-        ipad && fill !== 'brand' && styles.regularSignInAction,
-        fill === 'quiet' && [
-          ipad ? styles.regularQuietAction : styles.quietAction,
-          { borderColor: colors.separator },
-        ],
-        {
-          backgroundColor: pressed ? pressedFill : background,
-          opacity: disabled ? 0.4 : 1,
-        },
+    <Host
+      key={`${fontScale} ${width}`}
+      matchContents={{ vertical: true }}
+      style={[
+        { marginVertical: -slop },
+        ipad && fill !== 'brand' && styles.regularSignInWidth,
       ]}>
-      {fill === 'apple' ? (
-        <SFSymbol
-          name="apple.logo"
-          color={ink}
-        />
-      ) : null}
-      <Text
-        style={[
-          styles.actionLabel,
-          ipad &&
-            (fill === 'apple' ? styles.ipadAppleLabel : styles.ipadActionLabel),
-          ipad && fill === 'brand' && { fontWeight: '600' },
-          { color: ink },
+      <SwiftUIButton
+        onPress={onPress}
+        modifiers={[
+          buttonStyle('plain'),
+          inactive(disabled),
+          spokenLabel(label),
         ]}>
-        {label}
-      </Text>
-    </Pressable>
+        <RNHostView matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={{ paddingVertical: slop }}>
+            <View
+              style={[
+                styles.action,
+                ipad && styles.regularAction,
+                ipad && fill !== 'brand' && styles.regularSignInAction,
+                fill === 'quiet' && [
+                  ipad ? styles.regularQuietAction : styles.quietAction,
+                  { borderColor: colors.separator },
+                ],
+                { backgroundColor: background, opacity: disabled ? 0.8 : 1 },
+              ]}>
+              {/* The frames set the Apple logo as SF Pro's own glyph, 9pt (iPad 10pt) before the
+                  label. */}
+              {(fill === 'apple' ? ['\uF8FF', label] : [label]).map((text) => (
+                <Text
+                  key={text}
+                  style={[
+                    styles.actionLabel,
+                    ipad &&
+                      (fill === 'apple'
+                        ? styles.ipadAppleLabel
+                        : styles.ipadActionLabel),
+                    ipad && fill === 'brand' && { fontWeight: '600' },
+                    { color: ink },
+                  ]}>
+                  {text}
+                </Text>
+              ))}
+            </View>
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
   );
 }
 
