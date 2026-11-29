@@ -256,7 +256,9 @@ replacements under #1057/#1058 keep system feedback and motion.
   with it. The Undo notice appears with the exit. On iPhone and iPad it is the
   glass toast above the search bar, which stays until the next outcome; a
   refusal, a blocked change, **Saving** and the waiting count stay in the
-  Inbox's notices (#3141).
+  Inbox's notices (#3141). The outcome returns to the notices while the
+  composer hides the bar, and when an IMAP server's reply leaves the moved
+  message's new place unknown, which ends its Undo.
 - Undo restores the row in place with the reverse motion over 200 ms and does
   not select it.
 - Reduce Motion: no collapse, slide or scale. A leaving row is removed at once,

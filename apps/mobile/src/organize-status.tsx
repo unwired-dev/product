@@ -6,7 +6,7 @@ import {
 } from '@private-email/mail-core/gmail-actions';
 import { imapActionCopy } from '@private-email/mail-core/imap-actions';
 import { spacing } from '@private-email/mail-core/theme';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 
 import { Toast } from './design.tsx';
@@ -28,6 +28,9 @@ const styles = StyleSheet.create({
 
 // Each notice object is announced once, whichever provider's store made it.
 const announced = new WeakSet();
+// Outcomes whose Undo was pressed before it could run; they outlast a toast that remounts, as it
+// does when iPad moves its bar between the list and the window.
+const pressed = new WeakSet<object>();
 
 // The symbols the organizing actions show; any other move shows a folder.
 const symbols: Readonly<Record<string, string>> = {
@@ -100,10 +103,8 @@ export function OrganizeToast() {
   ) {
     setSaid(undoable);
   }
-  const waiting = useRef<object>(undefined);
   useEffect(() => {
-    if (undoable?.ready === true && waiting.current === undoable.notice) {
-      waiting.current = undefined;
+    if (undoable?.ready === true && pressed.delete(undoable.notice)) {
       undoable.undo();
     }
   }, [undoable]);
@@ -121,7 +122,7 @@ export function OrganizeToast() {
         if (undoable?.ready === true) {
           undoable.undo();
         } else if (undoable !== undefined) {
-          waiting.current = undoable.notice;
+          pressed.add(undoable.notice);
         }
       }}
     />
@@ -129,23 +130,33 @@ export function OrganizeToast() {
 }
 
 // The latest organizing outcome for the mailbox's provider, and changes that still wait for it.
-export function OrganizeStatus() {
+// An outcome with Undo is left to the toast unless the bar that holds it is hidden.
+export function OrganizeStatus({ toast }: { readonly toast: boolean }) {
   const store = useInboxActions();
   return 'openFolder' in store ? (
-    <ImapOrganizeStatus inbox={store} />
+    <ImapOrganizeStatus
+      inbox={store}
+      toast={toast}
+    />
   ) : (
-    <GmailOrganizeStatus />
+    <GmailOrganizeStatus toast={toast} />
   );
 }
 
 // An IMAP change's outcome, Undo while a move can still be reversed, and changes saved on this
 // device while the server cannot be reached.
-function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
+function ImapOrganizeStatus({
+  inbox,
+  toast,
+}: {
+  readonly inbox: ImapInbox;
+  readonly toast: boolean;
+}) {
   const state = useInbox();
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const toasted = useUndoable() !== undefined;
+  const toasted = useUndoable() !== undefined && toast;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
@@ -192,13 +203,13 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
 }
 
 // A Gmail or Microsoft change's outcome, and changes that still wait for the provider.
-function GmailOrganizeStatus() {
+function GmailOrganizeStatus({ toast }: { readonly toast: boolean }) {
   const state = useInbox();
   const store = useInboxActions();
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const toasted = useUndoable() !== undefined;
+  const toasted = useUndoable() !== undefined && toast;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it

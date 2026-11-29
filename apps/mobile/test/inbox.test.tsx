@@ -2119,7 +2119,7 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
-  it('keeps an IMAP archive’s Undo toast while the move is sent, and Undo pressed then waits for it', async () => {
+  it('keeps an IMAP archive’s Undo toast while the move is sent, and Undo pressed then waits for it, even as iPad moves the bar', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Archive', ['archive']);
@@ -2135,14 +2135,28 @@ describe('connected Gmail Inbox', () => {
         return imap.native.imapMove(...request);
       },
     });
-    await render(
-      <InboxProvider mailboxes={singleMailbox(inbox, 'home-mailbox')}>
-        <Inbox
-          onSelect={() => undefined}
-          selected={undefined}
-        />
-      </InboxProvider>,
-    );
+    const mailboxes = singleMailbox(inbox, 'home-mailbox');
+    const windowBar = createWindowBar();
+    // A regular-width window shows the bar, and the toast, across its bottom edge.
+    function Layout({ bar }: { readonly bar: typeof windowBar | undefined }) {
+      return (
+        <InboxProvider mailboxes={mailboxes}>
+          <WindowBarContext value={bar}>
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+            <WindowBarHost
+              windowBar={windowBar}
+              readerWidth={500}
+              bottom={20}
+              keyboardLift={0}
+            />
+          </WindowBarContext>
+        </InboxProvider>
+      );
+    }
+    const app = await render(<Layout bar={undefined} />);
     try {
       await act(inbox.load);
       await act(async () => {
@@ -2161,6 +2175,9 @@ describe('connected Gmail Inbox', () => {
         await fireEvent.press(toast.getByRole('button', { name: 'Undo' }));
       });
       expect(screen.queryByText('Lunch on Friday')).toBeNull();
+      await app.rerender(<Layout bar={windowBar} />);
+      expect(screen.getByTestId('window-bar')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeVisible();
 
       // Once the server says where it moved the message, the waiting Undo moves it back.
       held.resolve(undefined);
@@ -2175,6 +2192,38 @@ describe('connected Gmail Inbox', () => {
       });
     } finally {
       held.resolve(undefined);
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('shows an IMAP archive’s outcome in the Inbox while the composer hides the bar', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.deliver('INBOX', { subject: 'Lunch on Friday' });
+    const inbox = createImapInbox(imap.native);
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'home-mailbox')}>
+        <Inbox
+          onSelect={() => undefined}
+          selected={undefined}
+          composing="draft"
+        />
+      </InboxProvider>,
+    );
+    try {
+      await act(inbox.load);
+      await act(async () => {
+        await fireEvent(
+          await screen.findByRole('button', { name: /Lunch on Friday/u }),
+          'accessibilityAction',
+          { nativeEvent: { actionName: 'archive' } },
+        );
+      });
+      await screen.findByText('Archived: “Lunch on Friday”.');
+      expect(screen.getByText('Archived: “Lunch on Friday”.')).toBeVisible();
+    } finally {
       await cleanup();
       inbox.forget();
     }
