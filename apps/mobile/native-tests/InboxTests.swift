@@ -1260,6 +1260,9 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("Graphite", in: app).exists)
     XCTAssertTrue(text("First Letter", in: app).exists)
     let work = app.buttons["Work"].firstMatch
+    // XCUITest does not scroll a hosted SwiftUI button into view; the Mailboxes check left the
+    // Profile list under the navigation bar.
+    for _ in 0..<5 where !work.isHittable { app.swipeDown() }
     work.tap()
     XCTAssertTrue(color.waitForExistence(timeout: 10))
     // The selected trait moves with the choice (#3165).
