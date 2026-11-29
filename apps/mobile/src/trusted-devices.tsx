@@ -46,7 +46,7 @@ import {
 
 import type { SettingsButton, SettingsDetail } from './settings.tsx';
 
-import { AnnouncedAlert, SFSymbol } from './design.tsx';
+import { AnnouncedAlert, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { useNow } from './mailbox-state.ts';
 import {
@@ -208,10 +208,12 @@ function RevocationNotice({
           size={settingsColumns ? 14 * scale : 18}
           color={removed ? colors.textPrimary : colors.statusWarning}
         />
-        <AnnouncedAlert
+        {/* TrustedDeviceNotice announces it, wherever it shows. */}
+        <Text
+          accessibilityRole="alert"
           style={[styles.noticeText, { color: colors.textPrimary }]}>
           {message}
-        </AnnouncedAlert>
+        </Text>
       </View>
     </SettingsGroup>
   );
@@ -682,10 +684,13 @@ export function TrustedDeviceNotice({
 }) {
   const { t } = useLocalization();
   const notice = revocationNotice(t, account, failure);
+  const prepared = revocationProposal(t, account) !== undefined;
+  // Account & Devices stays mounted under a detail, so moving the notice never announces it again.
+  useOutcomeAnnouncement(approves || prepared ? notice : undefined, false);
   return !approves ||
     notice === undefined ||
     detail.shown !== undefined ||
-    revocationProposal(t, account) !== undefined ? null : (
+    prepared ? null : (
     <RevocationNotice
       message={notice}
       removed={failure === undefined && account.revocationNotice === 'removed'}
@@ -804,8 +809,13 @@ export function TrustedDevices({
                 value={current}>
                 <SFSymbol
                   name="chevron.right"
-                  size={14}
-                  color={colors.textSecondary}
+                  semibold
+                  size={settingsColumns ? 13 * scale : 17}
+                  color={
+                    settingsColumns
+                      ? colors.textSecondary
+                      : colors.labelTertiary
+                  }
                 />
               </SettingsRow>
             </View>

@@ -90,6 +90,7 @@ const codeOnly = new Set([
   'textDetail',
   // The frames' Apple `Labels/Secondary`, outside the Unwired collection.
   'labelSecondary',
+  'labelTertiary',
   'radiusMenu',
   'radiusAlertMac',
   'radiusAlertTouch',

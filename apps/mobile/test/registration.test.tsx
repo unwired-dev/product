@@ -5082,6 +5082,20 @@ describe('product registration', () => {
     await prepare();
     failed(english('revocation.prepare-failed'));
     expect(screen.getByLabelText(addedFact)).toBeVisible();
+    // Leaving the detail moves the failure to the list without announcing it again.
+    announce.mockClear();
+    await act(async () => {
+      await fireEvent(
+        screen.getByTestId('trusted-device-detail'),
+        'dismissed',
+        { nativeEvent: { dismissCount: 1 } },
+      );
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      english('revocation.prepare-failed'),
+    );
+    expect(announce).not.toHaveBeenCalled();
+    await openDevice(name);
     synthetic.sync.offline = false;
     await prepare();
     // Prepared, not removed: the replacement key waits for confirmation instead of the facts.

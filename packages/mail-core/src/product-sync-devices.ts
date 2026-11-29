@@ -661,6 +661,7 @@ export function createDeviceTrustProgram(vault: NativeRegistrationVault) {
     if (signedIn && (yield* proposal(pending.proposal)) !== null) {
       const outcome = yield* adoptRotation;
       if ((yield* sync).vault?.revocation === undefined) {
+        forget({ device: pending.device });
         return yield* settlement(outcome);
       }
     }

@@ -1,5 +1,6 @@
 ---
 '@private-email/localization': patch
+'@private-email/mail-core': patch
 '@private-email/mobile': patch
 ---
 
@@ -8,4 +9,5 @@ detail: its name, its kind, when it was added and the exact time it was last act
 alone until it reports. The device in hand shows Current Device. Remove moves from the row into
 the detail, where it keeps its confirmation and the new Recovery Key's last four characters, and
 iPad's confirmation now says it in iPhone's two sentences. VoiceOver reads a row as one element
-that opens the detail, and each field of the detail as one element (#2802).
+that opens the detail, and each field of the detail as one element. A removal settled by Cancel leaves the list even when the list cannot be read again
+(#2802).

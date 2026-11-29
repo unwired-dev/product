@@ -2693,24 +2693,26 @@ final class InboxTests: XCTestCase {
     app.buttons["Cancel"].tap()
     XCTAssertTrue(proposed.waitForNonExistence(timeout: 15))
     prepare()
-    let replaced = proposed.label
-    XCTAssertEqual(replaced.count, 64)
-    XCTAssertNotEqual(replaced, first)
+    // VoiceOver reads the key as 13 groups of four characters.
+    let replaced = proposed.label.components(separatedBy: ", ")
+    XCTAssertEqual(replaced.map(\.count), Array(repeating: 4, count: 13))
+    XCTAssertNotEqual(replaced.joined(), first.filter { $0.isLetter || $0.isNumber })
     keep("Trusted Device prepared removal", in: app)
     let entry = app.textFields["Last four characters of the new Recovery Key"]
     XCTAssertFalse(app.buttons["Remove iPad"].isEnabled)
-    enter(String(replaced.suffix(4)), into: entry, in: app)
+    enter(replaced.last ?? "", into: entry, in: app)
     app.buttons["Remove iPad"].tap()
     // The removed device's detail closes over the list, which says what happened.
     XCTAssertTrue(text("The device was removed.", in: app).waitForExistence(timeout: 15))
     XCTAssertFalse(row.exists)
     XCTAssertFalse(app.staticTexts["recovery-key"].exists)
     XCTAssertTrue(app.staticTexts["Sync is on"].exists)
+    // The relaunch clears the notice.
+    keep("Removed another trusted device", in: app)
     app.terminate()
     app.launch()
     XCTAssertTrue(app.staticTexts["Sync is on"].waitForExistence(timeout: 15))
     XCTAssertFalse(row.exists)
-    keep("Removed another trusted device", in: app)
   }
 
   // A detail's row or footer, whichever element type reads it.

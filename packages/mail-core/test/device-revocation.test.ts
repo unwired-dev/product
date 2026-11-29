@@ -3,6 +3,7 @@ import { trustedDevicesOf } from '@private-email/mail-core/registration';
 import type { Device, Setup } from './device-trust-fixture.ts';
 import type { RegistrationFlow } from './registration-flow-fixture.ts';
 
+import { offline } from '../src/testing/registration-product-sync-state.ts';
 import { removeTrustedDevice } from '../src/testing/registration-vault.ts';
 import {
   account,
@@ -482,6 +483,36 @@ describe('device revocation', () => {
       expect(settled).not.toHaveProperty('revocationRecoveryKey');
       expect(sync.activations).toBe(1);
       expect(heldEpoch(device)).toBe(2);
+    },
+  );
+
+  it.each([
+    { by: 'cancelling', settle: settleBy.cancelling },
+    { by: 'confirming', settle: settleBy.confirming },
+  ])(
+    'stops listing a removed device although the roster cannot be read again, settled by $by',
+    async ({ settle }) => {
+      expect.hasAssertions();
+      const { flow, sync, vault, createKeys, recovered } = setup();
+      const target = await recovered(await createKeys());
+      await flow.refreshPrivateSync();
+      const key = field(
+        await flow.revokeTrustedDevice(target.id),
+        'revocationRecoveryKey',
+      );
+      sync.loseActivationReply = true;
+      const unconfirmed = await flow.confirmRevocation(lastGroup(key));
+      expect(field(unconfirmed, 'trustedDevices')).toContain(target.id);
+      const { call } = vault;
+      vi.spyOn(vault, 'call').mockImplementation((request) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- The external boundary refuses only roster reads; every other real flow step still runs.
+        request.path === 'productAccount:listTrustedDevices'
+          ? Promise.reject(offline())
+          : call(request),
+      );
+      const settled = await settle(flow, key);
+      expect(settled).toMatchObject({ revocationNotice: 'removed' });
+      expect(field(settled, 'trustedDevices')).not.toContain(target.id);
     },
   );
 
