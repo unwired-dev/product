@@ -335,6 +335,22 @@ typedef UIView UnwiredPlatformView;
 #endif
 
 #if !TARGET_OS_OSX
+// Search's scope control fills its chosen segment with accent/fill (Expo UI's
+// `selectedSegmentTintColor`), which no SwiftUI or Expo UI API pairs with a label colour, so the
+// chosen label takes accent/on-fill, white in both appearances, keeping the system font. It holds for
+// every UISegmentedControl: another one must fill its chosen segment too, or its label goes unseen
+// on the Light thumb. Delete it once Expo UI sets the chosen label's colour.
+@interface UnwiredSegmentedControlAppearance : NSObject
+@end
+
+@implementation UnwiredSegmentedControlAppearance
++ (void)load
+{
+  [UISegmentedControl.appearance setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.whiteColor}
+                                               forState:UIControlStateSelected];
+}
+@end
+
 // The bar's title view, sized as React Native lays out its content.
 @interface UnwiredBarTitleView : UIView
 @property (nonatomic, strong) UIView *content;
