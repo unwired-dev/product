@@ -1255,7 +1255,8 @@ composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, the palette's
 **Move to…** opens the folder picker, whose **Back to commands**, a system button, returns to
 the commands, and **Cancel** closes the palette
-([#3149](https://github.com/unwired-dev/product/issues/3149)). Reply from the palette opens a Draft. Typing extends its
+([#3149](https://github.com/unwired-dev/product/issues/3149)); on iPad that is the
+**esc** key cap, a system button too ([#3198](https://github.com/unwired-dev/product/issues/3198)). Reply from the palette opens a Draft. Typing extends its
 subject, Tab moves focus to its recipients, and the body takes typing.
 Shift-Option-Left selects the reply's last word for the Link Editor, opened from
 iPad's format bar as a popover and from iPhone's Format panel as a sheet. It

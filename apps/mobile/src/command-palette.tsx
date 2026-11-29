@@ -178,16 +178,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   // The esc key cap's touch target reaches 44pt into the field's end padding without moving it, and
-  // leaves the query's end to the query, at every text size (#1873).
-  escape: {
+  // leaves the query's end to the query, at every text size (#1873). The padding sits in the
+  // system button's label, and the slot around the button takes it back (#3198).
+  escape: { marginVertical: -spacing.m, marginEnd: -spacing.m },
+  escapeTarget: {
     minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'flex-end',
     paddingVertical: spacing.m,
-    marginVertical: -spacing.m,
     paddingEnd: spacing.m,
-    marginEnd: -spacing.m,
   },
   // The commands on the frames' 16pt glass panel.
   popoverPanel: {
@@ -728,22 +728,24 @@ function Palette({
               value={choosing === undefined ? query : choiceQuery}
             />
             {anchor === undefined ? null : (
-              <Pressable
-                accessibilityLabel={t('common.cancel')}
-                accessibilityRole="button"
-                onPress={close}
-                style={styles.escape}>
-                <Text
-                  style={[
-                    styles.keyCap,
-                    {
-                      backgroundColor: colors.fillQuiet,
-                      color: colors.textSecondary,
-                    },
-                  ]}>
-                  {t('commands.escape')}
-                </Text>
-              </Pressable>
+              <View style={styles.escape}>
+                <PaletteButton
+                  label={t('common.cancel')}
+                  onPress={close}>
+                  <View style={styles.escapeTarget}>
+                    <Text
+                      style={[
+                        styles.keyCap,
+                        {
+                          backgroundColor: colors.fillQuiet,
+                          color: colors.textSecondary,
+                        },
+                      ]}>
+                      {t('commands.escape')}
+                    </Text>
+                  </View>
+                </PaletteButton>
+              </View>
             )}
           </View>
           {anchor === undefined ? (
