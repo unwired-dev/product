@@ -178,15 +178,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   // The esc key cap's touch target reaches 44pt into the field's end padding without moving it, and
-  // leaves the query's end to the query, at every text size (#1873). The padding sits in the
-  // system button's label, and the slot around the button takes it back (#3198).
+  // leaves the query's end to the query, at every text size (#1873). The system button's label
+  // takes the 44pt and the end padding, and its slot takes them back; vertical padding in the label
+  // would push the key cap down at large text sizes, where the field bounds the button (#3198).
   escape: { marginVertical: -spacing.m, marginEnd: -spacing.m },
   escapeTarget: {
     minWidth: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'flex-end',
-    paddingVertical: spacing.m,
     paddingEnd: spacing.m,
   },
   // The commands on the frames' 16pt glass panel.
