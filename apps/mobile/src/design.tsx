@@ -1101,8 +1101,9 @@ export function SignInNotice({
 // A push button: the accent fill carries the view's main action, the quiet fill the rest. The
 // compact size is the 28pt pill of the compose format bar and banners inside a 44pt touch target.
 // It is the system button, with the push button as its label and the system's press feedback
-// (#3202). A text size changed while it shows keeps the hosted label's old size; a fresh host
-// measures it again.
+// (#3202). It dims the label while disabled, to half strength; the frames draw a disabled button
+// at 40%, so the label adds 80%. A text size or window width changed while it shows keeps the
+// hosted label's old size; a fresh host measures it again.
 export function Button({
   label,
   onPress,
@@ -1121,7 +1122,7 @@ export function Button({
   readonly accessibilityLabel?: string;
 }) {
   const colors = usePalette();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const inline = use(InlineButtons);
   const primary = fill === 'accent';
   const compact = size === 'compact';
@@ -1140,7 +1141,7 @@ export function Button({
   const matched = inline ? true : { vertical: true };
   return (
     <Host
-      key={fontScale}
+      key={`${fontScale} ${width}`}
       matchContents={matched}>
       <SwiftUIButton
         role={destructive ? 'destructive' : 'default'}
@@ -1157,7 +1158,7 @@ export function Button({
             accessibilityElementsHidden
             style={[
               compact ? styles.buttonTarget : [styles.button, filled],
-              { opacity: disabled ? 0.4 : 1 },
+              { opacity: disabled ? 0.8 : 1 },
             ]}>
             {compact ? (
               <View style={[styles.buttonFill, filled]}>{text}</View>
