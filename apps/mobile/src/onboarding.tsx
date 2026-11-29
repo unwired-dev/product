@@ -202,6 +202,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
     borderCurve: 'continuous',
   },
+  // The iPhone frames set Privacy & Data in Body, iPad's in Subheadline.
+  privacyLabel: ipad ? textStyles.subheadline : textStyles.body,
   regularSignInAction: { minHeight: 46 },
   regularSignInWidth: { maxWidth: 368 },
   actionLabel: { ...textStyles.headline },
@@ -385,7 +387,7 @@ export function Welcome({
             <View
               accessibilityElementsHidden
               style={styles.privacy}>
-              <Text style={[textStyles.subheadline, ink]}>
+              <Text style={[styles.privacyLabel, ink]}>
                 {t('settings.destinations.privacy')}
               </Text>
             </View>
@@ -707,12 +709,6 @@ export function OnboardingAction({
                 ],
                 { backgroundColor: background, opacity: disabled ? 0.8 : 1 },
               ]}>
-              {fill === 'apple' ? (
-                <SFSymbol
-                  name="apple.logo"
-                  color={ink}
-                />
-              ) : null}
               <Text
                 style={[
                   styles.actionLabel,
@@ -723,7 +719,8 @@ export function OnboardingAction({
                   ipad && fill === 'brand' && { fontWeight: '600' },
                   { color: ink },
                 ]}>
-                {label}
+                {/* The frames set the Apple logo as SF Pro's own glyph, a space before the label. */}
+                {fill === 'apple' ? `\uF8FF ${label}` : label}
               </Text>
             </View>
           </View>
