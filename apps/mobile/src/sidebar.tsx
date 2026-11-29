@@ -13,9 +13,12 @@ import type {
 import type { ReactNode } from 'react';
 import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native';
 
-import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   accessibilityIdentifier,
+  accessibilityLabel as spokenLabel,
+  accessibilityValue as spokenValue,
   buttonBorderShape,
   buttonStyle,
   controlSize,
@@ -248,8 +251,10 @@ const styles = StyleSheet.create({
   editIcon: { width: 20, alignItems: 'center' },
   compactSlot: { width: 26, alignItems: 'center' },
   handle: { alignSelf: 'stretch', justifyContent: 'center' },
-  label: { ...typography.ipadList.body, flex: 1 },
-  compactLabel: { ...textStyles.body, flex: 1 },
+  label: { ...typography.ipadList.body },
+  compactLabel: { ...textStyles.body },
+  // A hosted multiline label needs an intrinsic flex basis so Yoga measures its wrapped height.
+  wrappingLabel: { flexGrow: 1, flexShrink: 1 },
   compactCount: { ...textStyles.subheadline },
   count: { ...typography.ipadList.body },
   // As the frames draw it, Settings sits 6.9pt beneath their 1.15pt rule and 11.2pt above the
@@ -388,7 +393,8 @@ function ProfileSwitcher({
   );
 }
 
-// A sidebar item: tinted symbol, label and unread count; selection shows as fill and weight.
+// A sidebar item: the system button, with its tinted symbol, label and unread count as its label;
+// selection shows as fill, weight and the selected trait.
 function Item({
   icon,
   label,
@@ -414,57 +420,68 @@ function Item({
   const value =
     status ?? (count === 0 ? undefined : t('mailboxes.unread', { count }));
   return (
-    <Pressable
-      accessibilityLabel={accessibilityLabel}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityValue={value === undefined ? undefined : { text: value }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.row,
-        compact && styles.compactRow,
-        (selected || pressed) && {
-          backgroundColor: colors.accentSelectionSubtle,
-        },
-      ]}>
-      <View style={compact && styles.compactIcon}>
-        <SFSymbol
-          name={icon}
-          color={colors.accentInk}
-        />
-      </View>
-      <Text
-        numberOfLines={large ? 0 : 1}
-        style={[
-          compact ? styles.compactLabel : styles.label,
-          selected && { fontWeight: '600' },
-          { color: colors.textPrimary },
+    // The list already applies the safe area; a second inset would move a scrolling row's label.
+    <Host
+      ignoreSafeArea="container"
+      matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        onPress={onPress}
+        modifiers={[
+          buttonStyle('plain'),
+          spokenLabel(accessibilityLabel),
+          ...(value === undefined ? [] : [spokenValue(value)]),
+          ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
         ]}>
-        {label}
-      </Text>
-      {status === undefined ? null : (
-        <SFSymbol
-          name="exclamationmark.triangle"
-          color={colors.statusWarning}
-        />
-      )}
-      {count === 0 || status !== undefined ? null : (
-        <Text
-          style={[
-            compact ? styles.compactCount : styles.count,
-            { color: colors.textSecondary },
-          ]}>
-          {count}
-        </Text>
-      )}
-      {compact ? (
-        <SFSymbol
-          name="chevron.right"
-          color={colors.textSecondary}
-          size={12}
-        />
-      ) : null}
-    </Pressable>
+        <RNHostView matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={[
+              styles.row,
+              compact && styles.compactRow,
+              selected && { backgroundColor: colors.accentSelectionSubtle },
+            ]}>
+            <View style={compact && styles.compactIcon}>
+              <SFSymbol
+                name={icon}
+                color={colors.accentInk}
+              />
+            </View>
+            <Text
+              numberOfLines={large ? 0 : 1}
+              style={[
+                compact ? styles.compactLabel : styles.label,
+                large ? styles.wrappingLabel : styles.grow,
+                selected && { fontWeight: '600' },
+                { color: colors.textPrimary },
+              ]}>
+              {label}
+            </Text>
+            {status === undefined ? null : (
+              <SFSymbol
+                name="exclamationmark.triangle"
+                color={colors.statusWarning}
+              />
+            )}
+            {count === 0 || status !== undefined ? null : (
+              <Text
+                style={[
+                  compact ? styles.compactCount : styles.count,
+                  { color: colors.textSecondary },
+                ]}>
+                {count}
+              </Text>
+            )}
+            {compact ? (
+              <SFSymbol
+                name="chevron.right"
+                color={colors.textSecondary}
+                size={12}
+              />
+            ) : null}
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
   );
 }
 
@@ -940,7 +957,7 @@ const editLabel = (header: boolean) => {
       styles.grow,
     ];
   }
-  return compact ? styles.compactLabel : styles.label;
+  return [compact ? styles.compactLabel : styles.label, styles.grow];
 };
 
 // A row in Edit mode: the checkmark that shows or hides it, its symbol and name, and the handle

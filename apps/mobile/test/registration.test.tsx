@@ -1368,7 +1368,7 @@ describe('product registration', () => {
     // The unselected mailbox still explains its problem beside its header.
     expect([
       screen.getByRole('button', { name: 'Inbox. In alex@example.invalid' })
-        .props.accessibilityState?.selected,
+        .props.accessibilityState?.selected === true,
       screen.queryAllByRole('header', {
         name: `Gmail · alex@example.invalid, ${unreachable}`,
       }).length,
@@ -2036,7 +2036,7 @@ describe('product registration', () => {
     expect([
       alexRow().props.accessibilityState?.selected,
       screen.getByRole('button', { name: 'All Inboxes' }).props
-        .accessibilityState?.selected,
+        .accessibilityState?.selected === true,
       screen.queryByText('Only for Other'),
     ]).toStrictEqual([true, false, null]);
     await press('Allow Gmail Access for alex@example.invalid');
