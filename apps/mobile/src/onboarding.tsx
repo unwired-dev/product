@@ -208,7 +208,11 @@ const styles = StyleSheet.create({
   regularSignInWidth: { maxWidth: 368 },
   actionLabel: { ...textStyles.headline },
   ipadActionLabel: { ...typography.ipadList.body },
-  ipadAppleLabel: { ...typography.ipadList.title3Emphasized },
+  // Like ipadTitle3, set without the system font's own -0.43pt tracking at that size.
+  ipadAppleLabel: {
+    ...typography.ipadList.title3Emphasized,
+    letterSpacing: 0.43,
+  },
   providers: {
     overflow: 'hidden',
     borderRadius: radius.mailboxGroup,
