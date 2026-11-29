@@ -383,6 +383,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
   }),
   shapes: {
     capsule: () => ({ type: 'capsule' }),
+    circle: () => ({ type: 'circle' }),
     rectangle: () => ({ type: 'rectangle' }),
     roundedRectangle: (params) => ({ type: 'roundedRectangle', ...params }),
   },

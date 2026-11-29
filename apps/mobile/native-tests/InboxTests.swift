@@ -2638,13 +2638,35 @@ final class InboxTests: XCTestCase {
           format: "label BEGINSWITH %@ AND label ENDSWITH %@", "\(kind), ",
           ", Current Device, This \(kind)")
       ).firstMatch.waitForExistence(timeout: 15))
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, Added "))
+      .firstMatch
+    XCTAssertTrue(row.exists)
+    XCTAssertFalse(app.buttons["Remove iPad"].exists)
+    keep("Trusted Devices rows", in: app)
+    // The device in hand has a detail too, which offers no Remove.
+    let inHand = app.buttons.matching(
+      NSPredicate(
+        format: "label BEGINSWITH %@ AND label ENDSWITH %@", "\(kind), ",
+        ", Current Device, This \(kind)")
+    ).firstMatch
+    inHand.tap()
+    XCTAssertTrue(fact("Status, Current Device", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(fact("To remove this \(kind), sign out on it.", in: app).exists)
+    XCTAssertFalse(
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Remove "))
+        .firstMatch.exists)
+    keep("Trusted Device detail, device in hand", in: app)
+    leaveDetail(app)
+    waitUntil({ inHand.isSelected }, timeout: 10)
+    row.tap()
+    XCTAssertTrue(app.buttons["Remove iPad"].waitForExistence(timeout: 15))
     XCTAssertTrue(
-      rows.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, Added ")).firstMatch
-        .exists)
-    let rowsShot = XCTAttachment(screenshot: app.screenshot())
-    rowsShot.name = "Trusted Devices rows"
-    rowsShot.lifetime = .keepAlways
-    add(rowsShot)
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label BEGINSWITH %@", "Added, ")
+      ).firstMatch.exists)
+    XCTAssertTrue(
+      fact("Its kind and when it was last active appear after it next syncs.", in: app).exists)
+    keep("Trusted Device detail", in: app)
     let proposed = app.staticTexts["revocation-recovery-key"]
     // The system alert explains removal; its Cancel keeps the device without preparing anything.
     func confirm(_ choice: String) {
@@ -2652,18 +2674,11 @@ final class InboxTests: XCTestCase {
       app.buttons["Remove iPad"].tap()
       let dialog = app.alerts["Remove “iPad”?"]
       XCTAssertTrue(dialog.waitForExistence(timeout: 15))
-      // iPhone says it in two sentences; iPad keeps the full explanation.
-      let erased =
-        UIDevice.current.userInterfaceIdiom == .pad
-        ? "cannot be erased remotely" : "can’t be erased remotely"
       XCTAssertTrue(
         dialog.staticTexts.containing(
-          NSPredicate(format: "label CONTAINS %@", erased)
+          NSPredicate(format: "label CONTAINS %@", "can’t be erased remotely")
         ).firstMatch.exists)
-      let shot = XCTAttachment(screenshot: app.screenshot())
-      shot.name = "Trusted Device removal alert"
-      shot.lifetime = .keepAlways
-      add(shot)
+      keep("Trusted Device removal alert", in: app)
       dialog.buttons[choice].tap()
       XCTAssertTrue(dialog.waitForNonExistence(timeout: 15))
     }
@@ -2674,26 +2689,46 @@ final class InboxTests: XCTestCase {
     confirm("Cancel")
     XCTAssertFalse(proposed.exists)
     prepare()
-    // Cancelling the prepared removal keeps the device.
+    // Cancelling the prepared removal keeps the device and its detail.
     app.buttons["Cancel"].tap()
     XCTAssertTrue(proposed.waitForNonExistence(timeout: 15))
     prepare()
     let replaced = proposed.label
     XCTAssertEqual(replaced.count, 64)
     XCTAssertNotEqual(replaced, first)
+    keep("Trusted Device prepared removal", in: app)
     let entry = app.textFields["Last four characters of the new Recovery Key"]
+    XCTAssertFalse(app.buttons["Remove iPad"].isEnabled)
     enter(String(replaced.suffix(4)), into: entry, in: app)
     app.buttons["Remove iPad"].tap()
+    // The removed device's detail closes over the list, which says what happened.
     XCTAssertTrue(text("The device was removed.", in: app).waitForExistence(timeout: 15))
-    XCTAssertFalse(app.buttons["Remove iPad"].exists)
+    XCTAssertFalse(row.exists)
     XCTAssertFalse(app.staticTexts["recovery-key"].exists)
     XCTAssertTrue(app.staticTexts["Sync is on"].exists)
     app.terminate()
     app.launch()
     XCTAssertTrue(app.staticTexts["Sync is on"].waitForExistence(timeout: 15))
-    XCTAssertFalse(app.buttons["Remove iPad"].exists)
+    XCTAssertFalse(row.exists)
+    keep("Removed another trusted device", in: app)
+  }
+
+  // A detail's row or footer, whichever element type reads it.
+  private func fact(_ label: String, in app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+  }
+
+  // Leaves a Settings detail: iPhone's system Back, iPad's Back beside the title.
+  private func leaveDetail(_ app: XCUIApplication) {
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    let back = phone ? app.navigationBars.buttons["BackButton"] : app.buttons["Back"]
+    back.tap()
+    XCTAssertTrue(back.waitForNonExistence(timeout: 15))
+  }
+
+  private func keep(_ name: String, in app: XCUIApplication) {
     let shot = XCTAttachment(screenshot: app.screenshot())
-    shot.name = "Removed another trusted device"
+    shot.name = name
     shot.lifetime = .keepAlways
     add(shot)
   }

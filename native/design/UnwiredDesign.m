@@ -1743,7 +1743,8 @@ RCT_EXPORT_METHOD(refresh)
 // would move its caret: the iPad body's Recipient Suggestions move their highlight with them. Tab
 // and Shift-Tab while `tabs`, ahead of the text view, which would type a tab: they indent and
 // outdent list items. Escape, or Command-period, while `escape`: it closes the body's Slash
-// Command Menu.
+// Command Menu. Command-[ while `back`: it leaves an iPad Settings detail, which takes the keys once
+// its text field stops editing.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1753,16 +1754,21 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onEscape;
 @property (nonatomic) BOOL handlesReturn;
 @property (nonatomic, copy) RCTDirectEventBlock onReturn;
+@property (nonatomic) BOOL back;
+@property (nonatomic, copy) RCTDirectEventBlock onBack;
 @end
 
-@implementation UnwiredArrowKeysView
-- (BOOL)canBecomeFirstResponder { return self.handlesReturn; }
+@implementation UnwiredArrowKeysView {
+  BOOL _fieldEditing;
+}
 
-- (void)updateReturnResponder
+- (BOOL)canBecomeFirstResponder { return self.handlesReturn || self.back; }
+
+- (void)updateResponder
 {
-  if (self.handlesReturn && self.window && !self.isFirstResponder) {
+  if (self.canBecomeFirstResponder && self.window && !self.isFirstResponder) {
     [self becomeFirstResponder];
-  } else if ((!self.handlesReturn || !self.window) && self.isFirstResponder) {
+  } else if ((!self.canBecomeFirstResponder || !self.window) && self.isFirstResponder) {
     [self resignFirstResponder];
   }
 }
@@ -1770,13 +1776,36 @@ RCT_EXPORT_METHOD(refresh)
 - (void)didMoveToWindow
 {
   [super didMoveToWindow];
-  [self updateReturnResponder];
+  [self updateResponder];
 }
 
 - (void)setHandlesReturn:(BOOL)handlesReturn
 {
   _handlesReturn = handlesReturn;
-  [self updateReturnResponder];
+  [self updateResponder];
+}
+
+- (void)setBack:(BOOL)back
+{
+  if (_back == back) return;
+  _back = back;
+  for (NSNotificationName name in @[UITextFieldTextDidBeginEditingNotification, UITextFieldTextDidEndEditingNotification]) {
+    if (back) {
+      [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(fieldEditing:) name:name object:nil];
+    } else {
+      [NSNotificationCenter.defaultCenter removeObserver:self name:name object:nil];
+    }
+  }
+  [self updateResponder];
+}
+
+- (void)fieldEditing:(NSNotification *)notification
+{
+  _fieldEditing = [notification.name isEqualToString:UITextFieldTextDidBeginEditingNotification];
+  // The field is still resigning, and another may take over.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.back && !self->_fieldEditing) [self updateResponder];
+  });
 }
 
 - (NSArray<UIKeyCommand *> *)keyCommands
@@ -1806,7 +1835,17 @@ RCT_EXPORT_METHOD(refresh)
     command.wantsPriorityOverSystemBehavior = YES;
     [commands addObject:command];
   }
+  if (self.back) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"[" modifierFlags:UIKeyModifierCommand action:@selector(backKey:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
+  }
   return commands;
+}
+
+- (void)backKey:(UIKeyCommand *)command
+{
+  if (self.onBack) self.onBack(@{});
 }
 
 - (void)returnKey:(UIKeyCommand *)command
@@ -1845,6 +1884,8 @@ RCT_EXPORT_VIEW_PROPERTY(escape, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onEscape, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(handlesReturn, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onReturn, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(back, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onBack, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif

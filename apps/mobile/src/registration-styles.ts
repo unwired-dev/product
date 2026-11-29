@@ -39,11 +39,14 @@ export const registrationStyles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   padSheetContent: {
-    gap: spacing.l * ipadListScale,
     paddingTop: 28 * ipadListScale,
     paddingHorizontal: 28 * ipadListScale,
     paddingBottom: spacing.xxl * ipadListScale,
   },
+  padSheetGroups: { gap: spacing.l * ipadListScale },
+  padSheetDetail: { gap: spacing.s },
+  // Kept beneath a detail.
+  covered: { display: 'none' },
   padSheetTitle: {
     fontSize: 20,
     lineHeight: 25,

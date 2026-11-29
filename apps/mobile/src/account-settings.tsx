@@ -54,6 +54,7 @@ import {
 } from 'react-native';
 
 import type { SettingsButton, SettingsDestination } from './settings.tsx';
+import type { DeviceDetailState } from './trusted-devices.tsx';
 
 import {
   AnnouncedAlert,
@@ -1335,6 +1336,7 @@ export function AccountSettings({
   request,
   screen,
   store,
+  trustedDevice,
 }: {
   readonly assistance: NativeAssistance;
   readonly button: SettingsButton;
@@ -1345,9 +1347,11 @@ export function AccountSettings({
   readonly request?: MailboxRequest | undefined;
   readonly screen: RegistrationScreen;
   readonly store: Registration;
+  readonly trustedDevice: DeviceDetailState;
 }) {
   const {
     snapshot,
+    busy,
     recoveryKeyFailure,
     recoveryFailure,
     enrollmentFailure,
@@ -1462,7 +1466,9 @@ export function AccountSettings({
           <TrustedDevices
             account={snapshot}
             approves={privateSync.approvesDevices}
+            busy={busy}
             button={button}
+            detail={trustedDevice}
             failure={revocationFailure}
             store={store}
           />

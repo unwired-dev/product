@@ -530,13 +530,16 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onEscape: () => void;
     readonly handlesReturn?: boolean;
     readonly onReturn?: (() => void) | undefined;
+    readonly back: boolean;
+    readonly onBack?: (() => void) | undefined;
   }
 >('UnwiredArrowKeys');
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
 // taken ahead of a text field among the children, which would otherwise move its caret or type a
-// tab. While `onReturn` is given, this view also takes Return for its visible picker.
+// tab. While `onReturn` is given, this view also takes Return for its visible picker, and while
+// `onBack` is given, Command-[.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -544,6 +547,7 @@ export function ArrowKeys({
   onTab,
   onEscape,
   onReturn,
+  onBack,
   contentStyle,
   children,
   ...props
@@ -551,6 +555,7 @@ export function ArrowKeys({
   readonly enabled?: boolean;
   readonly onArrow?: (key: string) => void;
   readonly onReturn?: () => void;
+  readonly onBack?: () => void;
   readonly contentStyle?: ViewProps['style'];
   readonly tabs?: boolean;
   readonly onTab?: (shift: boolean) => void;
@@ -564,6 +569,8 @@ export function ArrowKeys({
       escape={onEscape !== undefined}
       handlesReturn={onReturn !== undefined}
       onReturn={onReturn}
+      back={onBack !== undefined}
+      onBack={onBack}
       onArrow={({ nativeEvent }) => {
         onArrow?.(nativeEvent.key);
       }}
