@@ -4607,17 +4607,15 @@ describe('composing Drafts', () => {
   it.each([
     {
       size: 'compact',
-      role: 'button',
       confirm: async () => undefined,
     },
     {
       size: 'regular',
-      role: 'radio',
       confirm: async () => press('Set Reminder'),
     },
   ] as const)(
     'sets, changes and removes a Draft’s Send Reminder from the Send menu on $size without sending it',
-    async ({ size, role, confirm }) => {
+    async ({ size, confirm }) => {
       expect.hasAssertions();
       // Noon on a Monday, so every choice is offered.
       const noon = new Date(2026, 9, 12, 12);
@@ -4641,7 +4639,7 @@ describe('composing Drafts', () => {
         const chooseTomorrow = async () => {
           await act(async () => {
             await fireEvent.press(
-              screen.getByRole(role, { name: /^Tomorrow Morning, /u }),
+              screen.getByRole('button', { name: /^Tomorrow Morning, /u }),
             );
           });
           await confirm();
@@ -4655,7 +4653,7 @@ describe('composing Drafts', () => {
           ),
         ).toBeOnTheScreen();
         expect(
-          screen.getAllByRole(role, {
+          screen.getAllByRole('button', {
             name: /^(?:This Evening|Tomorrow Morning|This Weekend|Next Week), /u,
           }),
         ).toHaveLength(4);
@@ -4694,7 +4692,7 @@ describe('composing Drafts', () => {
         // Change offers the choices again; reopening the Draft shows its reminder.
         await press('Change');
         expect(
-          screen.getAllByRole(role, { name: /^Tomorrow Morning, /u }),
+          screen.getAllByRole('button', { name: /^Tomorrow Morning, /u }),
         ).toHaveLength(1);
         await screen.unmount();
         await composed.reopen();

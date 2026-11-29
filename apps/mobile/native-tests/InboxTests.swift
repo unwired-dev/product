@@ -1724,8 +1724,12 @@ final class InboxTests: XCTestCase {
     let expected = "Times in \(name) (\(city))"
     XCTAssertTrue(labelled(expected).exists, "Expected \"\(expected)\", found \"\(labelled("Times in ").label)\"")
     if UIDevice.current.userInterfaceIdiom == .pad {
-      // The popover selects Tomorrow Morning; Set Reminder sets it.
+      // The popover selects Tomorrow Morning; Set Reminder sets it. #3157: the times are system
+      // buttons, the chosen one selected.
       XCTAssertTrue(app.buttons["Cancel"].exists)
+      XCTAssertTrue(
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, ")).firstMatch
+          .isSelected)
       capture("Remind Me to Send popover")
       app.buttons["Set Reminder"].tap()
     } else {
