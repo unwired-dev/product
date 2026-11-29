@@ -4017,11 +4017,28 @@ final class InboxTests: XCTestCase {
     try audit(app, "Reader", monograms: 1)
 
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
-    // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette.
+    // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette. #3209: the command
+    // and folder rows are system buttons too: a swipe released early from one runs nothing, and a
+    // tap on Move to… opens the picker.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
-    submit("Move to", into: query, in: app)
-    waitForFocus(app.textFields["Choose a folder"])
+    press("Move to", in: app)
+    waitUntil { query.value as? String == "Move to" }
+    let palette = app.descendants(matching: .any).matching(identifier: "command-palette").firstMatch
+    let move = palette.buttons["Move to…"]
+    XCTAssertTrue(move.waitForExistence(timeout: 10))
+    swipeReleasedEarly(from: move.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    _ = settledFrame(of: move)
+    XCTAssertTrue(query.exists, "A swipe released early from Move to… ran it")
+    let folder = app.textFields["Choose a folder"]
+    XCTAssertFalse(folder.exists, "A swipe released early from Move to… opened the folder picker")
+    move.tap()
+    waitForFocus(folder)
+    let choice = palette.scrollViews.buttons.firstMatch
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    swipeReleasedEarly(from: choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    _ = settledFrame(of: choice)
+    XCTAssertTrue(folder.exists, "A swipe released early from a folder row moved the message")
     app.buttons["Back to commands"].tap()
     waitForFocus(query)
     app.buttons["Cancel"].tap()
