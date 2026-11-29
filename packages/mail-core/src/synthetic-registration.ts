@@ -5,6 +5,8 @@ export interface SyntheticRegistrationRelay {
   readonly listen: (request: (value: unknown) => void) => void;
   readonly answer: (id: string, reply: string) => void;
   readonly refuse: (id: string, code: string) => void;
+  // Reports the bytes received so far of a provider read's answer.
+  readonly progress: (id: string, received: number) => void;
   readonly readState: () => Promise<unknown>;
   readonly saveState: (state: string) => Promise<unknown>;
 }

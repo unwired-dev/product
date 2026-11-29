@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import PrivateInbox
@@ -214,6 +215,16 @@ extension PrivateInboxTests {
       token: "synthetic-access", url: URL(string: "https://gmail.googleapis.com/chunked")!,
       body: nil, session: session, limit: 4)
     #expect(status == 200 && bytes == Data([1, 2, 3, 4]))
+    // A read given progress hears the bytes of its answer received so far.
+    let reported = Mutex<[Int]>([])
+    _ = try await GmailTransport.$progress.withValue({ received in
+      reported.withLock { $0.append(received) }
+    }) {
+      try await GmailTransport.send(
+        token: "synthetic-access", url: URL(string: "https://gmail.googleapis.com/chunked")!,
+        body: nil, session: session, limit: 4)
+    }
+    #expect(reported.withLock { $0.first.map { (3...4).contains($0) } } == true)
     // An oversized response arrived, so the request reached Gmail; reads still retry it.
     for part in ["length", "chunked"] {
       await #expect(throws: GmailRequestInterrupted.self) {

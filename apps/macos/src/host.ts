@@ -15,7 +15,8 @@ interface RegistrationModule
     NativeHostModule,
     NativeMailAssistance,
     NativePreferences {
-  // Events: `draftImportProgress`, `{ id, fraction }`, while a Draft asset's file is read.
+  // Events: `draftImportProgress`, `{ id, fraction }`, while a Draft asset's file is read, and
+  // `mailboxReadProgress`, `{ request, received }`, while a provider read's answer arrives.
   readonly addListener: (eventName: string) => void;
   readonly removeListeners: (count: number) => void;
 }
@@ -55,6 +56,7 @@ export const {
   errorReporting,
   start,
   followWakes,
+  readProgress,
   followBadge,
   followReminderNotifications,
   followNotificationActions,

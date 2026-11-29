@@ -21,6 +21,7 @@ import type {
   GmailInvalidPage,
   GmailNotFound,
   NativeGmailRequests,
+  ReadProgress,
 } from './mailbox-read.ts';
 import type { GmailPart } from './message-body.ts';
 import type { OutgoingSend } from './outgoing-message.ts';
@@ -62,6 +63,7 @@ import {
   pageSize,
 } from './mailbox-document.ts';
 import {
+  decodedProgress,
   GmailMissingScope,
   gmailResponse,
   missingScope,
@@ -254,16 +256,22 @@ export function createGmailReader(
   native: NativeGmailRequests,
   views: ReaderViews,
 ) {
-  // One Gmail read; Gmail refusing a listing's page token is GmailInvalidPage.
+  // One Gmail read; Gmail refusing a listing's page token is GmailInvalidPage. `progress` hears
+  // how many bytes of Gmail's answer arrived.
   const gmail =
-    (scope: MailboxScope) =>
+    (scope: MailboxScope, progress?: ReadProgress) =>
     <A>(
       path: string,
       query: ReadonlyArray<readonly [string, string]>,
       decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>,
     ) =>
       providerRead(
-        (signal) => native.gmailRequest(path, query, { ...scope, signal }),
+        (signal) =>
+          native.gmailRequest(path, query, {
+            ...scope,
+            signal,
+            ...(progress === undefined ? {} : { progress }),
+          }),
         (status) =>
           status === 400 &&
           path === 'messages' &&
@@ -722,28 +730,30 @@ export function createGmailReader(
 
   // One Gmail body read; listing-page token errors cannot occur for these resources.
   const gmailRead =
-    (scope: MailboxScope) =>
+    (scope: MailboxScope, progress?: ReadProgress) =>
     <A>(
       path: string,
       query: ReadonlyArray<readonly [string, string]>,
       decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>,
     ) =>
-      gmail(scope)(path, query, decode).pipe(
+      gmail(scope, progress)(path, query, decode).pipe(
         Effect.catchTag('GmailInvalidPage', Effect.die),
       );
 
   // A part's bytes and their exact size: inline in the message, or served separately when Gmail
   // splits a large part. Only complete data matching Gmail's declared size is returned.
+  // oxlint-disable-next-line eslint/max-params -- The progress handler rides on the provider read.
   const gmailPartData = Effect.fnUntraced(function* (
     scope: MailboxScope,
     id: string,
     part: GmailPart,
+    progress?: ReadProgress,
   ) {
     const { attachmentId } = part.body ?? {};
     const downloaded =
       attachmentId === undefined
         ? { data: part.body?.data ?? '', size: part.body?.size }
-        : yield* gmailRead(scope)(
+        : yield* gmailRead(scope, decodedProgress(progress))(
             `messages/${id}/attachments/${attachmentId}`,
             [],
             decodeAttachment,

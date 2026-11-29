@@ -2,6 +2,7 @@ import type { Translate } from '@private-email/localization';
 
 import * as Struct from 'effect/Struct';
 
+import type { DownloadProgress } from './attachment-downloads.ts';
 import type { ComposerNavigation } from './composer-navigation.ts';
 import type {
   AssetSource,
@@ -404,9 +405,9 @@ export async function forwardedAttachments(
     reading();
   }
   // A download already running when Forward was chosen is awaited rather than started again.
-  const fetch = async (locator: string) => {
+  const fetch = async (locator: string, progress?: DownloadProgress) => {
     try {
-      await inbox.downloadAttachment(id, locator);
+      await inbox.downloadAttachment(id, locator, { progress });
     } catch {
       return undefined;
     }
@@ -416,7 +417,7 @@ export async function forwardedAttachments(
   const firsts = new Map(
     downloadable.map(({ locator }) => {
       let pending = true;
-      const first = (start: boolean) => {
+      const first = (start: boolean, progress?: DownloadProgress) => {
         if (!pending) {
           return undefined;
         }
@@ -425,7 +426,7 @@ export async function forwardedAttachments(
           settle();
           return undefined;
         }
-        return fetch(locator).finally(settle);
+        return fetch(locator, progress).finally(settle);
       };
       return [locator, first] as const;
     }),
@@ -471,7 +472,7 @@ export async function forwardedAttachments(
     // Try Again downloads it again from this mailbox, which the Draft's Mail Profile keeps,
     // reading the message meanwhile in case its reader closed. Unless the message lists it alone
     // in its place, with no other file of the same name, type and size, it is not downloaded.
-    const again = async () => {
+    const again = async (progress?: DownloadProgress) => {
       const current = inboxOf?.() ?? inbox;
       const retained = current.retainMessage(id);
       try {
@@ -486,7 +487,7 @@ export async function forwardedAttachments(
           return downloaded(undefined);
         }
         await current
-          .downloadAttachment(id, locator, { again: true })
+          .downloadAttachment(id, locator, { again: true, progress })
           .catch(() => undefined);
         return downloaded(current.holdAttachmentFile(id, locator));
       } finally {
@@ -512,9 +513,11 @@ export async function forwardedAttachments(
       source: sourceOf(file),
       release,
       keep,
-      download: async () => {
-        const pending = first?.(true);
-        return pending === undefined ? again() : downloaded(await pending);
+      download: async (progress) => {
+        const pending = first?.(true, progress);
+        return pending === undefined
+          ? again(progress)
+          : downloaded(await pending);
       },
     };
   });

@@ -22,6 +22,7 @@ import type {
   NativeGmailMailbox,
   RemoteResource,
 } from './inbox-store.ts';
+import type { ReadProgress } from './mailbox-read.ts';
 import type { ArrivedMessage, NotificationMailbox } from './notifications.ts';
 import type {
   MailboxConnection,
@@ -106,6 +107,16 @@ type Scope = Readonly<{
   address: string;
   generation: string;
 }>;
+// A provider read's cancellation and progress handler.
+type Read = Readonly<{
+  signal?: Readonly<AbortSignal>;
+  progress?: ReadProgress;
+}>;
+// The cancellation and progress handler a read was given.
+const read = ({ signal, progress }: Read) => ({
+  ...(signal === undefined ? {} : { signal }),
+  ...(progress === undefined ? {} : { progress }),
+});
 
 // The native module's mailbox operations, each naming the Mailbox Connection it belongs to.
 export interface NativeGmailMailboxes {
@@ -116,11 +127,11 @@ export interface NativeGmailMailboxes {
   readonly gmailRequest: (
     path: string,
     query: ReadonlyArray<readonly [string, string]>,
-    mailbox: Scope & Readonly<{ signal?: Readonly<AbortSignal> }>,
+    mailbox: Scope & Read,
   ) => Promise<unknown>;
   readonly graphRequest: (
     url: string,
-    mailbox: Scope & Readonly<{ signal?: Readonly<AbortSignal> }>,
+    mailbox: Scope & Read,
   ) => Promise<unknown>;
   readonly gmailModify: (
     change: Parameters<NativeGmailMailbox['gmailModify']>[0],
@@ -319,15 +330,9 @@ const bound = (
   const scope = scopeOf(connection);
   return {
     gmailRequest: (path, query, mailbox) =>
-      native.gmailRequest(path, query, {
-        ...scope(mailbox),
-        ...(mailbox.signal === undefined ? {} : { signal: mailbox.signal }),
-      }),
+      native.gmailRequest(path, query, { ...scope(mailbox), ...read(mailbox) }),
     graphRequest: (url, mailbox) =>
-      native.graphRequest(url, {
-        ...scope(mailbox),
-        ...(mailbox.signal === undefined ? {} : { signal: mailbox.signal }),
-      }),
+      native.graphRequest(url, { ...scope(mailbox), ...read(mailbox) }),
     gmailModify: (change, mailbox) =>
       native.gmailModify(change, scope(mailbox)),
     graphModify: (change, mailbox) =>
