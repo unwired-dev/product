@@ -1,17 +1,13 @@
 import type { ReactNode } from 'react';
 
+import { Host, Picker, Text as SwiftUIText } from '@expo/ui/swift-ui';
+import { pickerStyle, tag, tint } from '@expo/ui/swift-ui/modifiers';
 import {
   inboxCommands,
   sidebarCommands,
 } from '@private-email/mail-core/commands';
 import { use } from 'react';
-import {
-  Platform,
-  Pressable,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { Platform, Text, useWindowDimensions, View } from 'react-native';
 
 import type { MailboxView } from './sidebar.tsx';
 
@@ -78,7 +74,8 @@ export function HeadingTitle({
   return bar ? text : <View style={styles.heading}>{text}</View>;
 }
 
-// Search's choice between the shown mailbox and every Inbox of the Profile.
+// Search's choice between the shown mailbox and every Inbox of the Profile: the system segmented
+// control, its chosen segment in the selected chip's graphite.
 export function SearchScope({
   all,
   onAll,
@@ -88,38 +85,24 @@ export function SearchScope({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  const segment = (label: string, selected: boolean, value: boolean) => (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="tab"
-      accessibilityState={{ selected }}
-      hitSlop={4}
-      onPress={() => {
-        onAll(value);
-      }}
-      style={[
-        styles.segment,
-        selected && { backgroundColor: colors.accentFill },
-      ]}>
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.segmentLabel,
-          selected
-            ? { color: colors.accentOnFill, fontWeight: '600' }
-            : { color: colors.textPrimary },
-        ]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
   return (
-    <View
-      accessibilityRole="tablist"
-      style={[styles.segments, { backgroundColor: colors.fillQuiet }]}>
-      {segment(t('search.allMailboxes'), all, true)}
-      {segment(t('search.currentMailbox'), !all, false)}
-    </View>
+    <Host
+      matchContents={{ vertical: true }}
+      style={styles.segments}>
+      <Picker
+        selection={all ? 'all' : 'current'}
+        onSelectionChange={(chosen: string) => {
+          onAll(chosen === 'all');
+        }}
+        modifiers={[pickerStyle('segmented'), tint(colors.accentFill)]}>
+        <SwiftUIText modifiers={[tag('all')]}>
+          {t('search.allMailboxes')}
+        </SwiftUIText>
+        <SwiftUIText modifiers={[tag('current')]}>
+          {t('search.currentMailbox')}
+        </SwiftUIText>
+      </Picker>
+    </Host>
   );
 }
 
