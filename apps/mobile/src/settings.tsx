@@ -580,7 +580,7 @@ export function DetailBack({ onBack }: { readonly onBack: () => void }) {
         modifiers={[
           labelStyle('iconOnly'),
           buttonStyle('plain'),
-          font({ size: 13 * ipadListScale, weight: 'medium' }),
+          font({ size: 11 * ipadListScale }),
           foregroundStyle(colors.textPrimary),
           frame({ width: detailBackSize, height: detailBackSize }),
           background(colors.fillQuiet, shapes.circle()),
