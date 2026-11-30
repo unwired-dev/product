@@ -33,6 +33,7 @@ import type {
 } from './provider-reader.ts';
 
 import { logNote } from './diagnostics.ts';
+import { recipientsOf } from './drafts.ts';
 import {
   allMail,
   gmailArchive,
@@ -194,6 +195,18 @@ const sender = (from: string) => {
   return { sender: name === '' ? address : name, address };
 };
 
+// The To, Cc and Bcc addresses, each once without regard to case.
+const recipientAddresses = (
+  headers: ReadonlyArray<Readonly<{ name: string; value: string }>>,
+) =>
+  Arr.dedupeWith(
+    headers
+      .filter(({ name }) => /^(?:to|cc|bcc)$/iu.test(name))
+      .flatMap(({ value }) => recipientsOf(value))
+      .map(({ address }) => address),
+    (one, other) => one.toLowerCase() === other.toLowerCase(),
+  );
+
 // The messages a listing page leaves cached, and whether the listing continues.
 const listedPage = (
   messages: readonly GmailMessage[],
@@ -287,15 +300,18 @@ export function createGmailReader(
         ['format', 'metadata'],
         ['metadataHeaders', 'From'],
         ['metadataHeaders', 'Subject'],
+        ['metadataHeaders', 'To'],
+        ['metadataHeaders', 'Cc'],
+        ['metadataHeaders', 'Bcc'],
       ],
       decodeMetadata,
     ).pipe(
       Effect.map((message) => {
         const labels = message.labelIds ?? [];
+        const headers = message.payload?.headers ?? [];
         const header = (name: string) =>
-          message.payload?.headers?.find(
-            (candidate) => candidate.name.toLowerCase() === name,
-          )?.value;
+          headers.find((candidate) => candidate.name.toLowerCase() === name)
+            ?.value;
         const received =
           anywhere || inInbox(labels)
             ? DateTime.make(Number(message.internalDate))
@@ -310,6 +326,9 @@ export function createGmailReader(
             receivedAt: DateTime.formatIso(date),
             unread: labels.includes('UNREAD'),
             labels,
+            ...(labels.includes('SENT')
+              ? { recipients: recipientAddresses(headers) }
+              : {}),
           })),
         );
       }),

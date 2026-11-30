@@ -698,6 +698,21 @@ window is kept as an attachment named with the appearance. The Mac Jest tests co
 the rows' labels for a device that reported its activity today or earlier, and that
 the Mac in hand offers no Remove.
 
+## Mac Recovery Key actions journey
+
+The `testRecoveryKeyActions` journey and its `Dark` variant run on a
+`registration-revocation` `Testing` build
+([#2807](https://github.com/unwired-dev/product/issues/2807)). After Google sign-in
+the Save your Recovery Key step shows **Copy** and **Print…** under the key. Copy puts
+exactly the key on the pasteboard, marked concealed, and the line beneath says so.
+Print… opens the system print panel as a sheet, where Cancel closes it; the panel
+looks for printers, so the journey declines the system's local network prompt.
+**Confirm Recovery Key** without the last four characters then still refuses, with the
+key shown. The window after Copy, the print panel and the window after it are kept
+as attachments named with the appearance. The pasteboard's earlier contents are restored
+afterwards. The journey does not print, wait out the two minutes, or check that
+another device cannot paste the key.
+
 ## Mac composer recovery journey
 
 The `testComposerRecoveryAfterForceQuit` journey uses the same
@@ -800,6 +815,19 @@ Heading 2, which the **Text style** pop-up shows, and remove the query. After
 typing, two Command-Z take back the typing and then restore `/he` as a
 paragraph. The open and filtered menus are kept as attachments.
 
+The journey first turns Mail Assistance on in Privacy & Data, so the menu also
+lists Insert and the Writing tools
+([#2791](https://github.com/unwired-dev/product/issues/2791)). On a new last line
+nine Down Arrow presses reach **Insert Image…**, a tenth **Generate a Draft…**, and
+typing `im` filters to Insert Image…. On another new line seventeen reach **Make
+More Neutral**, typing `sho` filters to **Shorten Text**, and Return removes the
+query and runs it on the body through the build's synthetic model, whose review
+panel opens. Once that panel closes, one **Undo** restores `/sho`. The captures
+"Slash Command Menu Insert", "… Insert and Writing tools", "… Insert filtered", "…
+Writing tools", "… Writing tools filtered" and "Shorten Text from the Slash Command
+Menu" are named with the appearance. Jest covers Attach File… and Insert Image…
+with their open panel.
+
 `testDraftEditorSlashCommandMenu` and its `Dark` variant run the same menu in the
 Draft editor page ([#3010](https://github.com/unwired-dev/product/issues/3010)) on
 the `registration-draft-editor` `Testing` build that the
@@ -809,9 +837,12 @@ the Basic Blocks under the `/` and right of it. Typing `he` leaves the three
 headings; Down Arrow and Return set Heading 2, which the **Text style** pop-up
 shows, and remove the query. After typing, two Command-Z take back the typing and
 then restore `/he` as a paragraph without opening the menu. A `/` on the next line
-opens it again, Escape closes it, and typing on keeps it closed. The captures
-"Draft editor page Slash Command Menu", "… filtered" and "Heading 2 from the Draft
-editor page Slash Command Menu" are named with the appearance.
+opens it again, Escape closes it, and typing on keeps it closed. With Mail
+Assistance on, `/sho` on another line filters to **Shorten Text**, and Return
+removes the query and opens the synthetic model's review panel. The captures
+"Draft editor page Slash Command Menu", "… filtered", "Heading 2 from the Draft
+editor page Slash Command Menu", "… Writing tools filtered" and "Shorten Text from
+the Draft editor page Slash Command Menu" are named with the appearance.
 
 ## Mac list indent journey
 

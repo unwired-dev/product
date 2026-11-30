@@ -179,7 +179,8 @@ the current composer's:
   Moving the caret or leaving the body closes the menu, and an Undo or Redo that
   restores a `/` does not open it. On the Mac the page opens the Mac composer's
   menu ([#2789](https://github.com/unwired-dev/product/issues/2789),
-  [#3010](https://github.com/unwired-dev/product/issues/3010)): its Basic Blocks,
+  [#3010](https://github.com/unwired-dev/product/issues/3010)), with its Insert rows
+  and Writing tools ([#2791](https://github.com/unwired-dev/product/issues/2791)),
   7pt right of the `/`, whose left edge the page reports with the caret's line, and
   the same keys, choice and closing.
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by

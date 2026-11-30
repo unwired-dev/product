@@ -146,6 +146,99 @@ const interruptedRefill = (
   };
 };
 
+describe('the recipients Gmail mail keeps on the device', () => {
+  const addressed = {
+    To: 'Friends: "Chen, Maya" <maya@example.invalid>, Ben <ben@example.invalid>;',
+    Cc: 'MAYA@example.invalid (again), not an address',
+    Bcc: 'secret@example.invalid',
+  };
+  const kept = [
+    'maya@example.invalid',
+    'ben@example.invalid',
+    'secret@example.invalid',
+  ];
+  // A message Gmail lists under `label` and no longer in the Inbox.
+  const filed = (
+    gmail: ReturnType<typeof createSyntheticGmail>,
+    label: string,
+    headers: Readonly<Record<string, string>> = addressed,
+  ) => {
+    const id = gmail.deliver({ subject: `Filed in ${label}`, headers });
+    gmail.setLabel(id, label, true);
+    gmail.archive(id);
+    return id;
+  };
+  const shown = (inbox: ReturnType<typeof createInboxStore>, label: string) =>
+    new Map(
+      view(inbox, label).messages.map((message) => [
+        message.id,
+        message.recipients,
+      ]),
+    );
+
+  // The document as it was stored before rows kept recipients.
+  const withoutRecipients = (document: string | null) =>
+    document?.replaceAll(/,"recipients":\[[^\]]*\]/gu, '') ?? null;
+
+  it('keeps To, Cc and Bcc of Sent mail only, through history and relaunch', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const sent = filed(gmail, 'SENT');
+    const unaddressed = filed(gmail, 'SENT', {});
+    const draft = filed(gmail, 'DRAFT');
+    const received = gmail.deliver({ headers: addressed });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView(allMail);
+    expect(shown(inbox, allMail)).toStrictEqual(
+      new Map([
+        [received, undefined],
+        [draft, undefined],
+        [unaddressed, []],
+        [sent, kept],
+      ]),
+    );
+    // Found online, and read from Gmail's history.
+    const found = await inbox.searchGmail('Filed in');
+    expect(found).not.toHaveProperty('messages[0].recipients');
+    expect(found).toMatchObject({
+      messages: [
+        { id: draft },
+        { id: unaddressed, recipients: [] },
+        { id: sent, recipients: kept },
+      ],
+    });
+    const later = filed(gmail, 'SENT');
+    const relaunched = createInboxStore(gmail.native);
+    await relaunched.load();
+    expect(shown(relaunched, allMail).get(later)).toStrictEqual(kept);
+    expect(shown(relaunched, allMail).get(sent)).toStrictEqual(kept);
+  });
+
+  it('leaves Sent rows stored without recipients as they are, and lists nothing again', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const sent = filed(gmail, 'SENT');
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView(allMail);
+    const listed = viewListings(gmail).length;
+    const older = createInboxStore({
+      ...gmail.native,
+      openMailbox: async () => {
+        const cache = await gmail.native.openMailbox();
+        return {
+          ...cache,
+          document: withoutRecipients(cache.document),
+        };
+      },
+    });
+    await older.load();
+    expect(shown(older, allMail)).toStrictEqual(new Map([[sent, undefined]]));
+    expect(viewListings(gmail)).toHaveLength(listed);
+  });
+});
+
 describe('browsing Gmail views other than the Inbox', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one view's path end to end. */
   it('lists labels, All Mail, Spam and Trash and keeps them current through history and relaunch', async () => {
