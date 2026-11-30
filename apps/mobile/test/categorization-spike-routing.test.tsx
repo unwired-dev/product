@@ -84,11 +84,11 @@ describe('categorization spike shell navigation', () => {
     expect.hasAssertions();
     await openSpike();
     expect(
-      screen.getByText('Select a message to start reading.', {
+      screen.getByText('No Thread Selected', {
         includeHiddenElements: true,
       }),
     ).not.toBeVisible();
-    expect(screen.queryByText('Select a message to start reading.')).toBeNull();
+    expect(screen.queryByText('No Thread Selected')).toBeNull();
     await fireEvent.press(
       await screen.findByRole('button', { name: /Garden plan/u }),
     );
@@ -109,7 +109,7 @@ describe('categorization spike shell navigation', () => {
     await fireEvent(screen.getByTestId('inbox-column'), 'didAppear');
     expect(screen.queryByText('Categorization Spike')).toBeNull();
     await expect(
-      screen.findByText('Select a message to start reading.'),
+      screen.findByText('No Thread Selected'),
     ).resolves.toBeVisible();
   });
 });

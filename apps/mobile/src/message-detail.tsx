@@ -296,14 +296,20 @@ function EmptyDetail({ id }: { readonly id: string | undefined }) {
         {...header.swipe}>
         <Text
           accessibilityRole="header"
-          style={[styles.emptyTitle, { color: colors.textPrimary }]}
+          style={
+            id
+              ? [styles.emptyTitle, { color: colors.textPrimary }]
+              : [styles.emptyDescription, { color: colors.textSecondary }]
+          }
           {...header.action}>
           {id ? t('message.unavailable') : t('message.empty')}
         </Text>
-        <Text
-          style={[styles.emptyDescription, { color: colors.textSecondary }]}>
-          {id ? t('message.chooseAnother') : t('message.select')}
-        </Text>
+        {id ? (
+          <Text
+            style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+            {t('message.chooseAnother')}
+          </Text>
+        ) : null}
       </View>
     </SafeAreaView>
   );

@@ -223,6 +223,7 @@ const style = (
 export const typography = {
   macos: {
     largeTitle: style(26, 32, '400'),
+    title3: style(15, 20, '400'),
     title3Emphasized: style(15, 20, '600'),
     body: style(13, 16, '400'),
     bodyEmphasized: style(13, 16, '600'),

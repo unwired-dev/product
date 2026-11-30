@@ -150,7 +150,13 @@ styles) so the file stays editable.
 - **macOS:** Body 13/16 for lists, sidebars and controls; Body Emphasized 13/16
   semibold for unread senders and primary buttons; Subheadline 11/14 for
   timestamps and section headers; Title 3 Emphasized 15/20 for list and page
-  titles.
+  titles; Title 3 15/20 regular for the empty reader.
+- **Empty reader:** with no message selected, the Mac and iPad reader shows only
+  **No Thread Selected**, centred in `text/secondary`: Title 3 on the Mac, Body
+  17/22 on iPad. The Inbox and Core frames that still read "No Message Selected"
+  predate the owner's
+  [decision](https://github.com/unwired-dev/product/issues/2090#issuecomment-7130359486)
+  ([#2349](https://github.com/unwired-dev/product/issues/2349)).
 - **iPad message list:** the Inbox frames use the Mac recipe at 1.15× in both
   orientations, with type rounded to whole points: Body 15/18, Subheadline 13/16
   and Title 3 Emphasized 17/23. Row insets, unread indicators and dividers use
