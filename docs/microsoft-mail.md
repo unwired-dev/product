@@ -123,6 +123,11 @@ it was saved before [#3227](https://github.com/unwired-dev/product/issues/3227),
 from a page of a listing begun before it, so its recipients are unknown and it is not
 listed again for them.
 
+The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
+answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
+changes. Other folders' history is not read, and a message that left Sent Items no longer counts
+once its folder's changes are read.
+
 ## Historical Metadata Backfill
 
 Once a synchronization has made the Inbox current, the device downloads the

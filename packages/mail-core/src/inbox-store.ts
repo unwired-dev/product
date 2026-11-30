@@ -59,6 +59,7 @@ import type {
   NativeRemoteContentCache,
   RetainedRemote,
 } from './remote-content-loader.ts';
+import type { LatestSent } from './sent-history.ts';
 
 import {
   AttachmentDamaged,
@@ -145,6 +146,7 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
+import { latestSentIn } from './sent-history.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -3888,6 +3890,48 @@ export function createInboxStore(
     ),
   );
 
+  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
+  // Inbox closed or changed owner meanwhile, or that has no saved mail to read, answers nothing.
+  const latestSent = Effect.fnUntraced(function* (address: string) {
+    const scope = shown?.scope;
+    const reading = owner;
+    if (scope === undefined) {
+      return undefined;
+    }
+    const answer = yield* latestSentIn(address, {
+      open: storage(native.openMailbox).pipe(
+        Effect.flatMap((cache) =>
+          sameMailbox(cache, scope)
+            ? documentOf(cache).pipe(
+                Effect.map((document) => ({
+                  cache,
+                  document: Option.getOrUndefined(document),
+                })),
+              )
+            : Effect.undefined,
+        ),
+      ),
+      // A foreground restore renews the generation of the same mailbox; it is opened again.
+      read: (cache, name) =>
+        readSegment(cache, name).pipe(
+          Effect.catchIf(
+            ({ kind }) => kind === 'invalidated',
+            () => Effect.succeedNone,
+          ),
+        ),
+    }).pipe(
+      Effect.catchTag('SyncFailure', ({ kind, diagnostic }) =>
+        kind === 'invalidated' || owner !== reading
+          ? Effect.undefined
+          : Effect.logError(
+              'The latest Sent message could not be looked up:',
+              diagnostic,
+            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+      ),
+    );
+    return owner === reading ? answer : undefined;
+  });
+
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
   // is dropped.
@@ -4479,6 +4523,9 @@ export function createInboxStore(
     },
     // The listed messages whose bodies open from this device without Gmail; undefined when unknown.
     savedBodies: (ids: readonly string[]) => runLogged(savedBodies(ids)),
+    // The latest saved Sent message to exactly this address, without asking the provider; undefined
+    // when the Inbox has no saved mail to read, or closed or changed meanwhile.
+    latestSentTo: (address: string) => runLogged(latestSent(address)),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.
     searchGmail: (query: string, pageToken?: string) =>
       runLogged(searchGmail(query, pageToken)),
