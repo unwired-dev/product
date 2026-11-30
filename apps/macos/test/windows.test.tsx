@@ -3619,9 +3619,10 @@ describe('mac windows over a connected Gmail mailbox', () => {
       const more = await window.findByRole('button', { name: 'More' });
       expect(window.queryByRole('button', { name: 'Labels' })).toBeNull();
       await fireEvent.press(more);
-      // Mark as Read and Move to are the toolbar's own buttons, so More holds Labels and Message
-      // Zoom…, which a plain-text message dims.
+      // Mark as Read and Move to are the toolbar's own buttons, so More holds Move to Spam, Labels
+      // and Message Zoom…, which a plain-text message dims.
       expect(menuItems()).toMatchObject([
+        { title: 'Move to Spam' },
         {
           title: 'Labels',
           sections: [

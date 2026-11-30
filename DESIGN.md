@@ -673,8 +673,11 @@ app follows under the issue named:
   (#2979).
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131.
 - **Reader More menu:** on iPad More lists Move to Spam after Mark as Unread
-  (#2662), and the iPhone Reply sheet lists it; in Spam it reads Not Spam. The
-  Mac menu waits for #2132. Message Zoom… (#2806) ends the menu with its level
+  (#2662), and the iPhone Reply sheet lists it; on Mac More lists it first,
+  before Labels (#2814); in Spam it reads Not Spam. The Mac frames also draw
+  Print, Export as PDF, Share, Mute Thread and Show Original Message, which the
+  Mac does not offer there yet, and Mark as Unread, which is its toolbar's own
+  button. Message Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
   sheet offers the I1 frame's other actions. Its zoom panel is the system

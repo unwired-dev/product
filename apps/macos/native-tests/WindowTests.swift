@@ -4080,6 +4080,77 @@ final class WindowTests: XCTestCase {
     }
   }
 
+  // #2814: More lists Move to Spam, which Undo brings back, and Not Spam in Spam; the toolbar shows
+  // neither. The captures are the open menus.
+  func testReaderMoveToSpam() throws {
+    try readerMoveToSpam(appearance: "Light")
+  }
+
+  func testReaderMoveToSpamDark() throws {
+    try readerMoveToSpam(appearance: "Dark")
+  }
+
+  private func readerMoveToSpam(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch
+    let more = window.menuButtons["More"]
+    let closed = text("Select a message to start reading.", in: window)
+    // The frames' 1280×800 window, where More ends the toolbar's single row.
+    XCTAssertTrue(row.waitForExistence(timeout: 60))
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+    func choose(_ title: String, capture: String? = nil) {
+      row.click()
+      XCTAssertTrue(more.waitForExistence(timeout: 15))
+      XCTAssertFalse(window.buttons["Move to Spam"].exists)
+      XCTAssertFalse(window.buttons["Move to Inbox"].exists)
+      more.click()
+      let item = app.menuItems[title]
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      if let capture { attach(capture) }
+      item.click()
+      XCTAssertTrue(row.waitForNonExistence(timeout: 15))
+      XCTAssertTrue(closed.waitForExistence(timeout: 10))
+    }
+
+    choose("Move to Spam", capture: "More with Move to Spam")
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 10))
+    window.buttons["Undo"].click()
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+
+    choose("Move to Spam")
+    window.buttons["Spam. In All Mailboxes"].click()
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    choose("Not Spam", capture: "More with Not Spam")
+    window.buttons["All Inboxes"].click()
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+  }
+
   // #2808: More › Message Zoom… is dimmed for plain text and names the formatted message's zoom,
   // which View › Zoom In, Zoom Out and Actual Size change; its panel opens below More. The
   // captures are the More menu, the panel and the View menu of #2804's M1–M3 frames.

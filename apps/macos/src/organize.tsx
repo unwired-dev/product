@@ -468,16 +468,45 @@ function Toolbar({
 
 type Folder = Readonly<{ id: string; name: string; symbol?: string }>;
 
-// The More menu holds what the toolbar's own buttons do not: for Gmail, Labels, each applied label
-// checked, then New Label…. Mark as Read or Unread and Move to are toolbar buttons beside it. Keys
-// carry the mailbox and message, so a late choice acts only on the message the menu opened for.
+// Splits off the action More lists instead of the toolbar: Move to Spam, or Not Spam for mail in
+// Spam. Trash keeps Move to Inbox in the toolbar.
+const splitSpam = (buttons: readonly Named[], inSpam: boolean) => {
+  const name = inSpam ? 'restore' : 'spam';
+  return {
+    spam: buttons.find((button) => button.name === name),
+    rest: buttons.filter((button) => button.name !== name),
+  };
+};
+
+// The More menu holds what the toolbar's own buttons do not: Move to Spam or Not Spam, then for
+// Gmail, Labels, each applied label checked, then New Label…. Mark as Read or Unread and Move to
+// are toolbar buttons beside it. Keys carry the mailbox and message, so a late choice acts only on
+// the message the menu opened for.
 const moreMenu = (
   t: Translate,
   target: string,
-  // Gmail's Labels submenu, in groups.
-  labels: PopUpItem['sections'] | undefined,
-): readonly PopUpItem[] =>
-  labels === undefined
+  {
+    spam,
+    labels,
+  }: Readonly<{
+    // Move to Spam, or Not Spam where its action is restore; absent where the connection offers none.
+    spam: Named | undefined;
+    // Gmail's Labels submenu, in groups.
+    labels?: PopUpItem['sections'];
+  }>,
+): readonly PopUpItem[] => [
+  ...(spam === undefined
+    ? []
+    : [
+        {
+          key: `${target}\n${spam.name}`,
+          title:
+            spam.name === 'restore' ? t('contextMenu.notSpam') : spam.label,
+          symbol: icons[spam.name] ?? 'ellipsis',
+          run: spam.onPress,
+        },
+      ]),
+  ...(labels === undefined
     ? []
     : [
         {
@@ -486,7 +515,8 @@ const moreMenu = (
           symbol: 'tag',
           sections: labels,
         },
-      ];
+      ]),
+];
 
 // Move to a folder from the system menu dropped below the Move button; notes are disabled items.
 // Keys carry the mailbox and message, so a late choice moves only the message the menu opened for.
@@ -642,7 +672,12 @@ function ImapMessageActions({
     act({ kind: 'move', destination });
   };
   const actions = imapQuickActions(t, message, state);
-  const buttons = named(actions, act);
+  const { spam, rest } = splitSpam(
+    named(actions, act),
+    state.folders.some(
+      ({ name, roles }) => name === message.folder && roles.includes('junk'),
+    ),
+  );
   const target = commandTarget(mailbox?.id, message).id;
   return (
     <>
@@ -671,7 +706,7 @@ function ImapMessageActions({
       />
       <Toolbar
         ref={anchor}
-        actions={buttons}
+        actions={rest}
         pin={pinFor(message)}
         move={
           folders.length === 0 ? undefined : (
@@ -683,7 +718,7 @@ function ImapMessageActions({
           )
         }
         below={unsubscribe.confirmation(message.sender)}
-        more={[...moreMenu(t, target, undefined), ...unsubscribe.items]}>
+        more={[...moreMenu(t, target, { spam }), ...unsubscribe.items]}>
         {children}
       </Toolbar>
     </>
@@ -782,7 +817,7 @@ function GmailMessageActions({
     unavailableActions: state.unavailableActions,
     view,
   });
-  const buttons = named(actions, act);
+  const { spam, rest } = splitSpam(named(actions, act), view === 'SPAM');
   const target = commandTarget(mailbox?.id, message).id;
   const limited =
     state.labelsLimited === true
@@ -814,7 +849,7 @@ function GmailMessageActions({
       />
       <Toolbar
         ref={anchor}
-        actions={buttons}
+        actions={rest}
         pin={pinFor(message)}
         move={
           <MoveMenu
@@ -857,42 +892,42 @@ function GmailMessageActions({
         }
         // A Microsoft message is in one folder: it moves, but has no labels to add or remove.
         more={[
-          ...moreMenu(
-            t,
-            target,
-            provider === 'gmail'
-              ? [
-                  {
-                    items: state.labels.map(({ id: label, name }) => ({
-                      key: `${target}\nlabel\n${label}`,
-                      title: name,
-                      checked: applied.has(label),
-                      run: () => {
-                        act(
-                          applied.has(label)
-                            ? gmailAction.unlabel(label)
-                            : gmailAction.label(label),
-                        );
-                      },
-                    })),
-                  },
-                  {
-                    items: [
-                      {
-                        key: `${target}\nnewLabel`,
-                        title: t('gmailActions.newLabel'),
+          ...moreMenu(t, target, {
+            spam,
+            labels:
+              provider === 'gmail'
+                ? [
+                    {
+                      items: state.labels.map(({ id: label, name }) => ({
+                        key: `${target}\nlabel\n${label}`,
+                        title: name,
+                        checked: applied.has(label),
                         run: () => {
-                          setLabelling((last) => ({
-                            message,
-                            opening: (last?.opening ?? 0) + 1,
-                          }));
+                          act(
+                            applied.has(label)
+                              ? gmailAction.unlabel(label)
+                              : gmailAction.label(label),
+                          );
                         },
-                      },
-                    ],
-                  },
-                ]
-              : undefined,
-          ),
+                      })),
+                    },
+                    {
+                      items: [
+                        {
+                          key: `${target}\nnewLabel`,
+                          title: t('gmailActions.newLabel'),
+                          run: () => {
+                            setLabelling((last) => ({
+                              message,
+                              opening: (last?.opening ?? 0) + 1,
+                            }));
+                          },
+                        },
+                      ],
+                    },
+                  ]
+                : undefined,
+          }),
           ...unsubscribe.items,
         ]}>
         {children}

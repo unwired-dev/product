@@ -1,0 +1,193 @@
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import { singleMailbox } from '@private-email/mail-core/mailboxes';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
+
+import { InboxProvider } from '../src/mailbox.tsx';
+import { MessageDetail } from '../src/message-detail.tsx';
+import { chooseMenuItem, dismissMenu, menuItems } from './native-menu.ts';
+
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
+jest.mock('../src/private-storage.ts', () => ({
+  __esModule: true,
+  mailboxes: undefined,
+}));
+
+// A mailbox with one message in its Inbox and one already in Spam, opened in each.
+const gmailMailbox = async () => {
+  const gmail = createSyntheticGmail({ messages: 0 });
+  const inboxMessage = gmail.deliver({ subject: 'Lunch on Friday' });
+  const spam = gmail.deliver({ subject: 'Seed catalogue' });
+  gmail.setLabel(spam, 'SPAM', true);
+  gmail.setLabel(spam, 'INBOX', false);
+  const inbox = createInboxStore(gmail.native);
+  await inbox.load();
+  return {
+    inbox,
+    provider: 'gmail' as const,
+    inboxMessage,
+    spam,
+    folder: 'SPAM',
+    openSpam: () => inbox.openView('SPAM'),
+    reported: () => gmail.labelsOf(inboxMessage).includes('SPAM'),
+    returned: () => gmail.labelsOf(spam).includes('INBOX'),
+  };
+};
+
+const microsoftMailbox = async () => {
+  const graph = createSyntheticGraph({ messages: 0 });
+  const inboxMessage = graph.deliver({ subject: 'Lunch on Friday' });
+  const spam = graph.deliver({ subject: 'Seed catalogue' });
+  graph.move(spam, 'junkemail');
+  const inbox = createInboxStore(graph.native, { provider: 'microsoft-graph' });
+  await inbox.load();
+  return {
+    inbox,
+    provider: 'microsoft-graph' as const,
+    inboxMessage,
+    spam,
+    folder: 'SPAM',
+    openSpam: () => inbox.openView('SPAM'),
+    reported: () => graph.folderOf(inboxMessage) === 'junkemail',
+    returned: () => graph.folderOf(spam) === 'inbox',
+  };
+};
+
+const imapMailbox = async (roles: string[]) => {
+  const imap = createSyntheticImap();
+  imap.addFolder('Junk', roles);
+  const uid = imap.deliver('INBOX', { subject: 'Lunch on Friday' });
+  const junk = imap.deliver('Junk', { subject: 'Seed catalogue' });
+  const inbox = createImapInbox(imap.native);
+  await inbox.load();
+  await inbox.openFolder('Junk');
+  return {
+    inbox,
+    provider: 'imap' as const,
+    inboxMessage: `7.${uid}.INBOX`,
+    spam: `3.${junk}.Junk`,
+    folder: 'Junk',
+    openSpam: () => inbox.openFolder('Junk'),
+    reported: () => imap.server.changes.includes(`move INBOX ${uid} Junk`),
+    returned: () => imap.server.changes.includes(`move Junk ${junk} INBOX`),
+  };
+};
+
+type Mailbox = Awaited<
+  ReturnType<typeof gmailMailbox | typeof microsoftMailbox | typeof imapMailbox>
+>;
+
+// The connection the reader belongs to, with its provider.
+const connected = ({ inbox, provider }: Mailbox) => {
+  const single = singleMailbox(inbox, 'mailbox');
+  let shown = single.getSnapshot().map((each) => ({ ...each, provider }));
+  return {
+    ...single,
+    getSnapshot: () => {
+      const next = single.getSnapshot();
+      if (next.some(({ state }, index) => state !== shown[index]?.state)) {
+        shown = next.map((each) => ({ ...each, provider }));
+      }
+      return shown;
+    },
+  };
+};
+
+describe('moving to Spam from the Mac reader', () => {
+  const reader = async (mailbox: Mailbox, id: string, folder?: string) => {
+    const onClose = jest.fn<undefined, []>();
+    const app = await render(
+      <InboxProvider mailboxes={connected(mailbox)}>
+        <MessageDetail
+          mailbox="mailbox"
+          id={id}
+          folder={folder}
+          onClose={onClose}
+        />
+      </InboxProvider>,
+    );
+    const more = async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'More' }),
+      );
+    };
+    return { app, more, onClose };
+  };
+  const titles = () => menuItems().map(({ title }) => title);
+
+  /* oxlint-disable vitest/max-expects -- Each journey proves one connection's way to Spam and back. */
+  it.each([
+    {
+      provider: 'Gmail',
+      mailbox: gmailMailbox,
+      rest: ['Labels', 'Message Zoom…'],
+    },
+    {
+      provider: 'Microsoft',
+      mailbox: microsoftMailbox,
+      rest: ['Message Zoom…'],
+    },
+    {
+      provider: 'IMAP',
+      mailbox: () => imapMailbox(['junk']),
+      rest: ['Message Zoom…'],
+    },
+  ])(
+    'lists Move to Spam first in More for $provider, and Not Spam in Spam',
+    async ({ mailbox, rest }) => {
+      expect.hasAssertions();
+      const first = await mailbox();
+      const open = await reader(first, first.inboxMessage);
+      await open.more();
+      expect(titles()).toStrictEqual(['Move to Spam', ...rest]);
+      expect(menuItems()[0]).toMatchObject({ symbol: 'xmark.bin' });
+      expect(screen.queryByRole('button', { name: 'Move to Spam' })).toBeNull();
+      await chooseMenuItem('Move to Spam');
+      await waitFor(() => {
+        expect(first.reported()).toBe(true);
+      });
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(open.onClose).toHaveBeenCalledTimes(1);
+      await open.app.unmount();
+
+      const second = await mailbox();
+      await act(async () => {
+        await second.openSpam();
+      });
+      const spam = await reader(second, second.spam, second.folder);
+      await spam.more();
+      expect(titles()).toStrictEqual(['Not Spam', ...rest]);
+      expect(
+        screen.queryByRole('button', { name: 'Move to Inbox' }),
+      ).toBeNull();
+      await chooseMenuItem('Not Spam');
+      await waitFor(() => {
+        expect(second.returned()).toBe(true);
+      });
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(spam.onClose).toHaveBeenCalledTimes(1);
+      await spam.app.unmount();
+    },
+  );
+
+  /* oxlint-enable vitest/max-expects */
+
+  it('leaves Move to Spam out where the connection has no Spam folder', async () => {
+    expect.hasAssertions();
+    const mailbox = await imapMailbox([]);
+    const { app, more } = await reader(mailbox, mailbox.inboxMessage);
+    await more();
+    expect(titles()).toStrictEqual(['Message Zoom…']);
+    await dismissMenu();
+    await app.unmount();
+  });
+});

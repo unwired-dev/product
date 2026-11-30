@@ -568,7 +568,10 @@ the system menu below the button, one folder or label per item with its symbol. 
 the message, while Escape or a click outside closes the menu without moving it.
 A note that the mailbox has no folders or labels of its own, or that some were left out, shows
 as an unavailable item. **Mark as Read** (or **Unread**) and **Move to** are the toolbar's own
-buttons, so **More** appears for Gmail mail only and opens the system menu with **Labels**: a submenu listing each
+buttons, so **More** opens the system menu with what they leave out: **Move to Spam** first
+([#2814](https://github.com/unwired-dev/product/issues/2814)), or **Not Spam** in Spam, for every
+provider whose connection can move mail to Spam, and nothing in its place where it cannot. The toolbar
+shows no Spam button, and no **Move to Inbox** in Spam; Trash keeps it. Gmail's **Labels** follows: a submenu listing each
 label, checked when the message has it. Choosing a label adds or removes it. Below a
 separator, **New Label…** ([#1253](https://github.com/unwired-dev/product/issues/1253),
 [#2442](https://github.com/unwired-dev/product/issues/2442)) opens **Labels** in an AppKit
@@ -660,7 +663,7 @@ changing the view, search or Filter never move rows, and new mail keeps the topm
 of a scrolled list in place. VoiceOver also offers read, archive, trash and spam as actions on each
 Inbox row, and announces each outcome once, however many Mac windows show it. **Labels** lists the mailbox's own labels, read from Gmail once per
 synchronization and kept with the cache. In Trash or Spam, **Move to Inbox**
-takes the place of Archive, Delete and Move to Spam (the iPhone and iPad reader
+takes the place of Archive, Delete and Move to Spam (the reader
 names it **Not Spam** in Spam), and **Undo** of the
 latest removal also restores. **Move to** from a label removes that label instead
 of the Inbox, keeping the message's other labels; from Trash or Spam it takes the
