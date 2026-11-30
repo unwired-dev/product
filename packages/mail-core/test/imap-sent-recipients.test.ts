@@ -12,6 +12,7 @@ const decodeSegment = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Array(
       Schema.Struct({
+        folder: Schema.String,
         subject: Schema.String,
         recipients: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
@@ -58,6 +59,14 @@ const found = async (inbox: Inbox, query: string) => {
   }
   return page.messages;
 };
+// The recipients every saved history row keeps, with its folder, so no row hides another.
+const saved = (imap: Imap) =>
+  [...imap.segments.values()].flatMap((text) =>
+    decodeSegment(text).map(({ folder, subject, recipients: to }) => [
+      `${folder}/${subject}`,
+      to,
+    ]),
+  );
 // The recipients each listed message keeps, by subject.
 const bySubject = (
   messages: ReadonlyArray<Pick<ImapMessage, 'subject' | 'recipients'>>,
@@ -200,10 +209,61 @@ describe('the recipients IMAP mail keeps on the device', () => {
     );
   });
 
+  it('keeps none of search results whose folder stopped being marked while the search ran', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    imap.deliver('Sent', { subject: 'Plan', recipients });
+    const closing = Promise.withResolvers<undefined>();
+    const held = Promise.withResolvers<undefined>();
+    const inbox = await opened(imap);
+    const close = imap.native.imapClose;
+    vi.spyOn(imap.native, 'imapClose').mockImplementationOnce(
+      async (...request) => {
+        closing.resolve(undefined);
+        await held.promise;
+        return close(...request);
+      },
+    );
+    const searching = found(inbox, 'Plan');
+    await closing.promise;
+    imap.addFolder('Sent');
+    await inbox.load();
+    held.resolve(undefined);
+    expect(bySubject(await searching)).toStrictEqual(
+      new Map([['Plan', undefined]]),
+    );
+  });
+
+  it('keeps none in history of a message moved out of Sent once its folder is checked again', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    imap.deliver('Sent', { subject: 'Moved', recipients });
+    imap.deliver('Sent', { subject: 'Stays', recipients });
+    const inbox = await opened(imap, 'Sent');
+    await downloaded(imap, inbox);
+    const moved = listed(inbox, 'Sent').filter(
+      ({ subject }) => subject === 'Moved',
+    );
+    await inbox.organize(first(moved), {
+      kind: 'move',
+      destination: 'Archive',
+    });
+    inbox.forget();
+    const relaunched = await opened(imap);
+    await vi.waitFor(() => {
+      expect(saved(imap)).toStrictEqual([
+        ['Sent/Stays', kept],
+        ['Archive/Moved', undefined],
+      ]);
+    });
+    relaunched.forget();
+  });
+
   it('leaves Sent rows and history stored without recipients as they are, and lists nothing again', async () => {
     expect.hasAssertions();
     const imap = createServer();
     imap.deliver('Sent', { subject: 'Sent', recipients });
+    const expunged = imap.deliver('Sent', { subject: 'Expunged', recipients });
     const before = await opened(imap, 'Sent');
     await downloaded(imap, before);
     before.forget();
@@ -214,14 +274,16 @@ describe('the recipients IMAP mail keeps on the device', () => {
     for (const [name, segment] of imap.segments) {
       imap.segments.set(name, without(segment));
     }
+    // An expunge check makes the store read and rewrite the older segment.
+    imap.expunge('Sent', expunged);
     const reading = vi.spyOn(imap.native, 'imapEnvelopes');
     const inbox = await opened(imap, 'Sent');
     expect(bySubject(listed(inbox, 'Sent'))).toStrictEqual(
       new Map([['Sent', undefined]]),
     );
-    await expect(downloaded(imap, inbox)).resolves.toStrictEqual(
-      new Map([['Sent', undefined]]),
-    );
+    await vi.waitFor(() => {
+      expect(saved(imap)).toStrictEqual([['Sent/Sent', undefined]]);
+    });
     expect(reading).not.toHaveBeenCalled();
   });
 });

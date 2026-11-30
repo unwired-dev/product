@@ -3379,9 +3379,9 @@ export function createImapInbox(
               ),
             );
       return {
-        messages: addressed(folder, messages).map((match) =>
-          listedMessage(folder, uidValidity, match),
-        ),
+        folder,
+        uidValidity,
+        messages,
         more: total > uids.length,
       };
     }).pipe(
@@ -3421,8 +3421,12 @@ export function createImapInbox(
         );
         const messages = newestFirst(
           searched
-            .flatMap(({ messages: matches }) => matches)
-            .filter(({ folder }) => eligible.has(folder)),
+            .filter(({ folder }) => eligible.has(folder))
+            .flatMap(({ folder, uidValidity, messages: matches }) =>
+              addressed(folder, matches).map((match) =>
+                listedMessage(folder, uidValidity, match),
+              ),
+            ),
         );
         for (const message of messages) {
           found.set(message.id, message);
