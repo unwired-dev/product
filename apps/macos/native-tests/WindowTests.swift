@@ -186,7 +186,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(
       rows.matching(NSPredicate(format: "label BEGINSWITH %@", other)).firstMatch
         .waitForExistence(timeout: 15))
-    XCTAssertTrue(settings.buttons["Remove iPad"].exists)
+    XCTAssertFalse(settings.buttons["Remove iPad"].exists)
     XCTAssertTrue(text("Your devices hold the keys for sync.", in: settings).exists)
     // The rows' parts are read only within each row's own element, and no symbol is an image.
     XCTAssertEqual(settings.images.count, 0)
@@ -194,10 +194,77 @@ final class WindowTests: XCTestCase {
       XCTAssertEqual(rows.matching(NSPredicate(format: "label == %@", part)).count, 0, part)
     }
     XCTAssertEqual(rows.matching(NSPredicate(format: "label BEGINSWITH %@", detail)).count, 0)
-    let capture = XCTAttachment(screenshot: settings.screenshot())
-    capture.name = "Trusted Devices rows (\(appearance))"
-    capture.lifetime = .keepAlways
-    add(capture)
+    func attach(_ name: String) {
+      let capture = XCTAttachment(screenshot: settings.screenshot())
+      capture.name = "\(name) (\(appearance))"
+      capture.lifetime = .keepAlways
+      add(capture)
+    }
+    attach("Trusted Devices rows")
+    // A row opens its device's detail; the Mac in hand offers no Remove there.
+    let back = settings.buttons["Back"]
+    let title = text("Trusted Devices", in: settings)
+    current.click()
+    XCTAssertTrue(back.waitForExistence(timeout: 15))
+    XCTAssertTrue(title.waitForNonExistence(timeout: 15))
+    XCTAssertTrue(text("To remove this Mac, sign out on it.", in: settings).exists)
+    XCTAssertFalse(settings.buttons["Remove iPad"].exists)
+    attach("Trusted Device detail, Current Device")
+    // Command-[ returns to the row that opened it, whose Down Arrow and Space open the next one.
+    app.typeKey("[", modifierFlags: .command)
+    XCTAssertTrue(title.waitForExistence(timeout: 15))
+    app.typeKey(.downArrow, modifierFlags: [])
+    attach("Trusted Devices rows, focused")
+    app.typeKey(.space, modifierFlags: [])
+    XCTAssertTrue(settings.buttons["Remove iPad"].waitForExistence(timeout: 15))
+    XCTAssertTrue(
+      rows.matching(NSPredicate(format: "label BEGINSWITH %@", "Added, ")).firstMatch.exists)
+    if reported {
+      XCTAssertTrue(
+        rows.matching(NSPredicate(format: "label BEGINSWITH %@", "Last active, ")).firstMatch
+          .exists)
+    } else {
+      XCTAssertTrue(text("appear after it next syncs.", in: settings).exists)
+    }
+    attach("Trusted Device detail")
+    settings.buttons["Remove iPad"].click()
+    XCTAssertTrue(settings.sheets.firstMatch.waitForExistence(timeout: 15))
+    attach("Trusted Device removal confirmation")
+    settings.sheets.firstMatch.buttons["Cancel"].click()
+    XCTAssertTrue(settings.sheets.firstMatch.waitForNonExistence(timeout: 15))
+    back.click()
+    XCTAssertTrue(title.waitForExistence(timeout: 15))
+    XCTAssertTrue(back.waitForNonExistence(timeout: 15))
+    if reported { return }
+    // The detail proposes the replacement Recovery Key, refuses another entry and, once the key
+    // is confirmed, closes to Account & Devices without the device. The fixture then lists none.
+    let row = settings.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, "))
+      .firstMatch
+    row.click()
+    XCTAssertTrue(settings.buttons["Remove iPad"].waitForExistence(timeout: 15))
+    settings.buttons["Remove iPad"].click()
+    XCTAssertTrue(settings.sheets.firstMatch.waitForExistence(timeout: 15))
+    settings.sheets.firstMatch.buttons["Remove iPad"].click()
+    XCTAssertTrue(recoveryKey(in: settings).waitForExistence(timeout: 15))
+    let replaced = recoveryKey(in: settings).value as? String ?? ""
+    XCTAssertTrue(back.exists)
+    XCTAssertFalse(settings.buttons["Remove iPad"].isEnabled)
+    let entry = settings.textFields["Last four characters of the new Recovery Key"]
+    entry.click()
+    entry.typeText(String(replaced.prefix(4)))
+    settings.buttons["Remove iPad"].click()
+    XCTAssertTrue(
+      text("That does not match the end", in: settings).waitForExistence(timeout: 15))
+    attach("Trusted Device new Recovery Key")
+    entry.click()
+    app.typeKey("a", modifierFlags: .command)
+    entry.typeText(String(replaced.suffix(4)))
+    settings.buttons["Remove iPad"].click()
+    XCTAssertTrue(text("The device was removed.", in: settings).waitForExistence(timeout: 15))
+    XCTAssertTrue(back.waitForNonExistence(timeout: 15))
+    XCTAssertTrue(text("Account & Devices", in: settings).exists)
+    XCTAssertFalse(row.exists)
+    attach("Trusted Devices after removal")
   }
 
   // #2807: Copy and Print… under the Recovery Key; neither confirms it.
@@ -1338,12 +1405,20 @@ final class WindowTests: XCTestCase {
     initialEntry.typeText(String(presented.suffix(4)))
     first.buttons["Confirm Recovery Key"].click()
     // Private sync is ready, so the only selectable key is the proposed replacement.
+    // Its row opens the iPad's detail, which removes it.
+    let row = first.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, "))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    row.click()
     func prepare() {
       XCTAssertTrue(first.buttons["Remove iPad"].waitForExistence(timeout: 15))
       first.buttons["Remove iPad"].click()
-      XCTAssertTrue(first.alerts.firstMatch.waitForExistence(timeout: 15))
-      XCTAssertTrue(text("cannot be erased remotely", in: first).exists)
-      first.alerts.firstMatch.buttons["Remove iPad"].click()
+      XCTAssertTrue(first.sheets.firstMatch.waitForExistence(timeout: 15))
+      XCTAssertTrue(
+        first.sheets.firstMatch.staticTexts.matching(
+          NSPredicate(format: "value CONTAINS %@", "cannot be erased remotely")
+        ).firstMatch.exists)
+      first.sheets.firstMatch.buttons["Remove iPad"].click()
       XCTAssertTrue(recoveryKey(in: first).waitForExistence(timeout: 15))
     }
     prepare()
@@ -1359,14 +1434,16 @@ final class WindowTests: XCTestCase {
     entry.typeText(String(replaced.suffix(4)))
     first.buttons["Remove iPad"].click()
     XCTAssertTrue(text("The device was removed.", in: first).waitForExistence(timeout: 15))
-    XCTAssertFalse(first.buttons["Remove iPad"].exists)
+    XCTAssertFalse(row.exists)
     XCTAssertFalse(recoveryKey(in: first).exists)
     XCTAssertTrue(text("Sync is on", in: first).exists)
     app.terminate()
     app.launch()
     let resumed = app.windows["Inbox 1"]
     XCTAssertTrue(text("Sync is on", in: resumed).waitForExistence(timeout: 15))
-    XCTAssertFalse(resumed.buttons["Remove iPad"].exists)
+    XCTAssertFalse(
+      resumed.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "iPad, ")).firstMatch
+        .exists)
   }
 
   // Another device removed this one: the relaunch purges the account and explains it.

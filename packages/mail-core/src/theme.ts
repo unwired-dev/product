@@ -68,6 +68,8 @@ export const palette = {
     textDetail: 'rgba(0, 0, 0, 0.6)',
     // The Mac's secondary label, such as a Trusted Device's Current Device.
     labelSecondary: 'rgba(0, 0, 0, 0.5)',
+    // A row's disclosure chevron, such as a Trusted Device's.
+    labelTertiary: 'rgba(0, 0, 0, 0.25)',
     surfaceContent: '#FFFFFF',
     surfaceSidebar: '#F3F2F5',
     // The iPad's floating sidebar panels, as the frames' glass reads over the content surface.
@@ -148,6 +150,7 @@ export const palette = {
     textSecondary: '#B0B0B5',
     textDetail: 'rgba(255, 255, 255, 0.6)',
     labelSecondary: 'rgba(255, 255, 255, 0.55)',
+    labelTertiary: 'rgba(255, 255, 255, 0.25)',
     surfaceContent: '#1E1E1E',
     surfaceSidebar: '#2A2A2C',
     surfacePanel: '#1A1A1A',

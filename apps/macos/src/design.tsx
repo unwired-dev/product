@@ -64,6 +64,8 @@ const NativePushButton = requireNativeComponent<
     readonly enabled: boolean;
     readonly returnKey: boolean;
     readonly escapeKey: boolean;
+    readonly backKey?: boolean;
+    readonly symbol?: string;
     readonly help: string | undefined;
     readonly onPress: () => void;
   }
@@ -232,6 +234,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.m,
   },
   buttonSizing: { opacity: 0 },
+  backButton: { width: 28, height: 28 },
 });
 
 // An SF Symbol at regular weight unless semibold. It is decorative: the control around it carries
@@ -533,6 +536,7 @@ export const askForText = (
 // that Return and Escape answer, and the action is marked destructive. A question that is not
 // `destructive` makes the action the default and leaves Escape to Cancel. `confirm` resolves true
 // only when the action is chosen while the caller is still mounted; unmounting closes the sheet.
+// A `symbol` replaces the app icon.
 export function useConfirmation() {
   const anchor = useRef<View>(null);
   const asked = useRef<ReturnType<typeof askInSheet>>(undefined);
@@ -550,6 +554,7 @@ export function useConfirmation() {
       cancel: string;
       action: string;
       destructive?: boolean;
+      symbol?: SheetQuestion['symbol'];
     }>,
   ) => {
     asked.current?.retire();
@@ -557,6 +562,7 @@ export function useConfirmation() {
     const asking = askInSheet(anchor.current, {
       title: question.title,
       detail: question.detail,
+      ...(question.symbol === undefined ? {} : { symbol: question.symbol }),
       ...(destructive
         ? {
             buttons: [question.cancel, question.action],
@@ -999,6 +1005,39 @@ export function Button({
         tint={processColor(tint)}
       />
     </View>
+  );
+}
+
+// The round 28pt Back before a detail's title, drawn by AppKit. Command-[ presses it.
+export function BackButton({
+  label,
+  onPress,
+}: {
+  readonly label: string;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const dark = useColorScheme() === 'dark';
+  return (
+    <NativePushButton
+      accessible
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      backKey
+      destructive={false}
+      enabled
+      escapeKey={false}
+      focusColor={dark ? processColor(colors.accentInk) : undefined}
+      help={undefined}
+      label={label}
+      onPress={onPress}
+      returnKey={false}
+      style={styles.backButton}
+      symbol="chevron.left"
+      text=""
+      textColor={processColor(colors.textPrimary)}
+      tint={undefined}
+    />
   );
 }
 

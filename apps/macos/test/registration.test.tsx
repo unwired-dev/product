@@ -351,6 +351,16 @@ const renderBarWindow = async (initially: 'connected' | 'signed-out') => {
 };
 
 // Welcome comes first; its Continue opens Sign In and its sign-in actions.
+// Presses a Trusted Device's row, which opens its detail.
+const openDevice = async (name: string) => {
+  const row = await screen.findByRole('button', {
+    name: new RegExp(`^(?:[a-z]+, )?${name}, `, 'iu'),
+  });
+  await act(async () => {
+    await fireEvent.press(row);
+  });
+};
+
 const continueToSignIn = async () => {
   await act(async () => {
     await fireEvent.press(
@@ -4751,9 +4761,7 @@ describe('product registration', () => {
     const remove = english('revocation.remove', {
       name: syntheticTrustedDevice.name,
     });
-    await expect(
-      screen.findByRole('button', { name: remove }),
-    ).resolves.toBeVisible();
+    await openDevice(syntheticTrustedDevice.name);
     await act(async () => {
       await fireEvent.press(screen.getByRole('button', { name: remove }));
     });
@@ -4817,6 +4825,12 @@ describe('product registration', () => {
     expect(screen.getByText(added)).toBeVisible();
     const { name } = syntheticTrustedDevice;
     const remove = english('revocation.remove', { name });
+    // The list removes nothing; the device's detail does.
+    expect(screen.queryByRole('button', { name: remove })).toBeNull();
+    await openDevice(name);
+    expect(
+      screen.queryByRole('header', { name: english('revocation.title') }),
+    ).toBeNull();
     const entry = english('revocation.label');
     const proposal = english('revocation.proposal', { name });
     const prepare = async () => {
@@ -4855,15 +4869,13 @@ describe('product registration', () => {
     synthetic.sync.offline = true;
     await prepare();
     failed(english('revocation.prepare-failed'));
-    expect(screen.getByText(added)).toBeVisible();
     synthetic.sync.offline = false;
     await prepare();
-    // Prepared, not removed: the replacement key waits for confirmation instead of the list.
+    // Prepared, not removed: the replacement key waits for confirmation in the detail.
     expect(screen.getByRole('header', { name: proposal })).toBeVisible();
     expect(screen.getByTestId('revocation-recovery-key')).toHaveTextContent(
       replacementKey(),
     );
-    expect(screen.queryByText(added)).toBeNull();
     const cancel = async () => {
       await act(async () => {
         await fireEvent.press(
@@ -4880,12 +4892,20 @@ describe('product registration', () => {
     failed(english('revocation.cancel-failed'));
     expect(screen.getByRole('header', { name: proposal })).toBeVisible();
     await cancel();
-    // Cancellation changes nothing: the device stays listed and no key is offered.
+    // Cancellation changes nothing: the detail stays open and no key is offered.
     expect(screen.queryByTestId('revocation-recovery-key')).toBeNull();
-    expect(screen.getByText(added)).toBeVisible();
+    expect(screen.getByRole('header', { name })).toBeVisible();
     expect(
       screen.queryByText(english('revocation.confirm', { name })),
     ).toBeNull();
+    // Back returns to the list, whose row opens the detail again.
+    await act(async () => {
+      await fireEvent.press(
+        screen.getByRole('button', { name: english('settings.back') }),
+      );
+    });
+    expect(screen.getByText(added)).toBeVisible();
+    await openDevice(name);
     await prepare();
     const replacement = replacementKey();
     // Convex refuses the activation, so the proposal stays.
@@ -4924,6 +4944,7 @@ describe('product registration', () => {
     await expect(
       screen.findByText(english('revocation.removed')),
     ).resolves.toBeVisible();
+    expect(announce).toHaveBeenLastCalledWith(english('revocation.removed'));
     expect(screen.queryByText(added)).toBeNull();
     expect(screen.queryByTestId('revocation-recovery-key')).toBeNull();
     // The replacement key was confirmed before removal, so nothing else waits for it.
@@ -4963,6 +4984,7 @@ describe('product registration', () => {
     let latestKey = firstKey;
     for (const name of removals) {
       const remove = english('revocation.remove', { name });
+      await openDevice(name);
       await act(async () => {
         await fireEvent.press(screen.getByRole('button', { name: remove }));
       });

@@ -213,6 +213,8 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL returnKey;
 @property (nonatomic) BOOL escapeKey;
+@property (nonatomic) BOOL backKey;
+@property (nonatomic, copy) NSString *symbol;
 @property (nonatomic, copy) NSString *help;
 @property (nonatomic, copy) RCTDirectEventBlock onPress;
 @end
@@ -259,11 +261,28 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 // Escape presses a sheet's Cancel button.
 - (void)setEscapeKey:(BOOL)escapeKey { _escapeKey = escapeKey; [self updateKeyEquivalent]; }
 - (void)updateKeyEquivalent { _button.keyEquivalent = self.returnKey ? @"\r" : self.escapeKey ? @"\033" : @""; }
+// Command-[ presses a detail's Back wherever focus is in its window.
+- (void)setBackKey:(BOOL)backKey
+{
+  _backKey = backKey;
+  _button.keyEquivalent = backKey ? @"[" : @"";
+  _button.keyEquivalentModifierMask = backKey ? NSEventModifierFlagCommand : 0;
+}
+// A symbol in place of the title, on a circle.
+- (void)setSymbol:(NSString *)symbol { _symbol = [symbol copy]; [self render]; }
 - (void)render
 {
   _button.enabled = self.enabled;
   _button.bezelColor = self.tint;
   _button.tintProminence = self.tint ? NSTintProminencePrimary : NSTintProminenceAutomatic;
+  if (self.symbol.length > 0) {
+    _button.borderShape = NSControlBorderShapeCircle;
+    _button.imagePosition = NSImageOnly;
+    _button.image = [[NSImage imageWithSystemSymbolName:self.symbol accessibilityDescription:nil]
+        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
+    _button.contentTintColor = self.textColor;
+    return;
+  }
   NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
   paragraph.alignment = NSTextAlignmentCenter;
   NSColor *color = self.textColor ?: NSColor.controlTextColor;
@@ -1970,6 +1989,8 @@ RCT_EXPORT_VIEW_PROPERTY(destructive, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(enabled, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(returnKey, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(escapeKey, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(backKey, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(symbol, NSString)
 RCT_EXPORT_VIEW_PROPERTY(help, NSString)
 RCT_EXPORT_VIEW_PROPERTY(onPress, RCTDirectEventBlock)
 - (UnwiredPlatformView *)view { return [UnwiredPushButtonView new]; }

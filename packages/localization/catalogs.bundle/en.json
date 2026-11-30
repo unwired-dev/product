@@ -615,7 +615,12 @@
     "prepare-failed": "Preparing the removal didn’t finish. Choose Remove… to try again.",
     "failed": "Removing {{name}} didn’t finish. Choose Remove {{name}} to try again.",
     "cancel-failed": "Cancelling the removal didn’t finish. Choose Cancel to try again.",
-    "confirmTitle": "Remove “{{name}}”?"
+    "confirmTitle": "Remove “{{name}}”?",
+    "addedLabel": "Added",
+    "lastActiveLabel": "Last active",
+    "notReported": "Its kind and when it was last active appear after it next syncs.",
+    "signOutMac": "To remove this Mac, sign out on it.",
+    "showsDetails": "Shows details"
   },
   "gmailSync": {
     "syncing": "Checking {{provider}}…",
