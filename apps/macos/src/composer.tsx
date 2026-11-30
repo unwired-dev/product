@@ -117,7 +117,6 @@ import {
   record,
   redo,
   replaceSelection,
-  plainText,
   selectedText,
   setBlockKind,
   setLink,
@@ -4280,7 +4279,7 @@ function Editor({
     if (discarded.current) {
       return;
     }
-    const text = plainText(textOf(authored.current.body));
+    const text = displayOf(textOf(authored.current.body)).text;
     const files = await store.pick(
       source,
       () =>
@@ -4288,7 +4287,10 @@ function Editor({
         lifetime.current.finishing === 0 &&
         !discarded.current,
     );
-    if (at === undefined || plainText(textOf(authored.current.body)) === text) {
+    if (
+      at === undefined ||
+      displayOf(textOf(authored.current.body)).text === text
+    ) {
       addFiles(files, inline, at);
     }
   };
