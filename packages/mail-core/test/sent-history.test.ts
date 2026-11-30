@@ -616,9 +616,9 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     await synchronized(inbox);
     await vi.waitFor(
       async () => {
-        await expect(inbox.latestSentTo(maya)).resolves.toMatchObject({
-          latest: { from: alias },
-        });
+        await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+          found(alias, sentOn(1)),
+        );
       },
       { timeout: 60_000 },
     );
@@ -627,10 +627,10 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     posted(graph, day(5), { cc: [maya] });
     await inbox.load();
     answers.push(await inbox.latestSentTo(maya));
-    expect(answers).toMatchObject([
-      { latest: { from: me } },
+    expect(answers).toStrictEqual([
+      found(me, sentOn(2)),
       none,
-      { latest: { from: me } },
+      found(me, sentOn(5)),
     ]);
   });
 
@@ -658,9 +658,9 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     second.hold();
     await inbox.load();
     await second.reached;
-    await expect(inbox.latestSentTo(maya)).resolves.toMatchObject({
-      latest: { from: me },
-    });
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(me, sentOn(20)),
+    );
   });
 
   it('knows recipients the history listed when its saved view lacks them, and no others', async () => {
@@ -676,11 +676,10 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     const old = createMicrosoft(withOldSegments(oldView));
     await old.load();
     const unknown = await old.latestSentTo(maya);
-    expect([known, unknown]).toMatchObject([
-      { latest: { from: alias } },
-      { kind: 'read', unknownSince: expect.stringContaining('2026-09-01') },
+    expect([known, unknown]).toStrictEqual([
+      found(alias, sentOn(1)),
+      { kind: 'read', unknownSince: sentOn(1) },
     ]);
-    expect(unknown).not.toHaveProperty('latest');
   });
 
   it('orders by when a message was sent, and counts no draft kept in Sent Items', async () => {
@@ -700,7 +699,13 @@ describe('the latest saved Microsoft Sent message to an address', () => {
   it('matches a row kept without its time of sending by its receipt, and leaves one to others known', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
-    posted(graph, day(1), { to: [maya] });
+    graph.deliver({
+      folder: 'sentitems',
+      from: { name: 'Me', address: alias },
+      recipients: { to: [maya] },
+      at: day(1),
+      sentAt: day(5),
+    });
     posted(graph, day(2), { to: [ben] });
     const inbox = await synchronized(createMicrosoft(unsent(graph.native)));
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
@@ -730,7 +735,13 @@ describe('the latest saved Microsoft Sent message to an address', () => {
   it('reports no draft Graph names no time of sending for as unknown', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
-    posted(graph, day(1), { to: [maya] });
+    graph.deliver({
+      folder: 'sentitems',
+      from: { name: 'Me', address: alias },
+      recipients: { to: [maya] },
+      at: day(1),
+      sentAt: day(5),
+    });
     graph.deliver({
       folder: 'sentitems',
       recipients: { to: [maya] },
