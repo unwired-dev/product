@@ -440,7 +440,8 @@ function DeviceFacts({ device }: { readonly device: TrustedDevice }) {
             <SFSymbol
               name={symbolOf(device)}
               size={settingsColumns ? 24 * scale : 30}
-              color={colors.textPrimary}
+              monochrome
+              color={colors.accentInk}
             />
           </View>
         </SettingsCard>

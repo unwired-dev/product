@@ -1302,6 +1302,7 @@ export function SettingsRow({
                 : 20
             }
             scale={settingsColumns ? rowSymbolScales[icon] : undefined}
+            monochrome={iconTone === 'primary'}
             color={
               iconTone === 'primary' ? colors.textPrimary : colors.accentInk
             }

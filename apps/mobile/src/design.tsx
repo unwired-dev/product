@@ -62,6 +62,7 @@ const NativeSymbol = requireNativeComponent<
     readonly size: number;
     readonly symbolScale?: SymbolScale | undefined;
     readonly semibold?: boolean | undefined;
+    readonly monochrome?: boolean | undefined;
     readonly color: ColorValue;
   }
 >('UnwiredSymbol');
@@ -425,19 +426,22 @@ export const ipadFrameSymbolSize = 14.5 * (18.4 / 18);
 type SymbolScale = 'small' | 'medium' | 'large';
 
 // An SF Symbol at regular weight unless semibold, at the system's default symbol scale unless one
-// is given. It is decorative: the control around it carries the label.
+// is given. Monochrome draws every layer in the color, as the frames draw device symbols. It is
+// decorative: the control around it carries the label.
 export function SFSymbol({
   name,
   color,
   size = 16,
   scale,
   semibold,
+  monochrome,
 }: {
   readonly name: string;
   readonly color: ColorValue;
   readonly size?: number;
   readonly scale?: SymbolScale | undefined;
   readonly semibold?: boolean | undefined;
+  readonly monochrome?: boolean | undefined;
 }) {
   return (
     <NativeSymbol
@@ -447,6 +451,7 @@ export function SFSymbol({
       size={size}
       symbolScale={scale}
       semibold={semibold}
+      monochrome={monochrome}
       color={color}
       style={{ width: size, height: size }}
     />
