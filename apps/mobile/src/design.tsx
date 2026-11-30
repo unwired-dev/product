@@ -1140,8 +1140,10 @@ export function Button({
   const text = <Text style={[labelStyle, { color }]}>{label}</Text>;
   const matched = inline ? true : { vertical: true };
   return (
+    // The page already applies the safe area; a second inset would narrow and move the button.
     <Host
       key={`${fontScale} ${width}`}
+      ignoreSafeArea="all"
       matchContents={matched}>
       <SwiftUIButton
         role={destructive ? 'destructive' : 'default'}
