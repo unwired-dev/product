@@ -659,6 +659,14 @@ export function createSyntheticGmail({
   let generation = 0;
   const current = (owner: Readonly<{ address: string; generation: string }>) =>
     owner.address === address && owner.generation === String(generation);
+  const openedCache = () =>
+    Promise.resolve({
+      revision: cache?.revision ?? 0,
+      address,
+      generation: String(generation),
+      owner: `synthetic-owner-${generation}`,
+      document: cache?.address === address ? cache.document : null,
+    });
   const remote = createSyntheticRemoteContent(current, () => address);
   const createLabel = (name: string) => {
     nextLabel += 1;
@@ -763,16 +771,9 @@ export function createSyntheticGmail({
         : rejection('mailbox-invalidated'),
     openMailbox: () => {
       const code = openFailures.shift();
-      return code === undefined
-        ? Promise.resolve({
-            revision: cache?.revision ?? 0,
-            address,
-            generation: String(generation),
-            owner: `synthetic-owner-${generation}`,
-            document: cache?.address === address ? cache.document : null,
-          })
-        : rejection(code);
+      return code === undefined ? openedCache() : rejection(code);
     },
+    openCachedMailbox: () => openedCache(),
     /* oxlint-disable eslint/max-params -- The history write rides on the native commit. */
     // fallow-ignore-next-line complexity -- Mirrors the native store's owner, revision and history-write refusals.
     commitMailbox: (

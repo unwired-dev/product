@@ -35,6 +35,9 @@ interface SyntheticGraphMessage {
   readonly bodyPreview: string;
   readonly from: Readonly<{ name: string; address: string }>;
   readonly recipients: SyntheticRecipients;
+  // When it was sent, if not when it was received.
+  readonly sentAt?: number;
+  readonly isDraft?: boolean;
   isRead: boolean;
   // A well-known folder's name, or a folder's ID.
   folder: string;
@@ -162,6 +165,8 @@ export function createSyntheticGraph({
   const deliver = ({
     from = { name: 'Rowan Hale', address: 'rowan@example.invalid' },
     recipients = {},
+    sentAt,
+    isDraft,
     subject = 'A note',
     preview = 'Synthetic preview',
     isRead = false,
@@ -175,6 +180,8 @@ export function createSyntheticGraph({
   }: {
     readonly from?: SyntheticGraphMessage['from'];
     readonly recipients?: SyntheticRecipients;
+    readonly sentAt?: number;
+    readonly isDraft?: boolean;
     readonly subject?: string;
     readonly preview?: string;
     readonly isRead?: boolean;
@@ -198,6 +205,8 @@ export function createSyntheticGraph({
       bodyPreview: preview,
       from,
       recipients,
+      ...(sentAt === undefined ? {} : { sentAt }),
+      ...(isDraft === undefined ? {} : { isDraft }),
       isRead,
       folder,
       categories,
@@ -243,7 +252,7 @@ export function createSyntheticGraph({
     from: { emailAddress: from },
     categories,
   });
-  // A listed message with the recipients `url` selects; Graph names each only when asked.
+  // A listed message with what else of Sent mail `url` selects; Graph names each only when asked.
   const selected = (url: URL, message: SyntheticGraphMessage) => {
     const fields = url.searchParams.get('$select')?.split(',') ?? [];
     return {
@@ -258,6 +267,17 @@ export function createSyntheticGraph({
             })),
           ]),
       ),
+      ...(fields.includes('sentDateTime')
+        ? {
+            sentDateTime:
+              message.sentAt === undefined
+                ? listed(message).receivedDateTime
+                : new Date(message.sentAt).toISOString(),
+          }
+        : {}),
+      ...(fields.includes('isDraft')
+        ? { isDraft: message.isDraft ?? false }
+        : {}),
     };
   };
   const inFolder =

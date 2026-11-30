@@ -165,6 +165,7 @@ export interface NativeGmailMailboxes {
     mailbox: Scope,
   ) => Promise<unknown>;
   readonly openMailbox: (connection: string) => Promise<unknown>;
+  readonly openCachedMailbox: (connection: string) => Promise<unknown>;
   // Each connection's cache, `{ cache }`, or the code its open rejected with, `{ code }`, behind
   // one revocation query.
   readonly openSavedMailboxes: (
@@ -350,6 +351,7 @@ const bound = (
     graphDiscard: (messageId, mailbox) =>
       native.graphDiscard(messageId, scope(mailbox)),
     openMailbox: () => native.openMailbox(connection),
+    openCachedMailbox: () => native.openCachedMailbox(connection),
     // oxlint-disable-next-line eslint/max-params -- The history write rides on the native commit.
     commitMailbox: (mailbox, expectedRevision, document, history) =>
       native.commitMailbox(scope(mailbox), expectedRevision, document, history),

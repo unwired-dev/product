@@ -92,6 +92,8 @@ export function syntheticConnections(
       of(mailbox.connection)?.graphDiscard(messageId, mailbox) ?? missing(),
     openMailbox: (connection) =>
       (server(connection) ?? of(connection))?.openMailbox() ?? missing(),
+    openCachedMailbox: (connection) =>
+      of(connection)?.openCachedMailbox() ?? missing(),
     // Opens each one as `openMailbox` does.
     openSavedMailboxes: async (connections) =>
       Object.fromEntries<Readonly<{ cache: unknown } | { code: string }>>(

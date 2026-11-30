@@ -1,4 +1,5 @@
 import * as Arr from 'effect/Array';
+import * as DateTime from 'effect/DateTime';
 import * as Effect from 'effect/Effect';
 import * as Base64Url from 'effect/encoding/Base64Url';
 import * as Option from 'effect/Option';
@@ -122,24 +123,38 @@ const decodeMime = Schema.decodeUnknownEffect(Schema.String);
 
 type Listed = Parameters<typeof listedMessage>[0];
 
-// A listed message with whom Sent mail was addressed to. A page of a listing begun before Graph
-// was asked for recipients names none, so they stay unknown.
+// A listed message with whom Sent mail was addressed to, which for a draft kept there is nobody, and
+// when it was sent. A page of a listing begun before Graph was asked for either names none, so they
+// stay unknown.
 const addressedMessage = (message: Listed, labels: readonly string[]) => {
-  const { toRecipients, ccRecipients, bccRecipients } = message;
+  const { toRecipients, ccRecipients, bccRecipients, isDraft } = message;
+  const row = listedMessage(message, labels);
+  const sentAt = DateTime.make(message.sentDateTime ?? '');
   const known =
     labels.includes('SENT') &&
     toRecipients !== undefined &&
     ccRecipients !== undefined &&
     bccRecipients !== undefined;
   return {
-    ...listedMessage(message, labels),
+    ...row,
     ...(known
       ? {
           recipients: recipientAddresses(
-            [...toRecipients, ...ccRecipients, ...bccRecipients].map(
-              ({ emailAddress }) => emailAddress.address ?? '',
-            ),
+            isDraft === true
+              ? []
+              : [...toRecipients, ...ccRecipients, ...bccRecipients].map(
+                  ({ emailAddress }) => emailAddress.address ?? '',
+                ),
           ),
+          // Kept for every row asked whether it is a draft, so that no older row of it is preferred.
+          ...(isDraft === undefined
+            ? {}
+            : {
+                sentAt: Option.match(sentAt, {
+                  onNone: () => row.receivedAt,
+                  onSome: DateTime.formatIso,
+                }),
+              }),
         }
       : {}),
   };
