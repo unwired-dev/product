@@ -5770,7 +5770,10 @@ final class InboxTests: XCTestCase {
     keep.tap()
     // Translate to… (#3217) has its own group between the text tools. Return opens the language
     // picker on the whole body, and the accepted result replaces it as one Undo step.
-    focus(body) { app.keyboards.firstMatch.exists }
+    waitUntil({ !keep.exists }, timeout: 60)
+    // Shorten Text expanded iPad's composer, which can lose its body while keys arrive (#2885).
+    if app.buttons["Collapse"].exists { app.buttons["Collapse"].tap() }
+    focus(body) { self.hasFocus(body) }
     app.typeKey(.downArrow, modifierFlags: .command)
     type("\n/")
     XCTAssertTrue(menu.waitForExistence(timeout: 60))
@@ -5786,6 +5789,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(language.waitForExistence(timeout: 60))
     XCTAssertFalse(menu.exists)
     let original = body.value as? String
+    XCTAssertTrue(menuControl("German", from: "Translate into", in: app).exists)
     attachScreen("Language picker from Translate to…", of: app, to: self)
     let translation = "Synthetic translation of local mail."
     XCTAssertFalse(app.staticTexts[translation].exists)

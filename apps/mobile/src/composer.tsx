@@ -610,6 +610,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.touchMenuItem,
   },
   slashIcon: { width: 25, alignItems: 'flex-start' },
+  // The translate symbol is 23pt wide, drawn centred in its 15pt box: this starts its ink at the slot.
+  slashTranslateIcon: { paddingLeft: 4 },
   // The 1pt line between the menu's sections, 8pt in, centred in 11pt.
   slashSeparator: { height: 1, marginVertical: 5, marginHorizontal: 8 },
   slashGlyph: { ...textStyles.caption1, fontWeight: '700' },
@@ -4489,7 +4491,11 @@ export function SlashMenuPanel({
                         : null,
                       highlight,
                     ]}>
-                    <View style={styles.slashIcon}>
+                    <View
+                      style={[
+                        styles.slashIcon,
+                        kind === 'translate' ? styles.slashTranslateIcon : null,
+                      ]}>
                       {glyph ? (
                         <Text style={[styles.slashGlyph, { color: ink }]}>
                           {icon}

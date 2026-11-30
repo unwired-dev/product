@@ -1056,7 +1056,8 @@ Insert ([#2668](https://github.com/unwired-dev/product/issues/2668)) with both I
 and typing `im` filters to it. On another new line, eighteen Down presses reach **Make More
 Neutral**, the last Writing tools row ([#2687](https://github.com/unwired-dev/product/issues/2687)),
 typing `sho` filters to **Shorten Text**, and Return runs it on the body through the build's
-synthetic model, whose review panel opens. On a last new line, fourteen Down presses reach
+synthetic model, whose review panel opens. iPad's composer, which Shorten Text expanded, is collapsed first
+([#2885](https://github.com/unwired-dev/product/issues/2885)). On a last new line, fourteen Down presses reach
 **Translate to…** ([#3217](https://github.com/unwired-dev/product/issues/3217)), `tra` filters to it, and
 Return opens the language picker, whose German translation replaces the body until one **Undo**.
 The captures "Slash Command Menu", "Slash Command Menu
