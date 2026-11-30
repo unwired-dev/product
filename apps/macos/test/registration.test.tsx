@@ -4088,6 +4088,92 @@ describe('product registration', () => {
     });
   });
 
+  /* oxlint-disable vitest/max-expects -- One step proves each action's outcomes. */
+  it('copies and prints the Recovery Key without confirming it', async () => {
+    expect.hasAssertions();
+    const synthetic = await createRegistrationScenario('registration-success');
+    const store = createRegistration(synthetic.vault);
+    const copyRecoveryKey = jest.fn().mockResolvedValue(null);
+    const printRecoveryKey = jest.fn().mockResolvedValue(null);
+    const getEnforcing =
+      TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
+    const module = jest
+      .spyOn(TurboModuleRegistry, 'getEnforcing')
+      .mockImplementation((name) => ({
+        ...getEnforcing(name),
+        copyRecoveryKey,
+        printRecoveryKey,
+      }));
+    try {
+      await render(
+        <MacWindows store={store}>
+          <RegistrationGate
+            store={started(store)}
+            preview={false}>
+            <ConnectedInbox />
+          </RegistrationGate>
+        </MacWindows>,
+      );
+      await continueToSignIn();
+      const press = async (name: string) => {
+        await act(async () => {
+          await fireEvent.press(await screen.findByRole('button', { name }));
+        });
+      };
+      await press('Sign in with Google');
+      await expect(
+        screen.findByRole('button', { name: 'Copy' }),
+      ).resolves.toBeVisible();
+      const recoveryKey = recoveryKeyOf(synthetic);
+      const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+      announce.mockClear();
+      await press('Copy');
+      expect(copyRecoveryKey).toHaveBeenCalledWith(recoveryKey);
+      const copied =
+        'Recovery Key copied. It stays on this device and leaves the clipboard in 2 minutes.';
+      expect(screen.getByRole('alert')).toHaveTextContent(copied);
+      expect(announce).toHaveBeenCalledWith(copied);
+      // A closed panel says nothing, and a second press while it is open opens no other.
+      let close: (outcome: unknown) => void = () => undefined;
+      printRecoveryKey.mockReturnValueOnce(
+        // oxlint-disable-next-line promise/avoid-new -- Hold the panel open across a second press.
+        new Promise((resolve) => {
+          close = resolve;
+        }),
+      );
+      await press('Print…');
+      await press('Print…');
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(printRecoveryKey).toHaveBeenCalledTimes(1);
+      expect(printRecoveryKey).toHaveBeenCalledWith(
+        `Unwired Mail Recovery Key\n\n${recoveryKey}\n`,
+      );
+      await act(async () => {
+        close(null);
+      });
+      expect(screen.queryByRole('alert')).toBeNull();
+      printRecoveryKey.mockRejectedValueOnce(new Error('Synthetic'));
+      await press('Print…');
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Printing your Recovery Key didn’t finish. Choose Print… to try again.',
+      );
+      copyRecoveryKey.mockRejectedValueOnce(new Error('Synthetic'));
+      await press('Copy');
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Copying your Recovery Key didn’t finish. Choose Copy to try again.',
+      );
+      // Neither action confirms the key: an entry without the last four is still refused.
+      await press('Confirm Recovery Key');
+      expect(
+        screen.getByText(/does not match the end of your Recovery Key/u),
+      ).toBeVisible();
+      expect(screen.getByText(recoveryKey)).toBeVisible();
+    } finally {
+      module.mockRestore();
+    }
+  });
+
+  /* oxlint-enable vitest/max-expects */
   /* oxlint-disable vitest/max-expects -- One journey proves setup confirmation and the Inbox it opens. */
   it('presents the Recovery Key until its final group is confirmed, then shows the encrypted mailbox list', async () => {
     expect.hasAssertions();

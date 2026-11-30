@@ -551,6 +551,8 @@
     "copy": "Copy",
     "copied": "Recovery Key copied. It stays on this device and leaves the clipboard in 2 minutes.",
     "copyFailed": "Copying your Recovery Key didn’t finish. Choose Copy to try again.",
+    "print": "Print…",
+    "printFailed": "Printing your Recovery Key didn’t finish. Choose Print… to try again.",
     "saveToFiles": "Save to Files",
     "saved": "Recovery Key saved to Files.",
     "saveFailed": "Saving your Recovery Key didn’t finish. Choose Save to Files to try again.",
@@ -1293,7 +1295,8 @@
       "marked": "{{title}}, {{marker}}",
       "insert": "Insert",
       "attachFile": "Attach File…",
-      "insertImage": "Insert Image…"
+      "insertImage": "Insert Image…",
+      "assistance": "Assistance"
     },
     "sending": {
       "authorization": "This mailbox needs Gmail access again before it can send. Allow access or choose another mailbox.",

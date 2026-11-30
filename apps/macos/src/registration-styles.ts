@@ -32,6 +32,12 @@ export const registrationStyles = StyleSheet.create({
     borderCurve: 'continuous',
     overflow: 'hidden',
   },
+  // The actions under the Recovery Key.
+  recoveryKeyActions: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: spacing.s,
+  },
   // A device approval code, large enough to compare at a glance with the other device.
   code: {
     fontSize: 28,

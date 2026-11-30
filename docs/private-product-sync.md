@@ -57,9 +57,30 @@ that holds a heading and the key and nothing else: no address and no date. The
 app deletes its temporary file when the picker closes, or at the next launch if the
 app ended first, so the only copy is the one the person saved. A second press
 while the picker opens starts nothing. A saved file or a failed save is reported on the same line; a
-cancelled save says nothing. Neither action logs, reports or sends the key. The
-Mac's **Copy**, **Print…** and **Save to Passwords…** follow in
-[#2108](https://github.com/unwired-dev/product/issues/2108).
+cancelled save says nothing. Neither action logs, reports or sends the key.
+
+On the Mac, **Copy** and **Print…** sit under the key; neither confirms it. **Copy**
+puts the whole key on this Mac's pasteboard only, so Universal Clipboard does not
+carry it, and marks it concealed, which asks clipboard managers to keep no copy.
+AppKit has no expiring pasteboard item, so the app clears the key itself after two
+minutes, or when it quits first; a copy made since then is left alone. If the app ends
+without quitting normally, for example after a crash, the key stays on the pasteboard
+until something else is copied. The line beneath says the key was copied, and
+VoiceOver hears it. **Print…** opens the system print panel as a sheet with one page
+that holds what the saved file holds: a heading and the key, no address and no date.
+The panel's own actions, such as saving a PDF, belong to the person; the app keeps no
+copy. The panel looks for printers, so macOS may ask the person whether the app may
+find devices on the local network. A second press while the panel is open starts
+nothing. A panel that cannot open says so beneath; printing and cancelling say
+nothing. Neither action logs, reports or sends the key.
+
+The frames' **Save to Passwords…** is left out
+([#2807](https://github.com/unwired-dev/product/issues/2807)): macOS offers an app
+no public way to save a secret there that is not a website login.
+`ASCredentialDataManager.save(password:for:title:anchor:)` and
+`SecAddSharedWebCredential` save website logins for an associated domain,
+`ASCredentialExportManager` exports for an app's own credential provider extension,
+and the Keychain items an app adds for itself do not appear in Passwords.
 
 Once Gmail is connected, the section lists the mailbox addresses decrypted from
 Private Sync, for example `Encrypted mailbox list: alex@example.invalid.`. The
