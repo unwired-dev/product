@@ -60,6 +60,7 @@ import {
   sameDraftAssistanceSource,
   slashToolGroups,
   slashTools,
+  wholeBody,
 } from '@private-email/mail-core/assistance';
 import {
   acceptRecipient,
@@ -609,6 +610,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.touchMenuItem,
   },
   slashIcon: { width: 25, alignItems: 'flex-start' },
+  // The translate symbol's ink overhangs its box by 2.5pt a side: this starts it at the slot.
+  slashTranslateIcon: { paddingLeft: 2.5 },
   // The 1pt line between the menu's sections, 8pt in, centred in 11pt.
   slashSeparator: { height: 1, marginVertical: 5, marginHorizontal: 8 },
   slashGlyph: { ...textStyles.caption1, fontWeight: '700' },
@@ -2515,6 +2518,7 @@ export function CapturedAssistance({
       <DraftTranslation
         translator={translation}
         text={captured.text}
+        whole={captured.whole}
         onApply={onApply}
         onClose={onClose}
       />
@@ -4175,6 +4179,9 @@ export function useSlashMenu(
       if (kind === 'reply') {
         return t('assistance.suggestReply');
       }
+      if (kind === 'translate') {
+        return t('drafts.slashMenu.translate');
+      }
       if (isSlashTool(kind)) {
         return t(`assistance.${kind}`);
       }
@@ -4307,6 +4314,7 @@ const slashIcons: Readonly<Record<SlashCommand, string>> = {
   insertImage: 'photo.on.rectangle',
   generate: 'square.and.pencil',
   reply: '',
+  translate: 'translate',
   ...textToolSymbols,
 };
 
@@ -4484,7 +4492,11 @@ export function SlashMenuPanel({
                         : null,
                       highlight,
                     ]}>
-                    <View style={styles.slashIcon}>
+                    <View
+                      style={[
+                        styles.slashIcon,
+                        kind === 'translate' ? styles.slashTranslateIcon : null,
+                      ]}>
                       {glyph ? (
                         <Text style={[styles.slashGlyph, { color: ink }]}>
                           {icon}
@@ -4494,7 +4506,8 @@ export function SlashMenuPanel({
                         <SFSymbol
                           name={icon}
                           color={ink}
-                          size={15}
+                          // The translate symbol is wide: this draws it as wide as the frames' symbols.
+                          size={kind === 'translate' ? 9.5 : 15}
                         />
                       )}
                     </View>
@@ -4920,9 +4933,11 @@ function Editor({
     pausedNow: sendingNow,
     // The format bar's Writing tools, while it offers them.
     tools: (body, query) =>
-      assistance === undefined
-        ? []
-        : slashTools(body, query, canSuggestReply(draft)),
+      slashTools(body, query, {
+        assistance: assistance !== undefined,
+        translation: translation !== undefined,
+        reply: canSuggestReply(draft),
+      }),
   });
   const menuKeys = bodyMenuKeys(recipientMenu, slashMenu);
   // Where the body starts, for the Recipient Suggestions under its query.
@@ -5174,7 +5189,7 @@ function Editor({
   // Choosing a block in the Slash Command Menu removes its query and sets the caret's block, as one
   // edit, so one Undo restores the text as typed. Choosing an Insert command removes the query and
   // opens its picker, which places an inline image where the query was. Choosing a writing tool
-  // removes the query and runs it as the format bar's Writing tools do.
+  // removes the query and runs it as the format bar's Writing tools do, Translate on the whole body.
   const chooseBlock = (kind?: SlashCommand) => {
     const latest = authored.current;
     const choice = slashMenu.choice(
@@ -5209,6 +5224,11 @@ function Editor({
       generatePrompt.open();
     } else if (choice.kind === 'reply') {
       suggestReply();
+    } else if (choice.kind === 'translate') {
+      capture((edited) => ({
+        ...captureDraftText('translate', edited, wholeBody(edited.body)),
+        whole: true,
+      }));
     } else if (isTextTool(choice.kind)) {
       rewrite(choice.kind);
     }

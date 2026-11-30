@@ -437,14 +437,22 @@ date and **Last active** with the exact time. A device that has not reported sho
 **Added** alone, and that its kind and last activity appear after it next syncs. The
 device in hand shows **Current Device** without **Last active**, and says to sign out
 on it to remove it. VoiceOver reads each field as one element. A device that leaves
-the account closes its detail. On the Mac Remove stays the row's button, without a
-detail.
+the account closes its detail.
+
+On the Mac a chevron ends every row, the Mac in hand included, and a click, Space or
+Return opens the device's detail in the destination's place; Up and Down Arrow move
+between rows. Back, or Command-[, returns to the list and focuses the row, which stays
+selected. The detail shows the name with the kind and its symbol, **Added** with the
+date and **Last active** with the exact time. A device that has not reported shows
+**Added** alone, and that its kind and last activity appear after it next syncs. The
+Mac in hand shows **Current Device** without **Last active**, and says to sign out on
+it to remove it. VoiceOver reads each field as one element. A device that leaves the
+account closes its detail.
 
 ## Removing a Trusted Device
 
 A device that holds the account keys offers to remove each of the account's other
-Trusted Devices, in its detail on iPhone and iPad and on its row on the Mac; the
-device in hand is never offered. A confirmation dialog first explains the consequences: the
+Trusted Devices, in its detail; the device in hand is never offered. A confirmation dialog first explains the consequences: the
 removed device is blocked immediately and the other devices switch to new keys.
 Anything a device that stays offline or is compromised already holds cannot be
 erased remotely. On iPhone and iPad the dialog is two sentences: the device loses access to
@@ -457,8 +465,10 @@ The device then prepares the removal without changing anything in the account. I
 adopts the account's newest keys, creates a new key epoch and seals the complete
 key ring separately to each remaining Trusted Device's encryption key, its own
 included, and to a new Recovery Key. The host shows that replacement Recovery Key
-and asks for its last four characters; on iPhone and iPad it does so in the detail,
-where Remove waits for four characters. Cancelling discards the prepared removal and
+and asks for its last four characters in the detail. On iPhone and iPad Remove waits
+for four characters. On the Mac **Cancel** keeps the detail open and a removal closes
+it; Back keeps the list, whose row reopens the proposal, and a removal prepared before
+a relaunch waits in the list's place. Cancelling discards the prepared removal and
 its key; nothing reaches the account. An entry that does not match removes nothing.
 
 A matching entry activates the removal. The fresh sign-in is the bearer proof; when

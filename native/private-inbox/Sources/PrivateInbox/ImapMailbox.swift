@@ -72,6 +72,8 @@ struct ImapEnvelope: Sendable, Equatable {
   let sender: String
   let address: String
   let subject: String
+  // The addresses in its To, Cc and Bcc, with each group's members.
+  let recipients: [String]
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.
@@ -377,7 +379,8 @@ struct SwiftMailImap: ImapProvider {
     return ImapEnvelope(
       uid: uid, flags: info.flags.map(flag), received: (date.timeIntervalSince1970 * 1000).rounded(),
       size: info.size ?? 0, sender: from?.name ?? from?.address ?? info.from ?? "",
-      address: from?.address ?? "", subject: info.subject ?? "")
+      address: from?.address ?? "", subject: info.subject ?? "",
+      recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address))
   }
 }
 
@@ -514,7 +517,7 @@ extension RegistrationStore {
     [
       "uid": Double(envelope.uid), "flags": envelope.flags, "received": envelope.received,
       "size": Double(envelope.size), "sender": envelope.sender, "address": envelope.address,
-      "subject": envelope.subject,
+      "subject": envelope.subject, "recipients": envelope.recipients,
     ]
   }
 

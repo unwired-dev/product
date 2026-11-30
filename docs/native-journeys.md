@@ -698,14 +698,20 @@ With `registration-revocation` it signs in with Google, connects the other Googl
 mailbox, confirms the Recovery Key and opens Settings, which shows Account & Devices.
 There the rows list the Mac in hand, read as one element
 **Mac, This device, Current Device, This Mac**, and the synthetic iPad, which has not
-reported its kind, read as **iPad, Added …** with its **Remove iPad** button, under the
+reported its kind, read as **iPad, Added …**, under the
 footer the approved frames draw. With `registration-enrollment` the synthetic iPad
 approves this Mac instead, and its row, with the iPad's symbol, reads
 **iPad, iPad, Last active …** from the activity report the fixture holds. No row's
-title, second line or **Current Device** is read as an element of its own. The Settings
-window is kept as an attachment named with the appearance. The Mac Jest tests cover
-the rows' labels for a device that reported its activity today or earlier, and that
-the Mac in hand offers no Remove.
+title, second line or **Current Device** is read as an element of its own. The Mac in
+hand's row opens its detail, which offers no Remove. Command-[ returns to the row, and
+Down Arrow and Space open the iPad's detail
+([#2805](https://github.com/unwired-dev/product/issues/2805)). Its **Remove iPad** asks
+in a sheet, which **Cancel** closes, and **Back** returns to the list. With
+`registration-revocation` it then removes the iPad: the detail shows the new Recovery
+Key, refuses four other characters and, with the last four, returns to Account &
+Devices without the iPad. Each state is kept as an attachment named with the appearance. The Mac Jest
+tests cover the rows' labels for a device that reported its activity today or earlier,
+and each detail's fields.
 
 ## Mac Recovery Key actions journey
 
@@ -1093,13 +1099,18 @@ Escape, closes it and keeps the `/`. Typing `/he` on the next line filters the r
 with Heading 1 selected; Down selects Heading 2 and Return makes the block a Heading 2 without the typed text, and
 one **Undo** restores `/he`. On a new last line, nine Down presses reach **Insert Image…** under
 Insert ([#2668](https://github.com/unwired-dev/product/issues/2668)) with both Insert rows in view,
-and typing `im` filters to it. On another new line, seventeen Down presses reach **Make More
+and typing `im` filters to it. On another new line, eighteen Down presses reach **Make More
 Neutral**, the last Writing tools row ([#2687](https://github.com/unwired-dev/product/issues/2687)),
 typing `sho` filters to **Shorten Text**, and Return runs it on the body through the build's
-synthetic model, whose review panel opens. The captures "Slash Command Menu", "Slash Command Menu
+synthetic model, whose review panel opens. iPad's composer, which Shorten Text expanded, is collapsed first
+([#2885](https://github.com/unwired-dev/product/issues/2885)). On a last new line, fourteen Down presses reach
+**Translate to…** ([#3217](https://github.com/unwired-dev/product/issues/3217)), `tra` filters to it, and
+Return opens the language picker, whose German translation replaces the body until one **Undo**.
+The captures "Slash Command Menu", "Slash Command Menu
 filtered", "Heading 2 from the Slash Command Menu", "Slash Command Menu Insert", "Slash Command Menu
-Insert filtered", "Slash Command Menu Writing tools", "Slash Command Menu Writing tools filtered"
-and "Shorten Text from the Slash Command Menu" are named with the appearance. VoiceOver speech and the
+Insert filtered", "Slash Command Menu Writing tools", "Slash Command Menu Writing tools filtered",
+"Shorten Text from the Slash Command Menu", "Translate to… in the Slash Command Menu", "Translate
+to… filtered", "Language picker from Translate to…" and "Translation from Translate to…" are named with the appearance. VoiceOver speech and the
 other blocks are covered by Jest and the mail-core tests.
 
 `testDraftEditorSlashMenu` runs the same menu in the Draft editor page

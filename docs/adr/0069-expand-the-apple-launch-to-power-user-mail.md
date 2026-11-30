@@ -4,6 +4,24 @@ status: accepted
 
 # Expand the Apple launch to power-user mail
 
+## IMAP and SMTP certification acceptance, 2026-11-30
+
+The owner accepted the recorded evidence as completing the iCloud Mail, Seznam Email
+and controlled standards server certification of
+[#632](https://github.com/unwired-dev/product/issues/632). The
+[certification status](../imap-mailboxes.md#certification-status) lists the certified
+combinations and the outcome of the scenarios not exercised. An accepted scenario is
+recorded as not exercised, never as passed, and a gap it does not list as accepted is
+not waived.
+
+The scenarios it assigns to [#855](https://github.com/unwired-dev/product/issues/855)
+still gate public release: **Delivery unknown** recovery, an interrupted move, a refused
+and repaired password, a chosen Spam folder, inline images, the star, Undo Send and
+background refresh on devices. The scenarios it lists as accepted are not release gates
+of their own, which narrows the 2026-11-17 amendment below and the three-host evidence
+requirement for those scenarios only. The other launch requirements, device-local
+credential boundary and delivery safety decisions are unchanged.
+
 ## IMAP and SMTP certification amendment, 2026-11-17
 
 The owner selected Seznam Email's free hosted mailboxes instead of Fastmail for

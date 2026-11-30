@@ -52,6 +52,18 @@ export const imapRoleFolder = (
   return matches.length === 1 ? matches[0]?.name : undefined;
 };
 
+export const imapHoldsAll = (folder: ImapFolder) =>
+  folder.selectable && folder.roles.includes('all');
+
+// The folder with the role, unless it is also the server's \All folder, which holds mail found
+// nowhere else too.
+export const imapOwnFolder = (folders: readonly ImapFolder[], role: string) => {
+  const name = imapRoleFolder(folders, role);
+  return folders.some((folder) => folder.name === name && imapHoldsAll(folder))
+    ? undefined
+    : name;
+};
+
 // A connection's folders with the Spam and Trash folders the person chose taking each role its
 // server marks no folder with. Where it marks several, the choice is ignored: the unchosen ones
 // would lose the role and their mail would show in All Mail. The role stays unknown while a

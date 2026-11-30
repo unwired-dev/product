@@ -5821,7 +5821,7 @@ final class InboxTests: XCTestCase {
     waitUntil({ !menu.exists }, timeout: 60)
     type("\n/")
     XCTAssertTrue(menu.waitForExistence(timeout: 60))
-    for _ in 0..<17 { app.typeKey(.downArrow, modifierFlags: []) }
+    for _ in 0..<18 { app.typeKey(.downArrow, modifierFlags: []) }
     waitUntil(
       {
         row("Make More Neutral").isSelected && row("Make More Neutral").isHittable
@@ -5837,6 +5837,43 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(menu.exists)
     attachScreen("Shorten Text from the Slash Command Menu", of: app, to: self)
     keep.tap()
+    // Translate to… (#3217) has its own group between the text tools. Return opens the language
+    // picker on the whole body, and the accepted result replaces it as one Undo step.
+    waitUntil({ !keep.exists }, timeout: 60)
+    // Shorten Text expanded iPad's composer, which can lose its body while keys arrive (#2885).
+    if app.buttons["Collapse"].exists { app.buttons["Collapse"].tap() }
+    focus(body) { self.hasFocus(body) }
+    app.typeKey(.downArrow, modifierFlags: .command)
+    type("\n/")
+    XCTAssertTrue(menu.waitForExistence(timeout: 60))
+    for _ in 0..<14 { app.typeKey(.downArrow, modifierFlags: []) }
+    waitUntil(
+      { row("Translate to…").isSelected && row("Translate to…").isHittable }, timeout: 60)
+    attachScreen("Translate to… in the Slash Command Menu", of: app, to: self)
+    type("tra")
+    waitUntil({ !row("Text").exists && row("Translate to…").isSelected }, timeout: 60)
+    attachScreen("Translate to… filtered", of: app, to: self)
+    press("\n", in: app)
+    let language = app.buttons["Translate into"]
+    XCTAssertTrue(language.waitForExistence(timeout: 60))
+    XCTAssertFalse(menu.exists)
+    let original = body.value as? String
+    XCTAssertTrue(menuControl("German", from: "Translate into", in: app).exists)
+    attachScreen("Language picker from Translate to…", of: app, to: self)
+    let translation = "Synthetic translation of local mail."
+    XCTAssertFalse(app.staticTexts[translation].exists)
+    // On a loaded iPad the first tap on a language can be lost; choose it again until it applies.
+    for _ in 0..<3 where !app.staticTexts[translation].exists {
+      menuControl("German", from: "Translate into", in: app).tap()
+      _ = app.staticTexts[translation].waitForExistence(timeout: 10)
+    }
+    XCTAssertEqual(body.value as? String, original)
+    attachScreen("Translation from Translate to…", of: app, to: self)
+    app.buttons["Replace your text with this translation"].tap()
+    waitUntil(
+      { (body.value as? String)?.trimmingCharacters(in: .newlines) == translation }, timeout: 60)
+    formatControl("Undo", in: app).tap()
+    waitUntil({ body.value as? String == original }, timeout: 60)
   }
 
   // #2952: the Draft editor page opens the current composer's Slash Command Menu: a / first in a

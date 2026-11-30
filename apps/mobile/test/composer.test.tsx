@@ -47,6 +47,7 @@ import {
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import { palette } from '@private-email/mail-core/theme';
+import { translationInputLimit } from '@private-email/mail-core/translation';
 import {
   act,
   fireEvent,
@@ -2731,6 +2732,92 @@ describe('composing Drafts', () => {
       screen.findByLabelText('What to write'),
     ).resolves.toBeOnTheScreen();
     expect(asked).toHaveLength(1);
+  });
+
+  it('translates the whole authored body from the Slash Command Menu', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const asked: string[] = [];
+    const translation: NativeTranslation = {
+      translationLanguages: () =>
+        Promise.resolve([{ code: 'en', name: 'English' }]),
+      translate: (_request, input) => {
+        asked.push(input);
+        return Promise.resolve({ source: 'es', text: 'Hello\nSee you' });
+      },
+      cancel: () => Promise.resolve(null),
+    };
+    await render(
+      <TranslationContext value={translation}>
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          registration={registration}
+        />
+      </TranslationContext>,
+    );
+    await press('New Message');
+    const body = () => screen.getByLabelText('Message body');
+    const type = async (text: string) => {
+      await fireEvent.changeText(body(), text);
+      await fireEvent(body(), 'selectionChange', {
+        nativeEvent: { selection: { start: text.length, end: text.length } },
+      });
+    };
+    const typeEach = async (before: string, typed: string) => {
+      for (let end = 1; end <= typed.length; end += 1) {
+        await type(before + typed.slice(0, end));
+      }
+    };
+    const menu = () => screen.queryByLabelText('Slash commands');
+    const row = () => screen.queryByLabelText('Translate to…');
+    const lines = () =>
+      shownLines().map(({ spans }) => spans.map(({ text }) => text).join(''));
+
+    // The row needs text besides the query, within the limit the query does not count toward.
+    await type('');
+    await typeEach('', '/');
+    expect(menu()).not.toBeNull();
+    expect(row()).toBeNull();
+    const longest = 'a'.repeat(translationInputLimit - 1);
+    await type(`${longest}\n`);
+    await type(`${longest}\n/`);
+    expect(row()).not.toBeNull();
+    await type(`${longest}a\n`);
+    await type(`${longest}a\n/`);
+    expect(menu()).not.toBeNull();
+    expect(row()).toBeNull();
+
+    // Choosing it removes the query and asks for a language before translating anything.
+    await type('Hola');
+    await typeEach('Hola', '\nNos vemos\n/tra');
+    expect(row()).not.toBeNull();
+    await press('Translate to…');
+    expect(menu()).toBeNull();
+    expect(lines()).toStrictEqual(['Hola', 'Nos vemos', '']);
+    await screen.findByLabelText('Translate into');
+    expect(asked).toStrictEqual([]);
+
+    // Keep Original leaves the body, and one Undo restores the query.
+    await press('Keep the original text and close the translation');
+    expect(lines()).toStrictEqual(['Hola', 'Nos vemos', '']);
+    await openFormat();
+    await press('Undo');
+    expect(lines()).toStrictEqual(['Hola', 'Nos vemos', '/tra']);
+    await closeFormat();
+    await type('Hola\nNos vemos');
+
+    // The accepted result replaces the whole body, not the query, as one Undo step.
+    await typeEach('Hola\nNos vemos', '\n/tra');
+    await press('Translate to…');
+    await translateInto('English');
+    await screen.findByText('Hello\nSee you');
+    expect(asked).toStrictEqual(['Hola\nNos vemos\n']);
+    await press('Replace your text with this translation');
+    expect(lines()).toStrictEqual(['Hello', 'See you', '']);
+    await openFormat();
+    await press('Undo');
+    expect(lines()).toStrictEqual(['Hola', 'Nos vemos', '']);
   });
 
   it('stores edits made while retrying a refused Save Draft', async () => {

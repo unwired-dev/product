@@ -781,11 +781,14 @@ export function MessageTranslation({
 export function DraftTranslation({
   translator,
   text,
+  whole = false,
   onApply,
   onClose,
 }: {
   readonly translator: NativeTranslation;
   readonly text: string;
+  // The text is the whole authored body rather than a selection.
+  readonly whole?: boolean | undefined;
   readonly onApply: (translated: string) => void;
   readonly onClose: () => void;
 }) {
@@ -807,20 +810,26 @@ export function DraftTranslation({
       }}
     />
   );
+  const region = t(
+    whole ? 'translation.bodyRegion' : 'translation.draftRegion',
+  );
   const issue = draftTextIssue(text);
+  const imageRefusal = whole
+    ? 'translation.bodyHasImage'
+    : 'translation.selectionHasImage';
   const refusal =
     issue === undefined
       ? undefined
       : t(
           issue === 'inline-image'
-            ? 'translation.selectionHasImage'
+            ? imageRefusal
             : 'translation.selectionTooLong',
         );
   useOutcomeAnnouncement(refusal, false);
   if (issue !== undefined) {
     return (
       <View
-        accessibilityLabel={t('translation.draftRegion')}
+        accessibilityLabel={region}
         style={[
           styles.panel,
           { borderColor: colors.separator, backgroundColor: colors.fillQuiet },
@@ -836,7 +845,7 @@ export function DraftTranslation({
   }
   return (
     <TranslationPanel
-      label={t('translation.draftRegion')}
+      label={region}
       languages={languages}
       chooser={
         <TargetLanguages
@@ -855,8 +864,14 @@ export function DraftTranslation({
         <>
           {state.kind === 'ready' ? (
             <Action
-              label={t('translation.replace')}
-              accessibilityLabel={t('translation.replaceLabel')}
+              label={t(
+                whole ? 'translation.replaceBody' : 'translation.replace',
+              )}
+              accessibilityLabel={t(
+                whole
+                  ? 'translation.replaceBodyLabel'
+                  : 'translation.replaceLabel',
+              )}
               onPress={() => {
                 translation.accept(onApply);
               }}

@@ -87,7 +87,7 @@ Graphite neutrals with a single warm seal.
 | Secondary text    | `text/secondary`           | Previews, timestamps, captions, section headers                      |
 | Detail text       | `textDetail` (code only)   | iPhone and iPad Settings Row second line: 60% black or white         |
 | Secondary label   | `labelSecondary`           | Code only: Mac Labels/Secondary, such as Current Device              |
-| Tertiary label    | `labelTertiary`            | Code only: iPhone Labels/Tertiary, a disclosure chevron              |
+| Tertiary label    | `labelTertiary`            | Code only: Mac and iPhone Labels/Tertiary, a disclosure chevron      |
 | Content surface   | `surface/content`          | Message list and reading pane                                        |
 | Sidebar surface   | `surface/sidebar`          | Opaque stand-in for the sidebar material                             |
 | Panel surface     | `surface/panel`            | iPad floating sidebar panels, as the frames' glass reads             |
@@ -656,6 +656,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   composite, which draws the laptop's right edge and base behind the phone
   ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 
+- **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
+  slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
+  the slot's width. The owner accepted it on 2026-11-30
+  ([#3217](https://github.com/unwired-dev/product/issues/3217)).
+
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
 
@@ -717,19 +722,20 @@ app follows under the issue named:
   the fold, which waits for #2119.
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
-  tools that apply, with the format bar's symbols (#2687). The Mac shows the same
-  sections (#2789, #2791); Insert Template… and Translate to…, which reads only a
-  selection, wait for #2117, and Show Formatting Toolbar for #2118. The touch menus draw Heading 1 to 3 with the
+  tools that apply, with the format bar's symbols (#2687), among them Translate
+  to… on the whole body (#3217). The Mac shows the same sections (#2789, #2791)
+  without Translate to… (#2999), which waits with Insert Template… for #2117, and
+  Show Formatting Toolbar for #2118. The touch menus draw Heading 1 to 3 with the
   format bar's H1–H3 glyphs and Quote with the `text.quote` symbol. The Mac
   menu's rows draw AppKit text, which covers more ink than the Figma export at
   1×, and its Light glass edge is lighter than the frame's; the owner accepted
   both as native rendering (#2789).
 - **Trusted Devices:** the rows show the device symbol, Current Device and
   last activity (#2607 on iPhone and iPad, #2800 on the Mac), with the exact
-  time where the frames draw "3 days ago". iPhone and iPad rows open the device
-  detail (#2802), whose removal alert has no device symbol, which the system alert
-  does not draw. On the Mac the chevron and the detail wait for the rest of #2107,
-  so Remove stays on each other device's row.
+  time where the frames draw "3 days ago". Each row ends with a chevron that opens
+  the device's detail with its Remove (#2805 on the Mac, #2802 on iPhone and iPad);
+  the iPhone and iPad removal alert has no device symbol, which the system alert
+  does not draw.
 - **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
   Passwords…: macOS offers no public way to save a secret that is not a website
   login. iPhone and iPad have Copy and Save to Files (#2616).
