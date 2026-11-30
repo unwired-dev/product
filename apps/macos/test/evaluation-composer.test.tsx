@@ -1013,11 +1013,14 @@ describe('the Tiptap evaluation composer', () => {
     await press('New Message');
     const { report, revision } = simulatedPage();
     await report({});
-    const lines = (text: string): SemanticDocument =>
-      text.split('\n').map((line) => ({
-        kind: 'paragraph',
-        spans: line === '' ? [] : [{ text: line }],
-      }));
+    const paragraph = (text: string) => ({
+      kind: 'paragraph' as const,
+      spans: text === '' ? [] : [{ text }],
+    });
+    const lines = (text: string): SemanticDocument => {
+      const [first = '', ...rest] = text.split('\n');
+      return [paragraph(first), ...rest.map(paragraph)];
+    };
     const show = async (text: string) => {
       await report({
         document: lines(text),
