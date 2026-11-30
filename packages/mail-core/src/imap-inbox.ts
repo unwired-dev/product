@@ -2321,11 +2321,9 @@ export function createImapInbox(
       return organize(
         target.restore,
         {
-          // Back to Spam only after Not Spam; a Move to out of Spam is restored as any move.
-          kind:
-            notice?.action.kind === 'restore' && inSpam(target.original)
-              ? 'spam'
-              : 'restore',
+          // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is
+          // restored as any move.
+          kind: notice?.action.kind === 'restore' ? 'spam' : 'restore',
           destination: target.original.folder,
         },
         { undoing: true },
