@@ -1,11 +1,18 @@
 import type { ReactElement, ReactNode, Ref, RefObject } from 'react';
-import type { PressableProps } from 'react-native';
+import type { PressableProps, ScrollViewProps } from 'react-native';
 
 import { radius, spacing } from '@private-email/mail-core/theme';
-import { createContext, Fragment, useRef, useState } from 'react';
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Glass, SFSymbol } from './design.tsx';
+import { BackButton, Button, Glass, SFSymbol } from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -63,6 +70,13 @@ export type SettingsButton = (
   }>,
 ) => ReactNode;
 
+// A page in place of the shown destination's, which stays beneath it.
+export type SettingsDetail = Readonly<{
+  title: string;
+  content: ReactNode;
+  onBack: () => void;
+}>;
+
 const styles = StyleSheet.create({
   window: { flex: 1, flexDirection: 'row' },
   sidebar: {
@@ -111,6 +125,9 @@ const styles = StyleSheet.create({
   },
   itemText: { flex: 1 },
   detail: { flex: 1 },
+  covered: { display: 'none' },
+  // The 28pt Back keeps the title row's height and sits 12pt before the title.
+  back: { marginVertical: -spacing.xs, marginRight: spacing.xs },
   // The frames' 20pt title at 22pt, and the page's content 22pt below it.
   titleRow: {
     flexDirection: 'row',
@@ -173,6 +190,17 @@ const styles = StyleSheet.create({
   rowFocus: {
     borderWidth: 2,
     borderRadius: radius.card,
+    borderCurve: 'continuous',
+  },
+  // Inside the row, as the frames draw the focused row of a list.
+  insetFocus: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    right: 3,
+    bottom: 3,
+    borderWidth: 3,
+    borderRadius: 7,
     borderCurve: 'continuous',
   },
   monogram: {
@@ -285,11 +313,101 @@ export const SettingsScroll = createContext<
   | undefined
 >(undefined);
 
+// Scrolls a row the keyboard moves to into its page's view.
+export const RevealRow = createContext<((row: View) => void) | undefined>(
+  undefined,
+);
+
+// A page's scroll view, which keeps its place and its content's state while a detail covers it.
+// Hidden, it lays out empty, so it returns to the offset it had.
+export function CoveredScrollView({
+  ref,
+  covered,
+  style,
+  ...props
+}: ScrollViewProps & {
+  readonly ref?: RefObject<ScrollView | null>;
+  readonly covered: boolean;
+}) {
+  const own = useRef<ScrollView>(null);
+  const scroll = ref ?? own;
+  const offset = useRef(0);
+  useLayoutEffect(() => {
+    if (!covered && offset.current > 0) {
+      scroll.current?.scrollTo({ y: offset.current, animated: false });
+    }
+  }, [covered, scroll]);
+  const reveal = useCallback(
+    (row: View) => {
+      row.measureInWindow((...[, top, , height]) => {
+        const list = scroll.current?.getNativeScrollRef();
+        list?.measureInWindow((...[, start, , visible]) => {
+          // The Command Input floats over the page's top.
+          const above = top - start - 56;
+          const below = top - start + height - visible;
+          const shift = above < 0 ? above : Math.max(below, 0);
+          if (shift !== 0) {
+            scroll.current?.scrollTo({
+              y: Math.max(0, offset.current + shift),
+              animated: false,
+            });
+          }
+        });
+      });
+    },
+    [scroll],
+  );
+  return (
+    <RevealRow value={reveal}>
+      <ScrollView
+        {...props}
+        ref={scroll}
+        onScroll={({ nativeEvent }) => {
+          if (!covered) {
+            offset.current = nativeEvent.contentOffset.y;
+          }
+        }}
+        scrollEventThrottle={16}
+        style={[style, covered && styles.covered]}
+      />
+    </RevealRow>
+  );
+}
+
+// A detail's Back, which Command-[ also presses, before its title.
+export function DetailTitle({
+  detail: { title, onBack },
+}: {
+  readonly detail: SettingsDetail;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <>
+      <View style={styles.back}>
+        <BackButton
+          label={t('settings.back')}
+          onPress={onBack}
+        />
+      </View>
+      <Label
+        accessibilityRole="header"
+        style={[
+          textStyles.title3Emphasized,
+          { alignSelf: 'center', color: colors.textPrimary },
+        ]}>
+        {title}
+      </Label>
+    </>
+  );
+}
+
 export function SettingsWindow({
   account,
   destination,
   onDestination,
   accessory,
+  detail,
   onWelcome,
   children,
 }: {
@@ -299,6 +417,8 @@ export function SettingsWindow({
   readonly onDestination: (destination: SettingsDestination) => void;
   // Shown beside the destination's title, such as an activity indicator.
   readonly accessory?: ReactNode;
+  // Shown in the destination's place.
+  readonly detail?: SettingsDetail | undefined;
   readonly onWelcome?: () => void;
   readonly children: ReactNode;
 }) {
@@ -425,8 +545,9 @@ export function SettingsWindow({
         </ScrollView>
       </View>
       <SettingsScroll value={{ scroll, content }}>
-        <ScrollView
+        <CoveredScrollView
           ref={scroll}
+          covered={detail !== undefined}
           style={[styles.detail, { backgroundColor: colors.surfaceContent }]}>
           <View style={styles.titleRow}>
             <Label
@@ -446,8 +567,18 @@ export function SettingsWindow({
             style={styles.content}>
             {children}
           </View>
-        </ScrollView>
+        </CoveredScrollView>
       </SettingsScroll>
+      {detail === undefined ? null : (
+        <ScrollView
+          style={[styles.detail, { backgroundColor: colors.surfaceContent }]}>
+          <View style={styles.titleRow}>
+            <DetailTitle detail={detail} />
+            {accessory}
+          </View>
+          <View style={styles.content}>{detail.content}</View>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -460,22 +591,48 @@ export function AccountCard({
   readonly name: string;
   readonly detail: string;
 }) {
+  return (
+    <SettingsCard
+      icon={
+        <AccountMonogram
+          name={name}
+          size={48}
+        />
+      }
+      name={name}
+      detail={detail}
+    />
+  );
+}
+
+// What a page is about: its 48pt icon, name and detail, then an optional note at the trailing edge.
+export function SettingsCard({
+  icon,
+  name,
+  detail,
+  children,
+}: {
+  readonly icon: ReactElement;
+  readonly name: string;
+  readonly detail: string | undefined;
+  readonly children?: ReactNode;
+}) {
   const colors = usePalette();
   return (
     <View style={[styles.card, { backgroundColor: colors.fillQuiet }]}>
-      <AccountMonogram
-        name={name}
-        size={48}
-      />
+      {icon}
       <View style={styles.rowText}>
         <Label
           style={[textStyles.title3Emphasized, { color: colors.textPrimary }]}>
           {name}
         </Label>
-        <Label style={[textStyles.body, { color: colors.textSecondary }]}>
-          {detail}
-        </Label>
+        {detail === undefined ? null : (
+          <Label style={[textStyles.body, { color: colors.textSecondary }]}>
+            {detail}
+          </Label>
+        )}
       </View>
+      {children}
     </View>
   );
 }
@@ -557,6 +714,7 @@ export function SettingsRow({
   subtitleLines,
   separated = true,
   accessibilityLabel,
+  plain = false,
   children,
 }: {
   readonly icon?: string | ReactElement;
@@ -572,11 +730,13 @@ export function SettingsRow({
   readonly separated?: boolean;
   // Read as one element in place of the title and subtitle; trailing controls stay apart.
   readonly accessibilityLabel?: string | undefined;
+  // Read by the button around the row, so its parts are not elements of their own.
+  readonly plain?: boolean;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
   // Each Label is its own accessibility element; a row read as one draws plain text under it.
-  const Line = accessibilityLabel === undefined ? Label : Text;
+  const Line = accessibilityLabel === undefined && !plain ? Label : Text;
   return (
     <View style={styles.row}>
       {separated ? <Hairline /> : null}
@@ -635,11 +795,14 @@ export function SettingsRow({
 
 // A row that acts when clicked: the subtle selection fill while pressed, stacked on the same fill
 // a selected row keeps, and, on keyboard focus, the 2pt accent/ink ring in place of the system
-// focus ring, drawn over the row so layout holds.
+// focus ring, drawn over the row so layout holds; `focus="inset"` draws the frames' ring of a list.
 export function SettingsRowButton({
+  focus = 'row',
   children,
   ...props
 }: Omit<PressableProps, 'style' | 'children'> & {
+  readonly ref?: Ref<View>;
+  readonly focus?: 'row' | 'inset';
   readonly children: ReactNode;
 }) {
   const colors = usePalette();
@@ -648,6 +811,8 @@ export function SettingsRowButton({
   return (
     <Pressable
       {...props}
+      // A focused row's Space and Return press it even when it is disabled.
+      onPress={props.disabled === true ? undefined : props.onPress}
       enableFocusRing={false}
       focusable
       onBlur={() => {
@@ -670,11 +835,15 @@ export function SettingsRowButton({
           {focused ? (
             <View
               pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                styles.rowFocus,
-                { borderColor: colors.accentInk },
-              ]}
+              style={
+                focus === 'inset'
+                  ? [styles.insetFocus, { borderColor: colors.focusRing }]
+                  : [
+                      StyleSheet.absoluteFill,
+                      styles.rowFocus,
+                      { borderColor: colors.accentInk },
+                    ]
+              }
             />
           ) : null}
         </>

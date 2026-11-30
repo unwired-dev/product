@@ -67,6 +67,8 @@ import { RemoteContentContext } from './remote-content.tsx';
 import { openSettings, useAccountSettingsRequest } from './settings-window.ts';
 import {
   AccountCard,
+  CoveredScrollView,
+  DetailTitle,
   SettingsBlock,
   SettingsGroup,
   SettingsWindow,
@@ -74,6 +76,10 @@ import {
 } from './settings.tsx';
 import { usePalette } from './theme.ts';
 import { TranslationContext, nativeTranslation } from './translation.tsx';
+import {
+  TrustedDeviceNotice,
+  useTrustedDeviceDetail,
+} from './trusted-devices.tsx';
 
 // The connected Inbox opens Settings and asks a mailbox's provider for permission again through
 // this.
@@ -429,12 +435,13 @@ function SettingsPage({
   readonly store: Registration;
   readonly onInbox: () => void;
 }) {
-  const { snapshot, busy, failed, removalFailure } = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-  );
+  const { snapshot, busy, failed, removalFailure, revocationFailure } =
+    useSyncExternalStore(store.subscribe, store.getSnapshot);
   const colors = usePalette();
   const { t } = useLocalization();
+  const button = settingsButton(busy);
+  const approves = screen.privateSync.approvesDevices;
+  const trustedDevice = useTrustedDeviceDetail({ screen, store });
   // A request's destination wins; otherwise Settings opens Account & Devices.
   const [destination, setDestination] = useState<SettingsDestination>(
     () => request?.destination ?? 'account',
@@ -448,17 +455,18 @@ function SettingsPage({
     setRepair(request);
     if (request?.destination !== undefined) {
       setDestination(request.destination);
+      trustedDevice.forget();
     }
   }
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
+    trustedDevice.forget();
     setDestination(next);
   };
   const { copy, actions, identity } = screen;
   if (snapshot.kind === 'signed-out' || identity === undefined) {
     return null;
   }
-  const button = settingsButton(busy);
   const signIn = actions.signIn.map(({ offer, provider, label }) => (
     <Fragment key={`${offer}-${provider}`}>
       {button(label, () => store.register(provider))}
@@ -470,6 +478,7 @@ function SettingsPage({
       <SettingsWindow
         account={name}
         destination={destination}
+        detail={trustedDevice.shown}
         onDestination={navigate}
         accessory={
           <>
@@ -509,6 +518,13 @@ function SettingsPage({
               name={name}
               detail={identity.provider}
             />
+            {/* A removal's outcome, as its frames place it. */}
+            <TrustedDeviceNotice
+              account={snapshot}
+              approves={approves}
+              detail={trustedDevice}
+              failure={revocationFailure}
+            />
             <SettingsGroup footer={copy.description} />
           </>
         ) : null}
@@ -540,6 +556,7 @@ function SettingsPage({
             request={repair}
             screen={screen}
             store={store}
+            trustedDevice={trustedDevice}
           />
         ) : null}
         {destination === 'account' ? (
@@ -569,13 +586,14 @@ function RegistrationPage({
   // Returns to the connected Inbox, when it can open.
   readonly onInbox: (() => void) | undefined;
 }) {
-  const { snapshot, busy, failed, removalFailure } = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-  );
+  const { snapshot, busy, failed, removalFailure, revocationFailure } =
+    useSyncExternalStore(store.subscribe, store.getSnapshot);
   const colors = usePalette();
   const { t } = useLocalization();
   const { copy, actions } = screen;
+  const groupButton = settingsButton(busy);
+  const approves = screen.privateSync.approvesDevices;
+  const trustedDevice = useTrustedDeviceDetail({ screen, store });
   // A connected Inbox's account page is Settings.
   if (onInbox !== undefined && snapshot.kind !== 'signed-out') {
     return (
@@ -613,81 +631,105 @@ function RegistrationPage({
       }}
     />
   );
-  const groupButton = settingsButton(busy);
   // Microsoft's refusal usually means the organization has not approved Unwired Mail yet.
   const organizationApproval =
     snapshot.kind === 'mailbox-needed' &&
     snapshot.reason === 'microsoft-unavailable' &&
     snapshot.removalPending === undefined;
+  const detail = trustedDevice.shown;
   return (
-    <ScrollView
-      contentContainerStyle={styles.scroll}
-      style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
-      <View style={styles.content}>
-        <Label
-          accessibilityRole="header"
-          style={[styles.title, { color: colors.textPrimary }]}>
-          {copy.title}
-        </Label>
-        {organizationApproval ? (
-          <Notice
-            icon="building.2"
-            iconColor={colors.statusWarning}
-            message={copy.description}
-          />
-        ) : (
-          <Label style={[styles.text, { color: colors.textSecondary }]}>
-            {copy.description}
-          </Label>
-        )}
-        {copy.account === undefined ? null : (
-          <Label style={[styles.text, { color: colors.textSecondary }]}>
-            {copy.account}
-          </Label>
-        )}
-        {busy ? (
-          <ActivityIndicator
-            accessibilityLabel={t('registration.connecting')}
-          />
-        ) : null}
-        {failed ? (
+    <>
+      <CoveredScrollView
+        covered={detail !== undefined}
+        contentContainerStyle={styles.scroll}
+        style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
+        <View style={styles.content}>
           <Label
-            accessibilityRole="alert"
-            style={[styles.text, { color: colors.textPrimary }]}>
-            {t('registration.setupFailed')}
+            accessibilityRole="header"
+            style={[styles.title, { color: colors.textPrimary }]}>
+            {copy.title}
           </Label>
-        ) : null}
-        {actions.firstMailbox ? (
-          <FirstMailbox
-            button={button}
-            busy={busy}
-            microsoft={microsoft}
-            store={store}
-          />
-        ) : null}
-        {actions.signIn.map(({ offer, provider, label }) => (
-          <Fragment key={`${offer}-${provider}`}>
-            {button(label, () => store.register(provider))}
-          </Fragment>
-        ))}
-        {actions.retry ? button(t('common.retry'), store.restore) : null}
-        {actions.settings ? (
-          <AccountSettings
-            assistance={assistance}
+          {organizationApproval ? (
+            <Notice
+              icon="building.2"
+              iconColor={colors.statusWarning}
+              message={copy.description}
+            />
+          ) : (
+            <Label style={[styles.text, { color: colors.textSecondary }]}>
+              {copy.description}
+            </Label>
+          )}
+          {copy.account === undefined ? null : (
+            <Label style={[styles.text, { color: colors.textSecondary }]}>
+              {copy.account}
+            </Label>
+          )}
+          {busy ? (
+            <ActivityIndicator
+              accessibilityLabel={t('registration.connecting')}
+            />
+          ) : null}
+          {failed ? (
+            <Label
+              accessibilityRole="alert"
+              style={[styles.text, { color: colors.textPrimary }]}>
+              {t('registration.setupFailed')}
+            </Label>
+          ) : null}
+          {actions.firstMailbox ? (
+            <FirstMailbox
+              button={button}
+              busy={busy}
+              microsoft={microsoft}
+              store={store}
+            />
+          ) : null}
+          {actions.signIn.map(({ offer, provider, label }) => (
+            <Fragment key={`${offer}-${provider}`}>
+              {button(label, () => store.register(provider))}
+            </Fragment>
+          ))}
+          {actions.retry ? button(t('common.retry'), store.restore) : null}
+          {actions.settings ? (
+            <>
+              <TrustedDeviceNotice
+                account={snapshot}
+                approves={approves}
+                detail={trustedDevice}
+                failure={revocationFailure}
+              />
+              <AccountSettings
+                assistance={assistance}
+                button={groupButton}
+                microsoft={microsoft}
+                screen={screen}
+                store={store}
+                trustedDevice={trustedDevice}
+              />
+            </>
+          ) : null}
+          <AccountActions
             button={groupButton}
-            microsoft={microsoft}
-            screen={screen}
+            failure={removalFailure}
+            pending={snapshot.removalPending}
             store={store}
           />
-        ) : null}
-        <AccountActions
-          button={groupButton}
-          failure={removalFailure}
-          pending={snapshot.removalPending}
-          store={store}
-        />
-      </View>
-    </ScrollView>
+        </View>
+      </CoveredScrollView>
+      {detail === undefined ? null : (
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
+          <View style={[styles.content, styles.device]}>
+            <View style={styles.inline}>
+              <DetailTitle detail={detail} />
+            </View>
+            {detail.content}
+          </View>
+        </ScrollView>
+      )}
+    </>
   );
 }
 
