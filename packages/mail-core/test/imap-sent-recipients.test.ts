@@ -265,6 +265,38 @@ describe('the recipients IMAP mail keeps on the device', () => {
     relaunched.forget();
   });
 
+  it('keeps none in history of a message moved out of the folder after the server stops marking it', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    imap.deliver('Sent', { subject: 'Moved', recipients });
+    const inbox = await opened(imap);
+    await downloaded(imap, inbox);
+    expect(saved(imap)).toStrictEqual([['Sent/Moved', kept]]);
+    // The same folder, at its UIDVALIDITY and UIDs, without its role.
+    imap.addFolder('Sent');
+    imap.deliver('Sent', { subject: 'Moved', recipients });
+    await inbox.load();
+    await inbox.organize(first(await found(inbox, 'Moved')), {
+      kind: 'move',
+      destination: 'Archive',
+    });
+    expect(saved(imap)).toStrictEqual([['Sent/Moved', undefined]]);
+  });
+
+  it('reads no saved history for a move out of a folder that never kept recipients', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    imap.deliver('INBOX', { subject: 'Received', recipients });
+    const inbox = await opened(imap);
+    await downloaded(imap, inbox);
+    const reading = vi.spyOn(imap.native, 'openMailboxSegment');
+    await inbox.organize(first(ready(inbox.getSnapshot()).messages), {
+      kind: 'move',
+      destination: 'Archive',
+    });
+    expect(reading).not.toHaveBeenCalled();
+  });
+
   it('settles a move whose saved history cannot be read', async () => {
     expect.hasAssertions();
     const imap = createServer();

@@ -131,6 +131,8 @@ const FolderHistorySchema = Schema.Struct({
   ),
   // Every message below `top` was downloaded once.
   complete: Schema.optionalKey(Schema.Literal(true)),
+  // Some segment's messages were saved with their recipients.
+  addressed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ImapFolderHistory = typeof FolderHistorySchema.Type;
 

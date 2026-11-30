@@ -1661,11 +1661,9 @@ export function createImapInbox(
       }
     }
   };
-  const isSent = (folder: string) =>
-    imapOwnFolder(document?.folders ?? [], 'sent') === folder;
   // The folder's envelopes, with whom they were addressed to only in the Sent folder.
   const addressed = (folder: string, envelopes: readonly Envelope[]) =>
-    isSent(folder)
+    imapOwnFolder(document?.folders ?? [], 'sent') === folder
       ? envelopes
       : envelopes.map((envelope) => Struct.omit(envelope, ['recipients']));
   // The Inbox's arrivals from the checkpoint up to the oldest of the newest window `listed`, when
@@ -2164,19 +2162,18 @@ export function createImapInbox(
     }
     return yield* decodeSegment(text).pipe(Effect.mapError(malformed));
   });
-  // The downloaded row of a message that left the Sent folder, without its recipients: its segment
-  // saved under a new name. A segment that cannot be read must not hold up the move.
+  // The downloaded row of a message that left a folder whose history has recipients, without them:
+  // its segment saved under a new name. A segment that cannot be read must not hold up the move.
   const withoutRecipients = Effect.fnUntraced(function* (
     scope: Scope,
-    { folder, uidValidity, uid, recipients }: ImapMessage,
+    { folder, uidValidity, uid }: ImapMessage,
   ) {
-    const history =
-      recipients === undefined && !isSent(folder)
-        ? undefined
-        : document?.history?.find(
-            (saved) =>
-              saved.folder === folder && saved.uidValidity === uidValidity,
-          );
+    const history = document?.history?.find(
+      (saved) =>
+        saved.addressed === true &&
+        saved.folder === folder &&
+        saved.uidValidity === uidValidity,
+    );
     for (const { name: replaced } of history?.segments ?? []) {
       const messages = yield* readSegment(scope, replaced).pipe(
         Effect.catchIf(

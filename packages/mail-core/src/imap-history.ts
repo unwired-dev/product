@@ -182,6 +182,9 @@ export function applyHistoryRead(
       messages.length === 0
         ? base.segments
         : [...base.segments, { name, count: messages.length }],
+    ...(messages.some(({ recipients }) => recipients !== undefined)
+      ? { addressed: true as const }
+      : {}),
   };
   const written = new Map(messages.length === 0 ? [] : [[name, messages]]);
   return updated.below > updated.above
