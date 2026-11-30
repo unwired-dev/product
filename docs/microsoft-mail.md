@@ -453,6 +453,9 @@ The outstanding checks remain open for public release under
 - Live **Delivery unknown** recovery, including whether Graph preserves the submitted
   Message-ID in Sent Items and whether recovery avoids duplicate delivery. Verify remaining
   Bcc and reply threading coverage in the native send journeys.
+- The full **Undo Send** window for an iPad send with a small file and an inline image.
+  The [attachment run in #3049](https://github.com/unwired-dev/product/issues/3049)
+  did not establish when the message left the Outbox.
 - Credential handling for the iPad organize, search and small-attachment runs with
   incomplete screenshot evidence.
 - Large-send interruptions and Outlook Drafts cleanup, including the unobserved iPad
