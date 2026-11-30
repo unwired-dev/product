@@ -5,8 +5,8 @@ Architecture notes live in the separate [architecture companion](architecture/me
 
 [#622](https://github.com/unwired-dev/product/issues/622) adds
 [Translation Assistance](domain/assistance.md) on iPhone, iPad and Mac: an
-explicitly requested translation of an opened message, or of selected Draft text,
-through Apple's on-device Translation framework. There is no remote translation
+explicitly requested translation of an opened message, of selected Draft text or of
+the whole authored Draft body, through Apple's on-device Translation framework. There is no remote translation
 fallback and nothing is downloaded by the app.
 
 ## Behavior
