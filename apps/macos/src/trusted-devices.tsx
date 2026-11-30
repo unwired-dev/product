@@ -65,6 +65,8 @@ const styles = StyleSheet.create({
   },
   // The symbol is centred in its tile, like the kind in its slot.
   glyph: { width: 48, height: 48 },
+  // The frames draw the neutral symbol low in its tile.
+  neutral: { top: 2 },
   // The frames' space before the Remove group, beyond the page's own gap.
   gap: { height: spacing.xs },
   notice: {
@@ -305,10 +307,13 @@ function DeviceFacts({ device }: { readonly device: TrustedDevice }) {
             <SFSymbol
               name={symbolOf(device)}
               // The frames' neutral symbol is drawn larger than a kind's.
-              size={device.kind === undefined ? 27 : 22}
+              size={device.kind === undefined ? 26 : 22}
               monochrome
               color={colors.accentInk}
-              style={styles.glyph}
+              style={[
+                styles.glyph,
+                device.kind === undefined && styles.neutral,
+              ]}
             />
           </View>
         }
