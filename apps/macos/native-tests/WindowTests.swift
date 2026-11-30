@@ -4081,7 +4081,7 @@ final class WindowTests: XCTestCase {
   }
 
   // #2814: More lists Move to Spam, which Undo brings back, and Not Spam in Spam; the toolbar shows
-  // neither. The captures are the open menus.
+  // neither. Undo is in the toast and also reverses Not Spam. The captures are the menus and toasts.
   func testReaderMoveToSpam() throws {
     try readerMoveToSpam(appearance: "Light")
   }
@@ -4138,15 +4138,33 @@ final class WindowTests: XCTestCase {
       XCTAssertTrue(closed.waitForExistence(timeout: 10))
     }
 
+    // The toast above the search bar holds the outcome and Undo; the list says nothing.
+    func undo(_ outcome: String) {
+      let button = window.buttons["Undo"]
+      XCTAssertTrue(button.waitForExistence(timeout: 10))
+      let search = window.descendants(matching: .any)["Search senders and subjects"]
+      XCTAssertEqual(button.frame.maxY, search.frame.minY - 12, accuracy: 20)
+      let said = NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", outcome, outcome)
+      for element in window.descendants(matching: .any).matching(said).allElementsBoundByIndex {
+        XCTAssertGreaterThan(element.frame.minY, window.frame.midY, outcome)
+      }
+      attach("Toast: \(outcome)")
+      button.click()
+    }
+
     choose("Move to Spam", capture: "More with Move to Spam")
-    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 10))
-    window.buttons["Undo"].click()
+    undo("Reported as spam")
     XCTAssertTrue(row.waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForNonExistence(timeout: 10))
 
     choose("Move to Spam")
     window.buttons["Spam. In All Mailboxes"].click()
     XCTAssertTrue(row.waitForExistence(timeout: 30))
     choose("Not Spam", capture: "More with Not Spam")
+    undo("Moved back to the Inbox")
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForNonExistence(timeout: 10))
+    choose("Not Spam")
     window.buttons["All Inboxes"].click()
     XCTAssertTrue(row.waitForExistence(timeout: 30))
   }

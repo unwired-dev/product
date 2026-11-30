@@ -2414,6 +2414,8 @@ describe('mac windows over a connected Gmail mailbox', () => {
         nativeEvent: { contentOffset: { x: 0, y: 0 } },
       });
       const scrolled = leaving('Lunch on Friday');
+      // The toast's own motion ends here; Undo starts only the returning rows'.
+      timing.mockClear();
       await act(async () => {
         await fireEvent.press(second.getByRole('button', { name: 'Undo' }));
       });
@@ -2880,12 +2882,11 @@ describe('mac windows over a connected Gmail mailbox', () => {
       ['Moved back to the Inbox: “A little more room to think”.'],
       ['Moved to Trash: “A little more room to think”.'],
     ]);
-    // Each successful notice is text and requests no separate live-region announcement.
+    // Each successful toast requests no separate live-region announcement.
     for (const window of [first, second]) {
       const status = window.getByLabelText(
         'Moved to Trash: “A little more room to think”.',
       );
-      expect(status).toHaveProp('accessibilityRole', 'text');
       expect(status).not.toHaveProp('accessibilityLiveRegion');
     }
     await act(async () => {

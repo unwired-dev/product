@@ -231,6 +231,8 @@ export type OrganizeNotice = Readonly<
   {
     action: GmailAction;
     message: GmailMessage;
+    // The change is itself an Undo, which offers none.
+    undoing?: true;
   } & ({ kind: 'done' | 'rejected' } | { kind: 'unsaved'; count: number })
 >;
 
@@ -4010,7 +4012,8 @@ export function createInboxStore(
     {
       label,
       quiet = false,
-    }: Readonly<{ label?: GmailLabel; quiet?: boolean }> = {},
+      undoing,
+    }: Readonly<{ label?: GmailLabel; quiet?: boolean; undoing?: true }> = {},
   ) => {
     if (
       forgotten ||
@@ -4032,7 +4035,12 @@ export function createInboxStore(
     queued.push(request);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
-      notice = { kind: 'done', action, message };
+      notice = {
+        kind: 'done',
+        action,
+        message,
+        ...(undoing === undefined ? {} : { undoing }),
+      };
     }
     publish(render());
     // Resolves false when the change rolled back unsaved.
@@ -4207,7 +4215,7 @@ export function createInboxStore(
     organize: async (
       message: GmailMessage,
       action: GmailAction,
-      options?: Readonly<{ quiet?: boolean }>,
+      options?: Readonly<{ quiet?: boolean; undoing?: true }>,
     ) => {
       await organize(message, action, options);
     },

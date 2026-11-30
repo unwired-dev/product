@@ -20,7 +20,7 @@ import {
   leavesView,
   paletteOnly,
   quickActions,
-  restoreAfter,
+  undoOf,
 } from '@private-email/mail-core/gmail-actions';
 import {
   imapActionCopy,
@@ -60,7 +60,7 @@ import {
   useWindowIdentifier,
 } from './command-palette.tsx';
 import { PopUp } from './composer-controls.tsx';
-import { GlassGroup, Notice, ToolbarButton } from './design.tsx';
+import { GlassGroup, Notice, Toast, ToolbarButton } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import {
   useInbox,
@@ -951,18 +951,16 @@ const offeredFirst = Order.mapInput(
   (notice: object) => offerOrder.get(notice) ?? 0,
 );
 
-// The Undo notice's button, which Edit › Undo chosen in this window also presses while `notice` is
-// the newest one offered there.
-function UndoButton({
-  notice,
-  undo,
-}: {
-  readonly notice: object;
-  readonly undo: () => void;
-}) {
-  const { t } = useLocalization();
+// Offers `notice`'s Undo to Edit › Undo, which runs it while it is the newest one in this window.
+function useOfferedUndo(
+  notice: object | undefined,
+  undo: (() => void) | undefined,
+) {
   const window = useWindowIdentifier();
   useEffect(() => {
+    if (notice === undefined) {
+      return undefined;
+    }
     if (!offerOrder.has(notice)) {
       offerOrder.set(notice, (offers += 1));
     }
@@ -982,21 +980,119 @@ function UndoButton({
     };
   }, [notice, window]);
   useMenuCommand('undo', () => {
-    if (offeredUndos.get(window)?.at(-1) === notice) {
-      undo();
+    if (notice !== undefined && offeredUndos.get(window)?.at(-1) === notice) {
+      undo?.();
     }
   });
-  return (
-    <View style={styles.bar}>
-      <ActionButton
-        label={t('gmailActions.undo')}
-        onPress={undo}
-      />
-    </View>
+}
+
+// The organizing actions that move mail, whose outcome the toast shows instead of the list.
+const moving: ReadonlySet<string> = new Set([
+  'archive',
+  'trash',
+  'spam',
+  'move',
+  'restore',
+]);
+
+// The latest move, for the toast, with its Undo when it has one. An IMAP move's Undo is also
+// offered while the move is under way, and then waits (`ready`) for where the server put it.
+function useMoved() {
+  const state = useInbox();
+  const store = useInboxActions();
+  const { t } = useLocalization();
+  const provider = useProviderName();
+  if (state.kind !== 'ready') {
+    return undefined;
+  }
+  const shown = (notice: Parameters<typeof gmailActionCopy>[1]) =>
+    notice.kind === 'done' && moving.has(notice.action.kind)
+      ? {
+          notice,
+          symbol: icons[notice.action.kind] ?? 'folder',
+          message: gmailActionCopy(t, notice, provider),
+        }
+      : undefined;
+  if ('imap' in state && 'openFolder' in store) {
+    const { notice } = state;
+    const moved = notice && shown(notice);
+    return moved !== undefined &&
+      notice?.undoable === true &&
+      (state.undo || state.organizing?.includes(notice.message.id) === true)
+      ? {
+          ...moved,
+          ready: state.undo,
+          undo: () => {
+            void store.undo();
+          },
+        }
+      : moved;
+  }
+  if (!('sync' in state) || !('resolvePending' in store)) {
+    return undefined;
+  }
+  const { notice } = state;
+  const moved = notice && shown(notice);
+  const undo = notice && undoOf(notice);
+  return moved !== undefined && notice !== undefined && undo !== undefined
+    ? {
+        ...moved,
+        ready: true,
+        undo: () => {
+          void store.organize(notice.message, undo, { undoing: true });
+        },
+      }
+    : moved;
+}
+
+// Outcomes whose Undo was pressed before it could run.
+const pressed = new WeakSet();
+
+// The mailbox's latest move, with Undo, as the glass toast above the search bar. It stays until
+// the next outcome replaces it.
+export function OrganizeToast() {
+  const { t } = useLocalization();
+  const moved = useMoved();
+  // The words outlast the toast so it can fade out.
+  const [said, setSaid] = useState(moved);
+  if (moved !== undefined && moved.notice !== said?.notice) {
+    setSaid(moved);
+  }
+  const undo =
+    moved === undefined || !('undo' in moved)
+      ? undefined
+      : () => {
+          if (moved.ready) {
+            moved.undo();
+          } else {
+            pressed.add(moved.notice);
+          }
+        };
+  useOfferedUndo(undo === undefined ? undefined : moved?.notice, undo);
+  useEffect(() => {
+    if (
+      moved !== undefined &&
+      'undo' in moved &&
+      moved.ready &&
+      pressed.delete(moved.notice)
+    ) {
+      moved.undo();
+    }
+  }, [moved]);
+  const shown = moved ?? said;
+  return shown === undefined ? null : (
+    <Toast
+      open={moved !== undefined}
+      symbol={shown.symbol}
+      message={shown.message}
+      action={'undo' in shown ? t('gmailActions.undo') : undefined}
+      onAction={undo}
+    />
   );
 }
 
-// The latest organizing outcome for the mailbox's provider, and changes that still wait for it.
+// The latest organizing outcome for the mailbox's provider, unless the toast shows it, and changes
+// that still wait for it.
 export function OrganizeStatus() {
   const store = useInboxActions();
   return 'openFolder' in store ? (
@@ -1006,13 +1102,13 @@ export function OrganizeStatus() {
   );
 }
 
-// An IMAP change's outcome, Undo while a move can still be reversed, and changes saved on this
-// device while the server cannot be reached.
+// An IMAP change's outcome, and changes saved on this device while the server cannot be reached.
 function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
   const state = useInbox();
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
+  const moved = useMoved() !== undefined;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
@@ -1031,7 +1127,7 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
     (imap.status === 'retry' || imap.status === 'authentication');
   return (
     <View style={styles.status}>
-      {notice === undefined ? null : (
+      {notice === undefined || moved ? null : (
         <View
           accessible
           accessibilityLabel={imapActionCopy(t, notice, provider)}
@@ -1041,14 +1137,6 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
           </Text>
         </View>
       )}
-      {imap.undo && notice !== undefined ? (
-        <UndoButton
-          notice={notice}
-          undo={() => {
-            void inbox.undo();
-          }}
-        />
-      ) : null}
       {imap.blocked === undefined ? null : (
         <ActionButton
           label={t('gmailActions.discardChange')}
@@ -1075,6 +1163,7 @@ function GmailOrganizeStatus() {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
+  const moved = useMoved() !== undefined;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it
@@ -1094,16 +1183,12 @@ function GmailOrganizeStatus() {
   ) {
     return null;
   }
-  const undo =
-    notice === undefined
-      ? undefined
-      : restoreAfter(notice.action, notice.message.labels);
   const waiting =
     state.pending > 0 &&
     (state.sync === 'retry' || state.sync === 'authentication');
   return (
     <View style={styles.status}>
-      {notice === undefined ? null : (
+      {notice === undefined || moved ? null : (
         <View
           accessible
           accessibilityLabel={gmailActionCopy(t, notice, provider)}
@@ -1114,14 +1199,6 @@ function GmailOrganizeStatus() {
           </Text>
         </View>
       )}
-      {notice?.kind === 'done' && undo !== undefined ? (
-        <UndoButton
-          notice={notice}
-          undo={() => {
-            void store.organize(notice.message, undo);
-          }}
-        />
-      ) : null}
       {state.saving > 0 ? (
         <Text
           accessibilityRole="alert"

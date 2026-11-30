@@ -162,7 +162,7 @@ Move to Spam and Move to take a message out of the folder it is listed in, and
 Archive stays an Inbox action. In Deleted Items and Junk Email, **Move to Inbox**
 replaces Delete and Move to Spam, and restores the message to the Inbox; the reader
 names it **Not Spam** in Junk Email. On the Mac, the reader's **More** menu lists Move to Spam and
-Not Spam instead of a toolbar button.
+Not Spam instead of a toolbar button, and **Undo** of Not Spam moves the message back to Junk Email.
 
 ## Organizing and searching
 

@@ -495,9 +495,10 @@ the name. It sets Light; `testNewLabelPopoverDark` runs it in Dark.
 ([#2814](https://github.com/unwired-dev/product/issues/2814)) and sizes the window to the
 frames' 1280×800. It opens a Gmail message, whose
 toolbar shows no Spam or Move to Inbox button, and chooses **Move to Spam** from More: the row leaves the
-Inbox, the reader closes and **Undo** brings the row back. It moves it again, opens Spam and
-chooses **Not Spam**, and the row returns to All Inboxes. The open menus are kept as
-attachments. It sets Light; `testReaderMoveToSpamDark` runs it in Dark.
+Inbox, the reader closes, and the toast above the search bar, not the list, says so with **Undo**,
+which brings the row back. It moves it again, opens Spam and chooses **Not Spam**: **Undo** in the
+toast returns the row to Spam, and **Not Spam** again returns it to All Inboxes. The open menus and
+the toasts are kept as attachments. It sets Light; `testReaderMoveToSpamDark` runs it in Dark.
 
 `testMessageZoom` uses the same build and sign-in
 ([#2808](https://github.com/unwired-dev/product/issues/2808)) and sizes the

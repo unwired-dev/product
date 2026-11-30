@@ -419,7 +419,8 @@ form accessories, keyboards, status bar).
   on a `fill/track` track. The Undo
   Send toast offers Undo during the Undo Send Window. On iPhone and iPad a change
   that took a message out of the Inbox shows its outcome as a toast with Undo
-  until the next outcome. Window preferences follow the
+  until the next outcome. On Mac every move does, never in the list, with Undo
+  where it can be reversed (#2814). Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows

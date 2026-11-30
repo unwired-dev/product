@@ -648,7 +648,8 @@ an alert says the label could not be created, nothing is applied and the name st
 another way meanwhile still creates and applies it, and still explains a refusal. Labels already on
 the Thread stay. The Reply sheet, the Move picker and the
 label checkboxes are system presentations and move as iOS presents them. The action buttons and label checkboxes are keyboard-focusable
-and show the system keyboard focus indicator. After a removal, **Undo** appears in the Inbox. For every provider, a
+and show the system keyboard focus indicator. After a removal, **Undo** appears in the Inbox; on the Mac every move's outcome, with its **Undo**, is the
+glass toast above the search bar, which stays while a composer hides the bar, and never in the list. For every provider, a
 row that leaves the list collapses and fades in 200 ms while the rows below follow it up, and
 Undo, a refused or rolled-back change, or a discarded one grows it back from its current height
 without selecting it. Rows follow provider message IDs, so an IMAP message that Undo moves back
@@ -665,7 +666,8 @@ Inbox row, and announces each outcome once, however many Mac windows show it. **
 synchronization and kept with the cache. In Trash or Spam, **Move to Inbox**
 takes the place of Archive, Delete and Move to Spam (the reader
 names it **Not Spam** in Spam), and **Undo** of the
-latest removal also restores. **Move to** from a label removes that label instead
+latest removal also restores. On the Mac, **Undo** of Not Spam moves the message back to Spam,
+which Gmail may count as a spam report; Move to Inbox from Trash offers none. **Move to** from a label removes that label instead
 of the Inbox, keeping the message's other labels; from Trash or Spam it takes the
 message out of them. A message that leaves the view it was opened in closes the
 reader, as leaving the Inbox does.

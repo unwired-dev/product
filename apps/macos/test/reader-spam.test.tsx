@@ -10,10 +10,13 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react-native';
+import { View } from 'react-native';
 
-import { InboxProvider } from '../src/mailbox.tsx';
+import { InboxProvider, MailboxScope } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
+import { OrganizeStatus, OrganizeToast } from '../src/organize.tsx';
 import { chooseMenuItem, dismissMenu, menuItems } from './native-menu.ts';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
@@ -77,8 +80,8 @@ const imapMailbox = async (roles: string[]) => {
     spam: `3.${junk}.Junk`,
     folder: 'Junk',
     openSpam: () => inbox.openFolder('Junk'),
-    reported: () => imap.server.changes.includes(`move INBOX ${uid} Junk`),
-    returned: () => imap.server.changes.includes(`move Junk ${junk} INBOX`),
+    reported: () => imap.server.changes.at(-1) === `move INBOX ${uid} Junk`,
+    returned: () => imap.server.changes.at(-1) === `move Junk ${junk} INBOX`,
   };
 };
 
@@ -113,6 +116,14 @@ describe('moving to Spam from the Mac reader', () => {
           folder={folder}
           onClose={onClose}
         />
+        <MailboxScope id="mailbox">
+          <View testID="list">
+            <OrganizeStatus />
+          </View>
+          <View testID="pill">
+            <OrganizeToast />
+          </View>
+        </MailboxScope>
       </InboxProvider>,
     );
     const more = async () => {
@@ -121,6 +132,13 @@ describe('moving to Spam from the Mac reader', () => {
       );
     };
     return { app, more, onClose };
+  };
+  // The pill says what happened with Undo, and the list's notices say nothing.
+  const undoInPill = async (message: string) => {
+    const pill = within(screen.getByTestId('pill'));
+    await expect(pill.findByText(message)).resolves.toBeVisible();
+    expect(within(screen.getByTestId('list')).queryByText(message)).toBeNull();
+    await fireEvent.press(await pill.findByRole('button', { name: 'Undo' }));
   };
   const titles = () => menuItems().map(({ title }) => title);
 
@@ -157,6 +175,12 @@ describe('moving to Spam from the Mac reader', () => {
       });
       // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
       expect(open.onClose).toHaveBeenCalledTimes(1);
+      await undoInPill('Reported as spam: “Lunch on Friday”.');
+      await waitFor(() => {
+        expect({ reported: first.reported() }).toStrictEqual({
+          reported: false,
+        });
+      });
       await open.app.unmount();
 
       const second = await mailbox();
@@ -175,6 +199,19 @@ describe('moving to Spam from the Mac reader', () => {
       });
       // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
       expect(spam.onClose).toHaveBeenCalledTimes(1);
+      await undoInPill('Moved back to the Inbox: “Seed catalogue”.');
+      await waitFor(() => {
+        expect({ returned: second.returned() }).toStrictEqual({
+          returned: false,
+        });
+      });
+      // An Undo says so in the pill too, and offers none of its own.
+      await expect(
+        within(screen.getByTestId('pill')).findByText(
+          'Moved back to Spam: “Seed catalogue”.',
+        ),
+      ).resolves.toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
       await spam.app.unmount();
     },
   );
