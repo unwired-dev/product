@@ -47,6 +47,8 @@ if host == 'macos':
                       'com.apple.security.network.client': True,
                       # As the app's own: the sandbox shows the system open panel only with it.
                       'com.apple.security.files.user-selected.read-write': True,
+                      # As the app's own: the sandbox refuses to print without it.
+                      'com.apple.security.print': True,
                       # Test-only signing: the sandboxed session records evidence beside its copy.
                       'com.apple.security.temporary-exception.files.absolute-path.read-write':
                           [str(destination.parent) + '/'],

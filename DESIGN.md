@@ -707,10 +707,9 @@ app follows under the issue named:
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate
-  to… on the whole body (#3217). The Mac shows its
-  Basic Blocks (#2789); Insert Template… and the rest of the Mac menu, with its
-  Translate to… (#2999), wait for #2117,
-  and Show Formatting Toolbar for #2118. The touch menus draw Heading 1 to 3 with the
+  to… on the whole body (#3217). The Mac shows the same sections (#2789, #2791)
+  without Translate to… (#2999), which waits with Insert Template… for #2117, and
+  Show Formatting Toolbar for #2118. The touch menus draw Heading 1 to 3 with the
   format bar's H1–H3 glyphs and Quote with the `text.quote` symbol. The Mac
   menu's rows draw AppKit text, which covers more ink than the Figma export at
   1×, and its Light glass edge is lighter than the frame's; the owner accepted
@@ -719,8 +718,9 @@ app follows under the issue named:
   last activity (#2607 on iPhone and iPad, #2800 on the Mac), with the exact
   time where the frames draw "3 days ago". The disclosure chevron and the device
   detail wait for the rest of #2107, so Remove stays on each other device's row.
-- **Recovery Key:** the Mac's Copy, Print… and Save to Passwords… wait for
-  #2108; iPhone and iPad have Copy and Save to Files (#2616).
+- **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
+  Passwords…: macOS offers no public way to save a secret that is not a website
+  login. iPhone and iPad have Copy and Save to Files (#2616).
 - **Copy:** one name per action, Spam and Thread wait for #2083. The iPhone
   heading's "All read" waits for #2068.
 - **Reader loading:** the reader's states for a message that is loading, failed

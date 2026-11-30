@@ -3,6 +3,7 @@ import type {
   CapturedDraftText,
   DraftTextPurpose,
   NativeAssistance,
+  SlashTool,
   TextTool,
 } from '@private-email/mail-core/assistance';
 import type {
@@ -16,6 +17,7 @@ import type {
   RecipientNotice,
   Recovery,
   SlashCommand,
+  SlashInsert,
 } from '@private-email/mail-core/drafts';
 import type {
   MailTemplate,
@@ -40,7 +42,7 @@ import type {
   NativeTranslation,
   TranslationLanguage,
 } from '@private-email/mail-core/translation';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode, Ref } from 'react';
 import type {
   KeyEvent,
   StyleProp,
@@ -58,6 +60,8 @@ import {
   draftReplacement,
   isTextTool,
   sameDraftAssistanceSource,
+  slashToolGroups,
+  slashTools,
 } from '@private-email/mail-core/assistance';
 import { draftCommands } from '@private-email/mail-core/commands';
 import {
@@ -85,6 +89,7 @@ import {
   sameContent,
   sendingStateOf,
   slashCommands,
+  slashInserts,
   slashQuery,
   prepareFiles,
   withAsset,
@@ -111,6 +116,7 @@ import {
   previewOf,
   record,
   redo,
+  plainText,
   replaceSelection,
   selectedText,
   setBlockKind,
@@ -135,6 +141,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -413,6 +420,15 @@ const styles = StyleSheet.create({
   },
   slashGlyph: { fontSize: 10, lineHeight: 16, fontWeight: '600' },
   slashSection: { lineHeight: 16, paddingVertical: 3 },
+  slashSeparator: { height: 1, marginHorizontal: spacing.s, marginVertical: 4 },
+  slashMarker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.s + 2,
+    paddingTop: 6,
+    paddingBottom: 4,
+  },
   // The Body Recipient Shortcut's suggestions open under the query's @, over what follows.
   bodySuggestions: {
     position: 'absolute',
@@ -2083,15 +2099,19 @@ const textToolSymbols: Readonly<Record<TextTool, string>> = {
 };
 
 // The format bar's Writing tools menu. A choice reports its purpose; the composer checks it
-// against its current Draft before capturing text. Generate a Draft first asks for a prompt in a
-// popover below the menu; the prompt is never kept.
+// against its current Draft before capturing text. Generate a Draft, which the Slash Command Menu
+// also opens through `ref`, first asks for a prompt in a popover below the menu; the prompt is
+// never kept.
+export type WritingToolsHandle = Readonly<{ openPrompt: () => void }>;
 export function WritingTools({
+  ref,
   draft,
   selection,
   disabled = false,
   onCapture,
   onGenerate,
 }: {
+  readonly ref?: Ref<WritingToolsHandle> | undefined;
   readonly draft: Draft;
   readonly selection: Selection;
   readonly disabled?: boolean;
@@ -2109,6 +2129,11 @@ export function WritingTools({
   if (prompting && assistance === undefined) {
     setPrompting(false);
   }
+  const openPrompt = useCallback(() => {
+    setOpenings((current) => current + 1);
+    setPrompting(true);
+  }, []);
+  useImperativeHandle(ref, () => ({ openPrompt }), [openPrompt]);
   const translation = use(TranslationContext);
   const targetLanguages = useTargetLanguages(
     translation,
@@ -2147,10 +2172,7 @@ export function WritingTools({
                     title: t('assistance.generate'),
                     symbol: 'square.and.pencil',
                     accessibilityLabel: t('assistance.generateLabel'),
-                    run: () => {
-                      setOpenings(openings + 1);
-                      setPrompting(true);
-                    },
+                    run: openPrompt,
                   },
                 ]),
             ...tools('rewrite'),
@@ -3250,7 +3272,8 @@ const slashMarkers: Readonly<Record<BlockKind, string>> = {
   code: '```',
 };
 // The leading icon of each row: the frames' text glyphs, else an SF Symbol.
-const slashIcons: Readonly<Record<BlockKind, string>> = {
+// Suggest Reply has none, as in the format bar.
+const slashIcons: Readonly<Record<SlashCommand, string>> = {
   paragraph: 'textformat',
   heading1: 'H1',
   heading2: 'H2',
@@ -3259,17 +3282,105 @@ const slashIcons: Readonly<Record<BlockKind, string>> = {
   numbered: 'list.number',
   quote: '”',
   code: 'curlybraces',
+  attachFile: 'paperclip',
+  insertImage: 'photo.on.rectangle',
+  generate: 'square.and.pencil',
+  reply: '',
+  ...textToolSymbols,
 };
 const slashGlyphs = new Set(['H1', 'H2', 'H3', '”']);
-// The frames draw Text's and Code Block's symbols smaller than the list symbols.
-const slashSymbolSizes: Readonly<Partial<Record<BlockKind, number>>> = {
+// The frames draw these rows' symbols smaller than the list symbols.
+const slashSymbolSizes: Readonly<Partial<Record<SlashCommand, number>>> = {
   paragraph: 10.5,
   code: 11,
+  attachFile: 11,
+  insertImage: 10,
 };
 const isSlashBlock = (command: SlashCommand): command is BlockKind =>
   Object.hasOwn(slashMarkers, command);
-// The menu's padding and section title, then 28pt rows.
-const slashMenuHeight = (rows: number) => 12 + 22 + 28 * rows;
+const isSlashInsert = (command: SlashCommand): command is SlashInsert =>
+  slashInserts.some((each) => each === command);
+// The body's text as shown, with list markers, and as written: a body keeps both only while its
+// positions stay. An import that settles changes neither.
+const writtenText = (body: Draft['body']) =>
+  `${displayOf(textOf(body)).text}\n${plainText(textOf(body))}`;
+// The open panel an Insert command shows, and whether its images go inline.
+const slashPickers: Readonly<
+  Record<SlashInsert, readonly [PickSource, boolean]>
+> = {
+  attachFile: ['files', false],
+  insertImage: ['photos', true],
+};
+// The body a choice leaves: its block set, or the query removed ahead of an Insert command or
+// writing tool.
+export const slashEdit = (
+  body: SemanticDocument,
+  { query, kind }: Readonly<{ query: BodyRecipientQuery; kind: SlashCommand }>,
+) =>
+  isSlashBlock(kind)
+    ? applySlashBlock(body, query, kind)
+    : replaceSelection(body, query, '');
+// Runs a chosen Insert command or writing tool as the format bar does, once its query is removed.
+export const runSlash = (
+  kind: SlashCommand,
+  {
+    add,
+    generate,
+    capture,
+  }: Readonly<{
+    add: (source: PickSource, inline: boolean) => void;
+    generate: () => void;
+    capture: (purpose: Exclude<SlashTool, 'generate'>) => void;
+  }>,
+) => {
+  if (isSlashInsert(kind)) {
+    add(...slashPickers[kind]);
+  } else if (kind === 'generate') {
+    generate();
+  } else if (!isSlashBlock(kind)) {
+    capture(kind);
+  }
+};
+// The listed commands as the menu shows them: Basic Blocks, Insert, then the writing tools in the
+// format bar's groups under one On device marker.
+const slashSections = (kinds: readonly SlashCommand[]) => {
+  const sections = [
+    { heading: 'basicBlocks' as const, kinds: kinds.filter(isSlashBlock) },
+    { heading: 'insert' as const, kinds: kinds.filter(isSlashInsert) },
+    ...slashToolGroups.map((group) => ({
+      heading: 'assistance' as const,
+      kinds: kinds.filter((kind) => group.some((each) => each === kind)),
+    })),
+  ].filter((section) => section.kinds.length > 0);
+  return sections.map((section, index) => ({
+    ...section,
+    heading:
+      section.heading === sections[index - 1]?.heading
+        ? undefined
+        : section.heading,
+  }));
+};
+const slashRowHeight = 28;
+const slashHeadingHeights = { basicBlocks: 22, insert: 22, assistance: 23 };
+// Where `kind`'s row ends in the menu's list, or where the list ends without one.
+const slashRowEnd = (kinds: readonly SlashCommand[], kind?: SlashCommand) => {
+  let end = 0;
+  for (const [index, section] of slashSections(kinds).entries()) {
+    end += index === 0 ? 0 : 9;
+    end +=
+      section.heading === undefined ? 0 : slashHeadingHeights[section.heading];
+    for (const each of section.kinds) {
+      end += slashRowHeight;
+      if (each === kind) {
+        return end;
+      }
+    }
+  }
+  return end;
+};
+// The menu's padding and list, scrolling past the frames' 420pt.
+const slashMenuHeight = (kinds: readonly SlashCommand[]) =>
+  Math.min(12 + slashRowEnd(kinds), 420);
 // How far the menu stays from the top and bottom of the composer's scrolling area.
 const slashMenuMargin = 28;
 // The frames hang the menu this far right of the / and this far from its line.
@@ -3313,8 +3424,9 @@ const lineAt = (line: SlashLine | undefined, at: number | undefined) =>
   line === undefined || at === undefined ? undefined : { ...line, at };
 
 // The Slash Command Menu in an editor's body. Typing / as the first non-whitespace character of a
-// body block outside code opens its Basic Blocks under the caret's line, or over it when more room
-// is there; typing filters them. An empty result, a caret move, leaving the body, Escape or a choice
+// body block outside code opens its Basic Blocks, Insert commands and, as the format bar offers
+// them, the writing tools that apply under the caret's line, or over it when more room is there;
+// typing filters them. An empty result, a caret move, leaving the body, Escape or a choice
 // closes it, keeping the typed text. The menu asks the body's text view `bodyID` where the / is, or
 // hangs from the `line` a Draft editor page reports.
 export function useSlashMenu(
@@ -3330,35 +3442,48 @@ export function useSlashMenu(
   const { paused, pausedNow } = options;
   const bodyID = 'bodyID' in options ? options.bodyID : undefined;
   const { t } = useLocalization();
-  const titleOf = useCallback(
-    (kind: BlockKind) =>
-      kind === 'paragraph'
-        ? t('drafts.slashMenu.text')
-        : t(`drafts.blocks.${kind}`),
-    [t],
-  );
-  // What VoiceOver hears for a row: its title, then its Markdown marker.
-  const labelOf = (kind: BlockKind) =>
-    slashMarkers[kind] === ''
-      ? titleOf(kind)
-      : t('drafts.slashMenu.marked', {
+  const assistance = use(AssistanceContext);
+  const titleOf = (kind: SlashCommand) => {
+    if (kind === 'paragraph') {
+      return t('drafts.slashMenu.text');
+    }
+    if (kind === 'reply') {
+      return t('assistance.suggestReply');
+    }
+    if (isSlashBlock(kind)) {
+      return t(`drafts.blocks.${kind}`);
+    }
+    return isSlashInsert(kind)
+      ? t(`drafts.slashMenu.${kind}`)
+      : t(`assistance.${kind}`);
+  };
+  // What VoiceOver hears for a row: its title, then a block's Markdown marker.
+  const labelOf = (kind: SlashCommand) =>
+    isSlashBlock(kind) && slashMarkers[kind] !== ''
+      ? t('drafts.slashMenu.marked', {
           title: titleOf(kind),
           marker: slashMarkers[kind],
-        });
-  const blocksFor = useCallback(
-    (typed: string) =>
-      slashCommands(typed, (command) =>
-        isSlashBlock(command) ? titleOf(command) : '',
-      ).filter(isSlashBlock),
-    [titleOf],
-  );
+        })
+      : titleOf(kind);
+  const commandsFor = (body: SemanticDocument, query: BodyRecipientQuery) =>
+    slashCommands(
+      query.text,
+      titleOf,
+      assistance === undefined
+        ? []
+        : slashTools(body, query, {
+            assistance: true,
+            translation: false,
+            reply: canSuggestReply(draft),
+          }),
+    );
   // Where the / that opened the menu is.
   const [armed, setArmed] = useState<number>();
   const armedNow = useRef(armed);
   // The row Up and Down Arrow highlighted, ahead of rendering; the first row without one.
-  const [chosen, setChosen] = useState<BlockKind>();
+  const [chosen, setChosen] = useState<SlashCommand>();
   const chosenNow = useRef(chosen);
-  const choose = (kind: BlockKind | undefined) => {
+  const choose = (kind: SlashCommand | undefined) => {
     chosenNow.current = kind;
     setChosen(kind);
   };
@@ -3375,7 +3500,7 @@ export function useSlashMenu(
   const close = () => {
     arm(undefined);
   };
-  // The query and the blocks it lists for a body and caret, while the menu is open for it.
+  // The query and the commands it lists for a body and caret, while the menu is open for it.
   const listed = (
     body: SemanticDocument,
     at: Selection,
@@ -3384,7 +3509,7 @@ export function useSlashMenu(
     const query = slashQuery(body, at);
     return query === undefined || query.start !== start
       ? undefined
-      : { query, kinds: blocksFor(query.text) };
+      : { query, kinds: commandsFor(body, query) };
   };
   const current = paused
     ? undefined
@@ -3397,7 +3522,7 @@ export function useSlashMenu(
   const found = useCharacterLine(bodyID, armed);
   const anchor = 'line' in options ? lineAt(options.line, armed) : found;
   const [body, setBody] = useState({ x: 0, y: 0, width: 0 });
-  const wanted = slashMenuHeight(kinds.length);
+  const wanted = slashMenuHeight(kinds);
   const above =
     anchor === undefined ? 0 : body.y + anchor.top - room.y - slashMenuMargin;
   const below =
@@ -3409,7 +3534,10 @@ export function useSlashMenu(
   const height =
     anchor === undefined
       ? 0
-      : Math.max(Math.min(wanted, over ? above : below), slashMenuHeight(1));
+      : Math.max(
+          Math.min(wanted, over ? above : below),
+          slashMenuHeight(kinds.slice(0, 1)),
+        );
   const shown =
     current === undefined ||
     active === undefined ||
@@ -3443,7 +3571,7 @@ export function useSlashMenu(
             },
           ],
         };
-  // Up and Down move the highlight through the blocks listed for the latest `document` and caret
+  // Up and Down move the highlight through the commands listed for the latest `document` and caret
   // `at`, Return and Tab choose it, Escape closes.
   const press = (
     key: string,
@@ -3468,7 +3596,7 @@ export function useSlashMenu(
       apply();
     }
   };
-  // Focus stays in the body, so VoiceOver hears each highlighted block as it shows.
+  // Focus stays in the body, so VoiceOver hears each highlighted command as it shows.
   const heard = shown === undefined ? undefined : labelOf(shown.active);
   useEffect(() => {
     if (heard !== undefined) {
@@ -3482,7 +3610,7 @@ export function useSlashMenu(
     titleOf,
     labelOf,
     keys: shown === undefined ? [] : choosingKeys,
-    // Typed Return and Tab choose the highlighted block while the menu shows.
+    // Typed Return and Tab choose the highlighted command while the menu shows.
     choosing: shown !== undefined,
     close,
     placeBody: ({
@@ -3499,7 +3627,7 @@ export function useSlashMenu(
       }
     },
     // After a body edit inserting `inserted`: typing / first in a block opens the menu, and leaving
-    // its query or filtering out every block closes it.
+    // its query or filtering out every command closes it.
     typed: (next: SemanticDocument, caret: Selection, inserted: string) => {
       const typed = slashQuery(next, caret);
       if (inserted === '/' && typed?.text === '') {
@@ -3511,7 +3639,7 @@ export function useSlashMenu(
       } else if (
         typed !== undefined &&
         typed.start === armedNow.current &&
-        blocksFor(typed.text).length > 0
+        commandsFor(next, typed).length > 0
       ) {
         // The list changed, so the highlight starts over.
         choose(undefined);
@@ -3519,9 +3647,13 @@ export function useSlashMenu(
         arm(undefined);
       }
     },
-    // The query and the block a choice of `kind`, or Return without one, applies for the latest
+    // The query and the command a choice of `kind`, or Return without one, takes for the latest
     // body and caret, while the menu lists it.
-    choice: (document: SemanticDocument, at: Selection, kind?: BlockKind) => {
+    choice: (
+      document: SemanticDocument,
+      at: Selection,
+      kind?: SlashCommand,
+    ) => {
       const open = latest(document, at);
       const picked =
         kind ??
@@ -3548,8 +3680,53 @@ export function useSlashMenu(
   };
 }
 
-// The body's Slash Command Menu while it shows: its Basic Blocks in a glass menu, the highlighted
-// row filled and kept in view.
+// The heading over a Slash Command Menu section; the writing tools' is their On device marker.
+function SlashHeading({
+  heading,
+}: {
+  readonly heading: keyof typeof slashHeadingHeights;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  if (heading === 'assistance') {
+    const label = t('common.onDeviceMarker', {
+      kind: t('drafts.slashMenu.assistance'),
+    });
+    return (
+      <View
+        accessible
+        accessibilityLabel={label}
+        accessibilityRole="text"
+        style={styles.slashMarker}>
+        <SFSymbol
+          name="cpu"
+          color={colors.onDeviceInk}
+          size={9}
+        />
+        <Text
+          style={[
+            textStyles.caption1Emphasized,
+            { color: colors.onDeviceInk },
+          ]}>
+          {label}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Text
+      style={[
+        styles.suggestionSection,
+        styles.slashSection,
+        { color: colors.textSecondary },
+      ]}>
+      {t(`drafts.slashMenu.${heading}`)}
+    </Text>
+  );
+}
+
+// The body's Slash Command Menu while it shows: its sections in a glass menu, the highlighted row
+// filled and kept in view.
 export function BodySlashMenu({
   shown,
   titleOf,
@@ -3557,30 +3734,31 @@ export function BodySlashMenu({
   onChoose,
 }: {
   readonly shown: ReturnType<typeof useSlashMenu>['shown'];
-  readonly titleOf: (kind: BlockKind) => string;
-  readonly labelOf: (kind: BlockKind) => string;
-  readonly onChoose: (kind: BlockKind) => void;
+  readonly titleOf: (kind: SlashCommand) => string;
+  readonly labelOf: (kind: SlashCommand) => string;
+  readonly onChoose: (kind: SlashCommand) => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const list = useRef<ScrollView>(null);
   const scrolled = useRef(0);
-  const index = shown === undefined ? -1 : shown.kinds.indexOf(shown.active);
   const height = shown?.height ?? 0;
+  const first = shown !== undefined && shown.active === shown.kinds[0];
+  const end =
+    shown === undefined ? undefined : slashRowEnd(shown.kinds, shown.active);
   useEffect(() => {
-    if (index < 0) {
+    if (end === undefined) {
       return;
     }
-    // The first row shows the section title with it.
-    const start = index === 0 ? 0 : 22 + 28 * index;
-    const end = 22 + 28 * (index + 1);
+    // The first row shows its heading with it.
+    const start = first ? 0 : end - slashRowHeight;
     const visible = height - 12;
     if (start < scrolled.current) {
       list.current?.scrollTo({ y: start, animated: false });
     } else if (end > scrolled.current + visible) {
       list.current?.scrollTo({ y: end - visible, animated: false });
     }
-  }, [index, height]);
+  }, [end, first, height]);
   if (shown === undefined) {
     return null;
   }
@@ -3594,65 +3772,77 @@ export function BodySlashMenu({
           scrolled.current = nativeEvent.contentOffset.y;
         }}
         scrollEventThrottle={16}>
-        <Text
-          style={[
-            styles.suggestionSection,
-            styles.slashSection,
-            { color: colors.textSecondary },
-          ]}>
-          {t('drafts.slashMenu.basicBlocks')}
-        </Text>
-        {shown.kinds.map((kind) => {
-          const chosen = kind === shown.active;
-          const primary = chosen ? colors.accentOnFill : colors.textPrimary;
-          const secondary = chosen ? colors.accentOnFill : colors.textSecondary;
-          const icon = slashIcons[kind];
-          return (
-            <Pressable
-              key={kind}
-              accessibilityLabel={labelOf(kind)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: chosen }}
-              // The body keeps focus, so typing continues after a click.
-              focusable={false}
-              onPress={() => {
-                onChoose(kind);
-              }}
-              style={({ pressed }) => [
-                styles.slashRow,
-                pressed
-                  ? { backgroundColor: colors.accentSelectionSubtle }
-                  : null,
-                chosen ? { backgroundColor: colors.accentFill } : null,
-              ]}>
-              <View style={styles.slashIcon}>
-                {slashGlyphs.has(icon) ? (
-                  <Text style={[styles.slashGlyph, { color: secondary }]}>
-                    {icon}
-                  </Text>
-                ) : (
-                  <SFSymbol
-                    name={icon}
-                    color={secondary}
-                    size={slashSymbolSizes[kind] ?? 13}
-                  />
-                )}
-              </View>
-              <Text
-                numberOfLines={1}
+        {slashSections(shown.kinds).map((section, index) => (
+          <Fragment key={section.kinds[0]}>
+            {index === 0 ? null : (
+              <View
                 style={[
-                  styles.suggestionName,
-                  styles.grow,
-                  { color: primary },
-                ]}>
-                {titleOf(kind)}
-              </Text>
-              <Text style={[styles.suggestionName, { color: secondary }]}>
-                {slashMarkers[kind]}
-              </Text>
-            </Pressable>
-          );
-        })}
+                  styles.slashSeparator,
+                  { backgroundColor: colors.separator },
+                ]}
+              />
+            )}
+            {section.heading === undefined ? null : (
+              <SlashHeading heading={section.heading} />
+            )}
+            {section.kinds.map((kind) => {
+              const chosen = kind === shown.active;
+              const primary = chosen ? colors.accentOnFill : colors.textPrimary;
+              const secondary = chosen
+                ? colors.accentOnFill
+                : colors.textSecondary;
+              const icon = slashIcons[kind];
+              return (
+                <Pressable
+                  key={kind}
+                  accessibilityLabel={labelOf(kind)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: chosen }}
+                  // The body keeps focus, so typing continues after a click.
+                  focusable={false}
+                  onPress={() => {
+                    onChoose(kind);
+                  }}
+                  style={({ pressed }) => [
+                    styles.slashRow,
+                    pressed
+                      ? { backgroundColor: colors.accentSelectionSubtle }
+                      : null,
+                    chosen ? { backgroundColor: colors.accentFill } : null,
+                  ]}>
+                  <View style={styles.slashIcon}>
+                    {slashGlyphs.has(icon) ? (
+                      <Text style={[styles.slashGlyph, { color: secondary }]}>
+                        {icon}
+                      </Text>
+                    ) : null}
+                    {slashGlyphs.has(icon) || icon === '' ? null : (
+                      <SFSymbol
+                        name={icon}
+                        color={secondary}
+                        size={slashSymbolSizes[kind] ?? 13}
+                      />
+                    )}
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.suggestionName,
+                      styles.grow,
+                      { color: primary },
+                    ]}>
+                    {titleOf(kind)}
+                  </Text>
+                  {isSlashBlock(kind) ? (
+                    <Text style={[styles.suggestionName, { color: secondary }]}>
+                      {slashMarkers[kind]}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </Fragment>
+        ))}
       </ScrollView>
     </MenuPanel>
   );
@@ -4064,13 +4254,18 @@ function Editor({
       }),
     [commitHistory, store],
   );
-  // Files become attachments; images placed inline go at the caret, replacing any selection.
-  const addFiles = (files: readonly PickedFile[], inline: boolean) => {
+  // Files become attachments; images placed inline go at the caret or at `at`, replacing any
+  // selection.
+  const addFiles = (
+    files: readonly PickedFile[],
+    inline: boolean,
+    at?: Selection,
+  ) => {
     if (files.length === 0 || discarded.current || pausedNow.current) {
       return;
     }
     const prepared = prepareFiles(authored.current, {
-      selection: selectionNow.current,
+      selection: at ?? selectionNow.current,
       files,
       inline,
     });
@@ -4084,19 +4279,27 @@ function Editor({
       void store.importAsset(asset, file.source, { keep: true });
     }
   };
-  const choose = async (source: PickSource, inline: boolean) => {
+  // Images chosen for `at` go there, unless the body's text changed meanwhile.
+  const choose = async (
+    source: PickSource,
+    inline: boolean,
+    at?: Selection,
+  ) => {
     if (discarded.current) {
       return;
     }
+    const text = writtenText(authored.current.body);
     addFiles(
       await store.pick(
         source,
         () =>
           lifetime.current.mounted &&
           lifetime.current.finishing === 0 &&
-          !discarded.current,
+          !discarded.current &&
+          (at === undefined || writtenText(authored.current.body) === text),
       ),
       inline,
+      at,
     );
   };
   // Removes files `ids` as one edit.
@@ -4292,6 +4495,27 @@ function Editor({
     const at = selectionNow.current;
     if (canRewrite(authored.current.body, at)) {
       capture(captureDraftText(tool, authored.current, at));
+    }
+  };
+  // A chosen writing tool, which captures what it reads now.
+  const captureText = (
+    purpose: DraftTextPurpose,
+    target?: TranslationLanguage,
+  ) => {
+    const at = selectionNow.current;
+    if (isTextTool(purpose)) {
+      rewrite(purpose);
+    } else if (
+      purpose === 'reply' ||
+      hasTranslatableText(
+        selectedText(
+          textOf(authored.current.body),
+          at,
+          translationInputLimit + 1,
+        ),
+      )
+    ) {
+      capture(captureDraftText(purpose, authored.current, at), target);
     }
   };
   const block = (kind: BlockKind) => {
@@ -4562,8 +4786,10 @@ function Editor({
       recipientMenu.added(recipient, present, inserted),
     );
   };
-  // Choosing a block for the / sets the caret's block to it and removes the query, as one edit.
-  const chooseBlock = (kind?: BlockKind) => {
+  const writingTools = useRef<WritingToolsHandle>(null);
+  // Choosing a block for the / sets the caret's block to it and removes the query, as one edit. An
+  // Insert command or writing tool removes the query, then runs as the format bar does.
+  const chooseSlash = (kind?: SlashCommand) => {
     const latest = authored.current;
     const choice = slashMenu.choice(
       textOf(latest.body),
@@ -4575,11 +4801,7 @@ function Editor({
     }
     fromControl();
     slashMenu.close();
-    const result = applySlashBlock(
-      textOf(latest.body),
-      choice.query,
-      choice.kind,
-    );
+    const result = slashEdit(textOf(latest.body), choice);
     change({ ...latest, body: withText(latest.body, result.document) });
     placeTyping(undefined);
     const at = result.selection ?? {
@@ -4589,6 +4811,12 @@ function Editor({
     caret.current = at.start;
     selectionNow.current = at;
     place(at);
+    runSlash(choice.kind, {
+      add: (source, inline) =>
+        void choose(source, inline, inline ? at : undefined),
+      generate: () => writingTools.current?.openPrompt(),
+      capture: captureText,
+    });
   };
   const tabsIndent = listTabsOn(
     recipientMenu.choosing,
@@ -4602,7 +4830,7 @@ function Editor({
     }
     recipientMenu.keyDown(nativeEvent, chooseRecipient);
     slashMenu.keyDown(nativeEvent, () => {
-      chooseBlock();
+      chooseSlash();
     });
     if (
       nativeEvent.key === 'Tab' &&
@@ -5147,26 +5375,11 @@ function Editor({
         <View style={styles.grow} />
         <WritingTools
           key={profile}
+          ref={writingTools}
           draft={draft}
           selection={selection}
           disabled={paused}
-          onCapture={(purpose, target) => {
-            const at = selectionNow.current;
-            if (isTextTool(purpose)) {
-              rewrite(purpose);
-            } else if (
-              purpose === 'reply' ||
-              hasTranslatableText(
-                selectedText(
-                  textOf(authored.current.body),
-                  at,
-                  translationInputLimit + 1,
-                ),
-              )
-            ) {
-              capture(captureDraftText(purpose, authored.current, at), target);
-            }
-          }}
+          onCapture={captureText}
           onGenerate={(prompt) => {
             capture(
               capturePrompt(authored.current, selectionNow.current, prompt),
@@ -5367,7 +5580,7 @@ function Editor({
           shown={slashMenu.shown}
           titleOf={slashMenu.titleOf}
           labelOf={slashMenu.labelOf}
-          onChoose={chooseBlock}
+          onChoose={chooseSlash}
         />
         {draft.quoted === undefined ? null : (
           <QuotedText quoted={draft.quoted} />
