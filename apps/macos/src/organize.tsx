@@ -1199,7 +1199,7 @@ function GmailOrganizeStatus() {
           </Text>
         </View>
       )}
-      {state.saving > 0 && !moved ? (
+      {state.savingKinds.some((kind) => !moving.has(kind)) ? (
         <Text
           accessibilityRole="alert"
           style={[styles.secondary, { color: colors.textSecondary }]}>

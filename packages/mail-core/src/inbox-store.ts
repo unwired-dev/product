@@ -291,6 +291,8 @@ export type GmailInboxState =
       // Changes saved on this device that Gmail has not confirmed yet.
       readonly pending: number;
       readonly saving: number;
+      // What each of the changes being saved does.
+      readonly savingKinds: ReadonlyArray<GmailAction['kind']>;
       readonly blocked: boolean;
       readonly blockedAction?: PendingAction;
       // Messages with organizing changes still being saved or awaiting provider confirmation.
@@ -1530,6 +1532,7 @@ export function createInboxStore(
       ...(unavailableActions === undefined ? {} : { unavailableActions }),
       pending: durable.length,
       saving: queued.length,
+      savingKinds: queued.map(({ pending }) => pending.action.kind),
       ...(changes.length === 0
         ? {}
         : { organizing: changes.map(({ message }) => message.id) }),

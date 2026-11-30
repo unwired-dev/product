@@ -1,3 +1,4 @@
+import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
@@ -105,6 +106,18 @@ const connected = ({ inbox, provider }: Opened) => {
       return shown;
     },
   };
+};
+
+const messageIn = (inbox: ReturnType<typeof createInboxStore>, id: string) => {
+  const state = inbox.getSnapshot();
+  const found =
+    state.kind === 'ready'
+      ? state.messages.find((message) => message.id === id)
+      : undefined;
+  if (found === undefined) {
+    throw new Error(`Message ${id} is not in the Inbox`);
+  }
+  return found;
 };
 
 describe('moving to Spam from the Mac reader', () => {
@@ -220,10 +233,11 @@ describe('moving to Spam from the Mac reader', () => {
 
   /* oxlint-enable vitest/max-expects */
 
-  it('leaves the list silent while the move is being saved', async () => {
+  it('leaves the list silent while a move is being saved, and only then', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 0 });
     const id = gmail.deliver({ subject: 'Lunch on Friday' });
+    const other = gmail.deliver({ subject: 'Seed catalogue' });
     const { commitMailbox } = gmail.native;
     let saved = Promise.resolve();
     let save: () => void = () => undefined;
@@ -235,12 +249,15 @@ describe('moving to Spam from the Mac reader', () => {
       },
     });
     await inbox.load();
+    const hold = () => {
+      // oxlint-disable-next-line promise/avoid-new -- Hold the save to see the list during it.
+      saved = new Promise((resolve) => {
+        save = resolve;
+      });
+    };
     const { app, more } = await reader({ inbox, provider: 'gmail' }, id);
     await more();
-    // oxlint-disable-next-line promise/avoid-new -- Hold the save to see the list during it.
-    saved = new Promise((resolve) => {
-      save = resolve;
-    });
+    hold();
     await chooseMenuItem('Move to Spam');
     expect(inbox.getSnapshot()).toMatchObject({ saving: 1 });
     const list = within(screen.getByTestId('list'));
@@ -249,6 +266,19 @@ describe('moving to Spam from the Mac reader', () => {
       save();
       await saved;
     });
+    await waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({ saving: 0 });
+    });
+    // The move's toast is still up while another message is marked as read.
+    hold();
+    await act(async () => {
+      void inbox.organize(messageIn(inbox, other), gmailAction.read, {
+        quiet: true,
+      });
+      await Promise.resolve();
+    });
+    expect(list.getByText(/Saving/u)).toBeVisible();
+    save();
     await app.unmount();
   });
 
