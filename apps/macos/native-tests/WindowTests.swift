@@ -280,6 +280,7 @@ final class WindowTests: XCTestCase {
 
   // #2789: / first in a body block opens the Slash Command Menu's Basic Blocks under it; typing
   // filters them, Down and Return set the block, and one Undo restores the typed query.
+  // #2791: Insert and the writing tools follow; Shorten Text runs from the menu.
   func testSlashCommandMenu() throws {
     try slashCommandMenu(appearance: "Light")
   }
@@ -301,6 +302,7 @@ final class WindowTests: XCTestCase {
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
     performanceSetup(app, window: window)
+    turnOnMailAssistance(app)
     func attach(_ name: String) {
       let attachment = XCTAttachment(screenshot: window.screenshot())
       attachment.name = "\(name) (\(appearance))"
@@ -342,6 +344,73 @@ final class WindowTests: XCTestCase {
     waitUntil { body.value as? String == "Hi\n/he" }
     waitUntil { (style.value as? String) == "Body" }
     XCTAssertFalse(window.buttons["Heading 1, #"].exists)
+    // Down reaches the Insert rows and the last writing tool, and typing filters them.
+    let menu = slashRows(in: app)
+    let image = menu["Insert Image…"]
+    slashRow(9, image, in: app)
+    attach("Slash Command Menu Insert")
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { menu["Generate a Draft…"].isSelected }
+    attach("Slash Command Menu Insert and Writing tools")
+    app.typeText("im")
+    XCTAssertTrue(menu["Attach File…"].waitForNonExistence(timeout: 10))
+    waitUntil { image.isSelected }
+    attach("Slash Command Menu Insert filtered")
+    for _ in 0..<3 { app.typeKey(.delete, modifierFlags: []) }
+    XCTAssertTrue(image.waitForNonExistence(timeout: 10))
+    app.typeKey(.delete, modifierFlags: [])
+    slashRow(17, window.buttons["Make More Neutral"], in: app)
+    attach("Slash Command Menu Writing tools")
+    let shorten = window.buttons["Shorten Text"]
+    app.typeText("sho")
+    XCTAssertTrue(window.buttons["Make More Neutral"].waitForNonExistence(timeout: 10))
+    waitUntil { shorten.isSelected }
+    attach("Slash Command Menu Writing tools filtered")
+    // Return removes the query and runs the tool as the format bar does.
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(self.text("Shorten Text · On device", in: window).waitForExistence(timeout: 30))
+    XCTAssertTrue(rewriteResult(in: window).waitForExistence(timeout: 30))
+    // The panel's text views come before the body.
+    let kept = NSPredicate(format: "value == %@", "Hi\n/he\n")
+    XCTAssertTrue(window.textViews.matching(kept).firstMatch.waitForExistence(timeout: 10))
+    attach("Shorten Text from the Slash Command Menu")
+    // One Undo restores the query as typed.
+    window.buttons["Keep your text and close this suggestion"].click()
+    window.buttons["Undo"].click()
+    waitUntil { body.value as? String == "Hi\n/he\n/sho" }
+  }
+
+  // The menu's rows; the format bar's Attach File… and Insert Image… share their labels.
+  private func slashRows(in app: XCUIApplication) -> XCUIElementQuery {
+    app.windows["Inbox 1"].scrollViews.scrollViews.buttons
+  }
+
+  // The selectable result is a native text view holding it as its value.
+  private func rewriteResult(in window: XCUIElement) -> XCUIElement {
+    window.textViews.matching(NSPredicate(format: "value == %@", "Synthetic rewrite of local mail."))
+      .firstMatch
+  }
+
+  // Types / on a new line and presses Down to the menu's row `index`, which becomes selected.
+  private func slashRow(_ index: Int, _ row: XCUIElement, in app: XCUIApplication) {
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("/")
+    XCTAssertTrue(slashRows(in: app)["Attach File…"].waitForExistence(timeout: 10))
+    for _ in 0..<index { app.typeKey(.downArrow, modifierFlags: []) }
+    waitUntil { row.isSelected }
+  }
+
+  // Writing tools need Mail Assistance Enablement; the mock builds' model is synthetic.
+  private func turnOnMailAssistance(_ app: XCUIApplication) {
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    XCTAssertTrue(settings.buttons["Privacy & Data"].waitForExistence(timeout: 15))
+    settings.buttons["Privacy & Data"].click()
+    settings.switches["Mail Assistance"].click()
+    XCTAssertTrue(text("On-device assistance is on.", in: settings).waitForExistence(timeout: 15))
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
   }
 
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
@@ -370,6 +439,7 @@ final class WindowTests: XCTestCase {
     let window = app.windows["Inbox 1"]
     XCTAssertTrue(window.waitForExistence(timeout: 30))
     draftEditorSignIn(window)
+    turnOnMailAssistance(app)
     func attach(_ name: String) {
       let attachment = XCTAttachment(screenshot: window.screenshot())
       attachment.name = "\(name) (\(appearance))"
@@ -427,6 +497,15 @@ final class WindowTests: XCTestCase {
     app.typeText("h")
     XCTAssertTrue(webText("/h", in: window).waitForExistence(timeout: 10))
     XCTAssertFalse(window.buttons["Heading 1, #"].exists)
+    // #2791: a writing tool removes the query, and runs once the page made that edit.
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("/sho")
+    waitUntil { window.buttons["Shorten Text"].isSelected }
+    attach("Draft editor page Slash Command Menu Writing tools filtered")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(rewriteResult(in: window).waitForExistence(timeout: 30))
+    XCTAssertFalse(webText("/sho", in: window).exists)
+    attach("Shorten Text from the Draft editor page Slash Command Menu")
   }
 
   // #2597: Outdent and Indent follow the list buttons; Format › Increase Indent (Command-]) and

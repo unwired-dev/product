@@ -891,8 +891,10 @@ describe('the Tiptap evaluation composer', () => {
       'Numbered List, 1.',
       'Quote, >',
       'Code Block, ```',
+      'Attach File…',
+      'Insert Image…',
     ]);
-    expect(menu()).toHaveStyle({ left: 23, top: 95, height: 258 });
+    expect(menu()).toHaveStyle({ left: 23, top: 95, height: 345 });
     expect(lastCommand()).toBe(sent({ type: 'menu', open: true }));
     // Over the line when only there is room there.
     await fireEvent(scroll, 'layout', {
@@ -996,6 +998,146 @@ describe('the Tiptap evaluation composer', () => {
       key: 'ArrowDown',
     });
     expect(rows({ selected: true })).toStrictEqual(['Heading 2, ##']);
+  });
+
+  it('runs an Insert command or writing tool from the Slash Command Menu once the page removed its query', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const mock = createMockMailSession('open-read-relaunch');
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <AssistanceContext value={mock.assistance}>
+        <App drafts={createDrafts(storage.native, registration)} />
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const { report, revision } = simulatedPage();
+    await report({});
+    const paragraph = (text: string) => ({
+      kind: 'paragraph' as const,
+      spans: [{ text }].filter((span) => span.text !== ''),
+    });
+    const lines = (text: string): SemanticDocument => {
+      const [first = '', ...rest] = text.split('\n');
+      return [paragraph(first), ...rest.map(paragraph)];
+    };
+    const show = async (text: string) => {
+      await report({
+        document: lines(text),
+        selection: { start: text.length, end: text.length },
+        caret: { top: 30, bottom: 52, left: 16 },
+      });
+    };
+    // Types `typed` after `Hi` on a new line, and chooses the row it leaves first with Return.
+    const chooseTyped = async (typed: string) => {
+      for (let end = 0; end <= typed.length; end += 1) {
+        await show(`Hi\n${typed.slice(0, end)}`);
+      }
+      await act(async () => {
+        await fireEvent(screen.getByTestId('message-webview'), 'message', {
+          nativeEvent: { data: JSON.stringify({ type: 'key', key: 'Enter' }) },
+        });
+      });
+      expect(injectedScripts).toContain(
+        commandScript({
+          type: 'replace',
+          revision: revision(),
+          document: lines('Hi\n'),
+          selection: { start: 3, end: 3 },
+        }),
+      );
+    };
+    const removed = async () => {
+      await report({
+        document: lines('Hi\n'),
+        selection: { start: 3, end: 3 },
+        replaced: revision(),
+      });
+    };
+
+    // A writing tool runs on the body without the query.
+    await chooseTyped('/sho');
+    expect(screen.queryByText('Shorten Text · On device')).toBeNull();
+    await removed();
+    await screen.findByText('Shorten Text · On device');
+    await press('Keep your text and close this suggestion');
+
+    // A replacement the page refused as stale runs none.
+    await chooseTyped('/sho');
+    await show('Hi\n/shor');
+    expect(screen.queryByText('Shorten Text · On device')).toBeNull();
+
+    // Generate a Draft… opens the format bar's prompt.
+    await chooseTyped('/gen');
+    expect(screen.queryByLabelText('What to write')).toBeNull();
+    await removed();
+    await screen.findByLabelText('What to write');
+    await press('Close Generate a Draft');
+
+    // Insert Image… opens the same panel, and the image goes inline where the / was.
+    storage.addFile('file:///chart.png', 'chart');
+    storage.pickNext('photos', [
+      { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
+    ]);
+    await chooseTyped('/ins');
+    await removed();
+    await waitFor(() => {
+      expect(lastAdded().images.map(({ name }) => name)).toStrictEqual([
+        'chart.png',
+      ]);
+    });
+    // The page places it where the / was, in the body without the query.
+    const adds = () =>
+      injectedScripts.filter((script) => script.includes('"type":"add"'));
+    expect(adds().at(-1)).toContain(
+      `"at":{"revision":${revision()},"offset":3}`,
+    );
+
+    // Text typed while the panel opened leaves the image out.
+    const pick = jest.spyOn(storage.native, 'pickDraftFiles');
+    let release: (files: readonly unknown[]) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The test controls native picker completion.
+    const held = new Promise<readonly unknown[]>((resolve) => {
+      release = resolve;
+    });
+    pick.mockReturnValueOnce(held);
+    await chooseTyped('/ins');
+    await removed();
+    const added = adds();
+    const discard = jest.spyOn(storage.native, 'discardPickedDraftFiles');
+    await show('Hi\nMaya');
+    await act(async () => {
+      release([
+        { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
+      ]);
+      await held;
+    });
+    await waitFor(() => {
+      expect(discard).toHaveBeenCalledWith(['file:///chart.png']);
+    });
+    expect(adds()).toStrictEqual(added);
+
+    // Attach File… attaches.
+    storage.addFile('file:///plan.pdf', 'plan');
+    storage.pickNext('files', [
+      { uri: 'file:///plan.pdf', name: 'plan.pdf', type: 'application/pdf' },
+    ]);
+    await chooseTyped('/att');
+    await removed();
+    await waitFor(() => {
+      expect(lastAdded().attachments.map(({ name }) => name)).toStrictEqual([
+        'plan.pdf',
+      ]);
+    });
+
+    // A removal the page reports once Close started runs none.
+    pick.mockClear();
+    await chooseTyped('/att');
+    await press('Close', false);
+    await removed();
+    expect(pick).not.toHaveBeenCalled();
+    await report({ frozen: true });
+    await answer('Don’t Save');
   });
 
   it('suggests a reply in a reply Draft and replaces the whole authored body', async () => {

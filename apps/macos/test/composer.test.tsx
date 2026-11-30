@@ -60,6 +60,7 @@ import {
   TurboModuleRegistry,
   View,
   processColor,
+  ScrollView,
 } from 'react-native';
 
 import type { Selection } from '../src/inbox.tsx';
@@ -2652,6 +2653,8 @@ describe('composing Drafts', () => {
         'Numbered List, 1.',
         'Quote, >',
         'Code Block, ```',
+        'Attach File…',
+        'Insert Image…',
       ]);
       expect(rows({ selected: true })).toStrictEqual(['Text']);
       expect(
@@ -2673,7 +2676,7 @@ describe('composing Drafts', () => {
       await fireEvent(scroll, 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 500, height: 600 } },
       });
-      expect(menu()).toHaveStyle({ left: 39, top: 59, height: 258 });
+      expect(menu()).toHaveStyle({ left: 39, top: 59, height: 345 });
       await fireEvent(body(), 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 400 } },
       });
@@ -2795,6 +2798,238 @@ describe('composing Drafts', () => {
       expect(body()).not.toHaveTextContent('•');
       expect(body().children[0]).toHaveStyle({ fontFamily: 'Menlo' });
     } finally {
+      modules.mockRestore();
+    }
+  });
+
+  it('offers Insert and the writing tools in the body’s Slash Command Menu and runs the chosen one', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const frame = async () => ({ x: 32, y: 34, width: 6, height: 22 });
+    const host: TurboModule &
+      Readonly<{
+        addListener: typeof ignore;
+        removeListeners: typeof ignore;
+        guardClose: typeof ignore;
+        forgetComposerTyping: typeof ignore;
+        setComposerIndents: typeof ignore;
+        composerCharacterFrame: typeof frame;
+      }> = {
+      addListener: ignore,
+      removeListeners: ignore,
+      guardClose: ignore,
+      forgetComposerTyping: ignore,
+      setComposerIndents: ignore,
+      composerCharacterFrame: frame,
+    };
+    const modules = windowHostWith(host);
+    const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo');
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const { native, asked } = scriptedDraftAssistance();
+      await render(
+        <AssistanceContext value={native}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            registration={registration}
+          />
+        </AssistanceContext>,
+      );
+      await press('New Message');
+      const body = () => screen.getByLabelText('Message body');
+      const type = async (text: string) => {
+        await fireEvent.changeText(body(), text);
+        await fireEvent(body(), 'selectionChange', {
+          nativeEvent: { selection: { start: text.length, end: text.length } },
+        });
+      };
+      const typeEach = async (before: string, typed: string) => {
+        for (let end = 1; end <= typed.length; end += 1) {
+          await type(before + typed.slice(0, end));
+        }
+      };
+      const key = async (name: string) => {
+        await fireEvent(body(), 'keyDown', { nativeEvent: { key: name } });
+      };
+      const menu = () => screen.queryByLabelText('Slash commands');
+      const shown = async () =>
+        within(await screen.findByLabelText('Slash commands'));
+      const rows = async (options: Readonly<{ selected?: boolean }> = {}) => {
+        const open = await shown();
+        return open
+          .queryAllByRole('button', options)
+          .map(({ props }) => props.accessibilityLabel);
+      };
+      const lines = () =>
+        shownBody().map((spans) => spans.map(({ text }) => text).join(''));
+
+      // Without authored text only Generate a Draft… follows Insert; each section has its heading.
+      await typeEach('', '/');
+      let listed = await rows();
+      expect(listed.slice(8)).toStrictEqual([
+        'Attach File…',
+        'Insert Image…',
+        'Generate a Draft…',
+      ]);
+      const open = await shown();
+      expect(open.getByText('Insert')).toBeOnTheScreen();
+      expect(open.getByLabelText('Assistance · On device')).toBeOnTheScreen();
+
+      // With text the text tools follow in the format bar's groups, in a menu no taller than 420pt.
+      await type('');
+      await typeEach('', 'Hi\n/');
+      listed = await rows();
+      expect(listed.slice(8)).toStrictEqual([
+        'Attach File…',
+        'Insert Image…',
+        'Generate a Draft…',
+        'Rewrite',
+        'Proofread',
+        'Break into Paragraphs',
+        'Expand Text',
+        'Shorten Text',
+        'Make More Friendly',
+        'Make More Neutral',
+      ]);
+      const scroll = scrollOf(body());
+      ok(scroll !== null);
+      await fireEvent(body(), 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 500, height: 400 } },
+      });
+      await fireEvent(scroll, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 500, height: 900 } },
+      });
+      expect(menu()).toHaveStyle({ height: 420 });
+      // Down reaches the last row, which scrolls into view past the headings and separators.
+      for (let row = 1; row < 18; row += 1) {
+        await key('ArrowDown');
+      }
+      await expect(rows({ selected: true })).resolves.toStrictEqual([
+        'Make More Neutral',
+      ]);
+      expect(scrollTo).toHaveBeenLastCalledWith({
+        y: 8 * 28 + 2 * 28 + 8 * 28 + 2 * 22 + 23 + 5 * 9 - 408,
+        animated: false,
+      });
+
+      // Typing filters every section; Return on Shorten Text removes the query and runs it on the
+      // body as the format bar does, and one Undo restores the query as typed.
+      await typeEach('Hi\n/', 'sho');
+      await expect(rows()).resolves.toStrictEqual(['Shorten Text']);
+      expect(asked).toHaveLength(0);
+      await key('Enter');
+      expect(menu()).toBeNull();
+      expect(lines()).toStrictEqual(['Hi', '']);
+      expect(parseJson(asked[0]!.input)).toStrictEqual({
+        operation: 'shorten',
+        authoredText: 'Hi\n',
+      });
+      await press('Keep your text and close this suggestion');
+      await press('Undo');
+      expect(lines()).toStrictEqual(['Hi', '/sho']);
+
+      // Generate a Draft… opens the format bar's prompt.
+      await type('Hi');
+      await typeEach('Hi', '\n/gen');
+      await key('Tab');
+      expect(lines()).toStrictEqual(['Hi', '']);
+      await fireEvent.changeText(
+        screen.getByLabelText('What to write'),
+        'thank Maya',
+      );
+      await press('Generate a draft from this description');
+      expect(parseJson(asked[1]!.input)).toStrictEqual({
+        operation: 'generate',
+        prompt: 'thank Maya',
+      });
+      await press('Close this draft without inserting it');
+
+      // Insert Image… removes the query and opens the same panel; the image goes where the / was.
+      storage.addFile('file:///chart.png', 'chart');
+      storage.pickNext('photos', [
+        { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
+      ]);
+      await type('Hi');
+      await typeEach('Hi', '\n/ins');
+      await key('Enter');
+      await screen.findByLabelText('Inline image chart.png');
+      expect(lines()).toStrictEqual(['Hi', '\uFFFC']);
+      await press('Undo');
+      expect(lines()).toStrictEqual(['Hi', '']);
+      await press('Undo');
+      expect(lines()).toStrictEqual(['Hi', '/ins']);
+
+      // It goes there though the selection moved while the panel opened, unless the text changed.
+      const pick = jest.spyOn(storage.native, 'pickDraftFiles');
+      const chart = {
+        uri: 'file:///chart.png',
+        name: 'chart.png',
+        type: 'image/png',
+      };
+      const insertHeld = async () => {
+        const held = deferred();
+        pick.mockReturnValueOnce(held.promise);
+        await type('Hi');
+        await typeEach('Hi', '\n/ins');
+        await key('Enter');
+        return async () => {
+          await act(async () => {
+            held.resolve([chart]);
+            await held.promise;
+          });
+        };
+      };
+      const chosen = await insertHeld();
+      await fireEvent(body(), 'selectionChange', {
+        nativeEvent: { selection: { start: 0, end: 3 } },
+      });
+      await chosen();
+      await waitFor(() => {
+        expect(lines()).toStrictEqual(['Hi', '\uFFFC']);
+      });
+      const discard = jest.spyOn(storage.native, 'discardPickedDraftFiles');
+      const late = await insertHeld();
+      await type('Hi\nMaya');
+      await late();
+      await waitFor(() => {
+        expect(discard).toHaveBeenCalledWith([chart.uri]);
+      });
+      expect(lines()).toStrictEqual(['Hi', 'Maya']);
+
+      // The Undo of a list leaves the same displayed text, but not the same body.
+      discard.mockClear();
+      await type('');
+      await typeEach('', '1. ');
+      const list = deferred();
+      pick.mockReturnValueOnce(list.promise);
+      await typeEach('1. ', '/ins');
+      await key('Enter');
+      for (let step = 0; step < 3; step += 1) {
+        await press('Undo');
+      }
+      expect(lines()).toStrictEqual(['1. ']);
+      await act(async () => {
+        list.resolve([chart]);
+        await list.promise;
+      });
+      await waitFor(() => {
+        expect(discard).toHaveBeenCalledWith([chart.uri]);
+      });
+      expect(lines()).toStrictEqual(['1. ']);
+      pick.mockRestore();
+
+      // Attach File… attaches, and a click chooses it.
+      storage.addFile('file:///plan.pdf', 'plan');
+      storage.pickNext('files', [
+        { uri: 'file:///plan.pdf', name: 'plan.pdf', type: 'application/pdf' },
+      ]);
+      await type('Hi');
+      await typeEach('Hi', '\n/att');
+      await press('Attach File…');
+      await screen.findByLabelText('plan.pdf, 4 bytes');
+      expect(lines()).toStrictEqual(['Hi', '']);
+    } finally {
+      scrollTo.mockRestore();
       modules.mockRestore();
     }
   });
