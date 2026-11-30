@@ -1606,7 +1606,8 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   if (symbol != nil) {
     NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:40 weight:NSFontWeightRegular]
         configurationByApplyingConfiguration:[symbol[@"monochrome"] boolValue]
-            ? [NSImageSymbolConfiguration configurationWithPaletteColors:@[[RCTConvert NSColor:symbol[@"color"]]]]
+            // The outline alone: the second layer is the device's screen.
+            ? [NSImageSymbolConfiguration configurationWithPaletteColors:@[[RCTConvert NSColor:symbol[@"color"]], NSColor.clearColor]]
             : [NSImageSymbolConfiguration configurationWithHierarchicalColor:[RCTConvert NSColor:symbol[@"color"]]]];
     alert.icon = [[NSImage imageWithSystemSymbolName:[RCTConvert NSString:symbol[@"name"]] accessibilityDescription:nil]
         imageWithSymbolConfiguration:look];
