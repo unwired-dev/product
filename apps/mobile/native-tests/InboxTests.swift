@@ -142,10 +142,11 @@ final class InboxTests: XCTestCase {
     }
     try audit(app, "Sync Status Details Attention")
     if done.exists {
+      // A retry verifies the mailbox first, so wait as long as the tap below may take.
       swipeReleasedEarly(
         from: tryAgain.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
       XCTAssertFalse(
-        attention.waitForNonExistence(timeout: 5), "Try Again fired at a swipe released early")
+        attention.waitForNonExistence(timeout: 30), "Try Again fired at a swipe released early")
     }
     // The connection's own Try Again downloads the rest, and the details close with the capsule.
     tryAgain.tap()

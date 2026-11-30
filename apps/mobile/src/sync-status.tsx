@@ -28,6 +28,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
@@ -1100,8 +1101,12 @@ function DetailsButton({
   readonly style: Parameters<typeof Host>[0]['style'];
   readonly children: ReactNode;
 }) {
+  const { fontScale } = useWindowDimensions();
+  // A text size changed while the details show keeps the hosted label's old size; a fresh host
+  // measures it again.
   return (
     <Host
+      key={fontScale}
       matchContents
       style={style}>
       <SwiftUIButton
