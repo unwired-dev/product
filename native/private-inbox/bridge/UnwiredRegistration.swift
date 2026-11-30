@@ -13,13 +13,16 @@ import os
 #if os(macOS)
   // AppKit has no expiring pasteboard item, so the app clears the copied key itself: after two
   // minutes, counted through sleep, or when it quits first. A copy made since then is left alone.
-  // `org.nspasteboard.ConcealedType` asks clipboard managers to keep no copy of their own.
+  // `org.nspasteboard.ConcealedType` asks clipboard managers to keep no copy of their own; it is
+  // published with the key, so none reads the key without it.
   @MainActor private enum RecoveryKeyPasteboard {
     static func copy(_ key: String) -> Bool {
       let pasteboard = NSPasteboard.general
       let copied = pasteboard.prepareForNewContents(with: .currentHostOnly)
-      let written = pasteboard.setString(key, forType: .string)
-      pasteboard.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+      let item = NSPasteboardItem()
+      item.setString(key, forType: .string)
+      item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+      let written = pasteboard.writeObjects([item])
       let clear = {
         if pasteboard.changeCount == copied { pasteboard.clearContents() }
       }
@@ -32,6 +35,12 @@ import os
       }
       return written
     }
+  }
+
+  // The page carries no date or page number, also when the person's print settings add them.
+  private final class RecoveryKeyPage: NSTextView {
+    override var pageHeader: NSAttributedString { NSAttributedString() }
+    override var pageFooter: NSAttributedString { NSAttributedString() }
   }
 
   @MainActor private final class RecoveryKeyPrint: NSObject {
@@ -51,7 +60,7 @@ import os
       info.isVerticallyCentered = false
       // The width between the margins and a size that keeps the key's line whole.
       let width = info.paperSize.width - info.leftMargin - info.rightMargin
-      let page = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 1))
+      let page = RecoveryKeyPage(frame: NSRect(x: 0, y: 0, width: width, height: 1))
       page.string = contents
       page.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
       page.appearance = NSAppearance(named: .aqua)

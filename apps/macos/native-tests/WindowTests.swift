@@ -246,7 +246,7 @@ final class WindowTests: XCTestCase {
     let written = pasteboard.changeCount
     addTeardownBlock {
       guard pasteboard.changeCount == written else { return }
-      pasteboard.clearContents()
+      pasteboard.prepareForNewContents(with: .currentHostOnly)
       pasteboard.writeObjects(saved)
     }
     XCTAssertEqual(pasteboard.string(forType: .string), key)
