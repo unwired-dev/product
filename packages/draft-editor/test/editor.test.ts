@@ -1898,7 +1898,7 @@ describe('the Tiptap evaluation page', () => {
     page.editor.commands.insertContentAt(3, 'c');
     page.editor.commands.selectAll();
     add(0);
-    expect(page.editor.getText()).toBe('abc');
+    expect(bodyOf(page)).toStrictEqual(paragraphs('abc'));
     add(1);
     expect(bodyOf(page)).toStrictEqual([
       {
