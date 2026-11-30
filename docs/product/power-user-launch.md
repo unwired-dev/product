@@ -30,7 +30,8 @@ owns this specification and roadmap reconciliation.
   and connection failures without claiming universal server compatibility.
   The owner selected Seznam's free mailboxes instead of Fastmail on 17 November
   2026; [ADR 0069](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#imap-and-smtp-certification-amendment-2026-11-17)
-  records the amended qualification target.
+  records the amended qualification target and the owner's
+  [acceptance of 30 November 2026](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#imap-and-smtp-certification-acceptance-2026-11-30).
 - Support personal Outlook.com and work/school Microsoft 365 mailboxes. Test and
   certify on personal accounts only (owner decision of 13 November 2026);
   work/school accounts are supported without their own qualification.
@@ -294,7 +295,9 @@ relaunch and multiple Mailbox Connections. Existing real-Gmail
 [#624](https://github.com/unwired-dev/product/issues/624), native-host
 [#623](https://github.com/unwired-dev/product/issues/623), and accessibility and
 performance [#626](https://github.com/unwired-dev/product/issues/626) work does not
-substitute for equivalent evidence for IMAP/SMTP and Microsoft mail.
+substitute for equivalent evidence for IMAP/SMTP and Microsoft mail. For IMAP/SMTP,
+the [certification status](../imap-mailboxes.md#certification-status) lists the
+scenarios the owner accepted without that evidence.
 
 Implementation, deterministic tests and real provider/native qualification are
 separate statuses. Prototype features and closed prototype tickets do not prove
