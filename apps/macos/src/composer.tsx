@@ -2140,8 +2140,8 @@ export function WritingTools({
     setOpenings((current) => current + 1);
     setPrompting(true);
   }, []);
-  // AppKit tracks the languages on the main queue, so they open after the edit that removed the
-  // slash query is committed, which then shows behind them.
+  // AppKit tracks the languages on the main queue, which holds back what mounts after them. They
+  // open a task after the edit that removed the slash query, so it shows behind them.
   const anchor = useRef<View>(null);
   const [choosing, setChoosing] = useState(0);
   const chosen = useRef(choosing);
@@ -2185,7 +2185,9 @@ export function WritingTools({
           },
         }),
       );
-      void showMenu(anchor.current, [{ items }], colors.statusDestructive);
+      setTimeout(() => {
+        void showMenu(anchor.current, [{ items }], colors.statusDestructive);
+      }, 0);
     }
   }, [choosing, targetLanguages, colors]);
   const rewritable = canRewrite(draft.body, selection);

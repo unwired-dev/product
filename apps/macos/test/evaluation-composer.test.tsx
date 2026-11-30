@@ -1080,6 +1080,7 @@ describe('the Tiptap evaluation composer', () => {
     await chooseTyped('/tra');
     expect(() => menuItems()).toThrow('Expected an open menu');
     await removed();
+    await waitFor(() => menuItems());
     await chooseMenuItem('German');
     await screen.findByText(syntheticTranslation);
     await press('Replace your text with this translation');

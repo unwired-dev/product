@@ -460,10 +460,13 @@ final class WindowTests: XCTestCase {
     app.typeKey(.return, modifierFlags: [])
     let german = app.menuItems["Translate into German"]
     XCTAssertTrue(german.waitForExistence(timeout: 10))
+    // The query and its menu are gone behind the open languages.
+    let original = "Hi\n/he\n/sho\n"
+    waitUntil { body.value as? String == original }
+    XCTAssertFalse(translate.exists)
     attach("Languages from Translate to…")
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(german.waitForNonExistence(timeout: 10))
-    let original = "Hi\n/he\n/sho\n"
     waitUntil { body.value as? String == original }
     let translation = "Synthetic translation of local mail."
     let replace = window.buttons["Replace your text with this translation"]

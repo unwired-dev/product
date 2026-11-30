@@ -3122,10 +3122,12 @@ describe('composing Drafts', () => {
       });
       await enter();
       expect(lines()).toStrictEqual(['Hola', '']);
-      expect(menuItems().map(({ title }) => title)).toStrictEqual([
-        'English',
-        'German',
-      ]);
+      await waitFor(() => {
+        expect(menuItems().map(({ title }) => title)).toStrictEqual([
+          'English',
+          'German',
+        ]);
+      });
       await dismissMenu();
       expect(asked).toHaveLength(0);
       expect(lines()).toStrictEqual(['Hola', '']);
@@ -3136,6 +3138,7 @@ describe('composing Drafts', () => {
       // A language translates the whole body, whose reviewed result replaces it as one Undo step.
       await typeEach('Hola\n', '/tra');
       await enter();
+      await waitFor(() => menuItems());
       await chooseMenuItem('German');
       expect(asked.map(({ input }) => input)).toStrictEqual(['Hola\n']);
       asked[0]?.answer.resolve({ source: 'es', text: 'Hallo' });
