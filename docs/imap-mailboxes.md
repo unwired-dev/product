@@ -208,6 +208,20 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   are protected against budget eviction as far as they fit. Cleanup skipped for
   temporary unavailability or a competing cache update retries on a later
   successful synchronization.
+- A message in the one selectable folder the server marks `\Sent`, listed, found by a
+  search or in downloaded history, also keeps `recipients`: the addresses in its To, Cc
+  and Bcc, as [Gmail's Sent mail does](gmail-inbox.md#behavior). Each envelope read
+  already carries them, so nothing more is requested, and those of mail elsewhere are
+  dropped, also when that folder is the server's `\All` folder. A move out of it drops
+  them too, also from the message's row in Sent's downloaded history, which is saved
+  without them with the move and goes with that folder's next expunge check. Which
+  folder is Sent is what the last folder listing said when the rows are saved to the
+  cache or history, or when search results are published; a change of the mark applies
+  from the next listing. The list is empty when the message names no address; a Sent row without it
+  was saved before [#3231](https://github.com/unwired-dev/product/issues/3231), or read
+  while its folder was not marked, so its recipients are unknown and it is not listed
+  again for them. They stay in the encrypted device-local cache, or only in memory for a
+  search result.
 - The folder list is read on each synchronization, with the special-use roles the
   server declares. The unified Sent, Archive, Spam and Trash mailboxes under
   Favorites list the one selectable folder declaring `\Sent`, `\Archive`, `\Junk` or
@@ -676,7 +690,8 @@ verified on its own with its own password and that each form builds its reviewed
 endpoint. `test/imap-remote-content.test.ts` checks that remote images load only once a
 presentation authorizes them, cache restoration and Never, loads ending with the last
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
-with Gmail readers. `test/imap-attachments.test.ts` lists an attachment without a server
+with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
+addressed to. `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
 cancellation that aborts the source read and frees its load once the read ends, a new

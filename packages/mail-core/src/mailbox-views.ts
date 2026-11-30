@@ -31,7 +31,7 @@ import {
   providerViews,
   systemViews,
 } from './gmail-actions.ts';
-import { imapRoleFolder } from './imap-actions.ts';
+import { imapHoldsAll, imapOwnFolder, imapRoleFolder } from './imap-actions.ts';
 import { imapFolderFailed, imapFolderName, inboxFolder } from './imap-inbox.ts';
 
 // The mailboxes owned by exactly `profile`, in the order the connections were added.
@@ -601,9 +601,6 @@ const imapRoles = {
   TRASH: 'trash',
 } as const;
 
-const imapHoldsAll = (folder: ImapFolder) =>
-  folder.selectable && folder.roles.includes('all');
-
 // An IMAP mailbox's folders with the role. A server's readable \All folder may hold Junk and
 // Trash, and mail found nowhere else, so it is never taken for a role and a connection with one
 // is not included in All Mail. Otherwise All Mail reads every real folder outside Junk and Trash,
@@ -614,11 +611,8 @@ const imapUnifiedFolders = (
   role: UnifiedRole,
 ): readonly string[] | undefined => {
   if (role !== allMail) {
-    const name = imapRoleFolder(folders, imapRoles[role]);
-    return name === undefined ||
-      folders.some((folder) => folder.name === name && imapHoldsAll(folder))
-      ? undefined
-      : [name];
+    const name = imapOwnFolder(folders, imapRoles[role]);
+    return name === undefined ? undefined : [name];
   }
   if (
     folders.some(imapHoldsAll) ||
