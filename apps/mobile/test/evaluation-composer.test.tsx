@@ -835,7 +835,9 @@ describe('the Tiptap evaluation composer', () => {
     const drafts = createDrafts(storage.native, registration);
     await render(
       <AssistanceContext value={mock.assistance}>
-        <App drafts={drafts} />
+        <TranslationContext value={mock.translation}>
+          <App drafts={drafts} />
+        </TranslationContext>
       </AssistanceContext>,
     );
     await press('New Message');
@@ -895,6 +897,7 @@ describe('the Tiptap evaluation composer', () => {
       'Rewrite',
       'Proofread',
       'Break into Paragraphs',
+      'Translate to…',
       'Expand Text',
       'Shorten Text',
       'Make More Friendly',
@@ -1004,6 +1007,31 @@ describe('the Tiptap evaluation composer', () => {
     await expect(
       screen.findByText(syntheticRewrite),
     ).resolves.toBeOnTheScreen();
+    await press('Keep your text and close this suggestion');
+
+    // Translate to… does the same, then replaces the whole body with the accepted translation.
+    await typeEach('', 'Hi\n/tra');
+    await press('Translate to…');
+    await report({
+      document: lines('Hi\n'),
+      selection: { start: 3, end: 3 },
+      replaced: revision(),
+    });
+    await translateInto('German');
+    await screen.findByText(syntheticTranslation);
+    await press('Replace your text with this translation');
+    const translated = lines(`${syntheticTranslation}\n`);
+    expect(lastCommand()).toBe(
+      sent({
+        type: 'replace',
+        revision: revision(),
+        document: translated,
+        selection: {
+          start: syntheticTranslation.length + 1,
+          end: syntheticTranslation.length + 1,
+        },
+      }),
+    );
   });
 
   it('suggests a reply in a reply Draft and replaces the whole authored body', async () => {

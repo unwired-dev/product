@@ -3286,6 +3286,7 @@ const slashIcons: Readonly<Record<SlashCommand, string>> = {
   insertImage: 'photo.on.rectangle',
   generate: 'square.and.pencil',
   reply: '',
+  translate: 'translate',
   ...textToolSymbols,
 };
 const slashGlyphs = new Set(['H1', 'H2', 'H3', '”']);
@@ -3450,6 +3451,9 @@ export function useSlashMenu(
     if (kind === 'reply') {
       return t('assistance.suggestReply');
     }
+    if (kind === 'translate') {
+      return t('drafts.slashMenu.translate');
+    }
     if (isSlashBlock(kind)) {
       return t(`drafts.blocks.${kind}`);
     }
@@ -3471,7 +3475,11 @@ export function useSlashMenu(
       titleOf,
       assistance === undefined
         ? []
-        : slashTools(body, query, canSuggestReply(draft)),
+        : slashTools(body, query, {
+            assistance: true,
+            translation: false,
+            reply: canSuggestReply(draft),
+          }),
     );
   // Where the / that opened the menu is.
   const [armed, setArmed] = useState<number>();

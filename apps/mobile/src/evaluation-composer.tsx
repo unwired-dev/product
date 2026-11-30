@@ -34,6 +34,7 @@ import {
   isTextTool,
   sameDraftAssistanceSource,
   slashTools,
+  wholeBody,
 } from '@private-email/mail-core/assistance';
 import {
   addingAsset,
@@ -180,13 +181,16 @@ function usePageSlashMenu(
   }>,
 ) {
   const assistance = use(AssistanceContext);
+  const translation = use(TranslationContext);
   const menu = useSlashMenu(draft, page?.selection ?? { start: 0, end: 0 }, {
     paused: closing === 'saving' || sending,
     pausedNow: busy,
     tools: (body, query) =>
-      assistance === undefined
-        ? []
-        : slashTools(body, query, canSuggestReply(draft)).filter(isPageTool),
+      slashTools(body, query, {
+        assistance: assistance !== undefined,
+        translation: translation !== undefined,
+        reply: canSuggestReply(draft),
+      }).filter(isPageTool),
   });
   const ready = page !== undefined;
   const shown = menu.shown !== undefined;
@@ -603,7 +607,7 @@ function EvaluationEditor({
       });
     }
   }, [ready, run]);
-  const capture = (purpose: DraftTextPurpose) => {
+  const capture = (purpose: DraftTextPurpose, at?: Selection) => {
     setOpen(undefined);
     const reported = pageNow.current;
     if (
@@ -618,7 +622,8 @@ function EvaluationEditor({
     }
     captureGeneration.current += 1;
     const next = {
-      ...captureDraftText(purpose, authored.current, reported.selection),
+      ...captureDraftText(purpose, authored.current, at ?? reported.selection),
+      whole: at !== undefined,
       id: captureGeneration.current,
       profile,
     };
@@ -705,7 +710,10 @@ function EvaluationEditor({
     }
     if (isSlashTool(kind) && isPageTool(kind)) {
       return () => {
-        capture(kind);
+        capture(
+          kind,
+          kind === 'translate' ? wholeBody(authored.current.body) : undefined,
+        );
       };
     }
     return undefined;
