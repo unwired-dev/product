@@ -288,7 +288,8 @@ function EmptyDetail({ id }: { readonly id: string | undefined }) {
   const header = usePaletteHeader();
   return (
     <SafeAreaView
-      edges={{ top: true, bottom: true, left: true, right: true }}
+      // The frames centre No Thread Selected down to the window's bottom edge.
+      edges={{ top: true, bottom: Boolean(id), left: true, right: true }}
       style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
       <ReaderCommandRow />
       <View

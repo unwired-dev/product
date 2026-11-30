@@ -130,6 +130,8 @@ const styles = StyleSheet.create({
   emptyTitle: { ...textStyles.title3Emphasized, textAlign: 'center' },
   emptyDescription: { ...textStyles.body, textAlign: 'center' },
   noSelection: { ...textStyles.title3, textAlign: 'center' },
+  // The frames centre the line 16pt below the pane's middle.
+  noSelectionPrompt: { marginTop: 32 },
 });
 
 // Receives the reader toolbar's laid-out width, so the window's floating Command input stops short
@@ -169,7 +171,7 @@ function EmptyDetail({ id }: { readonly id: string | undefined }) {
         accessibilityLabel={
           id ? t('message.unavailableLabel') : t('message.empty')
         }
-        style={styles.emptyPrompt}>
+        style={[styles.emptyPrompt, id ? null : styles.noSelectionPrompt]}>
         <Text
           accessibilityRole="header"
           style={
