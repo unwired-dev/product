@@ -90,6 +90,18 @@ describe('design components', () => {
     expect(onPress).not.toHaveBeenCalled();
   });
 
+  it('claims a push button touch, so a scroll view keeps the keyboard up', async () => {
+    expect.hasAssertions();
+    await render(
+      <Button
+        label="Remove Reminder"
+        onPress={() => undefined}
+      />,
+    );
+    const { root } = screen;
+    expect(root?.props.onStartShouldSetResponder()).toBe(true);
+  });
+
   it('retires closing menu controls immediately and keeps an interrupted exit open', async () => {
     expect.hasAssertions();
     let finishExit: Parameters<ReturnType<typeof Animated.timing>['start']>[0] =
