@@ -2,6 +2,7 @@ import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 import * as Schema from 'effect/Schema';
 
+import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
 import { newMailSince, SynchronizationTime } from './mailbox-message.ts';
 
@@ -49,6 +50,9 @@ const ImapMessageSchema = Schema.Struct({
   unread: Schema.Boolean,
   // The \Flagged flag, shown as Gmail's star; absent from caches saved before it was kept.
   flagged: Schema.optionalKey(Schema.Boolean),
+  // The To, Cc and Bcc addresses of Sent mail, each once; empty when it names none. Absent for other
+  // mail and for Sent mail stored before they were kept, whose recipients are unknown.
+  recipients: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ImapMessage = typeof ImapMessageSchema.Type;
 
@@ -281,6 +285,8 @@ const EnvelopeSchema = Schema.Struct({
   sender: Schema.String,
   address: Schema.String,
   subject: Schema.String,
+  // The addresses in its To, Cc and Bcc; dropped unless it is Sent mail.
+  recipients: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Envelope = typeof EnvelopeSchema.Type;
 // A searched folder's newest matches under its UIDVALIDITY, and how many matched in all.
@@ -411,6 +417,9 @@ export const listedMessage = (
   preview: '',
   receivedAt: new Date(message.received).toISOString(),
   ...flagsOf(message.flags),
+  ...(message.recipients === undefined
+    ? {}
+    : { recipients: recipientAddresses(message.recipients) }),
 });
 
 // Newest UID first: the order a folder's arrivals take, which trims the cache window.

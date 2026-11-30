@@ -12,6 +12,7 @@ import * as Result from 'effect/Result';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
+import * as Struct from 'effect/Struct';
 
 import type { AttachmentFailure } from './attachment-downloads.ts';
 import type { DeliveryProblem } from './draft-model.ts';
@@ -57,6 +58,7 @@ import {
 import { segmentName } from './gmail-history.ts';
 import { sanitizeHtml } from './html-sanitizer.ts';
 import {
+  imapOwnFolder,
   imapRoleFolder,
   searchedFolders,
   withChosenRoles,
@@ -652,7 +654,8 @@ const deliveredTo = (change: ImapPending, answer: Answer) =>
     ? change.action.destination
     : undefined;
 
-// Where a move the server mapped to a new UID left the message, which Undo moves back.
+// Where a move the server mapped to a new UID left the message, which Undo moves back, without whom
+// Sent mail was addressed to.
 const movedTo = (
   { action, message }: ImapPending,
   answer: Answer,
@@ -662,7 +665,7 @@ const movedTo = (
   answer.uidValidity !== undefined &&
   moves(action)
     ? {
-        ...message,
+        ...Struct.omit(message, ['recipients']),
         id: messageId(action.destination, answer.uidValidity, answer.uid),
         folder: action.destination,
         uidValidity: answer.uidValidity,
@@ -1658,6 +1661,11 @@ export function createImapInbox(
       }
     }
   };
+  // The folder's envelopes, with whom they were addressed to only in the Sent folder.
+  const addressed = (folder: string, envelopes: readonly Envelope[]) =>
+    imapOwnFolder(document?.folders ?? [], 'sent') === folder
+      ? envelopes
+      : envelopes.map((envelope) => Struct.omit(envelope, ['recipients']));
   // The Inbox's arrivals from the checkpoint up to the oldest of the newest window `listed`, when
   // more than it keeps arrived, read only for Blocked Sender screening. History reads page them by
   // UID, newest first and at most a window at a time, so mail expunged meanwhile shifts nothing.
@@ -1707,7 +1715,7 @@ export function createImapInbox(
         break;
       }
       earlier.push(
-        ...page.messages
+        ...addressed(folder, page.messages)
           .filter(({ uid }) => uid >= floor && uid < end)
           .map((message) => listedMessage(folder, uidValidity, message)),
       );
@@ -1737,7 +1745,7 @@ export function createImapInbox(
         Effect.flatMap((reply) =>
           decodeEnvelopes(reply).pipe(Effect.mapError(malformed)),
         ),
-        Effect.map(({ messages }) => messages),
+        Effect.map(({ messages }) => addressed(request.folder, messages)),
       );
     const newest =
       selection.messages === 0
@@ -3252,7 +3260,10 @@ export function createImapInbox(
       ? undefined
       : applyHistoryRead(history, {
           folder: name,
-          read: read.value,
+          read: {
+            ...read.value,
+            messages: addressed(name, read.value.messages),
+          },
           name: yield* segmentName,
           checked,
         });
@@ -3368,7 +3379,7 @@ export function createImapInbox(
               ),
             );
       return {
-        messages: messages.map((match) =>
+        messages: addressed(folder, messages).map((match) =>
           listedMessage(folder, uidValidity, match),
         ),
         more: total > uids.length,

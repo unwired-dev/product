@@ -20,6 +20,8 @@ interface ServerMessage {
   sender: string;
   address: string;
   subject: string;
+  // The addresses in its To, Cc and Bcc.
+  recipients: readonly string[];
   raw: string;
 }
 interface ServerFolder {
@@ -336,6 +338,7 @@ export function createSyntheticImap({
         sender: 'Alex',
         address,
         subject: subjectOf(raw),
+        recipients: [],
         raw,
       });
       sent.uidNext += 1;
@@ -679,6 +682,7 @@ export function createSyntheticImap({
         received?: number;
         flags?: string[];
         address?: string;
+        recipients?: readonly string[];
       }>,
     ) => {
       const current = folder(name);
@@ -692,6 +696,7 @@ export function createSyntheticImap({
         sender: 'Synthetic Sender',
         address: message.address ?? 'sender@example.invalid',
         subject: message.subject,
+        recipients: message.recipients ?? [],
         raw: message.raw ?? syntheticRaw(message.subject, message.body ?? ''),
       });
       return uid;
