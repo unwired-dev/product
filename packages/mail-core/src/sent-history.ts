@@ -54,15 +54,31 @@ const stored = (
   ];
 };
 
-// The answer among these messages, later states of one message last. An older state may know the
-// recipients a later one, such as a change made before they were kept, does not: they never change.
+// Whether the latest change recorded for a message removed it, which a view read before then does
+// not know yet. A pass listing anew started after the changes before it.
+const removedIn = (histories: readonly MailboxHistory[]) => {
+  const changes = new Map(
+    histories.flatMap((history) =>
+      history.changes
+        .slice(history.reconcilingThrough ?? 0)
+        .map(({ id, message }) => [id, message] as const),
+    ),
+  );
+  return ({ id }: GmailMessage) =>
+    changes.has(id) && changes.get(id) === undefined;
+};
+
+// The answer among these messages, later states of one message last. An older state, or a row the
+// segments `listed` before a change replaced it, may know the recipients a later one, such as a
+// change made before they were kept, does not: they never change.
 const answered = (
   messages: readonly GmailMessage[],
+  listed: readonly GmailMessage[],
   address: string,
 ): LatestSent => {
   const wanted = address.toLowerCase();
   const recipients = new Map<string, readonly string[]>();
-  for (const message of messages) {
+  for (const message of [...listed, ...messages]) {
     if (message.recipients !== undefined) {
       recipients.set(message.id, message.recipients);
     }
@@ -154,12 +170,16 @@ export const latestSentIn = Effect.fnUntraced(function* <E>(
       (name) => read(cache, name),
     );
     if (complete) {
+      const removed = removedIn(histories);
       return answered(
         [
           ...histories.flatMap((history) => stored(history, segments)),
-          ...(document.views ?? []).flatMap(({ messages }) => messages),
-          ...document.messages,
+          ...[
+            ...(document.views ?? []).flatMap(({ messages }) => messages),
+            ...document.messages,
+          ].filter((message) => !removed(message)),
         ],
+        [...segments.values()].flat(),
         address,
       );
     }

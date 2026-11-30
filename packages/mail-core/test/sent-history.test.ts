@@ -9,8 +9,8 @@ import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mai
 
 type Inbox = ReturnType<typeof createInboxStore>;
 type Gmail = ReturnType<typeof createSyntheticGmail>;
-type Native = Omit<NativeGmailMailbox, 'openMailbox' | 'openMailboxSegment'> &
-  Pick<Gmail['native'], 'openMailbox' | 'openMailboxSegment'>;
+type Reads = 'openMailbox' | 'openCachedMailbox' | 'openMailboxSegment';
+type Native = Omit<NativeGmailMailbox, Reads> & Pick<Gmail['native'], Reads>;
 type Segment = Awaited<ReturnType<Native['openMailboxSegment']>>;
 
 const createInbox = (native: Native) => {
@@ -36,6 +36,15 @@ const synchronized = async (inbox: Inbox) => {
     { timeout: 60_000 },
   );
   return inbox;
+};
+
+const viewed = (inbox: Inbox, label: string) => {
+  const state = inbox.getSnapshot();
+  return state.kind === 'ready'
+    ? state.views
+        ?.find((view) => view.label === label)
+        ?.messages.map(({ id }) => id)
+    : undefined;
 };
 
 const quiet = () => {
@@ -88,6 +97,10 @@ const withoutRecipients = <Saved extends Readonly<{ document: string | null }>>(
   document:
     saved.document?.replaceAll(/,"recipients":\[[^\]]*\]/gu, '') ?? null,
 });
+const withOldCache = (native: Native): Native => {
+  const open = async () => withoutRecipients(await native.openMailbox());
+  return { ...native, openMailbox: open, openCachedMailbox: open };
+};
 const withOldSegments = (native: Native): Native => ({
   ...native,
   openMailboxSegment: async (owner, name) =>
@@ -143,10 +156,32 @@ const isSecondHistoryPage: Parameters<typeof holding>[1] = (path, query) =>
 const isOlderSentPage = (url: string) =>
   url.includes('sentitems') && url.includes('$filter');
 
+// Refuses the next request to Sent Items once told to.
+const refusingSent = (native: Native) => {
+  let refused = false;
+  return {
+    refuse: () => {
+      refused = true;
+    },
+    native: {
+      ...native,
+      graphRequest: (url, owner) => {
+        if (refused && url.includes('sentitems')) {
+          refused = false;
+          return Promise.reject(
+            Object.assign(new Error('Refused'), { code: 'unavailable' }),
+          );
+        }
+        return native.graphRequest(url, owner);
+      },
+    } satisfies Native,
+  };
+};
+
 // Refuses the reads of `operation` once told to, with an error that names the address.
 const refusing = (
   native: Native,
-  operation: 'openMailbox' | 'openMailboxSegment',
+  operation: 'openCachedMailbox' | 'openMailboxSegment',
 ) => {
   const read = vi.fn<(...args: never[]) => Promise<unknown>>(native[operation]);
   return {
@@ -211,6 +246,7 @@ const renewing = (native: Native) => {
     native: {
       ...native,
       openMailbox: open,
+      openCachedMailbox: open,
       openMailboxSegment: async (owner, name): Promise<Segment> => {
         generation = 'renewed';
         if (owner.generation !== generation) {
@@ -239,6 +275,7 @@ const replacing = (first: Native, second: Native) => {
     native: {
       ...first,
       openMailbox: () => current.openMailbox(),
+      openCachedMailbox: () => current.openCachedMailbox(),
       openMailboxSegment: (owner, name) =>
         current.openMailboxSegment(owner, name),
     } satisfies Native,
@@ -259,7 +296,7 @@ const posted = (
   });
 
 describe('the latest saved Gmail Sent message to an address', () => {
-  it('matches To, Cc and Bcc exactly, ignoring case, and asks Gmail nothing', async () => {
+  it('matches To, Cc and Bcc exactly, ignoring case, and asks Gmail and the backend nothing', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     filed(gmail, day(1), { To: `Maya <${maya}>` });
@@ -270,7 +307,11 @@ describe('the latest saved Gmail Sent message to an address', () => {
     });
     filed(gmail, day(5), { To: maya, label: 'DRAFT' });
     gmail.deliver({ at: day(6), headers: { To: maya } });
-    const inbox = await synchronized(createInbox(gmail.native));
+    const open = vi.fn<Native['openMailbox']>(gmail.native.openMailbox);
+    const inbox = await synchronized(
+      createInbox({ ...gmail.native, openMailbox: open }),
+    );
+    open.mockClear();
     const requests = gmail.requests.length;
     const answers = await Promise.all(
       [
@@ -287,6 +328,8 @@ describe('the latest saved Gmail Sent message to an address', () => {
       none,
     ]);
     expect(gmail.requests).toHaveLength(requests);
+    // Its native open asks the product backend whether this device was removed.
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('reads unrevealed history and the changes waiting over it, offline too', async () => {
@@ -381,7 +424,7 @@ describe('the latest saved Gmail Sent message to an address', () => {
     ]);
   });
 
-  it.each(['openMailbox', 'openMailboxSegment'] as const)(
+  it.each(['openCachedMailbox', 'openMailboxSegment'] as const)(
     'fails when %s cannot read, and logs no address',
     async (operation) => {
       expect.hasAssertions();
@@ -400,6 +443,38 @@ describe('the latest saved Gmail Sent message to an address', () => {
       expect(lines).not.toContain(maya);
     },
   );
+
+  it('fails when the saved mail could never be read', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    filed(gmail, day(1), { To: maya });
+    await synchronized(createInbox(gmail.native));
+    const inbox = createInbox({
+      ...gmail.native,
+      openMailbox: () =>
+        Promise.reject(Object.assign(new Error('Locked'), { code: 'locked' })),
+    });
+    await inbox.load();
+    expect(inbox.getSnapshot().kind).toBe('locked');
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual({
+      kind: 'failed',
+    });
+  });
+
+  it('knows recipients a segment lists when the change over it lacks them', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = filed(gmail, day(1), { To: maya });
+    const first = await synchronized(createInbox(gmail.native));
+    gmail.setLabel(id, 'STARRED', true);
+    await first.load();
+    expect(gmail.commits.at(-1)).not.toContain('"changes":[]');
+    const inbox = createInbox(withOldCache(gmail.native));
+    await inbox.load();
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(me, sentOn(1)),
+    );
+  });
 
   it.each([null, '"unreadable"'])(
     'fails when a segment the current document names holds %s',
@@ -517,6 +592,25 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     ]);
   });
 
+  it('counts no message the history saw leave the folder while its saved view was not read', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const sent = posted(graph, day(2), { to: [maya] });
+    const provider = refusingSent(graph.native);
+    const inbox = await synchronized(createMicrosoft(provider.native));
+    await inbox.openView('SENT');
+    await expect(inbox.latestSentTo(maya)).resolves.toMatchObject({
+      latest: { from: me },
+    });
+    graph.move(sent, 'deleteditems');
+    provider.refuse();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
+    });
+    expect(viewed(inbox, 'SENT')).toStrictEqual([sent]);
+  });
+
   it('lets a new pass after an expired link show again what left the folder before it', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 50 });
@@ -549,11 +643,7 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     posted(graph, day(1), { to: [maya] });
     const first = await synchronized(createMicrosoft(graph.native));
     await first.openView('SENT');
-    const oldView: Native = {
-      ...graph.native,
-      openMailbox: async () =>
-        withoutRecipients(await graph.native.openMailbox()),
-    };
+    const oldView = withOldCache(graph.native);
     const inbox = createMicrosoft(oldView);
     await inbox.load();
     const known = await inbox.latestSentTo(maya);

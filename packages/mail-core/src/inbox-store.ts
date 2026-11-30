@@ -167,6 +167,8 @@ export interface NativeGmailMailbox
     NativeRemoteContentCache {
   // Resolves `{ revision, address, generation, document }`; another mailbox's document reads as null.
   readonly openMailbox: () => Promise<unknown>;
+  // Resolves as `openMailbox` does, without asking the product backend about this device.
+  readonly openCachedMailbox: () => Promise<unknown>;
   // Replaces the document read at `expectedRevision`, or rejects with `conflict`. History
   // segments are written first; afterwards every segment `keep` does not name is removed.
   // oxlint-disable-next-line eslint/max-params -- The history write rides on the native commit.
@@ -3896,10 +3898,13 @@ export function createInboxStore(
     const scope = shown?.scope;
     const reading = owner;
     if (scope === undefined) {
-      return undefined;
+      // The saved mail was never read.
+      return state.kind === 'locked' || state.kind === 'failed'
+        ? ({ kind: 'failed' } satisfies LatestSent)
+        : undefined;
     }
     const answer = yield* latestSentIn(address, {
-      open: storage(native.openMailbox).pipe(
+      open: storage(native.openCachedMailbox).pipe(
         Effect.flatMap((cache) =>
           sameMailbox(cache, scope)
             ? documentOf(cache).pipe(

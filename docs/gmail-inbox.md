@@ -381,17 +381,20 @@ ones come from the downloaded history below.
 `latestSentTo` answers which saved Sent message to one address is the latest, for a later automatic
 choice of From ([#3234](https://github.com/unwired-dev/product/issues/3234), part of
 [#2162](https://github.com/unwired-dev/product/issues/2162)). It reads only the encrypted
-device-local cache, so it works offline and asks Gmail nothing: the cached views, every
+device-local cache, so it works offline and asks neither Gmail nor the product backend, opening the
+cache without the Trusted Device revocation query a synchronization makes: the cached views, every
 [history segment](#historical-metadata-backfill), also of a new pass that is still listing, and the
 changes waiting over them, whether or not a window has revealed them. Changes Gmail has not
 confirmed are not applied. A message counts while Gmail labels it `SENT` outside Spam and Trash, so
 drafts, received mail and mail in the Outbox never do. It matches when its `recipients` hold
-the exact address without regard to case, and the answer is its From address and when it was sent.
+the exact address without regard to case, and the answer is its From address and when it was sent,
+which is the time its Sent row is dated and ordered by.
 
 - Without a match the answer is read but empty, which says nothing of mail not downloaded yet.
 - When a Sent message with unknown recipients is newer than the match, or there is no match, the
   answer also says when that message was sent.
-- A cache or segment that cannot be read is a failure, told apart from no match. A segment that a
+- A cache or segment that cannot be read is a failure, told apart from no match, also when the
+  Inbox could never open the cache. A segment that a
   concurrent commit replaced is looked for again in the newer document.
 - An Inbox with no saved mail, or one that closed or changed its mailbox meanwhile, answers
   nothing.

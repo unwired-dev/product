@@ -485,6 +485,7 @@ export function createHost(
       graphDiscard: (messageId, mailbox) =>
         native().graphDiscard(messageId, mailbox),
       openMailbox: (connection) => native().openMailbox(connection),
+      openCachedMailbox: (connection) => native().openCachedMailbox(connection),
       openSavedMailboxes: (connections) =>
         native().openSavedMailboxes(connections),
       imapOpen: (mailbox) => native().imapOpen(mailbox),
