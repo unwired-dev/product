@@ -4,6 +4,15 @@ status: accepted
 
 # Expand the Apple launch to power-user mail
 
+## Personal Outlook.com certification acceptance, 2026-11-30
+
+The owner accepted the recorded personal Outlook.com evidence as completing
+[#637](https://github.com/unwired-dev/product/issues/637). The
+[certification status](../microsoft-mail.md#certification-status) lists the covered
+scenarios and the remaining checks. Public release still requires live evidence for
+those checks in [#855](https://github.com/unwired-dev/product/issues/855), including
+the Mac mail loop, authorization recovery and uncertain delivery.
+
 ## IMAP and SMTP certification acceptance, 2026-11-30
 
 The owner accepted the recorded evidence as completing the iCloud Mail, Seznam Email

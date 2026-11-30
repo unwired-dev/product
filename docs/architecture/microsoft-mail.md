@@ -26,7 +26,7 @@ module. TypeScript owns URLs, response decoding and synchronization; native owns
 OAuth presentation, token exchange/renewal, credential custody and authenticated
 transport under [ADR 0067](../adr/0067-keep-native-code-to-a-minimal-vault.md).
 This is a source-and-contract evaluation; live and physical-host qualification
-remains required under #637/#855. SDK/broker integration can be evaluated when a
+remains required under #855. SDK/broker integration can be evaluated when a
 later slice needs capabilities this public-client flow cannot supply.
 
 ## Authorization and transport
@@ -273,5 +273,6 @@ independent MIME parser, exercise safe refusals and retain unknown across relaun
 until Sent Items supplies evidence. Hosted native tests cover device-proof gating,
 MIME size/segment rejection, text/plain transport and interrupted handoff. These
 controlled boundaries do not establish real Graph delivery, Outlook threading or
-Bcc handling, Message-ID preservation, or packaged iPhone/iPad/Mac send journeys;
-#637 and #855 retain those release checks.
+Bcc handling, Message-ID preservation, or packaged iPhone/iPad/Mac send journeys.
+The [certification status](../microsoft-mail.md#certification-status) records the
+protected iPhone and iPad evidence accepted for #637 and the release checks in #855.
