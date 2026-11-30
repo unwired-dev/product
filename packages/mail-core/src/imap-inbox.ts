@@ -12,6 +12,7 @@ import * as Result from 'effect/Result';
 import * as Schedule from 'effect/Schedule';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
+import * as Struct from 'effect/Struct';
 
 import type { AttachmentFailure } from './attachment-downloads.ts';
 import type { DeliveryProblem } from './draft-model.ts';
@@ -57,6 +58,7 @@ import {
 import { segmentName } from './gmail-history.ts';
 import { sanitizeHtml } from './html-sanitizer.ts';
 import {
+  imapOwnFolder,
   imapRoleFolder,
   searchedFolders,
   withChosenRoles,
@@ -652,7 +654,8 @@ const deliveredTo = (change: ImapPending, answer: Answer) =>
     ? change.action.destination
     : undefined;
 
-// Where a move the server mapped to a new UID left the message, which Undo moves back.
+// Where a move the server mapped to a new UID left the message, which Undo moves back, without whom
+// Sent mail was addressed to.
 const movedTo = (
   { action, message }: ImapPending,
   answer: Answer,
@@ -662,7 +665,7 @@ const movedTo = (
   answer.uidValidity !== undefined &&
   moves(action)
     ? {
-        ...message,
+        ...Struct.omit(message, ['recipients']),
         id: messageId(action.destination, answer.uidValidity, answer.uid),
         folder: action.destination,
         uidValidity: answer.uidValidity,
@@ -1658,6 +1661,11 @@ export function createImapInbox(
       }
     }
   };
+  // The folder's envelopes, with whom they were addressed to only in the Sent folder.
+  const addressed = (folder: string, envelopes: readonly Envelope[]) =>
+    imapOwnFolder(document?.folders ?? [], 'sent') === folder
+      ? envelopes
+      : envelopes.map((envelope) => Struct.omit(envelope, ['recipients']));
   // The Inbox's arrivals from the checkpoint up to the oldest of the newest window `listed`, when
   // more than it keeps arrived, read only for Blocked Sender screening. History reads page them by
   // UID, newest first and at most a window at a time, so mail expunged meanwhile shifts nothing.
@@ -1707,7 +1715,7 @@ export function createImapInbox(
         break;
       }
       earlier.push(
-        ...page.messages
+        ...addressed(folder, page.messages)
           .filter(({ uid }) => uid >= floor && uid < end)
           .map((message) => listedMessage(folder, uidValidity, message)),
       );
@@ -1737,7 +1745,7 @@ export function createImapInbox(
         Effect.flatMap((reply) =>
           decodeEnvelopes(reply).pipe(Effect.mapError(malformed)),
         ),
-        Effect.map(({ messages }) => messages),
+        Effect.map(({ messages }) => addressed(request.folder, messages)),
       );
     const newest =
       selection.messages === 0
@@ -2140,6 +2148,92 @@ export function createImapInbox(
     }
   };
 
+  // A checkpoint's segment must be readable before an expunge check can replace it.
+  const readSegment = Effect.fnUntraced(function* (scope: Scope, name: string) {
+    const { document: text } = yield* decodeCachedBody(
+      yield* call(() => native.openMailboxSegment(scope, name)),
+    ).pipe(Effect.mapError(malformed));
+    if (text === null) {
+      return yield* new ImapFailure({
+        kind: 'failed',
+        cause: 'segment',
+        diagnostic: 'history segment missing',
+      });
+    }
+    return yield* decodeSegment(text).pipe(Effect.mapError(malformed));
+  });
+  // The downloaded row of a message that left a folder whose history has recipients, without them:
+  // its segment saved under a new name. A segment that cannot be read must not hold up the move.
+  const withoutRecipients = Effect.fnUntraced(function* (
+    scope: Scope,
+    { folder, uidValidity, uid }: ImapMessage,
+  ) {
+    const history = document?.history?.find(
+      (saved) =>
+        saved.addressed === true &&
+        saved.folder === folder &&
+        saved.uidValidity === uidValidity,
+    );
+    for (const { name: replaced } of history?.segments ?? []) {
+      const messages = yield* readSegment(scope, replaced).pipe(
+        Effect.catchIf(
+          ({ kind }) => kind === 'failed',
+          () => Effect.succeed<readonly ImapMessage[]>([]),
+        ),
+      );
+      if (messages.some((message) => message.uid === uid)) {
+        const name = yield* segmentName;
+        const text = yield* encodeSegment(
+          messages.map((message) =>
+            message.uid === uid
+              ? Struct.omit(message, ['recipients'])
+              : message,
+          ),
+        ).pipe(Effect.mapError(malformed));
+        return { replaced, name, text };
+      }
+    }
+    return undefined;
+  });
+
+  // Commits the answer, with the segment it rewrote in place of the one it replaces.
+  const commitSettled = Effect.fnUntraced(function* (
+    change: ImapPending,
+    answer: Answer,
+  ) {
+    const scope = opened;
+    const row =
+      scope === undefined || deliveredTo(change, answer) === undefined
+        ? undefined
+        : yield* withoutRecipients(scope, change.message);
+    if (document === undefined) {
+      return yield* new ImapFailure({
+        kind: 'invalidated',
+        cause: 'closed',
+        diagnostic: 'Inbox closed',
+      });
+    }
+    const next = settle(document, change, answer);
+    if (row === undefined) {
+      return yield* commit(next);
+    }
+    const rewritten: ImapDocument = {
+      ...next,
+      history: (next.history ?? []).map((history) => ({
+        ...history,
+        segments: history.segments.map((segment) =>
+          segment.name === row.replaced
+            ? { ...segment, name: row.name }
+            : segment,
+        ),
+      })),
+    };
+    return yield* commit(rewritten, {
+      segments: { [row.name]: row.text },
+      keep: historySegmentNames(rewritten),
+    });
+  });
+
   const acceptAnswer = Effect.fnUntraced(function* (
     head: ImapPending,
     rest: readonly ImapPending[],
@@ -2167,7 +2261,7 @@ export function createImapInbox(
       });
       return {};
     }
-    yield* commit(settle(document, head, answer));
+    yield* commitSettled(head, answer);
     if (!applied(answer)) {
       restoring.delete(head.id);
     }
@@ -3154,20 +3248,6 @@ export function createImapInbox(
     );
   }
 
-  // A checkpoint's segment must be readable before an expunge check can replace it.
-  const readSegment = Effect.fnUntraced(function* (scope: Scope, name: string) {
-    const { document: text } = yield* decodeCachedBody(
-      yield* call(() => native.openMailboxSegment(scope, name)),
-    ).pipe(Effect.mapError(malformed));
-    if (text === null) {
-      return yield* new ImapFailure({
-        kind: 'failed',
-        cause: 'segment',
-        diagnostic: 'history segment missing',
-      });
-    }
-    return yield* decodeSegment(text).pipe(Effect.mapError(malformed));
-  });
   // The segment an expunge check compares with the server next; none unless one is under way.
   const checkedSegment = Effect.fnUntraced(function* (
     scope: Scope,
@@ -3252,7 +3332,10 @@ export function createImapInbox(
       ? undefined
       : applyHistoryRead(history, {
           folder: name,
-          read: read.value,
+          read: {
+            ...read.value,
+            messages: addressed(name, read.value.messages),
+          },
           name: yield* segmentName,
           checked,
         });
@@ -3368,9 +3451,9 @@ export function createImapInbox(
               ),
             );
       return {
-        messages: messages.map((match) =>
-          listedMessage(folder, uidValidity, match),
-        ),
+        folder,
+        uidValidity,
+        messages,
         more: total > uids.length,
       };
     }).pipe(
@@ -3410,8 +3493,12 @@ export function createImapInbox(
         );
         const messages = newestFirst(
           searched
-            .flatMap(({ messages: matches }) => matches)
-            .filter(({ folder }) => eligible.has(folder)),
+            .filter(({ folder }) => eligible.has(folder))
+            .flatMap(({ folder, uidValidity, messages: matches }) =>
+              addressed(folder, matches).map((match) =>
+                listedMessage(folder, uidValidity, match),
+              ),
+            ),
         );
         for (const message of messages) {
           found.set(message.id, message);

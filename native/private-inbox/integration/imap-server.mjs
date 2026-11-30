@@ -87,7 +87,7 @@ const metadataFields = (command, uid) => [
     : []),
   ...(command.includes('ENVELOPE')
     ? [
-        'ENVELOPE ("11 Oct 2026 10:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")) NIL NIL NIL NIL NIL NIL "<controlled@example.invalid>")',
+        'ENVELOPE ("11 Oct 2026 10:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")) NIL NIL (("Chen, Maya" NIL "maya" "example.invalid")(NIL NIL "Friends" NIL)(NIL NIL "ben" "example.invalid")(NIL NIL NIL NIL)) ((NIL NIL "MAYA" "example.invalid")) ((NIL NIL "secret" "example.invalid")) NIL "<controlled@example.invalid>")',
       ]
     : []),
 ];

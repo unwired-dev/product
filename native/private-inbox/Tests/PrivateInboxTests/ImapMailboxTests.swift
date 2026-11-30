@@ -13,7 +13,8 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   static let messages = [
     ImapEnvelope(
       uid: 11, flags: ["\\Seen"], received: 1_760_000_000_000, size: 120,
-      sender: "Synthetic Sender", address: "sender@example.invalid", subject: "Synthetic")
+      sender: "Synthetic Sender", address: "sender@example.invalid", subject: "Synthetic",
+      recipients: ["alex@example.invalid"])
   ]
 
   func requests() -> [(String, String)] {
@@ -291,7 +292,9 @@ extension PrivateInboxTests {
     let envelopes = try await store.imapEnvelopes(
       connection: id, address: "alex@example.invalid", generation: generation, session: session,
       read: .newest(count: 200, total: 1))
-    #expect((envelopes["messages"] as? [[String: Any]])?.first?["uid"] as? Double == 11)
+    let envelope = (envelopes["messages"] as? [[String: Any]])?.first
+    #expect(envelope?["uid"] as? Double == 11)
+    #expect(envelope?["recipients"] as? [String] == ["alex@example.invalid"])
     let flags = try await store.imapFlags(
       connection: id, address: "alex@example.invalid", generation: generation, session: session,
       uids: [11])
@@ -743,6 +746,12 @@ extension PrivateInboxTests {
         try await reading.examine("INBOX") == ImapSelection(uidValidity: 7, uidNext: 12, messages: 1))
       let newest = try await reading.envelopes(.newest(count: 200, total: 1))
       #expect(newest.map(\.uid) == [11] && newest.first?.subject == "Controlled IMAP")
+      // To with its group's member, Cc and Bcc, in order.
+      #expect(
+        newest.first?.recipients == [
+          "maya@example.invalid", "ben@example.invalid", "MAYA@example.invalid",
+          "secret@example.invalid",
+        ])
       #expect(try await reading.envelopes(.uids([11])).map(\.uid) == [11])
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])
       // A large folder whose UIDNEXT has not moved is read by its known flags alone.

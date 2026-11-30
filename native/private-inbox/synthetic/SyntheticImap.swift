@@ -41,7 +41,7 @@
     ) -> ImapEnvelope {
       ImapEnvelope(
         uid: uid, flags: [], received: 1_793_520_000_000, size: size, sender: sender,
-        address: address, subject: subject)
+        address: address, subject: subject, recipients: [])
     }
     static func messages(_ folder: String) throws -> [ImapEnvelope] {
       guard let found = folders.first(where: { $0.folder.name == folder }) else {
