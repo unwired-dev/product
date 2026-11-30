@@ -19,17 +19,21 @@ const graphRoot = 'https://graph.microsoft.com/v1.0';
 
 const listed =
   'id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories';
+const addressed = `${listed},toRecipients,ccRecipients,bccRecipients`;
+// Only Sent mail keeps its recipients, so no other folder's are asked for.
+const messageFields = (view: string) =>
+  graphFolder(view) === 'sentitems' ? addressed : listed;
 
 // A folder's newest messages, or older mail for a cache refill, newest first.
 export const graphMessages = (view: string, limit: number, until?: string) =>
-  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages?$select=${listed}&$orderby=receivedDateTime%20desc&$top=${limit}${until === undefined ? '' : `&$filter=receivedDateTime%20le%20${encodeURIComponent(until)}`}`;
+  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages?$select=${messageFields(view)}&$orderby=receivedDateTime%20desc&$top=${limit}${until === undefined ? '' : `&$filter=receivedDateTime%20le%20${encodeURIComponent(until)}`}`;
 
 // A full delta round over a folder; its last page links to the changes after it.
 export const graphDelta = (view: string) =>
   `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/delta?$select=${listed}&$orderby=receivedDateTime%20desc`;
 
 export const graphFolderMessage = (view: string, id: string) =>
-  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/${id}?$select=${listed},parentFolderId`;
+  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/${id}?$select=${messageFields(view)},parentFolderId`;
 
 export const graphMessage = (id: string) =>
   `${graphRoot}/me/messages/${id}?$select=body,from,toRecipients,ccRecipients,replyTo,internetMessageId,internetMessageHeaders,hasAttachments`;
@@ -69,9 +73,10 @@ export const graphFolders = `${graphRoot}/me/mailFolders?${folderFields}`;
 export const graphChildFolders = (id: string) =>
   `${graphRoot}/me/mailFolders/${id}/childFolders?${folderFields}`;
 
-// Graph's own search of every folder, ordered by sent time; a quote inside the query is escaped.
+// Graph's own search of every folder, so of Sent Items too, ordered by sent time; a quote inside
+// the query is escaped.
 export const graphSearch = (query: string, limit: number) =>
-  `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${query.replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${listed},parentFolderId&$top=${limit}`;
+  `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${query.replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${addressed},parentFolderId&$top=${limit}`;
 
 // Sent Items' copies of a message this device sent, by the Message-ID it wrote; a quote inside the
 // identifier is doubled, as OData requires.
@@ -141,6 +146,9 @@ const GraphListedSchema = Schema.Struct({
   isRead: Schema.optionalKey(Schema.Boolean),
   from: Schema.optionalKey(Schema.NullOr(RecipientSchema)),
   categories: Schema.optionalKey(Schema.Array(Schema.String)),
+  toRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
+  ccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
+  bccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
 });
 type GraphListed = typeof GraphListedSchema.Type;
 
@@ -485,7 +493,7 @@ export const decodeGraphSearch = json(
 // Inbox, and a search result's say where it is.
 export const listedMessage = (
   message: GraphListed,
-  labels = [
+  labels: readonly string[] = [
     'INBOX',
     ...(message.isRead === false ? ['UNREAD'] : []),
     ...categoryLabels(message.categories),
