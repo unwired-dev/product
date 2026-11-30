@@ -234,13 +234,14 @@ describe('the recipients IMAP mail keeps on the device', () => {
     );
   });
 
-  it('keeps none in history of a message moved out of Sent once its folder is checked again', async () => {
+  it('keeps none in history of a message moved out of Sent, as soon as the move is saved', async () => {
     expect.hasAssertions();
     const imap = createServer();
     imap.deliver('Sent', { subject: 'Moved', recipients });
     imap.deliver('Sent', { subject: 'Stays', recipients });
     const inbox = await opened(imap, 'Sent');
     await downloaded(imap, inbox);
+    const reading = vi.spyOn(imap.native, 'imapHistory');
     const moved = listed(inbox, 'Sent').filter(
       ({ subject }) => subject === 'Moved',
     );
@@ -248,6 +249,11 @@ describe('the recipients IMAP mail keeps on the device', () => {
       kind: 'move',
       destination: 'Archive',
     });
+    expect(saved(imap)).toStrictEqual([
+      ['Sent/Stays', kept],
+      ['Sent/Moved', undefined],
+    ]);
+    expect(reading).not.toHaveBeenCalled();
     inbox.forget();
     const relaunched = await opened(imap);
     await vi.waitFor(() => {
@@ -257,6 +263,22 @@ describe('the recipients IMAP mail keeps on the device', () => {
       ]);
     });
     relaunched.forget();
+  });
+
+  it('settles a move whose saved history cannot be read', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    imap.deliver('Sent', { subject: 'Moved', recipients });
+    const inbox = await opened(imap, 'Sent');
+    await downloaded(imap, inbox);
+    imap.segments.clear();
+    await inbox.organize(first(listed(inbox, 'Sent')), {
+      kind: 'move',
+      destination: 'Archive',
+    });
+    expect(ready(inbox.getSnapshot()).notice?.kind).toBe('done');
+    expect(imap.cache.document).not.toContain('"pending":[{');
+    expect(listed(inbox, 'Sent')).toStrictEqual([]);
   });
 
   it('leaves Sent rows and history stored without recipients as they are, and lists nothing again', async () => {

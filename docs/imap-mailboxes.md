@@ -213,10 +213,11 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   and Bcc, as [Gmail's Sent mail does](gmail-inbox.md#behavior). Each envelope read
   already carries them, so nothing more is requested, and those of mail elsewhere are
   dropped, also when that folder is the server's `\All` folder. A move out of it drops
-  them too; the moved message's row in Sent's downloaded history goes with that folder's
-  next expunge check, as any moved message's does. Which folder is Sent is what the last
-  folder listing said, so mail read between the server changing the mark and the next
-  listing follows the earlier one. The list is empty when the message names no address; a Sent row without it
+  them too, also from the message's row in Sent's downloaded history, which is saved
+  without them with the move and goes with that folder's next expunge check. Which
+  folder is Sent is what the last folder listing said when the rows are saved to the
+  cache or history, or when search results are published; a change of the mark applies
+  from the next listing. The list is empty when the message names no address; a Sent row without it
   was saved before [#3231](https://github.com/unwired-dev/product/issues/3231), or read
   while its folder was not marked, so its recipients are unknown and it is not listed
   again for them. They stay in the encrypted device-local cache, or only in memory for a
