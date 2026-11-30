@@ -648,6 +648,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
   ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+- **iPhone neutral device symbol:** the app draws SF Symbol
+  `laptopcomputer.and.iphone` as the system does, with the laptop cut away
+  behind the phone. The iPhone device detail's T2 frames show the same drawing,
+  as `Icon/laptopcomputer.and.iphone.system`, not the Components page's
+  composite, which draws the laptop's right edge and base behind the phone
+  ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
