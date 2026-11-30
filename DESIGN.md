@@ -648,6 +648,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   wide messages to the screen
   ([#2803](https://github.com/unwired-dev/product/issues/2803)).
 
+- **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
+  slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
+  the slot's width. The owner accepted it on 2026-11-30
+  ([#3217](https://github.com/unwired-dev/product/issues/3217)).
+
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
 
