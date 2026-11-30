@@ -2321,13 +2321,18 @@ export function createImapInbox(
       return organize(
         target.restore,
         {
-          kind: inSpam(target.original) ? 'spam' : 'restore',
+          // Back to Spam only after Not Spam; a Move to out of Spam is restored as any move.
+          kind:
+            notice?.action.kind === 'restore' && inSpam(target.original)
+              ? 'spam'
+              : 'restore',
           destination: target.original.folder,
         },
         { undoing: true },
       );
     }
     const withdrawn = () => {
+      restoring.delete(target.id);
       if (noticed === target) {
         notice = undefined;
         noticed = undefined;

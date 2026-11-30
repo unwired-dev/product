@@ -690,7 +690,7 @@ downloaded attachment's menu is titled with its file name and offers **Quick Loo
 message body and plain-text link spans have no app context menu yet.
 
 A change shows at once with **Saving the change on this device…** until local
-storage confirms it. It then becomes a durable **Pending Provider Action** before
+storage confirms it; on the Mac a move shows only its toast. It then becomes a durable **Pending Provider Action** before
 Gmail is asked. A current Gmail request may finish before the local save completes;
 **Saving** remains visible until the change is durable. Gmail's answer replaces
 the pending change. Changes are

@@ -89,8 +89,10 @@ type Mailbox = Awaited<
   ReturnType<typeof gmailMailbox | typeof microsoftMailbox | typeof imapMailbox>
 >;
 
+type Opened = Pick<Mailbox, 'inbox' | 'provider'>;
+
 // The connection the reader belongs to, with its provider.
-const connected = ({ inbox, provider }: Mailbox) => {
+const connected = ({ inbox, provider }: Opened) => {
   const single = singleMailbox(inbox, 'mailbox');
   let shown = single.getSnapshot().map((each) => ({ ...each, provider }));
   return {
@@ -106,7 +108,7 @@ const connected = ({ inbox, provider }: Mailbox) => {
 };
 
 describe('moving to Spam from the Mac reader', () => {
-  const reader = async (mailbox: Mailbox, id: string, folder?: string) => {
+  const reader = async (mailbox: Opened, id: string, folder?: string) => {
     const onClose = jest.fn<undefined, []>();
     const app = await render(
       <InboxProvider mailboxes={connected(mailbox)}>
@@ -217,6 +219,38 @@ describe('moving to Spam from the Mac reader', () => {
   );
 
   /* oxlint-enable vitest/max-expects */
+
+  it('leaves the list silent while the move is being saved', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const id = gmail.deliver({ subject: 'Lunch on Friday' });
+    const { commitMailbox } = gmail.native;
+    let saved = Promise.resolve();
+    let save: () => void = () => undefined;
+    const inbox = createInboxStore({
+      ...gmail.native,
+      commitMailbox: async (...change) => {
+        await saved;
+        return commitMailbox(...change);
+      },
+    });
+    await inbox.load();
+    const { app, more } = await reader({ inbox, provider: 'gmail' }, id);
+    await more();
+    // oxlint-disable-next-line promise/avoid-new -- Hold the save to see the list during it.
+    saved = new Promise((resolve) => {
+      save = resolve;
+    });
+    await chooseMenuItem('Move to Spam');
+    expect(inbox.getSnapshot()).toMatchObject({ saving: 1 });
+    const list = within(screen.getByTestId('list'));
+    expect(list.queryByText(/Saving/u)).toBeNull();
+    await act(async () => {
+      save();
+      await saved;
+    });
+    await app.unmount();
+  });
 
   it('leaves Move to Spam out where the connection has no Spam folder', async () => {
     expect.hasAssertions();

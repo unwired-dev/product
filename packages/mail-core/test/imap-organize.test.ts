@@ -433,6 +433,32 @@ describe('organizing IMAP mail', () => {
     },
   );
 
+  it('restores a move out of Spam on Undo, and withdraws Not Spam offline without leaving it under way', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Junk', { subject: 'Filed' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await inbox.openFolder('Junk');
+    const message = first(folderMessages(inbox.folder('Junk')));
+    await inbox.organize(message, { kind: 'move', destination: 'Projects' });
+    await inbox.undo();
+    // Only Undo of Not Spam is the spam outcome, which the phone's toast would offer to undo.
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      undo: false,
+      notice: { action: { kind: 'restore' }, undoing: true },
+    });
+    imap.server.failure = 'offline';
+    const back = first(folderMessages(inbox.folder('Junk')));
+    await inbox.organize(back, action(inbox.getSnapshot(), back, 'restore'));
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      undo: true,
+      organizing: expect.arrayContaining([back.id]) as unknown,
+    });
+    await inbox.undo();
+    expect(ready(inbox.getSnapshot())).not.toHaveProperty('organizing.0');
+  });
+
   it('shows read state at once, applies it at the server and keeps it after the next synchronization', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
