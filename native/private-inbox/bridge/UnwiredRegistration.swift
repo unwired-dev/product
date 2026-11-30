@@ -1910,7 +1910,7 @@ extension UnwiredRegistration {
     }
   }
 
-  // Resolves as `openMailbox` does, without its revocation query: a lookup asks the backend nothing.
+  // Resolves as `openMailbox` does, without its revocation query, so a lookup asks no backend.
   @objc(openCachedMailbox:resolver:rejecter:)
   func openCachedMailbox(
     _ connection: String, resolve: @escaping RCTPromiseResolveBlock,
