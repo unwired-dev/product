@@ -523,7 +523,7 @@ function RemoveDevice({
   readonly busy: boolean;
   readonly device: TrustedDevice;
   readonly failure: RevocationFailure | undefined;
-  readonly onRemoval: (removal: Removal | undefined) => void;
+  readonly onRemoval: (removal: Removal) => void;
   readonly removal: Removal | undefined;
   readonly store: Registration;
 }) {
@@ -552,7 +552,6 @@ function RemoveDevice({
           onPress={() => {
             const state = store.getSnapshot();
             if (!state.busy) {
-              onRemoval(undefined);
               setConfirming(state.snapshot);
             }
           }}>
@@ -691,6 +690,16 @@ export function useTrustedDeviceDetail({
   if (opened?.open === true && device === undefined) {
     setOpened({ ...opened, open: false });
   }
+  // A preparation that ends behind another device's detail closes it, since Account & Devices says
+  // the outcome.
+  const onRemoval = (next: Removal) => {
+    setRemoval(next);
+    if (!next.preparing) {
+      setOpened(
+        (last) => last && { ...last, open: last.open && last.id === next.id },
+      );
+    }
+  };
   const close = () => {
     setOpened((last) => last && { ...last, open: false });
   };
@@ -718,7 +727,7 @@ export function useTrustedDeviceDetail({
                 button={button}
                 device={device}
                 failure={revocationFailure}
-                onRemoval={setRemoval}
+                onRemoval={onRemoval}
                 removal={removal}
                 store={store}
               />

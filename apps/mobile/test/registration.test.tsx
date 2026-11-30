@@ -5210,6 +5210,63 @@ describe('product registration', () => {
     await expect(
       screen.findByRole('header', { name: 'Sync is on' }),
     ).resolves.toBeVisible();
+    // A preparation that fails behind another device's detail returns to Account & Devices with it,
+    // and stays in the tried device's detail after another device's confirmation is cancelled.
+    const { revokeTrustedDevice } = store;
+    const entered = Promise.withResolvers<undefined>();
+    const held = jest
+      .spyOn(store, 'revokeTrustedDevice')
+      .mockImplementationOnce(async (id) => {
+        await entered.promise;
+        await revokeTrustedDevice(id);
+      });
+    const back = () =>
+      act(async () => {
+        await fireEvent(
+          screen.getByTestId('trusted-device-detail'),
+          'dismissed',
+          { nativeEvent: { dismissCount: 1 } },
+        );
+      });
+    const confirmation = async (name: string, choice: string) => {
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', {
+            name: english('revocation.remove', { name }),
+          }),
+        );
+      });
+      await act(async () => {
+        await fireEvent.press(
+          within(screen.getByTestId('device-removal-confirmation')).getByRole(
+            'button',
+            { name: choice },
+          ),
+        );
+      });
+    };
+    const tried = syntheticTrustedDevice.name;
+    const other = syntheticSecondTrustedDevice.name;
+    await openDevice(tried);
+    await confirmation(tried, english('revocation.remove', { name: tried }));
+    await back();
+    await openDevice(other);
+    synthetic.sync.offline = true;
+    await act(async () => {
+      entered.resolve(undefined);
+      await held.mock.results[0]?.value;
+    });
+    synthetic.sync.offline = false;
+    const failure = english('revocation.prepare-failed');
+    expect(screen.queryByTestId('trusted-device-detail')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(failure);
+    await openDevice(other);
+    await confirmation(other, english('revocation.cancel'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await back();
+    await openDevice(tried);
+    expect(screen.getByRole('alert')).toHaveTextContent(failure);
+    await back();
     let latest = recoveryKey;
     for (const { name } of [
       syntheticTrustedDevice,
