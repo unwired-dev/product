@@ -36,6 +36,7 @@ import type {
   ViewEntry,
 } from './provider-reader.ts';
 
+import { recipientAddresses } from './drafts.ts';
 import { foldDue, foldStep, recorded } from './gmail-history.ts';
 import {
   graphSegmentNames,
@@ -119,11 +120,33 @@ import { parseMime } from './mime.ts';
 
 const decodeMime = Schema.decodeUnknownEffect(Schema.String);
 
-const folderMessage = (
-  message: Parameters<typeof listedMessage>[0],
-  view: string,
-) =>
-  listedMessage(message, [
+type Listed = Parameters<typeof listedMessage>[0];
+
+// A listed message with whom Sent mail was addressed to. A page of a listing begun before Graph
+// was asked for recipients names none, so they stay unknown.
+const addressedMessage = (message: Listed, labels: string[]) => {
+  const { toRecipients, ccRecipients, bccRecipients } = message;
+  const known =
+    labels.includes('SENT') &&
+    toRecipients !== undefined &&
+    ccRecipients !== undefined &&
+    bccRecipients !== undefined;
+  return {
+    ...listedMessage(message, labels),
+    ...(known
+      ? {
+          recipients: recipientAddresses(
+            [...toRecipients, ...ccRecipients, ...bccRecipients].map(
+              ({ emailAddress }) => emailAddress.address ?? '',
+            ),
+          ),
+        }
+      : {}),
+  };
+};
+
+const folderMessage = (message: Listed, view: string) =>
+  addressedMessage(message, [
     view,
     ...(message.isRead === false ? ['UNREAD'] : []),
     ...categoryLabels(message.categories),
@@ -797,7 +820,7 @@ export function createGraphReader(
     const roles = yield* folderRoles(scope);
     return {
       messages: page.value.map((message) =>
-        listedMessage(message, [
+        addressedMessage(message, [
           ...graphLabels(message.parentFolderId, message.isRead, roles),
           ...categoryLabels(message.categories),
         ]),

@@ -104,6 +104,111 @@ const throttledPolling = (
   },
 });
 
+const recipients = {
+  to: ['maya@example.invalid', 'ben@example.invalid'],
+  cc: ['MAYA@example.invalid', '/o=ExchangeLabs/cn=Recipients/cn=ben'],
+  bcc: ['secret@example.invalid'],
+};
+const keptRecipients = [
+  'maya@example.invalid',
+  'ben@example.invalid',
+  'secret@example.invalid',
+];
+// The recipients each message `messages` lists keeps, by ID.
+const recipientsIn = (
+  messages: ReadonlyArray<
+    Readonly<{ id: string; recipients?: readonly string[] }>
+  >,
+) => new Map(messages.map((message) => [message.id, message.recipients]));
+// The requests that asked Graph whom messages were addressed to.
+const recipientReads = (graph: Graph) =>
+  graph.requests.filter(
+    ({ searchParams }) =>
+      searchParams.get('$select')?.includes('Recipients') === true,
+  );
+
+// Graph as asked before rows kept recipients: no request selects them.
+const unaddressed = (graph: Graph): Graph['native'] => ({
+  ...graph.native,
+  graphRequest: (url, owner) =>
+    graph.native.graphRequest(
+      url.replace(',toRecipients,ccRecipients,bccRecipients', ''),
+      owner,
+    ),
+});
+
+describe('the recipients Microsoft mail keeps on the device', () => {
+  it('keeps To, Cc and Bcc of Sent Items only, through delta rounds, search and relaunch', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 2 });
+    const projects = graph.createFolder('Projects');
+    const received = graph.deliver({ subject: 'Plan', recipients });
+    const filed = graph.deliver({
+      subject: 'Plan',
+      recipients,
+      folder: projects,
+    });
+    const sent = graph.deliver({
+      subject: 'Plan',
+      recipients,
+      folder: 'sentitems',
+    });
+    const toNobody = graph.deliver({ folder: 'sentitems' });
+    const inbox = await opened(graph.native);
+    await inbox.openView(projects);
+    expect(recipientReads(graph)).toHaveLength(0);
+    expect(
+      recipientsIn([
+        ...ready(inbox.getSnapshot()).messages,
+        ...view(inbox, projects).messages,
+      ]),
+    ).toStrictEqual(
+      new Map([
+        [received, undefined],
+        [filed, undefined],
+      ]),
+    );
+
+    await inbox.openView('SENT');
+    expect(recipientsIn(view(inbox, 'SENT').messages)).toStrictEqual(
+      new Map([
+        [toNobody, []],
+        [sent, keptRecipients],
+      ]),
+    );
+    const found = await inbox.searchGmail('Plan');
+    expect(found).toMatchObject({
+      messages: [{ id: sent, recipients: keptRecipients }, { id: filed }],
+    });
+    expect(found).not.toHaveProperty('messages[1].recipients');
+
+    const later = graph.deliver({ recipients, folder: 'sentitems' });
+    await inbox.load();
+    const relaunched = await opened(graph.native);
+    expect(recipientsIn(view(relaunched, 'SENT').messages)).toStrictEqual(
+      new Map([
+        [later, keptRecipients],
+        [toNobody, []],
+        [sent, keptRecipients],
+      ]),
+    );
+  });
+
+  it('never reads a Sent row stored without recipients as addressed to nobody, and lists nothing again', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const sent = graph.deliver({ recipients, folder: 'sentitems' });
+    const older = await opened(unaddressed(graph));
+    await older.openView('SENT');
+    const listed = listings(graph, 'sentitems').length;
+    const inbox = await opened(graph.native);
+    expect(recipientsIn(view(inbox, 'SENT').messages)).toStrictEqual(
+      new Map([[sent, undefined]]),
+    );
+    expect(listings(graph, 'sentitems')).toHaveLength(listed);
+  });
+});
+
 describe('browsing Microsoft mail folders', () => {
   /* oxlint-disable vitest/max-expects -- each journey follows one folder through its changes */
   it('lists each folder from its own delta checkpoint and keeps it current through changes and relaunch', async () => {
