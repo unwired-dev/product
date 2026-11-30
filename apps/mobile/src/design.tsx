@@ -325,6 +325,8 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   chipTarget: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
+  // Layout passes through to the button, as if this view were not there.
+  buttonResponder: { display: 'contents' },
   buttonTarget: { minHeight: 44, justifyContent: 'center' },
   buttonFill: {
     minHeight: 28,
@@ -1140,37 +1142,44 @@ export function Button({
   const text = <Text style={[labelStyle, { color }]}>{label}</Text>;
   const matched = inline ? true : { vertical: true };
   return (
-    // The page already applies the safe area; a second inset would narrow and move the button.
-    <Host
-      key={`${fontScale} ${width}`}
-      ignoreSafeArea="all"
-      matchContents={matched}>
-      <SwiftUIButton
-        role={destructive ? 'destructive' : 'default'}
-        onPress={onPress}
-        modifiers={[
-          buttonStyle('plain'),
-          inactive(disabled),
-          spokenLabel(accessibilityLabel ?? label),
-        ]}>
-        <RNHostView
-          boundedByHost
-          matchContents={matched}>
-          <View
-            accessibilityElementsHidden
-            style={[
-              compact ? styles.buttonTarget : [styles.button, filled],
-              { opacity: disabled ? 0.8 : 1 },
-            ]}>
-            {compact ? (
-              <View style={[styles.buttonFill, filled]}>{text}</View>
-            ) : (
-              text
-            )}
-          </View>
-        </RNHostView>
-      </SwiftUIButton>
-    </Host>
+    // SwiftUI runs the press, outside React Native's responder system. This claims the touch as the
+    // responder, so a scroll view with `handled` taps keeps the keyboard up.
+    <View
+      onStartShouldSetResponder={() => !disabled}
+      style={styles.buttonResponder}>
+      {/* The button fills its React Native frame; the host's own safe area inset would narrow and
+          move it. */}
+      <Host
+        key={`${fontScale} ${width}`}
+        ignoreSafeArea="all"
+        matchContents={matched}>
+        <SwiftUIButton
+          role={destructive ? 'destructive' : 'default'}
+          onPress={onPress}
+          modifiers={[
+            buttonStyle('plain'),
+            inactive(disabled),
+            spokenLabel(accessibilityLabel ?? label),
+          ]}>
+          <RNHostView
+            boundedByHost
+            matchContents={matched}>
+            <View
+              accessibilityElementsHidden
+              style={[
+                compact ? styles.buttonTarget : [styles.button, filled],
+                { opacity: disabled ? 0.8 : 1 },
+              ]}>
+              {compact ? (
+                <View style={[styles.buttonFill, filled]}>{text}</View>
+              ) : (
+                text
+              )}
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
   );
 }
 
