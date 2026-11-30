@@ -117,6 +117,7 @@ import {
   record,
   redo,
   replaceSelection,
+  plainText,
   selectedText,
   setBlockKind,
   setLink,
@@ -4245,13 +4246,18 @@ function Editor({
       }),
     [commitHistory, store],
   );
-  // Files become attachments; images placed inline go at the caret, replacing any selection.
-  const addFiles = (files: readonly PickedFile[], inline: boolean) => {
+  // Files become attachments; images placed inline go at the caret or at `at`, replacing any
+  // selection.
+  const addFiles = (
+    files: readonly PickedFile[],
+    inline: boolean,
+    at?: Selection,
+  ) => {
     if (files.length === 0 || discarded.current || pausedNow.current) {
       return;
     }
     const prepared = prepareFiles(authored.current, {
-      selection: selectionNow.current,
+      selection: at ?? selectionNow.current,
       files,
       inline,
     });
@@ -4265,20 +4271,26 @@ function Editor({
       void store.importAsset(asset, file.source, { keep: true });
     }
   };
-  const choose = async (source: PickSource, inline: boolean) => {
+  // Images chosen for `at` go there, unless the body's text changed meanwhile.
+  const choose = async (
+    source: PickSource,
+    inline: boolean,
+    at?: Selection,
+  ) => {
     if (discarded.current) {
       return;
     }
-    addFiles(
-      await store.pick(
-        source,
-        () =>
-          lifetime.current.mounted &&
-          lifetime.current.finishing === 0 &&
-          !discarded.current,
-      ),
-      inline,
+    const text = plainText(textOf(authored.current.body));
+    const files = await store.pick(
+      source,
+      () =>
+        lifetime.current.mounted &&
+        lifetime.current.finishing === 0 &&
+        !discarded.current,
     );
+    if (at === undefined || plainText(textOf(authored.current.body)) === text) {
+      addFiles(files, inline, at);
+    }
   };
   // Removes files `ids` as one edit.
   const removeAssets = (ids: readonly string[]) => {
@@ -4790,7 +4802,8 @@ function Editor({
     selectionNow.current = at;
     place(at);
     runSlash(choice.kind, {
-      add: (source, inline) => void choose(source, inline),
+      add: (source, inline) =>
+        void choose(source, inline, inline ? at : undefined),
       generate: () => writingTools.current?.openPrompt(),
       capture: captureText,
     });

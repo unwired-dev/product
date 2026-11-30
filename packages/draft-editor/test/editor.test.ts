@@ -1884,6 +1884,29 @@ describe('the Tiptap evaluation page', () => {
     });
   });
 
+  it('adds an image where the host says, in the body it was chosen for, wherever the selection moved', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('ab'));
+    const add = (revision: number) => {
+      page.command({
+        type: 'add',
+        images: [photo],
+        attachments: [],
+        at: { revision, offset: 1 },
+      });
+    };
+    page.editor.commands.selectAll();
+    add(1);
+    expect(page.editor.getText()).toBe('ab');
+    add(0);
+    expect(bodyOf(page)).toStrictEqual([
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'a' }, { text: '\uFFFC', image: photo }, { text: 'b' }],
+      },
+    ]);
+  });
+
   it('adds, removes and converts Inline Images and Attachments as one undoable edit each', async () => {
     expect.hasAssertions();
     const page = await open(paragraphs('ab'));

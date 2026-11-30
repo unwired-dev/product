@@ -382,12 +382,20 @@ function EvaluationEditor({
     [store],
   );
   // Files the person chose become Attachments, and images placed inline go at the page's
-  // selection, as one edit in the page; native code then imports their bytes.
-  const add = async (from: PickSource, inline: boolean) => {
+  // selection, or at `at` while the body is the one it was chosen in, as one edit in the page;
+  // native code then imports their bytes.
+  const add = async (
+    from: PickSource,
+    inline: boolean,
+    at?: Readonly<{ revision: number; offset: number }>,
+  ) => {
     const files = await store.pick(
       from,
       () => mounted.current && !pageStopped.current && !busy.current,
     );
+    if (at !== undefined && at.revision !== bodyRevision.current) {
+      return;
+    }
     // A pasted image has no name of its own, as in the current composer.
     const imports = files.map((picked) => {
       const file =
@@ -409,6 +417,7 @@ function EvaluationEditor({
         attachments: imports
           .filter((each) => !inlined.includes(each))
           .map(({ asset }) => asset),
+        ...(at === undefined ? {} : { at }),
       });
     }
     for (const { asset, file } of imports) {
@@ -449,7 +458,9 @@ function EvaluationEditor({
   // An Insert command or writing tool chosen in the menu, which runs once the page reports the edit
   // the choice's replacement made; a page that refused it as stale runs none.
   const slashNext =
-    useRef<Readonly<{ revision: number; kind: SlashCommand }>>(undefined);
+    useRef<Readonly<{ revision: number; kind: SlashCommand; start: number }>>(
+      undefined,
+    );
   // Choosing a block removes the query and sets the caret's block as one edit in the page, so one
   // Undo restores the text as typed. An Insert command or writing tool removes the query and then
   // runs as from the format bar.
@@ -477,7 +488,11 @@ function EvaluationEditor({
         end: choice.query.start,
       },
     });
-    slashNext.current = { revision: reported.revision, kind: choice.kind };
+    slashNext.current = {
+      revision: reported.revision,
+      kind: choice.kind,
+      start: choice.query.start,
+    };
   };
   useEffect(() => {
     if (ready && previews.current.size > 0) {
@@ -525,7 +540,14 @@ function EvaluationEditor({
       !busy.current
     ) {
       runSlash(pending.kind, {
-        add: (source, inline) => void add(source, inline),
+        add: (source, inline) =>
+          void add(
+            source,
+            inline,
+            inline
+              ? { revision: bodyRevision.current, offset: pending.start }
+              : undefined,
+          ),
         generate: () => writingTools.current?.openPrompt(),
         capture: (purpose) => {
           capture({ purpose });

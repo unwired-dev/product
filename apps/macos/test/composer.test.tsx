@@ -2956,6 +2956,43 @@ describe('composing Drafts', () => {
       await press('Undo');
       expect(lines()).toStrictEqual(['Hi', '/ins']);
 
+      // It goes there though the selection moved while the panel opened, unless the text changed.
+      const pick = jest.spyOn(storage.native, 'pickDraftFiles');
+      const chart = {
+        uri: 'file:///chart.png',
+        name: 'chart.png',
+        type: 'image/png',
+      };
+      const insertHeld = async () => {
+        let release: (files: ReadonlyArray<typeof chart>) => void = ignore;
+        const held = new Promise<ReadonlyArray<typeof chart>>((resolve) => {
+          release = resolve;
+        });
+        pick.mockReturnValueOnce(held);
+        await type('Hi');
+        await typeEach('Hi', '\n/ins');
+        await key('Enter');
+        return async () => {
+          await act(async () => {
+            release([chart]);
+            await held;
+          });
+        };
+      };
+      const chosen = await insertHeld();
+      await fireEvent(body(), 'selectionChange', {
+        nativeEvent: { selection: { start: 0, end: 3 } },
+      });
+      await chosen();
+      await waitFor(() => {
+        expect(lines()).toStrictEqual(['Hi', '\uFFFC']);
+      });
+      const late = await insertHeld();
+      await type('Hi\nMaya');
+      await late();
+      expect(lines()).toStrictEqual(['Hi', 'Maya']);
+      pick.mockRestore();
+
       // Attach File… attaches, and a click chooses it.
       storage.addFile('file:///plan.pdf', 'plan');
       storage.pickNext('files', [

@@ -1015,7 +1015,7 @@ describe('the Tiptap evaluation composer', () => {
     await report({});
     const paragraph = (text: string) => ({
       kind: 'paragraph' as const,
-      spans: text === '' ? [] : [{ text }],
+      spans: [{ text }].filter((span) => span.text !== ''),
     });
     const lines = (text: string): SemanticDocument => {
       const [first = '', ...rest] = text.split('\n');
@@ -1086,6 +1086,32 @@ describe('the Tiptap evaluation composer', () => {
         'chart.png',
       ]);
     });
+    // The page places it where the / was, in the body without the query.
+    const adds = () =>
+      injectedScripts.filter((script) => script.includes('"type":"add"'));
+    expect(adds().at(-1)).toContain(
+      `"at":{"revision":${revision()},"offset":3}`,
+    );
+
+    // Text typed while the panel opened leaves the image out.
+    const pick = jest.spyOn(storage.native, 'pickDraftFiles');
+    let release: (files: readonly unknown[]) => void = () => undefined;
+    const held = new Promise<readonly unknown[]>((resolve) => {
+      release = resolve;
+    });
+    pick.mockReturnValueOnce(held);
+    await chooseTyped('/ins');
+    await removed();
+    const added = adds();
+    await show('Hi\nMaya');
+    await act(async () => {
+      release([
+        { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
+      ]);
+      await held;
+    });
+    expect(adds()).toStrictEqual(added);
+
     // Attach File… attaches.
     storage.addFile('file:///plan.pdf', 'plan');
     storage.pickNext('files', [
@@ -1100,7 +1126,7 @@ describe('the Tiptap evaluation composer', () => {
     });
 
     // A removal the page reports once Close started runs none.
-    const pick = jest.spyOn(storage.native, 'pickDraftFiles');
+    pick.mockClear();
     await chooseTyped('/att');
     await press('Close', false);
     await removed();

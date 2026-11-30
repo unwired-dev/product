@@ -1,5 +1,6 @@
 ---
 '@private-email/macos': minor
+'@private-email/draft-editor': patch
 '@private-email/localization': patch
 ---
 

@@ -337,7 +337,8 @@ move the highlight, Return, Tab or a click sets the caret's block as the Text
 style pop-up does and removes the slash query as one Undo step. An Insert row or
 Writing tool removes the query as its own Undo step, then opens the format bar's
 open panel or runs as its Writing tools item does: an inline image goes where the
-`/` was, and a text tool rewrites the whole authored body. Escape,
+`/` was, wherever the selection moves before the panel closes, and is left out if
+the body's text changes first; a text tool rewrites the whole authored body. Escape,
 deleting the `/`, moving the caret or leaving the body closes the menu. VoiceOver
 hears **Slash commands** as it opens and each highlighted row, a Basic Block with
 its marker.
