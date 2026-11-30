@@ -203,10 +203,11 @@ const styles = StyleSheet.create({
   toastSymbol: { width: 22, alignItems: 'center' },
   toastMessage: { flexShrink: 1 },
   toastMessageText: { ...textStyles.title3Emphasized },
-  // 6pt more before the action; its 28pt target extends 3pt above and below the 22pt label.
+  // The frames' 26pt before the action: the 6pt spacer and the gap on both its sides. Its 28pt
+  // target extends 3pt above and below the 22pt label.
   toastAction: {
     minHeight: 28,
-    marginLeft: 6,
+    marginLeft: 16,
     marginVertical: -3,
     justifyContent: 'center',
     outlineWidth: 2,
