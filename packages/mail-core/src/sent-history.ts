@@ -87,6 +87,26 @@ const answered = (
   };
 };
 
+// Adds the Sent mail of each segment not read yet; false once one is missing.
+const readInto = Effect.fnUntraced(function* <E>(
+  segments: Map<string, readonly GmailMessage[]>,
+  names: readonly string[],
+  read: (
+    name: string,
+  ) => Effect.Effect<Option.Option<readonly GmailMessage[]>, E>,
+) {
+  for (const name of names) {
+    if (!segments.has(name)) {
+      const segment = yield* read(name);
+      if (Option.isNone(segment)) {
+        return false;
+      }
+      segments.set(name, segment.value.filter(isSent));
+    }
+  }
+  return true;
+});
+
 // Reads the mailbox's saved document and every segment it names. A segment a concurrent commit
 // replaced is looked for again in the newer document, and those already read are kept, as a
 // segment's content never changes. Undefined when the mailbox is no longer open here.
@@ -128,17 +148,11 @@ export const latestSentIn = Effect.fnUntraced(function* <E>(
     }
     tried = cache;
     const histories = sentHistories(document);
-    let complete = true;
-    for (const name of histories.flatMap(segmentNames)) {
-      if (!segments.has(name)) {
-        const segment = yield* read(cache, name);
-        if (Option.isNone(segment)) {
-          complete = false;
-          break;
-        }
-        segments.set(name, segment.value.filter(isSent));
-      }
-    }
+    const complete = yield* readInto(
+      segments,
+      histories.flatMap(segmentNames),
+      (name) => read(cache, name),
+    );
     if (complete) {
       return answered(
         [
