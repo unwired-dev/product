@@ -34,7 +34,9 @@ owns this specification and roadmap reconciliation.
   [acceptance of 30 November 2026](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#imap-and-smtp-certification-acceptance-2026-11-30).
 - Support personal Outlook.com and work/school Microsoft 365 mailboxes. Test and
   certify on personal accounts only (owner decision of 13 November 2026);
-  work/school accounts are supported without their own qualification.
+  work/school accounts are supported without their own qualification. The owner
+  [accepted the recorded personal Outlook.com evidence](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#personal-outlookcom-certification-acceptance-2026-11-30)
+  for #637 on 30 November 2026.
 - Defer shared and delegated Microsoft mailboxes.
 - Keep Google and Apple Product Sign-In. Microsoft mailbox authorization is
   separate; Microsoft Product Sign-In and linking remain follow-up work in
@@ -297,7 +299,9 @@ relaunch and multiple Mailbox Connections. Existing real-Gmail
 performance [#626](https://github.com/unwired-dev/product/issues/626) work does not
 substitute for equivalent evidence for IMAP/SMTP and Microsoft mail. For IMAP/SMTP,
 the [certification status](../imap-mailboxes.md#certification-status) lists the
-scenarios the owner accepted without that evidence.
+scenarios the owner accepted without that evidence. The
+[Outlook.com certification status](../microsoft-mail.md#certification-status) lists
+the remaining Microsoft checks for public release.
 
 Implementation, deterministic tests and real provider/native qualification are
 separate statuses. Prototype features and closed prototype tickets do not prove

@@ -431,15 +431,37 @@ first, then adds Gmail. On iPhone it also searches for a folder with no match in
 the **Move to…** sheet, checks that the search field and explanation stay above
 the software keyboard, dismisses the sheet and reads the message after relaunch.
 
-These are deterministic and mocked evidence. Real Microsoft authorization and
-Graph transport on packaged hosts remain release checks on a personal account
-(work/school accounts and tenant restrictions are covered by the mocked evidence
-only, per the [launch scope](product/power-user-launch.md)), as do
-confirming that Microsoft keeps a sent message's Message-ID in Sent Items (otherwise an
-unknown outcome safely stays unknown), Bcc and threading in Outlook, and native
-iPhone, iPad and Mac send journeys, in
-[#637](https://github.com/unwired-dev/product/issues/637) and the launch
-qualification [#855](https://github.com/unwired-dev/product/issues/855).
+These are deterministic and mocked checks. See [Certification status](#certification-status)
+for the live coverage on packaged hosts and the remaining release checks.
+
+## Certification status
+
+On 30 November 2026 the owner accepted the recorded personal Outlook.com evidence for
+[#637](https://github.com/unwired-dev/product/issues/637). The protected Release builds
+on iPhone and iPad simulators exercised Outlook.com connection, receipt and reading,
+organizing and search, sending and replying, and small and large attachments. The
+[protected runs](#protected-outlookcom-runs) record each build, result and limitation.
+
+The outstanding checks remain open for public release under
+[#855](https://github.com/unwired-dev/product/issues/855):
+
+- The live Mac mail loop, including connect, read, send and reply in
+  [#3072](https://github.com/unwired-dev/product/issues/3072), then organizing, search,
+  and attachments. Microsoft did not send the verification code during the Mac attempts.
+- Token renewal after confirmed expiry on iPhone, iPad and Mac, plus revocation and
+  reauthorization on iPad and Mac. The iPhone run observed revocation and reauthorization.
+- Live **Delivery unknown** recovery, including whether Graph preserves the submitted
+  Message-ID in Sent Items and whether recovery avoids duplicate delivery. Verify remaining
+  Bcc and reply threading coverage in the native send journeys.
+- Credential handling for the iPad organize, search and small-attachment runs with
+  incomplete screenshot evidence.
+- Large-send interruptions and Outlook Drafts cleanup, including the unobserved iPad
+  Drafts check, under
+  [#917](https://github.com/unwired-dev/product/issues/917) and
+  [#1282](https://github.com/unwired-dev/product/issues/1282).
+
+Live qualification covers personal accounts. Work/school accounts and tenant policy
+have mocked coverage under the [launch scope](product/power-user-launch.md).
 
 ## Protected Outlook.com runs
 
