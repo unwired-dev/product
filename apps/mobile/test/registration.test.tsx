@@ -2272,9 +2272,13 @@ describe('product registration', () => {
         'Unread. Maya Chen. Studio review. In alex@example.invalid. Saved on this device',
       ]);
     });
-    expect(screen.getByRole('tab', { name: 'Current Mailbox' })).toBeSelected();
+    expect(
+      screen.getByRole('radio', { name: 'Current Mailbox' }),
+    ).toBeChecked();
     await act(async () => {
-      await fireEvent.press(screen.getByRole('tab', { name: 'All Mailboxes' }));
+      await fireEvent.press(
+        screen.getByRole('radio', { name: 'All Mailboxes' }),
+      );
     });
     await waitFor(() => {
       expect(rows()).toStrictEqual([
@@ -2284,12 +2288,12 @@ describe('product registration', () => {
     });
     await act(async () => {
       await fireEvent.press(
-        screen.getByRole('tab', { name: 'Current Mailbox' }),
+        screen.getByRole('radio', { name: 'Current Mailbox' }),
       );
     });
     await press('All Inboxes');
     // All Inboxes already searches every Inbox, so it offers no choice.
-    expect(screen.queryByRole('tab', { name: 'All Mailboxes' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'All Mailboxes' })).toBeNull();
 
     // The unified Inbox's filter can leave a mailbox out; filtering off lists it again.
     const toggleFilter = async () => {
