@@ -330,7 +330,13 @@ shows it yet, and nothing asks for `gmail.settings.basic` yet.
 
 The Inbox lists **Durable Message Metadata** for Gmail's `INBOX` label: sender,
 address, subject, Gmail's snippet, received time, unread state and Gmail's label
-IDs. Rows are grouped under Today, Yesterday, Last Week and month dividers by
+IDs. A message Gmail labels `SENT`, in any view, search result or downloaded history, also
+keeps `recipients`: the addresses in its To, Cc and Bcc, each once without regard to case and
+without display names, read as Reply All reads them. The list is empty when the message names
+no address; a row without it is other mail, or Sent mail saved before
+[#3223](https://github.com/unwired-dev/product/issues/3223) whose recipients are unknown, and is
+not listed again for them. Like the rest of the metadata, they stay in the encrypted device-local
+cache. Rows are grouped under Today, Yesterday, Last Week and month dividers by
 the day they arrived in the device's time zone; a row shows the time today,
 Yesterday for the prior day, the weekday within the last week and the date before
 that. The reader's header on Mac and iPad names the same day: `Today, 8:12`,

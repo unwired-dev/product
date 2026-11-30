@@ -509,6 +509,9 @@ export function createSyntheticGmail({
         headers: [
           { name: 'From', value: message.from },
           { name: 'Subject', value: message.subject },
+          ...message.headers.filter(({ name }) =>
+            params.getAll('metadataHeaders').includes(name),
+          ),
         ],
       },
     });
