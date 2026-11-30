@@ -853,8 +853,8 @@ stays on #632 refer to this section:
 | **Share** and every Save action, including Save to Downloads; attachments over the 25 MiB limit          | Accepted; behavior of the app rather than of a provider                                               |
 | Push wakes                                                                                               | Not applicable; wakes support Gmail only                                                              |
 
-Every other gap in the records is neither accepted nor waived, and #855's journey criteria
-still apply to it:
+Every other gap in the records is neither accepted nor waived, and #855's existing criteria
+still apply to those they cover:
 
 - Mac runs of **Delivery unknown** and an interrupted move.
 - Reply All, Cc and Bcc, and loading remote images.
