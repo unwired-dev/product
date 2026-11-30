@@ -3949,7 +3949,7 @@ final class InboxTests: XCTestCase {
     try audit(app, "Reader", monograms: 1)
 
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
-    // the commands; Cancel closes the palette.
+    // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
     submit("Move to", into: query, in: app)

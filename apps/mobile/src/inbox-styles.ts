@@ -58,28 +58,11 @@ export const styles = StyleSheet.create({
     ...(ipad ? typography.ipadList.subheadline : textStyles.caption1),
     flexShrink: 1,
   },
-  // Search's scope: two equal pill segments, the chosen one in the selected chip's graphite.
+  // Search's scope, under the search field.
   segments: {
-    flexDirection: 'row',
-    gap: spacing.xs,
     marginHorizontal: spacing.l,
     marginTop: spacing.xs,
     marginBottom: spacing.s,
-    padding: 2,
-    // Pills are fully rounded.
-    borderRadius: 20,
-    borderCurve: 'continuous',
-  },
-  segment: {
-    flex: 1,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.m,
-    borderRadius: 18,
-  },
-  segmentLabel: {
-    ...(ipad ? typography.ipadList.subheadline : textStyles.subheadline),
   },
   resultsHeader: {
     ...(ipad ? typography.ipadList.subheadline : textStyles.footnote),

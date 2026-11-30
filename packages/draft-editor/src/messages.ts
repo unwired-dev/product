@@ -89,11 +89,13 @@ export type Command =
       document: TableDocument;
       selection: Selection;
     }>
-  // One undoable edit: the images go inline at the selection, the rest become Attachments.
+  // One undoable edit: the images go inline at the selection, or at `at` in the body revision it
+  // names, and the rest become Attachments.
   | Readonly<{
       type: 'add';
       images: readonly Asset[];
       attachments: readonly Asset[];
+      at?: Readonly<{ revision: number; offset: number }>;
     }>
   // One undoable edit each: removes every use of an asset, or turns an Inline Image into an
   // Attachment and an Attachment into an Inline Image at the selection.

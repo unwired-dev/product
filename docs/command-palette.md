@@ -202,7 +202,9 @@ narrows the list with a hardware keyboard and runs the command with Return; a
 hardware Escape does not yet close the palette there
 ([#849](https://github.com/unwired-dev/product/issues/849)). Keyboard changes
 while it is open and accessibility text sizes remain to be qualified on iPhone
-and iPad.
+and iPad; on iPad the query field keeps its 36pt height, so the **esc** key cap
+stops growing at 1.85x to stay inside it
+([#3200](https://github.com/unwired-dev/product/issues/3200)).
 The entry and exit motion, its Reduce Motion fade and the keyboard handoff while
 the palette fades out need native evidence on each host; physical-device feel
 stays with [#626](https://github.com/unwired-dev/product/issues/626).

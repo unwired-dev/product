@@ -110,6 +110,22 @@ through 58.0.4), so `SFSymbol` in `apps/mobile/src/design.tsx` keeps the iOS
 delete them and use `SymbolView` once a supported release renders at a given
 point size. The Mac `UnwiredSymbolView` is not part of this exception.
 
+**iPhone and iPad segmented controls' labels and chosen segment.** The frames
+fill Search's chosen scope segment with accent/fill, write its label in
+accent/on-fill and the other labels in text/primary (#3203). `SearchScope` in `inbox-heading.tsx` is the `@expo/ui` 58.0.30
+segmented `Picker`, which SwiftUI's `tint` leaves alone. Expo UI's registered
+`selectedSegmentTintColor` modifier
+(`ios/Modifiers/SelectedSegmentTintColorModifier.swift`) sets the fill only a
+main-queue turn after the control appears, and neither SwiftUI nor the
+package's declarations (`build/swift-ui/modifiers`,
+`build/community/segmented-control/types.d.ts`) set the chosen label's colour,
+which the system draws black on the Light graphite, nor the other labels',
+which the system draws opaque. So `UnwiredDesign.m` sets all three on
+`UISegmentedControl`'s appearance proxy before any control appears: the fill as
+a dynamic accent/fill colour, the chosen label white and the other labels black
+or white at 85%, keeping the system font. Delete it once Expo UI sets them as
+the control appears.
+
 **iPhone and iPad Settings › Appearance choice list.** The frames show Light,
 Dark and System as checkmark rows in a Settings group (#2168). `@expo/ui`
 58.0.28 `Picker` (`swift-ui/Picker`, `modifiers/pickerStyle.d.ts`) draws
