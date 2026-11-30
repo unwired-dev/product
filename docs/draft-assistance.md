@@ -36,10 +36,14 @@ results for changed details on Mac, and on iPhone and iPad.
   the tone tools change only its tone. The `registration-draft-editor` evaluation
   editor still offers only **Rewrite** on iPhone and iPad.
 - The body's **Slash Command Menu** also lists the Writing tools that apply at the
-  slash query, in the same groups after Insert, without Translate, which reads only
-  a selection. Choosing one removes the query and runs it as the menu item does
+  slash query, in the same groups after Insert. Choosing one removes the query and
+  runs it as the menu item does
   ([#2687](https://github.com/unwired-dev/product/issues/2687) on iPhone and iPad,
-  [#2791](https://github.com/unwired-dev/product/issues/2791) on the Mac).
+  [#2791](https://github.com/unwired-dev/product/issues/2791) on the Mac). On iPhone
+  and iPad **Translate to…** translates the whole authored body, where the menu item
+  reads only a selection
+  ([#3217](https://github.com/unwired-dev/product/issues/3217)); the Mac menu leaves
+  it out ([#2999](https://github.com/unwired-dev/product/issues/2999)).
 - On regular-width iPad, choosing a text tool takes the composer over the whole
   window, as **Expand** does, so its progress, review and outcome show full screen
   without dimming; **Collapse** returns it

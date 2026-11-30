@@ -891,6 +891,7 @@
     "translateTo": "Translate To",
     "messageRegion": "Message translation",
     "draftRegion": "Translation of the selected text",
+    "bodyRegion": "Translation of your text",
     "target": "Translate into",
     "targetLabel": "Translate into {{language}}",
     "loading": "Loading languages",
@@ -912,9 +913,12 @@
     "showOriginalLabel": "Show the original message and forget the translation",
     "replace": "Replace Selection",
     "replaceLabel": "Replace the selected text with this translation",
+    "replaceBody": "Replace Text",
+    "replaceBodyLabel": "Replace your text with this translation",
     "keepOriginal": "Keep Original",
     "keepOriginalLabel": "Keep the original text and close the translation",
     "selectionHasImage": "Select text without inline images to translate. Your images are unchanged.",
+    "bodyHasImage": "Select text without inline images, then choose Translate in Writing tools. Your images are unchanged.",
     "selectionTooLong": "Select less text to translate. Up to 6,000 characters can be translated at once.",
     "not-installed": "Download this language in the system Translate settings, then try again. Nothing is downloaded here.",
     "unsupported-pair": "This device cannot translate between these languages.",
@@ -1298,7 +1302,8 @@
       "insert": "Insert",
       "attachFile": "Attach File…",
       "insertImage": "Insert Image…",
-      "assistance": "Assistance"
+      "assistance": "Assistance",
+      "translate": "Translate to…"
     },
     "sending": {
       "authorization": "This mailbox needs Gmail access again before it can send. Allow access or choose another mailbox.",
