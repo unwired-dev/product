@@ -54,17 +54,27 @@ const stored = (
   ];
 };
 
-// Sent mail whose recipients and time of sending are known, by ID. Gmail dates a message by when it
-// was sent; Microsoft keeps that time beside the recipients.
-const knownSent = (messages: readonly GmailMessage[], microsoft: boolean) =>
-  new Map(
-    messages.flatMap(({ id, recipients, sentAt, receivedAt }) => {
-      const at = microsoft ? sentAt : receivedAt;
-      return recipients === undefined || at === undefined
-        ? []
-        : [[id, { recipients, sentAt: at }] as const];
-    }),
-  );
+// Whom Sent mail was addressed to and when it was sent, by ID, where recipients are known. A row that
+// kept its time of sending is never replaced by one that did not. Gmail's rows keep none, as they
+// are dated by it.
+const knownSent = (messages: readonly GmailMessage[]) => {
+  const known = new Map<
+    string,
+    Pick<GmailMessage, 'sentAt'> & { recipients: readonly string[] }
+  >();
+  for (const { id, recipients, sentAt } of messages) {
+    if (
+      recipients !== undefined &&
+      (sentAt !== undefined || known.get(id)?.sentAt === undefined)
+    ) {
+      known.set(id, {
+        recipients,
+        ...(sentAt === undefined ? {} : { sentAt }),
+      });
+    }
+  }
+  return known;
+};
 
 type Sent = Readonly<{ id: string; from: string; sentAt: string }>;
 const newestSent = Order.flip(
@@ -79,14 +89,11 @@ const newestSent = Order.flip(
 // before recipients were kept, does not: it never changes.
 const answered = (
   messages: readonly GmailMessage[],
-  {
-    listed,
-    microsoft,
-  }: Readonly<{ listed: readonly GmailMessage[]; microsoft: boolean }>,
+  listed: readonly GmailMessage[],
   address: string,
 ): LatestSent => {
   const wanted = address.toLowerCase();
-  const known = knownSent([...listed, ...messages], microsoft);
+  const known = knownSent([...listed, ...messages]);
   const sent = Arr.sort(
     [...new Map(messages.map((message) => [message.id, message])).values()]
       .filter(isSent)
@@ -193,7 +200,7 @@ export const latestSentIn = Effect.fnUntraced(function* <E>(
           ...histories.flatMap((history) => stored(history, segments)),
           ...(microsoft ? rows.filter(isSent) : rows),
         ],
-        { listed: [...segments.values()].flat(), microsoft },
+        [...segments.values()].flat(),
         address,
       );
     }

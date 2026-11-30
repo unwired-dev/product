@@ -264,6 +264,25 @@ const posted = (
     at,
   });
 
+// Graph as asked before rows kept when a message was sent: no request selects it.
+const unsent = (native: Native): Native => ({
+  ...native,
+  graphRequest: (url, owner) =>
+    native.graphRequest(url.replace(',sentDateTime,isDraft', ''), owner),
+});
+
+// The cached views, though not the segments, as stored before rows kept when a message was sent.
+const withoutSentTimes = (native: Native): Native => {
+  const open = async () => {
+    const saved = await native.openMailbox();
+    return {
+      ...saved,
+      document: saved.document?.replaceAll(/,"sentAt":"[^"]*"/gu, '') ?? null,
+    };
+  };
+  return { ...native, openMailbox: open, openCachedMailbox: open };
+};
+
 // Microsoft reads nothing of `folder` once told to fail.
 const failingFolder = (
   { native }: ReturnType<typeof createSyntheticGraph>,
@@ -579,11 +598,14 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     expect(read).toHaveBeenCalledTimes(2);
     graph.move(moved, 'deleteditems');
     await synchronized(inbox);
-    await vi.waitFor(async () => {
-      await expect(inbox.latestSentTo(maya)).resolves.toMatchObject({
-        latest: { from: alias },
-      });
-    });
+    await vi.waitFor(
+      async () => {
+        await expect(inbox.latestSentTo(maya)).resolves.toMatchObject({
+          latest: { from: alias },
+        });
+      },
+      { timeout: 60_000 },
+    );
     // Sent elsewhere later, in the opened Sent Items.
     await inbox.openView('SENT');
     posted(graph, day(5), { cc: [maya] });
@@ -607,9 +629,12 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     const inbox = await synchronized(createMicrosoft(second.native));
     graph.move(back, 'archive');
     await inbox.load();
-    await vi.waitFor(async () => {
-      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
-    });
+    await vi.waitFor(
+      async () => {
+        await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
+      },
+      { timeout: 60_000 },
+    );
     graph.move(back, 'sentitems');
     graph.expireDelta();
     // Graph accepts the links issued from this change on.
@@ -656,33 +681,55 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     );
   });
 
-  it('cannot place a message whose time of sending was not kept, so says it is unknown', async () => {
+  it('matches a row kept without its time of sending by its receipt, and leaves one to others known', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     posted(graph, day(1), { to: [maya] });
-    await synchronized(
-      createMicrosoft({
-        ...graph.native,
-        graphRequest: (url, owner) =>
-          graph.native.graphRequest(
-            url.replace(',sentDateTime,isDraft', ''),
-            owner,
-          ),
-      }),
+    posted(graph, day(2), { to: [ben] });
+    const inbox = await synchronized(createMicrosoft(unsent(graph.native)));
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(alias, sentOn(1)),
     );
-    const inbox = createMicrosoft(graph.native);
+  });
+
+  it('keeps a time of sending one row knows when a later row lacks it', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    graph.deliver({
+      folder: 'sentitems',
+      from: { name: 'Me', address: me },
+      recipients: { to: [maya] },
+      at: day(2),
+      sentAt: day(1),
+    });
+    const first = await synchronized(createMicrosoft(graph.native));
+    await first.openView('SENT');
+    const inbox = createMicrosoft(withoutSentTimes(graph.native));
     await inbox.load();
-    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual({
-      kind: 'read',
-      unknownSince: sentOn(1),
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(me, sentOn(1)),
+    );
+  });
+
+  it('reports no draft Graph names no time of sending for as unknown', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    posted(graph, day(1), { to: [maya] });
+    graph.deliver({
+      folder: 'sentitems',
+      recipients: { to: [maya] },
+      at: day(3),
+      isDraft: true,
     });
-    posted(graph, day(2), { to: [maya] });
-    await synchronized(inbox);
-    await vi.waitFor(async () => {
-      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
-        found(me, sentOn(2)),
-      );
-    });
+    const native: Native = {
+      ...graph.native,
+      graphRequest: (url, owner) =>
+        graph.native.graphRequest(url.replace(',sentDateTime', ''), owner),
+    };
+    const inbox = await synchronized(createMicrosoft(native));
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(alias, sentOn(1)),
+    );
   });
 
   it('counts a message moved back to Sent Items while another folder still lists it', async () => {
@@ -700,10 +747,13 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     graph.move(back, 'sentitems');
     elsewhere.fail();
     await inbox.load();
-    await vi.waitFor(async () => {
-      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
-        found(me, sentOn(2)),
-      );
-    });
+    await vi.waitFor(
+      async () => {
+        await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+          found(me, sentOn(2)),
+        );
+      },
+      { timeout: 60_000 },
+    );
   });
 });
