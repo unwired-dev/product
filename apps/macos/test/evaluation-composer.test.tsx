@@ -1104,12 +1104,16 @@ describe('the Tiptap evaluation composer', () => {
     await chooseTyped('/ins');
     await removed();
     const added = adds();
+    const discard = jest.spyOn(storage.native, 'discardPickedDraftFiles');
     await show('Hi\nMaya');
     await act(async () => {
       release([
         { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
       ]);
       await held;
+    });
+    await waitFor(() => {
+      expect(discard).toHaveBeenCalledWith(['file:///chart.png']);
     });
     expect(adds()).toStrictEqual(added);
 

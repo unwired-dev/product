@@ -4280,19 +4280,19 @@ function Editor({
       return;
     }
     const { text } = displayOf(textOf(authored.current.body));
-    const files = await store.pick(
-      source,
-      () =>
-        lifetime.current.mounted &&
-        lifetime.current.finishing === 0 &&
-        !discarded.current,
+    addFiles(
+      await store.pick(
+        source,
+        () =>
+          lifetime.current.mounted &&
+          lifetime.current.finishing === 0 &&
+          !discarded.current &&
+          (at === undefined ||
+            displayOf(textOf(authored.current.body)).text === text),
+      ),
+      inline,
+      at,
     );
-    if (
-      at === undefined ||
-      displayOf(textOf(authored.current.body)).text === text
-    ) {
-      addFiles(files, inline, at);
-    }
   };
   // Removes files `ids` as one edit.
   const removeAssets = (ids: readonly string[]) => {

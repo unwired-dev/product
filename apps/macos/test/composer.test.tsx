@@ -2987,9 +2987,13 @@ describe('composing Drafts', () => {
       await waitFor(() => {
         expect(lines()).toStrictEqual(['Hi', '\uFFFC']);
       });
+      const discard = jest.spyOn(storage.native, 'discardPickedDraftFiles');
       const late = await insertHeld();
       await type('Hi\nMaya');
       await late();
+      await waitFor(() => {
+        expect(discard).toHaveBeenCalledWith([chart.uri]);
+      });
       expect(lines()).toStrictEqual(['Hi', 'Maya']);
       pick.mockRestore();
 

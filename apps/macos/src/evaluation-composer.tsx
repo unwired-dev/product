@@ -391,11 +391,12 @@ function EvaluationEditor({
   ) => {
     const files = await store.pick(
       from,
-      () => mounted.current && !pageStopped.current && !busy.current,
+      () =>
+        mounted.current &&
+        !pageStopped.current &&
+        !busy.current &&
+        (at === undefined || at.revision === bodyRevision.current),
     );
-    if (at !== undefined && at.revision !== bodyRevision.current) {
-      return;
-    }
     // A pasted image has no name of its own, as in the current composer.
     const imports = files.map((picked) => {
       const file =

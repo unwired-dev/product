@@ -1895,14 +1895,19 @@ describe('the Tiptap evaluation page', () => {
         at: { revision, offset: 1 },
       });
     };
+    page.editor.commands.insertContentAt(3, 'c');
     page.editor.commands.selectAll();
-    add(1);
-    expect(page.editor.getText()).toBe('ab');
     add(0);
+    expect(page.editor.getText()).toBe('abc');
+    add(1);
     expect(bodyOf(page)).toStrictEqual([
       {
         kind: 'paragraph',
-        spans: [{ text: 'a' }, { text: '\uFFFC', image: photo }, { text: 'b' }],
+        spans: [
+          { text: 'a' },
+          { text: '\uFFFC', image: photo },
+          { text: 'bc' },
+        ],
       },
     ]);
   });
