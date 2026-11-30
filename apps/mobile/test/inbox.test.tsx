@@ -2758,7 +2758,9 @@ describe('connected Gmail Inbox', () => {
 
     // Search widened from Trash to every Inbox opens Inbox mail with Inbox actions.
     await act(async () => {
-      await fireEvent.press(screen.getByRole('tab', { name: 'All Mailboxes' }));
+      await fireEvent.press(
+        screen.getByRole('radio', { name: 'All Mailboxes' }),
+      );
     });
     await fireEvent.press(
       await screen.findByRole('button', { name: /Lunch on Friday/u }),

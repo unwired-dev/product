@@ -528,7 +528,7 @@ describe('iPad Mailboxes', () => {
     const field = screen.getByLabelText('Search senders and subjects');
     await fireEvent(field, 'focus');
     await fireEvent.changeText(field, 'other account');
-    await fireEvent.press(screen.getByRole('tab', { name: 'All Mailboxes' }));
+    await fireEvent.press(screen.getByRole('radio', { name: 'All Mailboxes' }));
     // Which Inboxes the search covers is unknown, so it has not answered and offers Try Again.
     const unread = screen.queryByText('No Results');
     reads.fail = false;

@@ -614,7 +614,7 @@ describe('iPhone Mailboxes', () => {
     await app.rerender(tree(connections, { mailbox: other }));
     await fireEvent.changeText(field, 'F');
     await app.findByRole('button', { name: /First/u });
-    await fireEvent.press(app.getByRole('tab', { name: 'All Mailboxes' }));
+    await fireEvent.press(app.getByRole('radio', { name: 'All Mailboxes' }));
     await app.findByRole('button', { name: /From Alex’s Inbox/u });
     expect(app.queryAllByRole('button', { name: /First/u })).toStrictEqual([]);
     alert.mockRestore();
@@ -824,7 +824,7 @@ describe('iPhone Mailboxes', () => {
     const field = app.getByLabelText('Search senders and subjects');
     await fireEvent(field, 'focus');
     await fireEvent.changeText(field, 'other account');
-    await fireEvent.press(app.getByRole('tab', { name: 'All Mailboxes' }));
+    await fireEvent.press(app.getByRole('radio', { name: 'All Mailboxes' }));
     // Until the read, which Inboxes the search covers is unknown, so it has not answered and loads.
     const unread = {
       noResults: app.queryByText('No Results'),
