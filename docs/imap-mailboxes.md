@@ -8,8 +8,8 @@ iPhone, iPad and Mac. [#631](https://github.com/unwired-dev/product/issues/631) 
 through its SMTP server and files a copy in its Sent folder; a connection is complete
 only once both its IMAP and SMTP logins verified. [#630](https://github.com/unwired-dev/product/issues/630)
 organizes and searches IMAP mail at the server and keeps it fresh with IDLE where the
-server offers it; certification against real iCloud Mail and Seznam Email mailboxes is
-[#632](https://github.com/unwired-dev/product/issues/632).
+server offers it. [#632](https://github.com/unwired-dev/product/issues/632) certified iCloud
+Mail and Seznam Email within the limits of the [certification status](#certification-status).
 
 ## First mailbox and provider choice
 
@@ -395,8 +395,8 @@ attachment downloads above. Saved bodies keep the headers a response needs; a bo
 saved before they were kept is read from the server again when opened, and while the
 server cannot be reached it opens as saved without the response actions. Responses
 follow the folder identity like attachments: once a new UIDVALIDITY supersedes the
-opened message, it offers none. Real-provider qualification remains under
-[#632](https://github.com/unwired-dev/product/issues/632).
+opened message, it offers none. The [certification status](#certification-status) states
+which responses were not exercised against real providers.
 
 [#1021](https://github.com/unwired-dev/product/issues/1021) saves recent Inbox bodies
 before they are opened, under Gmail's
@@ -816,6 +816,52 @@ with two known issues. iCloud Mail listed only INBOX, and Seznam Email dropped
 the connection on a MIME-boundary Sent lookup (#2402). On `592c536af` with the
 Message-ID lookup of [#2431](https://github.com/unwired-dev/product/issues/2431)
 applied, the iOS suite passed with only the iCloud Mail exception still active.
+
+### Certification status
+
+On 30 November 2026 the owner accepted the evidence in this guide as the IMAP and SMTP
+certification of [#632](https://github.com/unwired-dev/product/issues/632), under the
+[ADR 0069 acceptance](adr/0069-expand-the-apple-launch-to-power-user-mail.md#imap-and-smtp-certification-acceptance-2026-11-30).
+It covers these combinations:
+
+| Server                      | IMAP                        | SMTP                             | Sign-in               | Evidence                                                                          |
+| --------------------------- | --------------------------- | -------------------------------- | --------------------- | --------------------------------------------------------------------------------- |
+| iCloud Mail                 | `imap.mail.me.com` 993, TLS | `smtp.mail.me.com` 587, STARTTLS | App-specific password | Native engine on iPhone and Mac; app on iPhone, iPad and Mac                      |
+| Seznam Email                | `imap.seznam.cz` 993, TLS   | `smtp.seznam.cz` 465, SSL/TLS    | Mail-client password  | Native engine on iPhone and Mac; app on iPhone, iPad and Mac                      |
+| Controlled standards server | 993, TLS                    | 465, SSL/TLS, and 587, STARTTLS  | Password              | Native engine on iPhone; app on iPhone for connecting and one invitation response |
+
+iPhone and iPad are Simulators on iOS 27.0, the Mac ran macOS 27.2 and 27.2.1, and the
+app runs used the development Convex deployment and Google Product Sign-In. The
+[records below](#certification-runs-through-the-app) state each run's result and limits.
+Fastmail, the other [catalogued providers](#catalogued-providers) and other servers
+entered by hand can be set up with settings the person reviews; certification covers only
+the combinations above. No record claims universal IMAP or SMTP compatibility.
+
+These scenarios were not exercised through the app on a live provider or the controlled
+server. Accepting them does not mean they passed. Earlier records that say a scenario
+stays on #632 refer to this section:
+
+| Not exercised                                                                                            | Outcome                                                                                               |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Delivery unknown**, then **Check Again**; an interrupted move                                          | Release check in [#855](https://github.com/unwired-dev/product/issues/855): controlled server, iPhone |
+| A password the provider refuses, then repaired; a chosen Spam folder, then **Move to Spam** and **Undo** | Release check in #855: iCloud Mail, iPhone and Mac                                                    |
+| Inline images, **Star** and **Remove Star**, **Undo** of a sent message                                  | Release check in #855: both providers, iPhone and Mac                                                 |
+| Background refresh                                                                                       | Release check in #855: a physical iPhone and iPad                                                     |
+| iPad repeats of the checks in the first three rows                                                       | Accepted; iPad shares the Expo client with iPhone                                                     |
+| A session the server closes without a network loss; a changed UIDVALIDITY of the Inbox                   | Accepted on automated tests                                                                           |
+| Native Mac reads from a controlled TLS server                                                            | Accepted; the Mac connected to both providers over TLS                                                |
+| **Share** and every Save action, including Save to Downloads; attachments over the 25 MiB limit          | Accepted; behavior of the app rather than of a provider                                               |
+| Push wakes                                                                                               | Not applicable; wakes support Gmail only                                                              |
+
+Every other gap in the records is neither accepted nor waived, and #855's existing criteria
+still apply to those they cover:
+
+- Mac runs of **Delivery unknown** and an interrupted move.
+- Reply All, Cc and Bcc, and loading remote images.
+- An outage that cuts an open Seznam Email connection, and a Seznam Email password refused,
+  then repaired.
+- A folder recreated while a download is open.
+- The meeting invitation cases the records list as not run, and any gap not named here.
 
 ### Certification runs through the app
 
@@ -2538,12 +2584,8 @@ password manager by running
   refused and unconfirmed responses, Undo, offline and relaunch, cancelled invitations and
   series revisions, Add to Calendar, Mac and iPad were not run on this server.
 
-Real iCloud Mail and Seznam Email organizing, IDLE and Sent filing qualification, through
-the app on both hosts, remains required before release
-([#632](https://github.com/unwired-dev/product/issues/632)), as do native Mac
-controlled-TLS reads and complete native IMAP setup/open/relaunch journeys on both
-hosts. Registration Mock Mail Sessions connect any
-IMAP login to a synthetic server that marks only its Sent folder, which the
+Registration Mock Mail Sessions connect any IMAP login to a synthetic server that marks
+only its Sent folder, which the
 [Mac](native-journeys.md#mac-imap-spam-and-trash-folder-journey) and
 [iPhone and iPad](native-journeys.md#iphone-and-ipad-imap-spam-and-trash-folder-journey)
 Spam and Trash folder journeys use; it is not provider qualification, and neither is the shared controlled-provider fixture.
