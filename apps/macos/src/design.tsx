@@ -456,8 +456,8 @@ type SheetQuestion = Readonly<{
   // The button Escape answers; the last unless given.
   cancel?: number;
   destructive?: number;
-  // An SF Symbol in place of the app icon.
-  symbol?: Readonly<{ name: string; color: ColorValue; monochrome?: boolean }>;
+  // An SF Symbol in place of the app icon, drawn small on its tile if it has one.
+  symbol?: Readonly<{ name: string; color: ColorValue; tile?: ColorValue }>;
   // A complete selectable text below the detail that scrolls beyond a few lines.
   passage?: string;
   // A focused text field's placeholder; see askForText.
@@ -472,7 +472,7 @@ interface NativeAlert extends TurboModule {
       readonly symbol?: Readonly<{
         name: string;
         color: unknown;
-        monochrome?: boolean;
+        tile?: unknown;
       }>;
     },
   ) => Promise<unknown>;
@@ -508,7 +508,9 @@ function sheet<A>(
             symbol: {
               name: symbol.name,
               color: processColor(symbol.color),
-              ...(symbol.monochrome === true ? { monochrome: true } : {}),
+              ...(symbol.tile === undefined
+                ? {}
+                : { tile: processColor(symbol.tile) }),
             },
           },
     );

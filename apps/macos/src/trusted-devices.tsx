@@ -99,6 +99,8 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: 'transparent',
   },
+  // The frames set the form's captions on 13pt lines.
+  caption: { ...textStyles.subheadline, lineHeight: 13 },
   actions: {
     flexDirection: 'row',
     alignSelf: 'flex-end',
@@ -194,8 +196,7 @@ function RevocationProposal({
         </Text>
       </View>
       <View style={styles.inset}>
-        <Label
-          style={[textStyles.subheadline, { color: colors.textSecondary }]}>
+        <Label style={[styles.caption, { color: colors.textSecondary }]}>
           {t('revocation.prompt', { name })}
         </Label>
       </View>
@@ -220,10 +221,7 @@ function RevocationProposal({
       {mismatch ? (
         <View style={styles.inset}>
           <AnnouncedAlert
-            style={[
-              textStyles.subheadline,
-              { color: colors.statusDestructive },
-            ]}>
+            style={[styles.caption, { color: colors.statusDestructive }]}>
             {t('revocation.mismatch')}
           </AnnouncedAlert>
         </View>
@@ -377,7 +375,7 @@ function RemoveDevice({
         symbol: {
           name: symbolOf(device),
           color: colors.accentInk,
-          monochrome: true,
+          tile: colors.fillQuiet,
         },
       })) &&
       store.getSnapshot().snapshot === owner

@@ -1604,13 +1604,23 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   }
   NSDictionary *symbol = RCTNilIfNull(question[@"symbol"]);
   if (symbol != nil) {
-    NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:40 weight:NSFontWeightRegular]
-        configurationByApplyingConfiguration:[symbol[@"monochrome"] boolValue]
-            // The outline alone: the second layer is the device's screen.
-            ? [NSImageSymbolConfiguration configurationWithPaletteColors:@[[RCTConvert NSColor:symbol[@"color"]], NSColor.clearColor]]
-            : [NSImageSymbolConfiguration configurationWithHierarchicalColor:[RCTConvert NSColor:symbol[@"color"]]]];
-    alert.icon = [[NSImage imageWithSystemSymbolName:[RCTConvert NSString:symbol[@"name"]] accessibilityDescription:nil]
+    NSColor *color = [RCTConvert NSColor:symbol[@"color"]];
+    NSColor *tile = [RCTConvert NSColor:RCTNilIfNull(symbol[@"tile"])];
+    // On a tile the outline alone: the second layer is a device's screen.
+    NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:tile ? 21 : 40 weight:NSFontWeightRegular]
+        configurationByApplyingConfiguration:tile
+            ? [NSImageSymbolConfiguration configurationWithPaletteColors:@[color, NSColor.clearColor]]
+            : [NSImageSymbolConfiguration configurationWithHierarchicalColor:color]];
+    NSImage *icon = [[NSImage imageWithSystemSymbolName:[RCTConvert NSString:symbol[@"name"]] accessibilityDescription:nil]
         imageWithSymbolConfiguration:look];
+    // The frames' 56pt tile, inside the 64pt that AppKit scales an alert's icon to.
+    alert.icon = tile == nil ? icon : [NSImage imageWithSize:NSMakeSize(64, 64) flipped:NO drawingHandler:^BOOL(NSRect bounds) {
+      [tile set];
+      [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 4, 4) xRadius:14 yRadius:14] fill];
+      NSSize size = icon.size;
+      [icon drawInRect:NSMakeRect(32 - size.width / 2, 32 - size.height / 2, size.width, size.height)];
+      return YES;
+    }];
   }
   if (RCTNilIfNull(question[@"passage"])) alert.accessoryView = UnwiredPassage([RCTConvert NSString:question[@"passage"]]);
   NSTextField *field = nil;
