@@ -19,8 +19,8 @@ const graphRoot = 'https://graph.microsoft.com/v1.0';
 
 const listed =
   'id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories';
-const addressed = `${listed},toRecipients,ccRecipients,bccRecipients`;
-// Only Sent mail keeps its recipients, so no other folder's are asked for.
+const addressed = `${listed},toRecipients,ccRecipients,bccRecipients,sentDateTime,isDraft`;
+// Only Sent mail keeps its recipients and when it was sent, so no other folder's are asked for.
 const messageFields = (view: string) =>
   graphFolder(view) === 'sentitems' ? addressed : listed;
 
@@ -149,6 +149,8 @@ const GraphListedSchema = Schema.Struct({
   toRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
   ccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
   bccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
+  sentDateTime: Text,
+  isDraft: Schema.optionalKey(Schema.Boolean),
 });
 type GraphListed = typeof GraphListedSchema.Type;
 

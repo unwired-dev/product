@@ -28,6 +28,9 @@ export const GmailMessageSchema = Schema.Struct({
   // none. Absent for other mail and for Sent mail stored before they were kept, whose recipients
   // are unknown.
   recipients: Schema.optionalKey(Schema.Array(Schema.String)),
+  // When Microsoft Sent mail was sent, which its receipt does not tell; beside `recipients`, and
+  // absent where they were kept without it. Gmail dates Sent mail by when it was sent.
+  sentAt: Schema.optionalKey(Schema.String),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
 

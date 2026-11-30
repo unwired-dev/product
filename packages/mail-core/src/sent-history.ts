@@ -1,6 +1,7 @@
 import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
+import * as Order from 'effect/Order';
 
 import type {
   Cache,
@@ -11,7 +12,6 @@ import type {
 
 import { inView, labelsOf } from './gmail-actions.ts';
 import { overlaid, segmentNames } from './gmail-history.ts';
-import { newestFirst } from './mailbox-document.ts';
 import { SyncFailure } from './mailbox-read.ts';
 
 // Which saved Sent message to one address is the latest, if any; `failed` when the saved mail could
@@ -54,39 +54,64 @@ const stored = (
   ];
 };
 
+// Sent mail whose recipients and time of sending are known, by ID. Gmail dates a message by when it
+// was sent; Microsoft keeps that time beside the recipients.
+const knownSent = (messages: readonly GmailMessage[], microsoft: boolean) =>
+  new Map(
+    messages.flatMap(({ id, recipients, sentAt, receivedAt }) => {
+      const at = microsoft ? sentAt : receivedAt;
+      return recipients === undefined || at === undefined
+        ? []
+        : [[id, { recipients, sentAt: at }] as const];
+    }),
+  );
+
+type Sent = Readonly<{ id: string; from: string; sentAt: string }>;
+const newestSent = Order.flip(
+  Order.combine(
+    Order.mapInput(Order.String, ({ sentAt }: Sent) => sentAt),
+    Order.mapInput(Order.String, ({ id }: Sent) => id),
+  ),
+);
+
 // The answer among these messages, later states of one message last. An older state, or a row the
-// segments `listed` before a change replaced it, may know the recipients a later one, such as a
-// change made before they were kept, does not: they never change.
+// segments `listed` before a change replaced it, may know what a later one, such as a change made
+// before recipients were kept, does not: it never changes.
 const answered = (
   messages: readonly GmailMessage[],
-  listed: readonly GmailMessage[],
+  {
+    listed,
+    microsoft,
+  }: Readonly<{ listed: readonly GmailMessage[]; microsoft: boolean }>,
   address: string,
 ): LatestSent => {
   const wanted = address.toLowerCase();
-  const recipients = new Map<string, readonly string[]>();
-  for (const message of [...listed, ...messages]) {
-    if (message.recipients !== undefined) {
-      recipients.set(message.id, message.recipients);
-    }
-  }
+  const known = knownSent([...listed, ...messages], microsoft);
   const sent = Arr.sort(
-    [...new Map(messages.map((message) => [message.id, message])).values()],
-    newestFirst,
-  ).filter(isSent);
+    [...new Map(messages.map((message) => [message.id, message])).values()]
+      .filter(isSent)
+      .map(({ id, address: from, receivedAt }) => ({
+        id,
+        from,
+        sentAt: known.get(id)?.sentAt ?? receivedAt,
+      })),
+    newestSent,
+  );
   const match = sent.find(({ id }) =>
-    recipients.get(id)?.some((each) => each.toLowerCase() === wanted),
+    known
+      .get(id)
+      ?.recipients.some((recipient) => recipient.toLowerCase() === wanted),
   );
   const unknown = sent.find(
-    ({ id, receivedAt }) =>
-      !recipients.has(id) &&
-      (match === undefined || receivedAt > match.receivedAt),
+    ({ id, sentAt }) =>
+      !known.has(id) && (match === undefined || sentAt > match.sentAt),
   );
   return {
     kind: 'read',
     ...(match === undefined
       ? {}
-      : { latest: { from: match.address, sentAt: match.receivedAt } }),
-    ...(unknown === undefined ? {} : { unknownSince: unknown.receivedAt }),
+      : { latest: { from: match.from, sentAt: match.sentAt } }),
+    ...(unknown === undefined ? {} : { unknownSince: unknown.sentAt }),
   };
 };
 
@@ -157,13 +182,18 @@ export const latestSentIn = Effect.fnUntraced(function* <E>(
       (name) => read(cache, name),
     );
     if (complete) {
+      const microsoft = document.checkpoint.kind.startsWith('graph-');
+      const rows = [
+        ...(document.views ?? []).flatMap(({ messages }) => messages),
+        ...document.messages,
+      ];
+      // Each Microsoft row knows only the folder it was read in, so one elsewhere takes none away.
       return answered(
         [
           ...histories.flatMap((history) => stored(history, segments)),
-          ...(document.views ?? []).flatMap(({ messages }) => messages),
-          ...document.messages,
+          ...(microsoft ? rows.filter(isSent) : rows),
         ],
-        [...segments.values()].flat(),
+        { listed: [...segments.values()].flat(), microsoft },
         address,
       );
     }

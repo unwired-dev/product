@@ -125,9 +125,14 @@ listed again for them.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
-changes. Graph's `receivedDateTime` dates a message, as everywhere in this mailbox. Other folders'
-history is not read. A message that left Sent Items counts until every saved row of it is read
-again: the saved folder's and the history's, which are read one after the other.
+changes. Other folders' history is not read. Beside `recipients` a row keeps `sentAt`, Graph's
+`sentDateTime`, by which messages are ordered and dated here, since `receivedDateTime` can order
+them otherwise. A row kept without it, before
+[#3234](https://github.com/unwired-dev/product/issues/3234), counts as one whose recipients are
+unknown, placed by `receivedDateTime`. A draft moved to Sent Items keeps no recipients, so it never
+matches. Received mail moved there counts as Sent mail, as Graph names no other sign of it. A
+message that left Sent Items counts until every saved row of it is read again: the saved folder's
+and the history's, which are read one after the other.
 
 ## Historical Metadata Backfill
 

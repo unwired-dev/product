@@ -388,7 +388,7 @@ changes waiting over them, whether or not a window has revealed them. Changes Gm
 confirmed are not applied. A message counts while Gmail labels it `SENT` outside Spam and Trash, so
 drafts, received mail and mail in the Outbox never do. It matches when its `recipients` hold
 the exact address without regard to case, and the answer is its From address and when it was sent,
-which is the time its Sent row is dated and ordered by.
+which for Gmail is the time its Sent row is dated and ordered by.
 
 - Without a match the answer is read but empty, which says nothing of mail not downloaded yet.
 - When a Sent message with unknown recipients is newer than the match, or there is no match, the
