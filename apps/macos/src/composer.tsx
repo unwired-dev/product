@@ -4279,7 +4279,7 @@ function Editor({
     if (discarded.current) {
       return;
     }
-    const text = displayOf(textOf(authored.current.body)).text;
+    const { text } = displayOf(textOf(authored.current.body));
     const files = await store.pick(
       source,
       () =>

@@ -2854,29 +2854,32 @@ describe('composing Drafts', () => {
       const menu = () => screen.queryByLabelText('Slash commands');
       const shown = async () =>
         within(await screen.findByLabelText('Slash commands'));
-      const rows = async (options: Readonly<{ selected?: boolean }> = {}) =>
-        (await shown())
+      const rows = async (options: Readonly<{ selected?: boolean }> = {}) => {
+        const open = await shown();
+        return open
           .queryAllByRole('button', options)
           .map(({ props }) => props.accessibilityLabel);
+      };
       const lines = () =>
         shownBody().map((spans) => spans.map(({ text }) => text).join(''));
 
       // Without authored text only Generate a Draft… follows Insert; each section has its heading.
       await typeEach('', '/');
-      expect((await rows()).slice(8)).toStrictEqual([
+      let listed = await rows();
+      expect(listed.slice(8)).toStrictEqual([
         'Attach File…',
         'Insert Image…',
         'Generate a Draft…',
       ]);
-      expect((await shown()).getByText('Insert')).toBeOnTheScreen();
-      expect(
-        (await shown()).getByLabelText('Assistance · On device'),
-      ).toBeOnTheScreen();
+      const open = await shown();
+      expect(open.getByText('Insert')).toBeOnTheScreen();
+      expect(open.getByLabelText('Assistance · On device')).toBeOnTheScreen();
 
       // With text the text tools follow in the format bar's groups, in a menu no taller than 420pt.
       await type('');
       await typeEach('', 'Hi\n/');
-      expect((await rows()).slice(8)).toStrictEqual([
+      listed = await rows();
+      expect(listed.slice(8)).toStrictEqual([
         'Attach File…',
         'Insert Image…',
         'Generate a Draft…',
@@ -2964,18 +2967,15 @@ describe('composing Drafts', () => {
         type: 'image/png',
       };
       const insertHeld = async () => {
-        let release: (files: ReadonlyArray<typeof chart>) => void = ignore;
-        const held = new Promise<ReadonlyArray<typeof chart>>((resolve) => {
-          release = resolve;
-        });
-        pick.mockReturnValueOnce(held);
+        const held = deferred();
+        pick.mockReturnValueOnce(held.promise);
         await type('Hi');
         await typeEach('Hi', '\n/ins');
         await key('Enter');
         return async () => {
           await act(async () => {
-            release([chart]);
-            await held;
+            held.resolve([chart]);
+            await held.promise;
           });
         };
       };

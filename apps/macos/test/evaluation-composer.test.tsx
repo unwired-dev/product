@@ -1096,6 +1096,7 @@ describe('the Tiptap evaluation composer', () => {
     // Text typed while the panel opened leaves the image out.
     const pick = jest.spyOn(storage.native, 'pickDraftFiles');
     let release: (files: readonly unknown[]) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The test controls native picker completion.
     const held = new Promise<readonly unknown[]>((resolve) => {
       release = resolve;
     });
