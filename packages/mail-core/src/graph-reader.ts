@@ -124,7 +124,7 @@ type Listed = Parameters<typeof listedMessage>[0];
 
 // A listed message with whom Sent mail was addressed to. A page of a listing begun before Graph
 // was asked for recipients names none, so they stay unknown.
-const addressedMessage = (message: Listed, labels: string[]) => {
+const addressedMessage = (message: Listed, labels: readonly string[]) => {
   const { toRecipients, ccRecipients, bccRecipients } = message;
   const known =
     labels.includes('SENT') &&

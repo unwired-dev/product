@@ -112,6 +112,21 @@ const segmentRecipients = Schema.decodeUnknownSync(
     ),
   ),
 );
+// The recipients the saved history's segments hold for each message.
+const downloadedRecipients = async (graph: Graph) => {
+  const scope = await graph.native.openMailbox();
+  const { graphHistory } = savedHistory(scope.document ?? '');
+  const segments = await Promise.all(
+    graphHistory.folders
+      .flatMap(({ history }) => history.current.segments)
+      .map(({ name }) => graph.native.openMailboxSegment(scope, name)),
+  );
+  return new Map(
+    segments
+      .flatMap(({ document }) => segmentRecipients(document ?? ''))
+      .map(({ id, recipients }) => [id, recipients]),
+  );
+};
 
 // The download counts each published Inbox state shows, until `stop` is called.
 const shownCounts = (inbox: Inbox) => {
@@ -317,19 +332,7 @@ describe('microsoft historical metadata backfill', () => {
     const inbox = createInbox(graph.native);
     await inbox.load();
     await backfilled(inbox);
-    const scope = await graph.native.openMailbox();
-    const { graphHistory } = savedHistory(scope.document ?? '');
-    const segments = await Promise.all(
-      graphHistory.folders
-        .flatMap(({ history }) => history.current.segments)
-        .map(({ name }) => graph.native.openMailboxSegment(scope, name)),
-    );
-    const kept = segments.flatMap(({ document }) =>
-      segmentRecipients(document ?? ''),
-    );
-    expect(
-      new Map(kept.map((message) => [message.id, message.recipients])),
-    ).toStrictEqual(
+    await expect(downloadedRecipients(graph)).resolves.toStrictEqual(
       new Map([
         [received, undefined],
         [sent, ['maya@example.invalid']],

@@ -138,7 +138,7 @@ const unaddressed = (graph: Graph): Graph['native'] => ({
 });
 
 describe('the recipients Microsoft mail keeps on the device', () => {
-  it('keeps To, Cc and Bcc of Sent Items only, through delta rounds, search and relaunch', async () => {
+  it('keeps To, Cc and Bcc of Sent Items only, through search', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 2 });
     const projects = graph.createFolder('Projects');
@@ -181,7 +181,15 @@ describe('the recipients Microsoft mail keeps on the device', () => {
       messages: [{ id: sent, recipients: keptRecipients }, { id: filed }],
     });
     expect(found).not.toHaveProperty('messages[1].recipients');
+  });
 
+  it('keeps Sent recipients through delta rounds and relaunch', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 2 });
+    const sent = graph.deliver({ recipients, folder: 'sentitems' });
+    const toNobody = graph.deliver({ folder: 'sentitems' });
+    const inbox = await opened(graph.native);
+    await inbox.openView('SENT');
     const later = graph.deliver({ recipients, folder: 'sentitems' });
     await inbox.load();
     const relaunched = await opened(graph.native);
@@ -192,6 +200,28 @@ describe('the recipients Microsoft mail keeps on the device', () => {
         [sent, keptRecipients],
       ]),
     );
+  });
+
+  it('drops them from a message moved out of Sent Items, also when its folder cannot be read again', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const projects = graph.createFolder('Projects');
+    const sent = graph.deliver({ recipients, folder: 'sentitems' });
+    let failing = false;
+    const inbox = await opened(failingFolder(graph, projects, () => failing));
+    await inbox.openView(projects);
+    await inbox.openView('SENT');
+    failing = true;
+    await inbox.organize(
+      first(view(inbox, 'SENT').messages),
+      gmailAction.move(projects, 'SENT'),
+    );
+    expect(graph.folderOf(sent)).toBe(projects);
+    expect(recipientsIn(view(inbox, projects).messages)).toStrictEqual(
+      new Map([[sent, undefined]]),
+    );
+    const { document } = await graph.native.openMailbox();
+    expect(document).not.toContain('secret@example.invalid');
   });
 
   it('never reads a Sent row stored without recipients as addressed to nobody, and lists nothing again', async () => {

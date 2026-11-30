@@ -469,10 +469,18 @@ export function threadMessages(state: GmailInboxState, id: string) {
       );
 }
 
+// The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
 const withLabels = (
-  message: GmailMessage,
+  { recipients, ...message }: GmailMessage,
   labels: readonly string[],
-): GmailMessage => ({ ...message, labels, unread: labels.includes('UNREAD') });
+): GmailMessage => ({
+  ...message,
+  labels,
+  unread: labels.includes('UNREAD'),
+  ...(recipients !== undefined && labels.includes('SENT')
+    ? { recipients }
+    : {}),
+});
 
 // Provider-confirmed messages with the requested changes applied in order. A message that left
 // the cache returns only for a change that puts it back into the view, which is the Inbox, or

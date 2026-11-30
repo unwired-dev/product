@@ -22,7 +22,7 @@ const listed =
 const addressed = `${listed},toRecipients,ccRecipients,bccRecipients`;
 // Only Sent mail keeps its recipients, so no other folder's are asked for.
 const messageFields = (view: string) =>
-  view === roleLabels.sentitems ? addressed : listed;
+  graphFolder(view) === 'sentitems' ? addressed : listed;
 
 // A folder's newest messages, or older mail for a cache refill, newest first.
 export const graphMessages = (view: string, limit: number, until?: string) =>
@@ -493,7 +493,7 @@ export const decodeGraphSearch = json(
 // Inbox, and a search result's say where it is.
 export const listedMessage = (
   message: GraphListed,
-  labels = [
+  labels: readonly string[] = [
     'INBOX',
     ...(message.isRead === false ? ['UNREAD'] : []),
     ...categoryLabels(message.categories),
