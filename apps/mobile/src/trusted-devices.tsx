@@ -123,7 +123,7 @@ const note = settingsColumns
 
 const styles = StyleSheet.create({
   // The frames' space before the Remove group, beyond the page's own gap.
-  gap: { height: settingsColumns ? 4.6 : 5 },
+  gap: { height: settingsColumns ? 7 : 6.2 },
   // iPhone's device card, as its frames draw it.
   card: {
     gap: spacing.l,
@@ -143,10 +143,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: settingsColumns ? spacing.s * scale : 10,
     paddingHorizontal: settingsColumns ? spacing.m * scale : spacing.l,
-    paddingVertical: settingsColumns ? 10 * scale : 13,
+    paddingVertical: settingsColumns ? 12.3 : 13,
+  },
+  // The symbol's slot, as wide as the frames', so the copy starts where theirs does.
+  noticeSymbol: {
+    width: settingsColumns ? 18.3 : 22,
+    height: settingsColumns ? 18 : 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // The neutral symbol's ink sits above its box's centre.
+  neutralSymbol: { paddingTop: settingsColumns ? 4 : 7 },
+  rowSymbol: {
+    width: settingsColumns ? 20 : 24,
+    alignItems: 'center',
+  },
+  // UIKit draws the chevron wider than the frames' glyph box; this slot keeps its centre and the
+  // frames' 9pt gap from Current Device.
+  chevron: {
+    width: settingsColumns ? 10 : 13,
+    marginLeft: -3,
+    alignItems: 'center',
   },
   noticeText: { ...body, flex: 1 },
-  proposal: { gap: settingsColumns ? 6 * scale : 7 },
+  // iPad's starts 2pt below the facts' gap, as its frame draws it.
+  proposal: {
+    gap: settingsColumns ? 6 * scale : 7,
+    marginTop: settingsColumns ? 2 : 0,
+  },
   inset: { paddingHorizontal: settingsColumns ? spacing.m * scale : spacing.l },
   title: { ...note, fontWeight: '600' },
   note,
@@ -163,7 +187,8 @@ const styles = StyleSheet.create({
     paddingVertical: settingsColumns ? 8 * scale : spacing.m,
   },
   entry: {
-    ...body,
+    // Without the body's line height, which lowers a field's text.
+    fontSize: body.fontSize,
     // The frames' 50pt and 36pt fields; the iPad's keeps the 44pt target with a clear slop.
     minHeight: settingsColumns ? 31 * scale : 50,
     marginTop: settingsColumns ? spacing.m * scale - 6 * scale : 13,
@@ -201,13 +226,17 @@ function RevocationNotice({
   return (
     <SettingsGroup>
       <View style={styles.notice}>
-        <SFSymbol
-          name={
-            removed ? 'checkmark.circle.fill' : 'exclamationmark.triangle.fill'
-          }
-          size={settingsColumns ? 14 * scale : 18}
-          color={removed ? colors.textPrimary : colors.statusWarning}
-        />
+        <View style={styles.noticeSymbol}>
+          <SFSymbol
+            name={
+              removed
+                ? 'checkmark.circle.fill'
+                : 'exclamationmark.triangle.fill'
+            }
+            size={settingsColumns ? 14 * scale : 18}
+            color={removed ? colors.accentInk : colors.statusWarning}
+          />
+        </View>
         {/* TrustedDeviceNotice announces it, wherever it shows. */}
         <Text
           accessibilityRole="alert"
@@ -373,6 +402,9 @@ const symbols = {
   ipad: 'ipad',
   mac: 'laptopcomputer',
 } as const;
+// The card's symbol, at the size that comes closest to its frame's ink; the neutral one is wider.
+const cardSymbolSize = ({ kind }: TrustedDevice) =>
+  (settingsColumns ? 22 * scale : 27) * (kind === undefined ? 31 / 27 : 1);
 const symbolOf = ({ kind }: TrustedDevice) =>
   kind === undefined ? 'laptopcomputer.and.iphone' : symbols[kind];
 
@@ -434,12 +466,17 @@ function DeviceFacts({ device }: { readonly device: TrustedDevice }) {
         <SettingsCard
           name={device.name}
           detail={name}
+          detailStyle={settingsColumns && typography.ipadList.body}
           style={!settingsColumns && styles.card}>
           <View
-            style={[styles.symbol, { backgroundColor: colors.surfaceContent }]}>
+            style={[
+              styles.symbol,
+              { backgroundColor: colors.surfaceContent },
+              device.kind === undefined && styles.neutralSymbol,
+            ]}>
             <SFSymbol
               name={symbolOf(device)}
-              size={settingsColumns ? 24 * scale : 30}
+              size={cardSymbolSize(device)}
               monochrome
               color={colors.accentInk}
             />
@@ -656,6 +693,7 @@ export function useTrustedDeviceDetail({
             id: 'trusted-device',
             title: device.name,
             onBack: close,
+            backOnly: true,
             content: (
               <DeviceDetail
                 key={device.id}
@@ -803,21 +841,31 @@ export function TrustedDevices({
                 selected && { backgroundColor: colors.accentSelectionSubtle }
               }>
               <SettingsRow
-                icon={symbolOf(device)}
-                iconTone="primary"
+                icon={
+                  <View style={styles.rowSymbol}>
+                    <SFSymbol
+                      name={symbolOf(device)}
+                      size={settingsColumns ? 12.5 : 14}
+                      monochrome
+                      color={colors.accentInk}
+                    />
+                  </View>
+                }
                 title={device.name}
                 subtitle={subtitle}
                 value={current}>
-                <SFSymbol
-                  name="chevron.right"
-                  semibold
-                  size={settingsColumns ? 13 * scale : 17}
-                  color={
-                    settingsColumns
-                      ? colors.textSecondary
-                      : colors.labelTertiary
-                  }
-                />
+                <View style={styles.chevron}>
+                  <SFSymbol
+                    name="chevron.right"
+                    semibold
+                    size={settingsColumns ? 11 * scale : 17}
+                    color={
+                      settingsColumns
+                        ? colors.textSecondary
+                        : colors.labelTertiary
+                    }
+                  />
+                </View>
               </SettingsRow>
             </View>
           </SettingsActionRow>

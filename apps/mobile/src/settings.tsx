@@ -1,5 +1,10 @@
 import type { ReactElement, ReactNode, RefObject } from 'react';
-import type { ScrollViewInstance, StyleProp, ViewStyle } from 'react-native';
+import type {
+  ScrollViewInstance,
+  StyleProp,
+  TextStyle,
+  ViewStyle,
+} from 'react-native';
 
 import {
   Host,
@@ -177,6 +182,8 @@ export type SettingsDetail = Readonly<{
   title: string;
   content: ReactNode;
   onBack: () => void;
+  // Its frames give iPhone's bar Back alone, without the way to the Inbox.
+  backOnly?: boolean;
 }>;
 
 const groupRadius = settingsColumns ? radius.card : radius.settingsDetail;
@@ -1029,7 +1036,12 @@ export function SettingsWorkspace({
           screenId={detail.id}
           testID={`${detail.id}-detail`}
           activityState={2}
-          headerConfig={bar(detail.title)}
+          headerConfig={{
+            ...bar(detail.title),
+            ...(detail.backOnly === true && {
+              headerRightBarButtonItems: undefined,
+            }),
+          }}
           gestureEnabled
           onDismissed={({ nativeEvent: { dismissCount } }) => {
             if (dismissCount > 1) {
@@ -1060,11 +1072,13 @@ export function DetailContent({ detail }: { readonly detail: SettingsDetail }) {
 export function SettingsCard({
   name,
   detail,
+  detailStyle,
   style,
   children,
 }: {
   readonly name: string;
   readonly detail: string | undefined;
+  readonly detailStyle?: StyleProp<TextStyle>;
   readonly style?: StyleProp<ViewStyle>;
   // The picture.
   readonly children: ReactNode;
@@ -1078,7 +1092,8 @@ export function SettingsCard({
           {name}
         </Text>
         {detail === undefined ? null : (
-          <Text style={[type.detail, { color: colors.textSecondary }]}>
+          <Text
+            style={[type.detail, detailStyle, { color: colors.textSecondary }]}>
             {detail}
           </Text>
         )}
@@ -1242,7 +1257,6 @@ const InlinePushButtons = createContext(false);
 // A row: an optional SF Symbol or icon view, the title and its subtitle, then its trailing controls.
 export function SettingsRow({
   icon,
-  iconTone,
   title,
   titleTone,
   titleNumberOfLines,
@@ -1256,8 +1270,6 @@ export function SettingsRow({
   children,
 }: {
   readonly icon?: string | ReactElement | undefined;
-  // A symbol that names a thing rather than an action takes the text color.
-  readonly iconTone?: 'primary' | undefined;
   readonly title: string;
   readonly titleTone?: 'accent' | 'destructive' | undefined;
   readonly titleNumberOfLines?: number;
@@ -1302,10 +1314,7 @@ export function SettingsRow({
                 : 20
             }
             scale={settingsColumns ? rowSymbolScales[icon] : undefined}
-            monochrome={iconTone === 'primary'}
-            color={
-              iconTone === 'primary' ? colors.textPrimary : colors.accentInk
-            }
+            color={colors.accentInk}
           />
         </View>
       ) : (
