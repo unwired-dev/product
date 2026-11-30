@@ -569,9 +569,9 @@ the message, while Escape or a click outside closes the menu without moving it.
 A note that the mailbox has no folders or labels of its own, or that some were left out, shows
 as an unavailable item. **Mark as Read** (or **Unread**) and **Move to** are the toolbar's own
 buttons, so **More** opens the system menu with what they leave out: **Move to Spam** first
-([#2814](https://github.com/unwired-dev/product/issues/2814)), or **Not Spam** in Spam, for every
-provider whose connection can move mail to Spam, and nothing in its place where it cannot. The toolbar
-shows no Spam button, and no **Move to Inbox** in Spam; Trash keeps it. Gmail's **Labels** follows: a submenu listing each
+([#2814](https://github.com/unwired-dev/product/issues/2814)), for every provider whose connection
+can move mail to Spam, and nothing in its place where it cannot. For mail in Spam that item is
+**Not Spam**. The toolbar shows no Spam button, and no **Move to Inbox** in Spam; Trash keeps it. Gmail's **Labels** follows: a submenu listing each
 label, checked when the message has it. Choosing a label adds or removes it. Below a
 separator, **New Label…** ([#1253](https://github.com/unwired-dev/product/issues/1253),
 [#2442](https://github.com/unwired-dev/product/issues/2442)) opens **Labels** in an AppKit
