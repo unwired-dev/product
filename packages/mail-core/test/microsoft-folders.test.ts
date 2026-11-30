@@ -214,7 +214,7 @@ describe('the recipients Microsoft mail keeps on the device', () => {
     failing = true;
     await inbox.organize(
       first(view(inbox, 'SENT').messages),
-      gmailAction.move(projects, 'SENT'),
+      gmailAction.move(projects, 'SENT', 'microsoft-graph'),
     );
     expect(graph.folderOf(sent)).toBe(projects);
     expect(recipientsIn(view(inbox, projects).messages)).toStrictEqual(
