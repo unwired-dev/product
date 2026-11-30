@@ -5,8 +5,8 @@ Architecture notes live in the separate [architecture companion](architecture/me
 
 [#622](https://github.com/unwired-dev/product/issues/622) adds
 [Translation Assistance](domain/assistance.md) on iPhone, iPad and Mac: an
-explicitly requested translation of an opened message, or of selected Draft text,
-through Apple's on-device Translation framework. There is no remote translation
+explicitly requested translation of an opened message, of selected Draft text or of
+the whole authored Draft body, through Apple's on-device Translation framework. There is no remote translation
 fallback and nothing is downloaded by the app.
 
 ## Behavior
@@ -61,10 +61,12 @@ fallback and nothing is downloaded by the app.
   before it. The selection's own leading and trailing whitespace is kept around the
   translation, so neighbouring words stay separated. Recipients, the subject,
   attachments and delivery state are never changed.
-- On iPhone and iPad, **Translate to…** in the body's
-  [Slash Command Menu](drafts.md#composing) opens the same panel on the whole
-  authored body, without the slash query or quoted history
-  ([#3217](https://github.com/unwired-dev/product/issues/3217)). Nothing is
+- **Translate to…** in the body's [Slash Command Menu](drafts.md#composing) translates
+  the whole authored body, without the slash query or quoted history: on iPhone and
+  iPad it opens the same panel
+  ([#3217](https://github.com/unwired-dev/product/issues/3217)), and on Mac the
+  format bar's languages
+  ([#2999](https://github.com/unwired-dev/product/issues/2999)). Nothing is
   translated until a language is chosen, and **Replace Text** replaces that text. The
   row shows only while that text is not blank and fits the 6,000 characters. A body
   containing an Inline Image is refused as a selection is.

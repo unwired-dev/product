@@ -39,11 +39,10 @@ results for changed details on Mac, and on iPhone and iPad.
   slash query, in the same groups after Insert. Choosing one removes the query and
   runs it as the menu item does
   ([#2687](https://github.com/unwired-dev/product/issues/2687) on iPhone and iPad,
-  [#2791](https://github.com/unwired-dev/product/issues/2791) on the Mac). On iPhone
-  and iPad **Translate to…** translates the whole authored body, where the menu item
-  reads only a selection
-  ([#3217](https://github.com/unwired-dev/product/issues/3217)); the Mac menu leaves
-  it out ([#2999](https://github.com/unwired-dev/product/issues/2999)).
+  [#2791](https://github.com/unwired-dev/product/issues/2791) on the Mac).
+  **Translate to…** translates the whole authored body, where the menu item reads only
+  a selection ([#3217](https://github.com/unwired-dev/product/issues/3217) on iPhone
+  and iPad, [#2999](https://github.com/unwired-dev/product/issues/2999) on the Mac).
 - On regular-width iPad, choosing a text tool takes the composer over the whole
   window, as **Expand** does, so its progress, review and outcome show full screen
   without dimming; **Collapse** returns it

@@ -26,7 +26,11 @@ export type PageState = Omit<Update, 'type' | 'document' | 'attachments'>;
 export type CaptureRequest =
   | { readonly purpose: DraftTextPurpose }
   | { readonly purpose: 'generate'; readonly prompt: string };
-type Capture = (request: CaptureRequest, target?: TranslationLanguage) => void;
+type Capture = (
+  request: CaptureRequest,
+  target?: TranslationLanguage,
+  whole?: boolean,
+) => void;
 
 // The current composer's file controls, through the system open panel. Native code reads the
 // chosen files.
@@ -94,8 +98,8 @@ export function PageFormatBar({
         ref={writingTools}
         draft={draft}
         selection={page.selection}
-        onCapture={(purpose, target) => {
-          onCapture({ purpose }, target);
+        onCapture={(purpose, target, whole) => {
+          onCapture({ purpose }, target, whole);
         }}
         onGenerate={(prompt) => {
           onCapture({ purpose: 'generate', prompt });

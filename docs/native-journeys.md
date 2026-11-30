@@ -834,13 +834,20 @@ The journey first turns Mail Assistance on in Privacy & Data, so the menu also
 lists Insert and the Writing tools
 ([#2791](https://github.com/unwired-dev/product/issues/2791)). On a new last line
 nine Down Arrow presses reach **Insert Image…**, a tenth **Generate a Draft…**, and
-typing `im` filters to Insert Image…. On another new line seventeen reach **Make
+typing `im` filters to Insert Image…. On another new line eighteen reach **Make
 More Neutral**, typing `sho` filters to **Shorten Text**, and Return removes the
 query and runs it on the body through the build's synthetic model, whose review
-panel opens. Once that panel closes, one **Undo** restores `/sho`. The captures
+panel opens. Once that panel closes, one **Undo** restores `/sho`. On a last new line
+fourteen Down Arrow presses reach **Translate to…**
+([#2999](https://github.com/unwired-dev/product/issues/2999)), `tra` filters to it, and
+Return removes the query and opens the languages. Escape there leaves the body as it
+is; chosen again, German translates the whole body, which the result replaces until
+one **Undo**. The captures
 "Slash Command Menu Insert", "… Insert and Writing tools", "… Insert filtered", "…
-Writing tools", "… Writing tools filtered" and "Shorten Text from the Slash Command
-Menu" are named with the appearance. Jest covers Attach File… and Insert Image…
+Writing tools", "… Writing tools filtered", "Shorten Text from the Slash Command
+Menu", "Translate to… in the Slash Command Menu", "Translate to… filtered",
+"Languages from Translate to…" and "Translation from Translate to…" are named with
+the appearance. Jest covers Translate to… with an empty and an over-limit body, and Attach File… and Insert Image…
 with their open panel.
 
 `testDraftEditorSlashCommandMenu` and its `Dark` variant run the same menu in the
@@ -854,10 +861,13 @@ shows, and remove the query. After typing, two Command-Z take back the typing an
 then restore `/he` as a paragraph without opening the menu. A `/` on the next line
 opens it again, Escape closes it, and typing on keeps it closed. With Mail
 Assistance on, `/sho` on another line filters to **Shorten Text**, and Return
-removes the query and opens the synthetic model's review panel. The captures
+removes the query and opens the synthetic model's review panel. After that panel,
+`/tra` and Return open the languages, and the German translation replaces the whole
+body ([#2999](https://github.com/unwired-dev/product/issues/2999)). The captures
 "Draft editor page Slash Command Menu", "… filtered", "Heading 2 from the Draft
-editor page Slash Command Menu", "… Writing tools filtered" and "Shorten Text from
-the Draft editor page Slash Command Menu" are named with the appearance.
+editor page Slash Command Menu", "… Writing tools filtered", "Shorten Text from
+the Draft editor page Slash Command Menu" and "Translation from the Draft editor page
+Slash Command Menu" are named with the appearance.
 
 ## Mac list indent journey
 

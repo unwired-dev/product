@@ -1007,7 +1007,9 @@ describe('the Tiptap evaluation composer', () => {
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
     await render(
       <AssistanceContext value={mock.assistance}>
-        <App drafts={createDrafts(storage.native, registration)} />
+        <TranslationContext value={mock.translation}>
+          <App drafts={createDrafts(storage.native, registration)} />
+        </TranslationContext>
       </AssistanceContext>,
     );
     await press('New Message');
@@ -1073,6 +1075,24 @@ describe('the Tiptap evaluation composer', () => {
     await removed();
     await screen.findByLabelText('What to write');
     await press('Close Generate a Draft');
+
+    // Translate to… opens the languages, and one translates the whole body.
+    await chooseTyped('/tra');
+    expect(() => menuItems()).toThrow('Expected an open menu');
+    await removed();
+    await waitFor(() => menuItems());
+    await chooseMenuItem('German');
+    await screen.findByText(syntheticTranslation);
+    await press('Replace your text with this translation');
+    const translated = `${syntheticTranslation}\n`;
+    expect(lastCommand()).toBe(
+      commandScript({
+        type: 'replace',
+        revision: revision(),
+        document: lines(translated),
+        selection: { start: translated.length, end: translated.length },
+      }),
+    );
 
     // Insert Image… opens the same panel, and the image goes inline where the / was.
     storage.addFile('file:///chart.png', 'chart');

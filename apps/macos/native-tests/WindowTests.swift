@@ -348,6 +348,7 @@ final class WindowTests: XCTestCase {
   // #2789: / first in a body block opens the Slash Command Menu's Basic Blocks under it; typing
   // filters them, Down and Return set the block, and one Undo restores the typed query.
   // #2791: Insert and the writing tools follow; Shorten Text runs from the menu.
+  // #2999: Translate to… opens the languages, and one translates the whole body.
   func testSlashCommandMenu() throws {
     try slashCommandMenu(appearance: "Light")
   }
@@ -426,7 +427,7 @@ final class WindowTests: XCTestCase {
     for _ in 0..<3 { app.typeKey(.delete, modifierFlags: []) }
     XCTAssertTrue(image.waitForNonExistence(timeout: 10))
     app.typeKey(.delete, modifierFlags: [])
-    slashRow(17, window.buttons["Make More Neutral"], in: app)
+    slashRow(18, window.buttons["Make More Neutral"], in: app)
     attach("Slash Command Menu Writing tools")
     let shorten = window.buttons["Shorten Text"]
     app.typeText("sho")
@@ -445,6 +446,43 @@ final class WindowTests: XCTestCase {
     window.buttons["Keep your text and close this suggestion"].click()
     window.buttons["Undo"].click()
     waitUntil { body.value as? String == "Hi\n/he\n/sho" }
+    // Translate to… has its own group between the text tools. Return removes the query and opens
+    // the languages; Escape there keeps the body.
+    body.click()
+    app.typeKey(.downArrow, modifierFlags: .command)
+    let translate = window.buttons["Translate to…"]
+    slashRow(14, translate, in: app)
+    attach("Translate to… in the Slash Command Menu")
+    app.typeText("tra")
+    XCTAssertTrue(shorten.waitForNonExistence(timeout: 10))
+    waitUntil { translate.isSelected }
+    attach("Translate to… filtered")
+    app.typeKey(.return, modifierFlags: [])
+    let german = app.menuItems["Translate into German"]
+    XCTAssertTrue(german.waitForExistence(timeout: 10))
+    // The query and its menu are gone behind the open languages.
+    let original = "Hi\n/he\n/sho\n"
+    waitUntil { body.value as? String == original }
+    XCTAssertFalse(translate.exists)
+    attach("Languages from Translate to…")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(german.waitForNonExistence(timeout: 10))
+    waitUntil { body.value as? String == original }
+    let translation = "Synthetic translation of local mail."
+    let replace = window.buttons["Replace your text with this translation"]
+    XCTAssertFalse(replace.exists)
+    // A language translates the whole body, which the result replaces as one Undo step.
+    app.typeText("/tra")
+    waitUntil { translate.isSelected }
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(german.waitForExistence(timeout: 10))
+    german.click()
+    XCTAssertTrue(replace.waitForExistence(timeout: 30))
+    attach("Translation from Translate to…")
+    replace.click()
+    waitUntil { body.value as? String == "\(translation)\n" }
+    window.buttons["Undo"].click()
+    waitUntil { body.value as? String == original }
   }
 
   // The menu's rows; the format bar's Attach File… and Insert Image… share their labels.
@@ -573,6 +611,24 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(rewriteResult(in: window).waitForExistence(timeout: 30))
     XCTAssertFalse(webText("/sho", in: window).exists)
     attach("Shorten Text from the Draft editor page Slash Command Menu")
+    // #2999: Translate to… opens the languages once the page removed the query.
+    window.buttons["Keep your text and close this suggestion"].click()
+    body.click()
+    app.typeKey(.downArrow, modifierFlags: .command)
+    app.typeText("/tra")
+    waitUntil { window.buttons["Translate to…"].isSelected }
+    app.typeKey(.return, modifierFlags: [])
+    let german = app.menuItems["Translate into German"]
+    XCTAssertTrue(german.waitForExistence(timeout: 10))
+    XCTAssertFalse(webText("/tra", in: window).exists)
+    german.click()
+    let replace = window.buttons["Replace your text with this translation"]
+    XCTAssertTrue(replace.waitForExistence(timeout: 30))
+    attach("Translation from the Draft editor page Slash Command Menu")
+    replace.click()
+    XCTAssertTrue(
+      webText("Synthetic translation of local mail.", in: window).waitForExistence(timeout: 10))
+    XCTAssertFalse(webText("Hi", in: window).exists)
   }
 
   // #2597: Outdent and Indent follow the list buttons; Format › Increase Indent (Command-]) and

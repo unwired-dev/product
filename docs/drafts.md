@@ -323,8 +323,8 @@ slash query the same way and then runs as the format bar's item does: Generate a
 Draft… opens its prompt, a text tool rewrites the whole authored body, and
 Translate to… opens the Draft translation panel on it. With an iPad hardware
 keyboard, Up and Down Arrow move the highlight through every section and Escape
-or Command-period closes the menu. Insert Template… and the Mac menu's Translate to…
-are later slices ([#2117](https://github.com/unwired-dev/product/issues/2117)).
+or Command-period closes the menu. Insert Template… is a later slice
+([#2117](https://github.com/unwired-dev/product/issues/2117)).
 
 On the Mac, the same `/` opens the menu
 ([#2789](https://github.com/unwired-dev/product/issues/2789)): a 320pt glass menu
@@ -341,7 +341,10 @@ style pop-up does and removes the slash query as one Undo step. An Insert row or
 Writing tool removes the query as its own Undo step, then opens the format bar's
 open panel or runs as its Writing tools item does: an inline image goes where the
 `/` was, wherever the selection moves before the panel closes, and is left out if
-the body's text changes first; a text tool rewrites the whole authored body. Escape,
+the body's text changes first; a text tool rewrites the whole authored body, and
+**Translate to…** opens the format bar's languages below its Writing tools button and
+translates that body into the one chosen
+([#2999](https://github.com/unwired-dev/product/issues/2999)). Escape,
 deleting the `/`, moving the caret or leaving the body closes the menu. VoiceOver
 hears **Slash commands** as it opens and each highlighted row, a Basic Block with
 its marker.

@@ -723,9 +723,8 @@ app follows under the issue named:
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate
-  to… on the whole body (#3217). The Mac shows the same sections (#2789, #2791)
-  without Translate to… (#2999), which waits with Insert Template… for #2117, and
-  Show Formatting Toolbar for #2118. The touch menus draw Heading 1 to 3 with the
+  to… on the whole body (#3217). The Mac shows the same sections (#2789, #2791,
+  #2999). Insert Template… waits for #2117 and Show Formatting Toolbar for #2118. The touch menus draw Heading 1 to 3 with the
   format bar's H1–H3 glyphs and Quote with the `text.quote` symbol. The Mac
   menu's rows draw AppKit text, which covers more ink than the Figma export at
   1×, and its Light glass edge is lighter than the frame's; the owner accepted

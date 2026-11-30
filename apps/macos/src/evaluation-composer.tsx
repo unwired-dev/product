@@ -27,6 +27,7 @@ import {
   capturePrompt,
   draftReplacement,
   sameDraftAssistanceSource,
+  wholeBody,
 } from '@private-email/mail-core/assistance';
 import {
   addRecipients,
@@ -503,7 +504,11 @@ function EvaluationEditor({
       });
     }
   }, [ready, run]);
-  const capture = (request: CaptureRequest, target?: TranslationLanguage) => {
+  const capture = (
+    request: CaptureRequest,
+    target?: TranslationLanguage,
+    whole = false,
+  ) => {
     setOpen(undefined);
     const reported = pageNow.current;
     if (
@@ -523,8 +528,9 @@ function EvaluationEditor({
         : captureDraftText(
             request.purpose,
             authored.current,
-            reported.selection,
+            whole ? wholeBody(authored.current.body) : reported.selection,
           )),
+      whole,
       id: captureGeneration.current,
       profile,
       target,
@@ -550,6 +556,7 @@ function EvaluationEditor({
               : undefined,
           ),
         generate: () => writingTools.current?.openPrompt(),
+        translate: () => writingTools.current?.openLanguages(),
         capture: (purpose) => {
           capture({ purpose });
         },
