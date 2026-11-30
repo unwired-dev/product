@@ -2770,10 +2770,7 @@ describe('composing Drafts', () => {
       }
     };
     const menu = () => screen.queryByLabelText('Slash commands');
-    const row = () => {
-      const shown = menu();
-      return shown && within(shown).queryByLabelText('Translate to…');
-    };
+    const row = () => screen.queryByLabelText('Translate to…');
     const lines = () =>
       shownLines().map(({ spans }) => spans.map(({ text }) => text).join(''));
 
