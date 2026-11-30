@@ -833,13 +833,13 @@ It covers these combinations:
 iPhone and iPad are Simulators on iOS 27.0, the Mac ran macOS 27.2 and 27.2.1, and the
 app runs used the development Convex deployment and Google Product Sign-In. The
 [records below](#certification-runs-through-the-app) state each run's result and limits.
-Fastmail, the other [catalogued providers](#catalogued-providers) and servers entered by
-hand can connect with settings the person reviews, but none of them is certified. No
-record claims universal IMAP or SMTP compatibility.
+Fastmail, the other [catalogued providers](#catalogued-providers) and other servers
+entered by hand can be set up with settings the person reviews; certification covers only
+the combinations above. No record claims universal IMAP or SMTP compatibility.
 
 These scenarios were not exercised through the app on a live provider or the controlled
 server. Accepting them does not mean they passed. Earlier records that say a scenario
-stays on #632 refer to this list:
+stays on #632 refer to this section:
 
 | Not exercised                                                                                            | Outcome                                                                                               |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -847,12 +847,21 @@ stays on #632 refer to this list:
 | A password the provider refuses, then repaired; a chosen Spam folder, then **Move to Spam** and **Undo** | Release check in #855: iCloud Mail, iPhone and Mac                                                    |
 | Inline images, **Star** and **Remove Star**, **Undo** of a sent message                                  | Release check in #855: both providers, iPhone and Mac                                                 |
 | Background refresh                                                                                       | Release check in #855: a physical iPhone and iPad                                                     |
-| iPad repeats of the checks above, except background refresh                                              | Accepted; iPad shares the Expo client with iPhone                                                     |
+| iPad repeats of the checks in the first three rows                                                       | Accepted; iPad shares the Expo client with iPhone                                                     |
 | A session the server closes without a network loss; a changed UIDVALIDITY of the Inbox                   | Accepted on automated tests                                                                           |
 | Native Mac reads from a controlled TLS server                                                            | Accepted; the Mac connected to both providers over TLS                                                |
-| **Share**, **Save to Files…** and **Save As…**; attachments over the 25 MiB limit                        | Accepted; behavior of the app rather than of a provider                                               |
+| **Share** and every Save action, including Save to Downloads; attachments over the 25 MiB limit          | Accepted; behavior of the app rather than of a provider                                               |
 | Push wakes                                                                                               | Not applicable; wakes support Gmail only                                                              |
-| Mac runs of **Delivery unknown** and an interrupted move; Reply All, Cc and Bcc; loading remote images   | Neither accepted nor waived; #855's journey criteria still apply                                      |
+
+Every other gap in the records is neither accepted nor waived, and #855's journey criteria
+still apply to it:
+
+- Mac runs of **Delivery unknown** and an interrupted move.
+- Reply All, Cc and Bcc, and loading remote images.
+- An outage that cuts an open Seznam Email connection, and a Seznam Email password refused,
+  then repaired.
+- A folder recreated while a download is open.
+- The meeting invitation cases the records list as not run, and any gap not named here.
 
 ### Certification runs through the app
 

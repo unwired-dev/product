@@ -10,8 +10,9 @@ The owner accepted the recorded evidence as completing the iCloud Mail, Seznam E
 and controlled standards server certification of
 [#632](https://github.com/unwired-dev/product/issues/632). The
 [certification status](../imap-mailboxes.md#certification-status) lists the certified
-combinations and every scenario not exercised, with its outcome. An accepted scenario
-is recorded as not exercised, never as passed.
+combinations and the outcome of the scenarios not exercised. An accepted scenario is
+recorded as not exercised, never as passed, and a gap it does not list as accepted is
+not waived.
 
 The scenarios it assigns to [#855](https://github.com/unwired-dev/product/issues/855)
 still gate public release: **Delivery unknown** recovery, an interrupted move, a refused

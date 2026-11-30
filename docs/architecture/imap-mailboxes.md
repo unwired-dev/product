@@ -287,9 +287,9 @@ marks only its Sent folder; the Mac Spam and Trash folder journey uses it.
 
 Runs against real iCloud Mail and Seznam Email, and what they leave unexercised, are in
 the [certification status](../imap-mailboxes.md#certification-status). Native Mac
-controlled-TLS reads and power-user parity remain explicitly unqualified. Connections
-saved before #631 remain receive only until SMTP is verified; the reduced reader remains
-in scope.
+controlled-TLS reads were not exercised, which the owner accepted; power-user parity
+remains explicitly unqualified. Connections saved before #631 remain receive only until
+SMTP is verified; the reduced reader remains in scope.
 
 The #630 controlled TLS suite also exercises read/unread STORE, MOVE/COPYUID,
 two-phase UIDPLUS fallback, replay with an absent source, destination-generation
