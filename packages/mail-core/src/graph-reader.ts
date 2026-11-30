@@ -128,6 +128,7 @@ type Listed = Parameters<typeof listedMessage>[0];
 // stay unknown.
 const addressedMessage = (message: Listed, labels: readonly string[]) => {
   const { toRecipients, ccRecipients, bccRecipients, isDraft } = message;
+  const row = listedMessage(message, labels);
   const sentAt = DateTime.make(message.sentDateTime ?? '');
   const known =
     labels.includes('SENT') &&
@@ -135,7 +136,7 @@ const addressedMessage = (message: Listed, labels: readonly string[]) => {
     ccRecipients !== undefined &&
     bccRecipients !== undefined;
   return {
-    ...listedMessage(message, labels),
+    ...row,
     ...(known
       ? {
           recipients: recipientAddresses(
@@ -145,9 +146,15 @@ const addressedMessage = (message: Listed, labels: readonly string[]) => {
                   ({ emailAddress }) => emailAddress.address ?? '',
                 ),
           ),
-          ...(Option.isSome(sentAt)
-            ? { sentAt: DateTime.formatIso(sentAt.value) }
-            : {}),
+          // Kept for every row asked whether it is a draft, so that no older row of it is preferred.
+          ...(isDraft === undefined
+            ? {}
+            : {
+                sentAt: Option.match(sentAt, {
+                  onNone: () => row.receivedAt,
+                  onSome: DateTime.formatIso,
+                }),
+              }),
         }
       : {}),
   };

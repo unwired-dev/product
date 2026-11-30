@@ -271,17 +271,33 @@ const unsent = (native: Native): Native => ({
     native.graphRequest(url.replace(',sentDateTime,isDraft', ''), owner),
 });
 
+// Graph naming no time of sending.
+const undated = (native: Native): Native => ({
+  ...native,
+  graphRequest: (url, owner) =>
+    native.graphRequest(url.replace(',sentDateTime', ''), owner),
+});
+
 // The cached views, though not the segments, as stored before rows kept when a message was sent.
-const withoutSentTimes = (native: Native): Native => {
+const withOldViews = (
+  native: Native,
+  old: (document: string) => string = (document) => document,
+): Native => {
   const open = async () => {
     const saved = await native.openMailbox();
+    const document = saved.document?.replaceAll(/,"sentAt":"[^"]*"/gu, '');
     return {
       ...saved,
-      document: saved.document?.replaceAll(/,"sentAt":"[^"]*"/gu, '') ?? null,
+      document: document === undefined ? null : old(document),
     };
   };
   return { ...native, openMailbox: open, openCachedMailbox: open };
 };
+// A draft was listed with its recipients then.
+const withLegacyRecipients = (native: Native) =>
+  withOldViews(native, (document) =>
+    document.replaceAll('"recipients":[]', `"recipients":["${maya}"]`),
+  );
 
 // Microsoft reads nothing of `folder` once told to fail.
 const failingFolder = (
@@ -704,7 +720,7 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     });
     const first = await synchronized(createMicrosoft(graph.native));
     await first.openView('SENT');
-    const inbox = createMicrosoft(withoutSentTimes(graph.native));
+    const inbox = createMicrosoft(withOldViews(graph.native));
     await inbox.load();
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
       found(me, sentOn(1)),
@@ -721,15 +737,22 @@ describe('the latest saved Microsoft Sent message to an address', () => {
       at: day(3),
       isDraft: true,
     });
-    const native: Native = {
-      ...graph.native,
-      graphRequest: (url, owner) =>
-        graph.native.graphRequest(url.replace(',sentDateTime', ''), owner),
-    };
-    const inbox = await synchronized(createMicrosoft(native));
+    const inbox = await synchronized(createMicrosoft(undated(graph.native)));
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
       found(alias, sentOn(1)),
     );
+  });
+
+  it('keeps a known draft from matching when a saved view still lists its recipients', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const draft = { folder: 'sentitems', recipients: { to: [maya] } };
+    graph.deliver({ ...draft, at: day(1), isDraft: true });
+    const first = await synchronized(createMicrosoft(undated(graph.native)));
+    await first.openView('SENT');
+    const inbox = createMicrosoft(withLegacyRecipients(graph.native));
+    await inbox.load();
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
   });
 
   it('counts a message moved back to Sent Items while another folder still lists it', async () => {

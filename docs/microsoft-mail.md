@@ -125,14 +125,15 @@ listed again for them.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
-changes. Other folders' history is not read. Beside `recipients` a row keeps `sentAt`, Graph's
-`sentDateTime`, by which messages are ordered and dated here, since `receivedDateTime` can order
-them otherwise. A row that names recipients but was kept without it, before
-[#3234](https://github.com/unwired-dev/product/issues/3234), is dated by `receivedDateTime`, unless
-another saved row of the message has it. A draft moved to Sent Items keeps no recipients, so it never
-matches, except one saved before #3234, which did not tell drafts apart. Received mail moved there counts as Sent mail, as Graph names no other sign of it. A
-message that left Sent Items counts until every saved row of it is read again: the saved folder's
-and the history's, which are read one after the other.
+changes. Other folders' history is not read. Beside `recipients` a row keeps
+`sentAt`, Graph's `sentDateTime` or, where Graph names none, its `receivedDateTime`. Messages are
+ordered and dated here by it, since receipt can order them otherwise. A row that names recipients
+but was saved before [#3234](https://github.com/unwired-dev/product/issues/3234) has none: it is
+dated by its receipt, unless another saved row of the message knows more. A draft moved to Sent
+Items keeps no recipients, so it never matches, except one saved only before #3234, which did not
+tell drafts apart. Received mail moved there counts as Sent mail, as no sign in Graph that tells
+it apart has been confirmed. A message that left Sent Items counts until every saved row of it is
+read again: the saved folder's and the history's, which are read one after the other.
 
 ## Historical Metadata Backfill
 
