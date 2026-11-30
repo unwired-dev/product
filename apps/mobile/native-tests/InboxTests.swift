@@ -1865,6 +1865,26 @@ final class InboxTests: XCTestCase {
     app.typeKey("\n", modifierFlags: [])
     XCTAssertTrue(labelled("Reminder for \(later.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "en"))))").waitForExistence(timeout: 15))
     XCTAssertFalse(picker.exists)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      // #3202: a push button's tap leaves the keyboard up. The drag uncovers the button first; a
+      // scroll by the tap itself could lower the keyboard.
+      let subject = app.textFields["Subject"]
+      let remove = app.buttons["Remove Reminder"]
+      let typing = { self.hasFocus(subject) && app.keyboards.firstMatch.exists }
+      focus(subject, until: typing)
+      for _ in 0..<3 where !remove.isHittable {
+        let start = app.otherElements["composer-overlay"].coordinate(
+          withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(
+          forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 100)),
+          withVelocity: .slow, thenHoldForDuration: 0.5)
+      }
+      XCTAssertTrue(remove.isHittable, "The composer still covers Remove Reminder")
+      XCTAssertTrue(typing(), "Uncovering Remove Reminder lowered the keyboard")
+      remove.tap()
+      XCTAssertTrue(remove.waitForNonExistence(timeout: 15))
+      XCTAssertTrue(typing(), "Remove Reminder lowered the keyboard")
+    }
   }
 
   // Linking verifies both identities; the Gmail grant never becomes a sign-in method.

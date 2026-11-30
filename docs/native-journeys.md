@@ -1192,7 +1192,9 @@ composer sheet, opens nothing ([#3202](https://github.com/unwired-dev/product/is
 starts at the stored reminder ("Choose Date and Time"); from 8:00, today's date
 shows the passed-time message with **Set Reminder** dimmed ("Choose Date and
 Time, time has passed"), and Return sets the day after tomorrow, which the
-banner names ([#2979](https://github.com/unwired-dev/product/issues/2979)). The journey fails later on iPhone
+banner names ([#2979](https://github.com/unwired-dev/product/issues/2979)). On iPhone, with the
+keyboard up in **Subject**, **Remove Reminder** then takes the banner away and leaves the keyboard up
+([#3202](https://github.com/unwired-dev/product/issues/3202)). The journey fails later on iPhone
 ([#2587](https://github.com/unwired-dev/product/issues/2587)).
 
 ## iPhone and iPad Gmail pause journey
