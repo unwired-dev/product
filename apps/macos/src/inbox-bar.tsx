@@ -341,7 +341,8 @@ export function FloatingBar({
   const offset = useSyncExternalStore(barOffset.subscribe, barOffset.get);
   const [width, setWidth] = useState(0);
   const [searching, setSearching] = useState(false);
-  const centered = { transform: [{ translateX: -offset }] };
+  // Moved by layout: an accessibility frame leaves a transform out, so a press would miss the toast.
+  const centered = { left: -offset, right: offset };
   return (
     <>
       <View
