@@ -320,21 +320,27 @@ which the removal leaves where the `/` was. Choosing a writing tool removes the
 slash query the same way and then runs as the format bar's item does: Generate a
 Draft… opens its prompt, and a text tool rewrites the whole authored body. With an iPad hardware
 keyboard, Up and Down Arrow move the highlight through every section and Escape
-or Command-period closes the menu. Insert Template…, Translate to… and the Mac
-menu's Insert and writing tools are later slices
-([#2117](https://github.com/unwired-dev/product/issues/2117)).
+or Command-period closes the menu. Insert Template… and Translate to… are later
+slices ([#2117](https://github.com/unwired-dev/product/issues/2117)).
 
-On the Mac, the same `/` opens the menu's **Basic Blocks**
+On the Mac, the same `/` opens the menu
 ([#2789](https://github.com/unwired-dev/product/issues/2789)): a 320pt glass menu
-under the `/`'s line, or over it when more room is there, that scrolls inside the
-composer's room while the body keeps focus. Each row is led by its icon and ends
-with its Markdown marker (`#`, `##`, `###`, `-`, `1.`, `>`, three backticks); the
-first match shows highlighted. Typing filters the rows as on iPad and iPhone, and
+under the `/`'s line, or over it when more room is there, at most 420pt high, that
+scrolls inside the composer's room while the body keeps focus. After **Basic
+Blocks** it lists the same **Insert** rows and, under the marker **Assistance · On
+device**, the same Writing tools in their groups, each section after a separator
+([#2791](https://github.com/unwired-dev/product/issues/2791)). Each row but Suggest
+Reply is led by its icon, and a Basic Block ends with its Markdown marker (`#`,
+`##`, `###`, `-`, `1.`, `>`, three backticks); the first match shows highlighted. Typing filters the rows as on iPad and iPhone, and
 a result with none closes the menu and leaves the typed text. Up and Down Arrow
 move the highlight, Return, Tab or a click sets the caret's block as the Text
-style pop-up does and removes the slash query as one Undo step, and Escape,
+style pop-up does and removes the slash query as one Undo step. An Insert row or
+Writing tool removes the query as its own Undo step, then opens the format bar's
+open panel or runs as its Writing tools item does: an inline image goes where the
+`/` was, and a text tool rewrites the whole authored body. Escape,
 deleting the `/`, moving the caret or leaving the body closes the menu. VoiceOver
-hears **Slash commands** as it opens and each highlighted row with its marker.
+hears **Slash commands** as it opens and each highlighted row, a Basic Block with
+its marker.
 The Mac Draft editor page opens the same menu
 ([#3010](https://github.com/unwired-dev/product/issues/3010)).
 

@@ -3,13 +3,15 @@ import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
 import type { Link } from '@private-email/mail-core/semantic-document';
 import type { TranslationLanguage } from '@private-email/mail-core/translation';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import {
   editableLinkAt,
   textOf,
 } from '@private-email/mail-core/semantic-document';
 import { Text, TextInput, View } from 'react-native';
+
+import type { WritingToolsHandle } from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { FormatBar, LinkEditor } from './composer-controls.tsx';
@@ -42,6 +44,7 @@ export function PageFormatBar({
   onAdd,
   onCapture,
   onLink,
+  writingTools,
 }: {
   readonly draft: Draft;
   readonly page: PageState;
@@ -49,6 +52,7 @@ export function PageFormatBar({
   readonly onAdd: (source: PickSource, inline: boolean) => void;
   readonly onCapture: Capture;
   readonly onLink: (link: Link, text: string, href?: string) => void;
+  readonly writingTools: Ref<WritingToolsHandle>;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -87,6 +91,7 @@ export function PageFormatBar({
       />
       <View style={s.grow} />
       <WritingTools
+        ref={writingTools}
         draft={draft}
         selection={page.selection}
         onCapture={(purpose, target) => {

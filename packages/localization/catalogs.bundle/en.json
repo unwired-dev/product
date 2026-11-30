@@ -1286,7 +1286,8 @@
       "marked": "{{title}}, {{marker}}",
       "insert": "Insert",
       "attachFile": "Attach File…",
-      "insertImage": "Insert Image…"
+      "insertImage": "Insert Image…",
+      "assistance": "Assistance"
     },
     "sending": {
       "authorization": "This mailbox needs Gmail access again before it can send. Allow access or choose another mailbox.",
