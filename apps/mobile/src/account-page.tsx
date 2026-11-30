@@ -45,9 +45,12 @@ export function AccountPage({
 // already cleared it.
 export function AccountHeader({
   title,
+  leading,
   accessory,
 }: {
   readonly title: string;
+  // Before iPad's title, such as a detail's Back.
+  readonly leading?: ReactNode;
   readonly accessory?: ReactNode;
 }) {
   const colors = usePalette();
@@ -69,7 +72,7 @@ export function AccountHeader({
       }
       {...header.swipe}>
       <View style={styles.accountHeading}>
-        {pad ? null : <View style={styles.phoneHeaderSlot} />}
+        {pad ? leading : <View style={styles.phoneHeaderSlot} />}
         <Text
           accessibilityRole="header"
           numberOfLines={1}

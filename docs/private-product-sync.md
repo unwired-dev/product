@@ -427,16 +427,27 @@ names another kind or is at least 15 minutes old. Each row shows the kind's symb
 the name and a second line: **This iPhone**, **This iPad** or **This Mac** with
 **Current Device** for the device in hand, **Last active** with the exact time for
 a device that has reported, and **Added** with its date and a neutral symbol for
-one that has not. VoiceOver reads each row as one element; on iPhone and iPad it
-offers Remove as the row's action, and on the Mac Remove stays the row's button.
+one that has not. VoiceOver reads each row as one element.
+
+On iPhone and iPad a chevron ends every row, the device in hand included, and the row
+opens the device's detail: pushed on iPhone, and in the destination's place on iPad,
+where Back, or Command-[ on a hardware keyboard, leaves it. Returning keeps the row
+selected. The detail shows the name with the kind and its symbol, **Added** with the
+date and **Last active** with the exact time. A device that has not reported shows
+**Added** alone, and that its kind and last activity appear after it next syncs. The
+device in hand shows **Current Device** without **Last active**, and says to sign out
+on it to remove it. VoiceOver reads each field as one element. A device that leaves
+the account closes its detail. On the Mac Remove stays the row's button, without a
+detail.
 
 ## Removing a Trusted Device
 
-A device that holds the account keys lists the account's other Trusted Devices
-and offers to remove each one; the device in hand is never offered. A confirmation dialog first explains the consequences: the
+A device that holds the account keys offers to remove each of the account's other
+Trusted Devices, in its detail on iPhone and iPad and on its row on the Mac; the
+device in hand is never offered. A confirmation dialog first explains the consequences: the
 removed device is blocked immediately and the other devices switch to new keys.
 Anything a device that stays offline or is compromised already holds cannot be
-erased remotely. On iPhone the dialog is two sentences: the device loses access to
+erased remotely. On iPhone and iPad the dialog is two sentences: the device loses access to
 the Unwired account and sync, the person saves a new Recovery Key, and mail the device
 already holds cannot be erased remotely. It leaves out the switch to new keys.
 Confirming starts an interactive Product Sign-In with the
@@ -446,7 +457,8 @@ The device then prepares the removal without changing anything in the account. I
 adopts the account's newest keys, creates a new key epoch and seals the complete
 key ring separately to each remaining Trusted Device's encryption key, its own
 included, and to a new Recovery Key. The host shows that replacement Recovery Key
-and asks for its last four characters. Cancelling discards the prepared removal and
+and asks for its last four characters; on iPhone and iPad it does so in the detail,
+where Remove waits for four characters. Cancelling discards the prepared removal and
 its key; nothing reaches the account. An entry that does not match removes nothing.
 
 A matching entry activates the removal. The fresh sign-in is the bearer proof; when

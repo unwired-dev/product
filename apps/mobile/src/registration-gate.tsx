@@ -42,13 +42,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenStack, ScreenStackItem } from 'react-native-screens';
 
-import type { SettingsDestination } from './settings.tsx';
+import type { SettingsDestination, SettingsDetail } from './settings.tsx';
 
 import { AccountPage } from './account-page.tsx';
 import { AccountActions, AccountSettings } from './account-settings.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
-import { Button, Glass, Notice } from './design.tsx';
+import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
   ErrorReportingDestination,
@@ -76,6 +76,8 @@ import {
 import { RemoteContentContext } from './remote-content.tsx';
 import {
   AccountCard,
+  DetailBack,
+  DetailContent,
   PushButtonColumn,
   SettingsBlock,
   SettingsGroup,
@@ -85,6 +87,10 @@ import {
 } from './settings.tsx';
 import { usePalette } from './theme.ts';
 import { TranslationContext, nativeTranslation } from './translation.tsx';
+import {
+  TrustedDeviceNotice,
+  useTrustedDeviceDetail,
+} from './trusted-devices.tsx';
 
 // The connected Inbox opens Settings and asks a mailbox's provider for permission again through
 // this.
@@ -433,16 +439,30 @@ function SettingsCover({
   );
 }
 
-// Settings, one destination at a time: over the connected Inbox, or as its account page while
-// account setup waits.
-function reportingDetail(destination: SettingsDestination | undefined): {
+// The page over the shown destination: on iPhone Error Reporting over Privacy, and a Trusted
+// Device over Account & Devices.
+function pageDetail(
+  destination: SettingsDestination | undefined,
+  trustedDevice: SettingsDetail | undefined,
+  reporting: Pick<SettingsDetail, 'title' | 'onBack'>,
+): {
   readonly destination: SettingsDestination | undefined;
-  readonly detail: ReactNode;
+  readonly detail: SettingsDetail | undefined;
 } {
   if (!settingsColumns && destination === 'errorReporting') {
-    return { destination: 'privacy', detail: <ErrorReportingSettings /> };
+    return {
+      destination: 'privacy',
+      detail: {
+        id: 'error-reporting',
+        content: <ErrorReportingSettings />,
+        ...reporting,
+      },
+    };
   }
-  return { destination, detail: undefined };
+  return {
+    destination,
+    detail: destination === 'account' ? trustedDevice : undefined,
+  };
 }
 
 // Edit for a destination that is an editable list, Blocked Senders; `editing` names the
@@ -462,6 +482,8 @@ function listEdit(
     : undefined;
 }
 
+// Settings, one destination at a time: over the connected Inbox, or as its account page while
+// account setup waits.
 function SettingsPage({
   assistance,
   microsoft,
@@ -480,12 +502,13 @@ function SettingsPage({
   // Closes Settings over what it covers, such as Mailboxes; the account page has nothing beneath.
   readonly onBack?: () => void;
 }) {
-  const { snapshot, busy, failed, removalFailure } = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-  );
+  const { snapshot, busy, failed, removalFailure, revocationFailure } =
+    useSyncExternalStore(store.subscribe, store.getSnapshot);
   const colors = usePalette();
   const { t } = useLocalization();
+  const button = settingsButton(busy);
+  const approves = screen.privateSync.approvesDevices;
+  const trustedDevice = useTrustedDeviceDetail({ approves, button, store });
   // An explicit Inbox request wins; otherwise pending setup opens Account & Devices,
   // then iPad's first destination or iPhone's list of them.
   const [destination, setDestination] = useState<
@@ -508,20 +531,29 @@ function SettingsPage({
     setRepair(request);
     if (request?.destination !== undefined) {
       setDestination(request.destination);
+      trustedDevice.forget();
     }
   }
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
+    trustedDevice.forget();
     setDestination(next);
   };
-  const { destination: selectedDestination, detail } =
-    reportingDetail(destination);
+  const { destination: selectedDestination, detail } = pageDetail(
+    destination,
+    trustedDevice.shown,
+    {
+      title: t('errorReporting.title'),
+      onBack: () => {
+        navigate('privacy');
+      },
+    },
+  );
   const [editing, setEditing] = useState<SettingsDestination>();
   const { copy, actions, identity } = screen;
   if (snapshot.kind === 'signed-out' || identity === undefined) {
     return null;
   }
-  const button = settingsButton(busy);
   const edit = actions.settings
     ? listEdit(selectedDestination, editing, setEditing)
     : undefined;
@@ -572,6 +604,13 @@ function SettingsPage({
               name={name}
               detail={identity.provider}
             />
+            {/* A removal's outcome, as its frames place it. */}
+            <TrustedDeviceNotice
+              account={snapshot}
+              approves={approves}
+              detail={trustedDevice}
+              failure={revocationFailure}
+            />
             <SettingsGroup footer={copy.description} />
           </>
         ) : null}
@@ -607,6 +646,7 @@ function SettingsPage({
             request={repair}
             screen={screen}
             store={store}
+            trustedDevice={trustedDevice}
           />
         ) : null}
         {destination === 'account' ? (
@@ -619,6 +659,119 @@ function SettingsPage({
         ) : null}
       </SettingsWorkspace>
     </AccountPage>
+  );
+}
+
+// Account setup's groups, and over them a Trusted Device's detail as Settings shows it: in the
+// sheet on iPad, pushed on iPhone.
+function SetupSurface({
+  detail,
+  children,
+}: {
+  readonly detail: SettingsDetail | undefined;
+  readonly children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  const colors = usePalette();
+  return settingsColumns ? (
+    <View style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
+      <View
+        style={[
+          styles.padBackdrop,
+          {
+            backgroundColor: colors.scrimTouch,
+            paddingTop: insets.top + spacing.xxxl,
+          },
+        ]}>
+        <View style={[styles.padSheet, { boxShadow: colors.menuShadow }]}>
+          <Glass cornerRadius={radius.ipadSheet} />
+          <ScrollView
+            style={styles.padSheetScroll}
+            contentContainerStyle={styles.padSheetContent}
+            keyboardShouldPersistTaps="handled">
+            <View
+              style={[
+                styles.padSheetGroups,
+                detail !== undefined && styles.covered,
+              ]}>
+              {children}
+            </View>
+            {detail === undefined ? null : (
+              <ArrowKeys
+                contentStyle={styles.padSheetDetail}
+                onBack={() => {
+                  detail.onBack();
+                }}>
+                <View style={styles.accountHeading}>
+                  <DetailBack
+                    onBack={() => {
+                      detail.onBack();
+                    }}
+                  />
+                  <Text
+                    accessibilityRole="header"
+                    style={[
+                      styles.padTitle,
+                      styles.grow,
+                      { color: colors.textPrimary },
+                    ]}>
+                    {detail.title}
+                  </Text>
+                </View>
+                {detail.content}
+              </ArrowKeys>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </View>
+  ) : (
+    <ScreenStack style={styles.page}>
+      <ScreenStackItem
+        screenId="setup"
+        activityState={2}
+        freezeOnBlur={false}
+        headerConfig={{ hidden: true }}>
+        <ScrollView
+          accessibilityElementsHidden={detail !== undefined}
+          importantForAccessibility={
+            detail === undefined ? 'auto' : 'no-hide-descendants'
+          }
+          contentContainerStyle={[
+            styles.scroll,
+            {
+              paddingLeft: insets.left + spacing.xxl,
+              paddingRight: insets.right + spacing.xxl,
+              paddingTop: insets.top + 62,
+              paddingBottom: insets.bottom + 26,
+            },
+          ]}
+          style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
+          <View style={[styles.content, { gap: 10 }]}>{children}</View>
+        </ScrollView>
+      </ScreenStackItem>
+      {detail === undefined ? null : (
+        <ScreenStackItem
+          screenId={detail.id}
+          testID={`${detail.id}-detail`}
+          activityState={2}
+          headerConfig={{
+            title: detail.title,
+            backgroundColor: colors.surfaceContent,
+            color: colors.textPrimary,
+            titleColor: colors.textPrimary,
+            hideShadow: true,
+            backButtonDisplayMode: 'minimal',
+          }}
+          gestureEnabled
+          onDismissed={() => {
+            detail.onBack();
+          }}
+          style={{ backgroundColor: colors.surfaceContent }}>
+          <DetailContent detail={detail} />
+        </ScreenStackItem>
+      )}
+    </ScreenStack>
   );
 }
 
@@ -636,14 +789,18 @@ function RegistrationPage({
   // Returns to the connected Inbox, when it can open.
   readonly onInbox: (() => void) | undefined;
 }) {
-  const insets = useSafeAreaInsets();
-  const { snapshot, busy, failed, removalFailure } = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-  );
+  const { snapshot, busy, failed, removalFailure, revocationFailure } =
+    useSyncExternalStore(store.subscribe, store.getSnapshot);
   const colors = usePalette();
   const { t } = useLocalization();
   const { copy, actions } = screen;
+  const groupButton = settingsButton(busy);
+  const approves = screen.privateSync.approvesDevices;
+  const trustedDevice = useTrustedDeviceDetail({
+    approves,
+    button: groupButton,
+    store,
+  });
   // A connected Inbox's account page is Settings.
   if (onInbox !== undefined && snapshot.kind !== 'signed-out') {
     return (
@@ -681,7 +838,6 @@ function RegistrationPage({
       }}
     />
   );
-  const groupButton = settingsButton(busy);
   // Microsoft's refusal usually means the organization has not approved Unwired Mail yet.
   const organizationApproval =
     snapshot.kind === 'mailbox-needed' &&
@@ -739,13 +895,22 @@ function RegistrationPage({
       ))}
       {actions.retry ? button(t('common.retry'), store.restore) : null}
       {actions.settings ? (
-        <AccountSettings
-          assistance={assistance}
-          button={groupButton}
-          microsoft={microsoft}
-          screen={screen}
-          store={store}
-        />
+        <>
+          <TrustedDeviceNotice
+            account={snapshot}
+            approves={approves}
+            detail={trustedDevice}
+            failure={revocationFailure}
+          />
+          <AccountSettings
+            assistance={assistance}
+            button={groupButton}
+            microsoft={microsoft}
+            screen={screen}
+            store={store}
+            trustedDevice={trustedDevice}
+          />
+        </>
       ) : null}
       <AccountActions
         button={groupButton}
@@ -755,40 +920,10 @@ function RegistrationPage({
       />
     </>
   );
-  return settingsColumns ? (
-    <View style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
-      <View
-        style={[
-          styles.padBackdrop,
-          {
-            backgroundColor: colors.scrimTouch,
-            paddingTop: insets.top + spacing.xxxl,
-          },
-        ]}>
-        <View style={[styles.padSheet, { boxShadow: colors.menuShadow }]}>
-          <Glass cornerRadius={radius.ipadSheet} />
-          <ScrollView
-            style={styles.padSheetScroll}
-            contentContainerStyle={styles.padSheetContent}>
-            {content}
-          </ScrollView>
-        </View>
-      </View>
-    </View>
-  ) : (
-    <ScrollView
-      contentContainerStyle={[
-        styles.scroll,
-        {
-          paddingLeft: insets.left + spacing.xxl,
-          paddingRight: insets.right + spacing.xxl,
-          paddingTop: insets.top + 62,
-          paddingBottom: insets.bottom + 26,
-        },
-      ]}
-      style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
-      <View style={[styles.content, { gap: 10 }]}>{content}</View>
-    </ScrollView>
+  return (
+    <SetupSurface detail={actions.settings ? trustedDevice.shown : undefined}>
+      {content}
+    </SetupSurface>
   );
 }
 

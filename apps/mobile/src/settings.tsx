@@ -1,5 +1,10 @@
 import type { ReactElement, ReactNode, RefObject } from 'react';
-import type { ScrollViewInstance, StyleProp, ViewStyle } from 'react-native';
+import type {
+  ScrollViewInstance,
+  StyleProp,
+  TextStyle,
+  ViewStyle,
+} from 'react-native';
 
 import {
   Host,
@@ -51,7 +56,12 @@ import {
 
 import { AccountHeader } from './account-page.tsx';
 import { usePaletteHeader } from './command-palette.tsx';
-import { ipadFrameSymbolSize, MenuButton, SFSymbol } from './design.tsx';
+import {
+  ArrowKeys,
+  ipadFrameSymbolSize,
+  MenuButton,
+  SFSymbol,
+} from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, useLargeText, usePalette } from './theme.ts';
 
@@ -160,9 +170,21 @@ export type SettingsButton = (
   options?: Readonly<{
     title?: string;
     tone?: 'destructive' | undefined;
+    // A destructive label keeps the quiet fill.
+    filled?: boolean;
     disabled?: boolean;
   }>,
 ) => ReactNode;
+
+// A page over the shown destination: pushed on iPhone, in its place on iPad.
+export type SettingsDetail = Readonly<{
+  id: string;
+  title: string;
+  content: ReactNode;
+  onBack: () => void;
+  // Its frames give iPhone's bar Back alone, without the way to the Inbox.
+  backOnly?: boolean;
+}>;
 
 const groupRadius = settingsColumns ? radius.card : radius.settingsDetail;
 
@@ -182,8 +204,18 @@ const pushButtonSlop = (44 - pushButtonHeight) / 2;
 // Stacked push buttons keep their 44pt hit areas apart.
 const pushButtonGap = Math.max(spacing.s, 2 * pushButtonSlop);
 
+const detailBackSize = 28 * ipadListScale;
+const detailBackSlop = (44 - detailBackSize) / 2;
+
 const styles = StyleSheet.create({
   page: { flex: 1 },
+  // Its 44pt target reaches past the circle, which shares the cards' edge and sits 9.8pt before
+  // the title.
+  detailBack: {
+    margin: -detailBackSlop,
+    marginRight: 9.8 - spacing.m - detailBackSlop,
+  },
+  covered: { display: 'none' },
   columns: { flex: 1, flexDirection: 'row' },
   // The floating sidebar panel the iPad frames draw, beneath the status bar.
   sidebar: {
@@ -532,6 +564,34 @@ function SidebarBack({
   );
 }
 
+// The iPad detail's round Back beside its title; the frames draw it 32.2pt on the quiet fill, and
+// the clear slop keeps the 44pt target.
+export function DetailBack({ onBack }: { readonly onBack: () => void }) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <Host
+      matchContents
+      style={styles.detailBack}>
+      <SwiftUIButton
+        label={t('settings.back')}
+        systemImage="chevron.left"
+        onPress={onBack}
+        modifiers={[
+          labelStyle('iconOnly'),
+          buttonStyle('plain'),
+          font({ size: 11 * ipadListScale }),
+          foregroundStyle(colors.textPrimary),
+          frame({ width: detailBackSize, height: detailBackSize }),
+          background(colors.fillQuiet, shapes.circle()),
+          padding({ all: detailBackSlop }),
+          contentShape(shapes.rectangle()),
+        ]}
+      />
+    </Host>
+  );
+}
+
 // An iPhone row that pushes its destination.
 function DestinationRow({
   icon,
@@ -577,6 +637,80 @@ function DestinationRow({
   );
 }
 
+// Edit or Done, for a destination that is a system list.
+type ListEdit = Readonly<{
+  editing: boolean;
+  onEdit: (editing: boolean) => void;
+}>;
+
+// iPad's column beside the sidebar: the destination, or its detail in its place.
+function SettingsColumn({
+  title,
+  accessory,
+  detail,
+  edit,
+  children,
+}: {
+  readonly title: string;
+  readonly accessory: ReactNode;
+  readonly detail: SettingsDetail | undefined;
+  readonly edit: ListEdit | undefined;
+  readonly children: ReactNode;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <View style={styles.grow}>
+      <AccountHeader
+        title={detail?.title ?? title}
+        leading={
+          detail === undefined ? undefined : (
+            <DetailBack
+              onBack={() => {
+                detail.onBack();
+              }}
+            />
+          )
+        }
+        accessory={
+          <>
+            {accessory}
+            {edit === undefined ? null : (
+              <Host matchContents>
+                <SwiftUIButton
+                  label={t(edit.editing ? 'common.done' : 'settings.edit')}
+                  modifiers={[
+                    buttonStyle('borderless'),
+                    tint(colors.textPrimary),
+                  ]}
+                  onPress={() => {
+                    edit.onEdit(!edit.editing);
+                  }}
+                />
+              </Host>
+            )}
+          </>
+        }
+      />
+      {/* The destination keeps its scroll position beneath its detail. */}
+      <View style={detail === undefined ? styles.grow : styles.covered}>
+        {children}
+      </View>
+      {detail === undefined ? null : (
+        <ArrowKeys
+          key={detail.id}
+          style={styles.grow}
+          contentStyle={styles.grow}
+          onBack={() => {
+            detail.onBack();
+          }}>
+          <DetailContent detail={detail} />
+        </ArrowKeys>
+      )}
+    </View>
+  );
+}
+
 // Settings: on iPad a glass sidebar of destinations beside the selected one's form; on iPhone the
 // list of destinations, or one destination pushed over it in the system navigation bar.
 export function SettingsWorkspace({
@@ -610,11 +744,9 @@ export function SettingsWorkspace({
   readonly onWelcome?: () => void;
   // The selected destination's groups.
   readonly children: ReactNode;
-  readonly detail?: ReactNode;
+  readonly detail?: SettingsDetail | undefined;
   // The destination is a system list, which scrolls itself and whose edit mode Edit switches.
-  readonly edit?:
-    | Readonly<{ editing: boolean; onEdit: (editing: boolean) => void }>
-    | undefined;
+  readonly edit?: ListEdit | undefined;
 }) {
   const colors = usePalette();
   // Names wrap at accessibility text sizes rather than truncate.
@@ -707,33 +839,15 @@ export function SettingsWorkspace({
             </ScrollView>
           </RowHairline>
         </View>
-        <View style={styles.grow}>
-          <AccountHeader
-            title={t(
-              `settings.destinations.${onWelcome === undefined ? selected : 'privacy'}`,
-            )}
-            accessory={
-              <>
-                {accessory}
-                {edit === undefined ? null : (
-                  <Host matchContents>
-                    <SwiftUIButton
-                      label={editLabel(edit.editing)}
-                      modifiers={[
-                        buttonStyle('borderless'),
-                        tint(colors.textPrimary),
-                      ]}
-                      onPress={() => {
-                        edit.onEdit(!edit.editing);
-                      }}
-                    />
-                  </Host>
-                )}
-              </>
-            }
-          />
+        <SettingsColumn
+          title={t(
+            `settings.destinations.${onWelcome === undefined ? selected : 'privacy'}`,
+          )}
+          accessory={accessory}
+          detail={detail}
+          edit={edit}>
           {content}
-        </View>
+        </SettingsColumn>
       </View>
     );
   }
@@ -833,7 +947,7 @@ export function SettingsWorkspace({
       </ScrollView>
     </View>
   );
-  // The list stays beneath its pushed destination, and Error Reporting is pushed over Privacy.
+  // The list stays beneath its pushed destination, and a detail is pushed over that.
   return (
     <ScreenStack style={styles.page}>
       <ScreenStackItem
@@ -919,20 +1033,72 @@ export function SettingsWorkspace({
       )}
       {detail === undefined ? null : (
         <ScreenStackItem
-          screenId="error-reporting"
-          testID="error-reporting-detail"
+          screenId={detail.id}
+          testID={`${detail.id}-detail`}
           activityState={2}
-          headerConfig={bar(t('errorReporting.title'))}
+          headerConfig={{
+            ...bar(detail.title),
+            ...(detail.backOnly === true && {
+              headerRightBarButtonItems: undefined,
+            }),
+          }}
           gestureEnabled
           onDismissed={({ nativeEvent: { dismissCount } }) => {
-            onDestination(dismissCount > 1 ? undefined : 'privacy');
+            if (dismissCount > 1) {
+              onDestination(undefined);
+            } else {
+              detail.onBack();
+            }
           }}>
-          <ScrollView contentContainerStyle={styles.content}>
-            {detail}
-          </ScrollView>
+          <DetailContent detail={detail} />
         </ScreenStackItem>
       )}
     </ScreenStack>
+  );
+}
+
+// A detail's groups, whose buttons act on the first tap while its field is edited.
+export function DetailContent({ detail }: { readonly detail: SettingsDetail }) {
+  return (
+    <ScrollView
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled">
+      {detail.content}
+    </ScrollView>
+  );
+}
+
+// A card that heads a page: its picture, name and detail.
+export function SettingsCard({
+  name,
+  detail,
+  detailStyle,
+  style,
+  children,
+}: {
+  readonly name: string;
+  readonly detail: string | undefined;
+  readonly detailStyle?: StyleProp<TextStyle>;
+  readonly style?: StyleProp<ViewStyle>;
+  // The picture.
+  readonly children: ReactNode;
+}) {
+  const colors = usePalette();
+  return (
+    <View style={[styles.card, style, { backgroundColor: colors.fillQuiet }]}>
+      {children}
+      <View style={styles.rowText}>
+        <Text style={[type.account, { color: colors.textPrimary }]}>
+          {name}
+        </Text>
+        {detail === undefined ? null : (
+          <Text
+            style={[type.detail, detailStyle, { color: colors.textSecondary }]}>
+            {detail}
+          </Text>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -944,27 +1110,16 @@ export function AccountCard({
   readonly name: string;
   readonly detail: string;
 }) {
-  const colors = usePalette();
   return (
-    <View
-      style={[
-        styles.card,
-        !settingsColumns && styles.detailCard,
-        { backgroundColor: colors.fillQuiet },
-      ]}>
+    <SettingsCard
+      name={name}
+      detail={detail}
+      style={!settingsColumns && styles.detailCard}>
       <AccountMonogram
         name={name}
         size={settingsColumns ? 48 * ipadListScale : 62.4}
       />
-      <View style={styles.rowText}>
-        <Text style={[type.account, { color: colors.textPrimary }]}>
-          {name}
-        </Text>
-        <Text style={[type.detail, { color: colors.textSecondary }]}>
-          {detail}
-        </Text>
-      </View>
-    </View>
+    </SettingsCard>
   );
 }
 
@@ -1102,7 +1257,6 @@ const InlinePushButtons = createContext(false);
 // A row: an optional SF Symbol or icon view, the title and its subtitle, then its trailing controls.
 export function SettingsRow({
   icon,
-  iconTone,
   title,
   titleTone,
   titleNumberOfLines,
@@ -1112,12 +1266,9 @@ export function SettingsRow({
   minHeight,
   value,
   accessibilityLabel,
-  accessibilityAction,
   children,
 }: {
   readonly icon?: string | ReactElement | undefined;
-  // A symbol that names a thing rather than an action takes the text color.
-  readonly iconTone?: 'primary' | undefined;
   readonly title: string;
   readonly titleTone?: 'accent' | 'destructive' | undefined;
   readonly titleNumberOfLines?: number;
@@ -1132,10 +1283,6 @@ export function SettingsRow({
   readonly value?: string | undefined;
   // Read as one element in place of the title, subtitle and value; trailing controls stay apart.
   readonly accessibilityLabel?: string | undefined;
-  // That element's action, which repeats a trailing control's.
-  readonly accessibilityAction?:
-    | Readonly<{ label: string; onActivate: () => void }>
-    | undefined;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
@@ -1162,9 +1309,7 @@ export function SettingsRow({
                 : 20
             }
             scale={settingsColumns ? rowSymbolScales[icon] : undefined}
-            color={
-              iconTone === 'primary' ? colors.textPrimary : colors.accentInk
-            }
+            color={colors.accentInk}
           />
         </View>
       ) : (
@@ -1173,12 +1318,6 @@ export function SettingsRow({
       <View
         accessible={accessibilityLabel !== undefined}
         accessibilityLabel={accessibilityLabel}
-        accessibilityActions={
-          accessibilityAction === undefined
-            ? undefined
-            : [{ name: 'activate', label: accessibilityAction.label }]
-        }
-        onAccessibilityAction={accessibilityAction?.onActivate}
         style={[
           styles.rowText,
           large && styles.rowTextStacked,
@@ -1367,6 +1506,7 @@ export function settingsButton(busy: boolean): SettingsButton {
         label={label}
         title={options?.title ?? label}
         tone={options?.tone}
+        filled={options?.tone === undefined || options.filled === true}
         onPress={() => {
           void action();
         }}
@@ -1431,12 +1571,14 @@ function PushButton({
   label,
   title,
   tone,
+  filled,
   onPress,
 }: {
   readonly busy: boolean;
   readonly label: string;
   readonly title: string;
   readonly tone: 'destructive' | undefined;
+  readonly filled: boolean;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
@@ -1473,13 +1615,11 @@ function PushButton({
                   : colors.textPrimary,
               ),
               padding({
-                horizontal: tone === 'destructive' ? 0 : side,
+                horizontal: filled ? side : 0,
                 vertical: 6,
               }),
               frame({ minHeight: pushButtonHeight }),
-              ...(tone === 'destructive'
-                ? []
-                : [background(colors.fillQuiet, shape)]),
+              ...(filled ? [background(colors.fillQuiet, shape)] : []),
               padding({ vertical: pushButtonSlop }),
               contentShape(shapes.rectangle()),
             ]}>
