@@ -2,8 +2,8 @@ import * as Base64Url from 'effect/encoding/Base64Url';
 
 import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
-import { gmailAction, restoreAfter } from '../src/gmail-actions.ts';
-import { createInboxStore } from '../src/inbox-store.ts';
+import { gmailAction, restoreAfter, undoOf } from '../src/gmail-actions.ts';
+import { createInboxStore, viewMessage } from '../src/inbox-store.ts';
 import { createGmailSearch, createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, defaultProfile } from '../src/registration.ts';
 import {
@@ -165,6 +165,32 @@ describe('organizing Microsoft mail through Graph', () => {
       { message: junk, folder: 'junkemail' },
       { message: moved, folder: travel },
       { message: moved, folder: 'inbox' },
+    ]);
+  });
+
+  it('moves mail back to Junk Email on Undo of Not Spam', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ messages: 0 });
+    const junk = graph.deliver({ subject: 'Seed catalogue' });
+    graph.move(junk, 'junkemail');
+    const store = await opened(graph);
+    await store.openView('SPAM');
+    await store.organize(
+      required(viewMessage(ready(store.getSnapshot()), junk, 'SPAM'), 'spam'),
+      gmailAction.restore('SPAM'),
+    );
+    expect(graph.folderOf(junk)).toBe('inbox');
+    const notice = required(ready(store.getSnapshot()).notice, 'a move');
+    // Graph applies the Undo but its reply is lost: the folder settles it, moving it once.
+    graph.failModify({ lost: true });
+    await store.organize(notice.message, required(undoOf(notice), 'Undo'), {
+      undoing: true,
+    });
+    await store.load();
+    expect(graph.folderOf(junk)).toBe('junkemail');
+    expect(graph.modifies).toStrictEqual([
+      { message: junk, folder: 'inbox' },
+      { message: junk, folder: 'junkemail' },
     ]);
   });
 

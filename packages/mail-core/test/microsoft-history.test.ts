@@ -102,6 +102,31 @@ const savedHistory = Schema.decodeUnknownSync(
 const segmentIds = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String }))),
 );
+const segmentRecipients = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        recipients: Schema.optionalKey(Schema.Array(Schema.String)),
+      }),
+    ),
+  ),
+);
+// The recipients the saved history's segments hold for each message.
+const downloadedRecipients = async (graph: Graph) => {
+  const scope = await graph.native.openMailbox();
+  const { graphHistory } = savedHistory(scope.document ?? '');
+  const segments = await Promise.all(
+    graphHistory.folders
+      .flatMap(({ history }) => history.current.segments)
+      .map(({ name }) => graph.native.openMailboxSegment(scope, name)),
+  );
+  return new Map(
+    segments
+      .flatMap(({ document }) => segmentRecipients(document ?? ''))
+      .map(({ id, recipients }) => [id, recipients]),
+  );
+};
 
 // The download counts each published Inbox state shows, until `stop` is called.
 const shownCounts = (inbox: Inbox) => {
@@ -296,6 +321,23 @@ describe('microsoft historical metadata backfill', () => {
       ARCHIVE: [],
       [projects]: sorted(projectIds),
     });
+  });
+
+  it('keeps whom downloaded Sent Items were addressed to, and no other mail', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const recipients = { to: ['maya@example.invalid'] };
+    const sent = graph.deliver({ recipients, folder: 'sentitems' });
+    const received = graph.deliver({ recipients });
+    const inbox = createInbox(graph.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await expect(downloadedRecipients(graph)).resolves.toStrictEqual(
+      new Map([
+        [received, undefined],
+        [sent, ['maya@example.invalid']],
+      ]),
+    );
   });
 
   it('lists messages sharing one receipt across pages once each', async () => {

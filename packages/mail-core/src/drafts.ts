@@ -215,6 +215,13 @@ export const recipientsOf = (header: string): readonly Recipient[] => {
   });
 };
 
+// The addresses received address-list headers name, each once without regard to case.
+export const recipientAddresses = (headers: readonly string[]) =>
+  Arr.dedupeWith(
+    headers.flatMap(recipientsOf).map(({ address }) => address),
+    (one, other) => one.toLowerCase() === other.toLowerCase(),
+  );
+
 export const recipientLabel = ({ name, address }: Recipient) =>
   name === undefined ? address : `${name} <${address}>`;
 

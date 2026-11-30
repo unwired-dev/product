@@ -22,6 +22,11 @@ export interface SyntheticGraphAttachment {
   readonly contentId?: string;
 }
 
+// The people a message names by role, by address.
+type SyntheticRecipients = Readonly<
+  Partial<Record<'to' | 'cc' | 'bcc', readonly string[]>>
+>;
+
 interface SyntheticGraphMessage {
   readonly id: string;
   readonly conversationId: string;
@@ -29,6 +34,7 @@ interface SyntheticGraphMessage {
   readonly subject: string;
   readonly bodyPreview: string;
   readonly from: Readonly<{ name: string; address: string }>;
+  readonly recipients: SyntheticRecipients;
   isRead: boolean;
   // A well-known folder's name, or a folder's ID.
   folder: string;
@@ -155,6 +161,7 @@ export function createSyntheticGraph({
 
   const deliver = ({
     from = { name: 'Rowan Hale', address: 'rowan@example.invalid' },
+    recipients = {},
     subject = 'A note',
     preview = 'Synthetic preview',
     isRead = false,
@@ -167,6 +174,7 @@ export function createSyntheticGraph({
     calendar,
   }: {
     readonly from?: SyntheticGraphMessage['from'];
+    readonly recipients?: SyntheticRecipients;
     readonly subject?: string;
     readonly preview?: string;
     readonly isRead?: boolean;
@@ -189,6 +197,7 @@ export function createSyntheticGraph({
       subject,
       bodyPreview: preview,
       from,
+      recipients,
       isRead,
       folder,
       categories,
@@ -234,6 +243,23 @@ export function createSyntheticGraph({
     from: { emailAddress: from },
     categories,
   });
+  // A listed message with the recipients `url` selects; Graph names each only when asked.
+  const selected = (url: URL, message: SyntheticGraphMessage) => {
+    const fields = url.searchParams.get('$select')?.split(',') ?? [];
+    return {
+      ...listed(message),
+      ...Object.fromEntries(
+        (['to', 'cc', 'bcc'] as const)
+          .filter((role) => fields.includes(`${role}Recipients`))
+          .map((role) => [
+            `${role}Recipients`,
+            (message.recipients[role] ?? []).map((each) => ({
+              emailAddress: { name: `Person ${each}`, address: each },
+            })),
+          ]),
+      ),
+    };
+  };
   const inFolder =
     (folder: string) =>
     (
@@ -411,7 +437,9 @@ export function createSyntheticGraph({
     const next = new URL(url);
     next.searchParams.set('$skip', String(offset + pageSize));
     return respond({
-      value: listing.slice(offset, offset + pageSize).map(listed),
+      value: listing
+        .slice(offset, offset + pageSize)
+        .map((each) => selected(url, each)),
       ...(offset + pageSize < listing.length
         ? {
             '@odata.nextLink': next.toString(),
@@ -508,7 +536,10 @@ export function createSyntheticGraph({
     const found = messages.get(decodeURIComponent(groups.rest));
     return found === undefined
       ? notFound()
-      : respond({ ...listed(found), parentFolderId: folderId(found.folder) });
+      : respond({
+          ...selected(url, found),
+          parentFolderId: folderId(found.folder),
+        });
   };
   // Where a message is, as organizing reads it back.
   const placementRead = (url: URL) => {
@@ -548,12 +579,12 @@ export function createSyntheticGraph({
     const end = offset + pageSize;
     return respond({
       value: matching.slice(offset, end).map((each) => ({
-        ...listed(each),
+        ...selected(url, each),
         parentFolderId: folderId(each.folder),
       })),
       ...(end < matching.length
         ? {
-            '@odata.nextLink': `${graph}/me/messages?$search=${encodeURIComponent(search)}&$skiptoken=${end}`,
+            '@odata.nextLink': `${graph}/me/messages?$search=${encodeURIComponent(search)}&$select=${url.searchParams.get('$select') ?? ''}&$skiptoken=${end}`,
           }
         : {}),
     });
@@ -594,6 +625,7 @@ export function createSyntheticGraph({
       subject: header('Subject') ?? '',
       bodyPreview: '',
       from: { name: '', address },
+      recipients: {},
       isRead: true,
       folder: 'sentitems',
       categories: [],

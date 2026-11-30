@@ -61,6 +61,7 @@ describe('synchronizing a Gmail Inbox', () => {
       labels: [],
       pending: 0,
       saving: 0,
+      savingKinds: [],
       blocked: false,
       organize: true,
     });
@@ -402,6 +403,7 @@ describe('synchronizing a Gmail Inbox', () => {
         labels: [],
         pending: 0,
         saving: 0,
+        savingKinds: [],
         blocked: false,
         organize: true,
       });
@@ -426,6 +428,7 @@ describe('synchronizing a Gmail Inbox', () => {
       labels: [],
       pending: 0,
       saving: 0,
+      savingKinds: [],
       blocked: false,
       organize: false,
     });
@@ -618,6 +621,7 @@ describe('synchronizing a Gmail Inbox', () => {
       labels: [],
       pending: 0,
       saving: 0,
+      savingKinds: [],
       blocked: false,
       // Nothing can be saved before Gmail access verifies again.
       organize: false,

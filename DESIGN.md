@@ -87,6 +87,7 @@ Graphite neutrals with a single warm seal.
 | Secondary text    | `text/secondary`           | Previews, timestamps, captions, section headers                      |
 | Detail text       | `textDetail` (code only)   | iPhone and iPad Settings Row second line: 60% black or white         |
 | Secondary label   | `labelSecondary`           | Code only: Mac Labels/Secondary, such as Current Device              |
+| Tertiary label    | `labelTertiary`            | Code only: iPhone Labels/Tertiary, a disclosure chevron              |
 | Content surface   | `surface/content`          | Message list and reading pane                                        |
 | Sidebar surface   | `surface/sidebar`          | Opaque stand-in for the sidebar material                             |
 | Panel surface     | `surface/panel`            | iPad floating sidebar panels, as the frames' glass reads             |
@@ -419,7 +420,8 @@ form accessories, keyboards, status bar).
   on a `fill/track` track. The Undo
   Send toast offers Undo during the Undo Send Window. On iPhone and iPad a change
   that took a message out of the Inbox shows its outcome as a toast with Undo
-  until the next outcome. Window preferences follow the
+  until the next outcome. On Mac every move does, never in the list, with Undo
+  where it can be reversed (#2814). Window preferences follow the
   [delivery requirements](docs/product/messages-and-delivery.md#authored-content-and-delivery-attempts).
   [Outbox rows](docs/outbox.md#sending) show waiting, refusal and unknown-outcome
   states with recovery controls after the toast ends. On iPhone the reason shows
@@ -647,6 +649,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   letter narrower and 11pt captions about 0.06pt wider, such as 2pt across Fit
   wide messages to the screen
   ([#2803](https://github.com/unwired-dev/product/issues/2803)).
+- **iPhone neutral device symbol:** the app draws SF Symbol
+  `laptopcomputer.and.iphone` as the system does, with the laptop cut away
+  behind the phone. The iPhone device detail's T2 frames show the same drawing,
+  as `Icon/laptopcomputer.and.iphone.system`, not the Components page's
+  composite, which draws the laptop's right edge and base behind the phone
+  ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
@@ -673,8 +681,11 @@ app follows under the issue named:
   (#2979).
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131.
 - **Reader More menu:** on iPad More lists Move to Spam after Mark as Unread
-  (#2662), and the iPhone Reply sheet lists it; in Spam it reads Not Spam. The
-  Mac menu waits for #2132. Message Zoom… (#2806) ends the menu with its level
+  (#2662), and the iPhone Reply sheet lists it; on Mac More lists it first,
+  before Labels (#2814); in Spam it reads Not Spam. The Mac frames also draw
+  Print, Export as PDF, Share, Mute Thread and Show Original Message, which the
+  Mac does not offer there yet, and Mark as Unread, which is its toolbar's own
+  button. Message Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
   sheet offers the I1 frame's other actions. Its zoom panel is the system
@@ -715,8 +726,10 @@ app follows under the issue named:
   both as native rendering (#2789).
 - **Trusted Devices:** the rows show the device symbol, Current Device and
   last activity (#2607 on iPhone and iPad, #2800 on the Mac), with the exact
-  time where the frames draw "3 days ago". The disclosure chevron and the device
-  detail wait for the rest of #2107, so Remove stays on each other device's row.
+  time where the frames draw "3 days ago". iPhone and iPad rows open the device
+  detail (#2802), whose removal alert has no device symbol, which the system alert
+  does not draw. On the Mac the chevron and the detail wait for the rest of #2107,
+  so Remove stays on each other device's row.
 - **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
   Passwords…: macOS offers no public way to save a secret that is not a website
   login. iPhone and iPad have Copy and Save to Files (#2616).

@@ -574,7 +574,10 @@ the system menu below the button, one folder or label per item with its symbol. 
 the message, while Escape or a click outside closes the menu without moving it.
 A note that the mailbox has no folders or labels of its own, or that some were left out, shows
 as an unavailable item. **Mark as Read** (or **Unread**) and **Move to** are the toolbar's own
-buttons, so **More** appears for Gmail mail only and opens the system menu with **Labels**: a submenu listing each
+buttons, so **More** opens the system menu with what they leave out: **Move to Spam** first
+([#2814](https://github.com/unwired-dev/product/issues/2814)), for every provider whose connection
+can move mail to Spam, and nothing in its place where it cannot. For mail in Spam that item is
+**Not Spam**. The toolbar shows no Spam button, and no **Move to Inbox** in Spam; Trash keeps it. Gmail's **Labels** follows: a submenu listing each
 label, checked when the message has it. Choosing a label adds or removes it. Below a
 separator, **New Label…** ([#1253](https://github.com/unwired-dev/product/issues/1253),
 [#2442](https://github.com/unwired-dev/product/issues/2442)) opens **Labels** in an AppKit
@@ -651,7 +654,8 @@ an alert says the label could not be created, nothing is applied and the name st
 another way meanwhile still creates and applies it, and still explains a refusal. Labels already on
 the Thread stay. The Reply sheet, the Move picker and the
 label checkboxes are system presentations and move as iOS presents them. The action buttons and label checkboxes are keyboard-focusable
-and show the system keyboard focus indicator. After a removal, **Undo** appears in the Inbox. For every provider, a
+and show the system keyboard focus indicator. After a removal, **Undo** appears in the Inbox; on the Mac every move's outcome, with its **Undo**, is the
+glass toast above the search bar, which stays while a composer hides the bar, and never in the list. For every provider, a
 row that leaves the list collapses and fades in 200 ms while the rows below follow it up, and
 Undo, a refused or rolled-back change, or a discarded one grows it back from its current height
 without selecting it. Rows follow provider message IDs, so an IMAP message that Undo moves back
@@ -666,9 +670,10 @@ changing the view, search or Filter never move rows, and new mail keeps the topm
 of a scrolled list in place. VoiceOver also offers read, archive, trash and spam as actions on each
 Inbox row, and announces each outcome once, however many Mac windows show it. **Labels** lists the mailbox's own labels, read from Gmail once per
 synchronization and kept with the cache. In Trash or Spam, **Move to Inbox**
-takes the place of Archive, Delete and Move to Spam (the iPhone and iPad reader
+takes the place of Archive, Delete and Move to Spam (the reader
 names it **Not Spam** in Spam), and **Undo** of the
-latest removal also restores. **Move to** from a label removes that label instead
+latest removal also restores. On the Mac, **Undo** of Not Spam moves the message back to Spam,
+which Gmail may count as a spam report; Move to Inbox from Trash offers none. **Move to** from a label removes that label instead
 of the Inbox, keeping the message's other labels; from Trash or Spam it takes the
 message out of them. A message that leaves the view it was opened in closes the
 reader, as leaving the Inbox does.
@@ -691,7 +696,7 @@ downloaded attachment's menu is titled with its file name and offers **Quick Loo
 message body and plain-text link spans have no app context menu yet.
 
 A change shows at once with **Saving the change on this device…** until local
-storage confirms it. It then becomes a durable **Pending Provider Action** before
+storage confirms it; on the Mac a move shows only its toast. It then becomes a durable **Pending Provider Action** before
 Gmail is asked. A current Gmail request may finish before the local save completes;
 **Saving** remains visible until the change is durable. Gmail's answer replaces
 the pending change. Changes are
