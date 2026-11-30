@@ -13,6 +13,7 @@ import type {
 } from '../src/imap-inbox.ts';
 
 import {
+  imapActionCopy,
   imapMoveTargets,
   imapQuickActions,
   searchedFolders,
@@ -372,10 +373,10 @@ describe('organizing IMAP mail', () => {
       expect(imap.server.changes.at(-1)).toBe(
         `move ${folder} ${message.uid} INBOX`,
       );
-      // Moving back to the Inbox offers no Undo, as for Gmail.
+      // Not Spam offers Undo; Move to Inbox from Trash offers none, as for Gmail.
       expect(ready(inbox.getSnapshot())).toMatchObject({
         notice: { kind: 'done', action: { kind: 'restore' } },
-        undo: false,
+        undo: folder === 'Junk',
       });
     }
     await inbox.load();
@@ -383,6 +384,79 @@ describe('organizing IMAP mail', () => {
       'Deleted',
       'Not spam',
     ]);
+  });
+
+  it.each([
+    { junk: [] },
+    // The server marks another Junk folder, so Spam has no one destination.
+    { junk: ['junk'] },
+  ])(
+    'moves mail back to its Spam folder on Undo of Not Spam, which offers no Undo of its own, with another folder marked $junk',
+    async ({ junk }) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.addFolder('Other Junk', junk);
+      imap.deliver('Junk', { subject: 'Not spam' });
+      const inbox = createImapInbox(imap.native);
+      await inbox.load();
+      await inbox.openFolder('Junk');
+      const message = first(folderMessages(inbox.folder('Junk')));
+      await inbox.organize(
+        message,
+        action(inbox.getSnapshot(), message, 'restore'),
+      );
+      expect(subjects(inbox.getSnapshot())).toStrictEqual(['Not spam']);
+      const returned = inboxMessage(inbox.getSnapshot(), 'Not spam');
+      await inbox.undo();
+      expect(imap.server.changes.at(-1)).toBe(
+        `move INBOX ${returned.uid} Junk`,
+      );
+      expect(
+        folderMessages(inbox.folder('Junk')).map(({ subject }) => subject),
+      ).toStrictEqual(['Not spam']);
+      expect(ready(inbox.getSnapshot())).toMatchObject({
+        undo: false,
+        notice: { kind: 'done', action: { kind: 'spam' }, undoing: true },
+      });
+      expect(
+        imapActionCopy(
+          t,
+          {
+            kind: 'done',
+            action: { kind: 'spam' },
+            message,
+            undoing: true,
+          },
+          'Example',
+        ),
+      ).toBe('Moved back to Spam: “Not spam”.');
+    },
+  );
+
+  it('restores a move out of Spam on Undo, and withdraws Not Spam offline without leaving it under way', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Junk', { subject: 'Filed' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await inbox.openFolder('Junk');
+    const message = first(folderMessages(inbox.folder('Junk')));
+    await inbox.organize(message, { kind: 'move', destination: 'Projects' });
+    await inbox.undo();
+    // Only Undo of Not Spam is the spam outcome, which the phone's toast would offer to undo.
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      undo: false,
+      notice: { action: { kind: 'restore' }, undoing: true },
+    });
+    imap.server.failure = 'offline';
+    const back = first(folderMessages(inbox.folder('Junk')));
+    await inbox.organize(back, action(inbox.getSnapshot(), back, 'restore'));
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      undo: true,
+      organizing: expect.arrayContaining([back.id]) as unknown,
+    });
+    await inbox.undo();
+    expect(ready(inbox.getSnapshot())).not.toHaveProperty('organizing.0');
   });
 
   it('shows read state at once, applies it at the server and keeps it after the next synchronization', async () => {

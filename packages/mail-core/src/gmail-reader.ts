@@ -33,7 +33,7 @@ import type {
 } from './provider-reader.ts';
 
 import { logNote } from './diagnostics.ts';
-import { recipientsOf } from './drafts.ts';
+import { recipientAddresses } from './drafts.ts';
 import {
   allMail,
   gmailArchive,
@@ -195,16 +195,13 @@ const sender = (from: string) => {
   return { sender: name === '' ? address : name, address };
 };
 
-// The To, Cc and Bcc addresses, each once without regard to case.
-const recipientAddresses = (
+const addressedTo = (
   headers: ReadonlyArray<Readonly<{ name: string; value: string }>>,
 ) =>
-  Arr.dedupeWith(
+  recipientAddresses(
     headers
       .filter(({ name }) => /^(?:to|cc|bcc)$/iu.test(name))
-      .flatMap(({ value }) => recipientsOf(value))
-      .map(({ address }) => address),
-    (one, other) => one.toLowerCase() === other.toLowerCase(),
+      .map(({ value }) => value),
   );
 
 // The messages a listing page leaves cached, and whether the listing continues.
@@ -327,7 +324,7 @@ export function createGmailReader(
             unread: labels.includes('UNREAD'),
             labels,
             ...(labels.includes('SENT')
-              ? { recipients: recipientAddresses(headers) }
+              ? { recipients: addressedTo(headers) }
               : {}),
           })),
         );

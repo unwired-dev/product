@@ -67,8 +67,10 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: spacing.l + 40 + spacing.m,
     alignItems: 'center',
+    gap: spacing.s,
     paddingHorizontal: spacing.l,
   },
+  notices: { maxWidth: '100%', alignItems: 'center' },
   searchBar: {
     height: 40,
     flexWrap: 'nowrap',
@@ -317,6 +319,7 @@ export function FloatingBar({
   scope,
   search,
   notice,
+  moved,
 }: {
   readonly hidden?: boolean;
   // Search waits for a mailbox to be readable.
@@ -329,6 +332,8 @@ export function FloatingBar({
   readonly search: RefObject<TextInput | null>;
   // A toast above the bar.
   readonly notice?: ReactNode;
+  // The moves' toasts, which stay while the bar is hidden so Undo is always in reach.
+  readonly moved?: ReactNode;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -336,7 +341,8 @@ export function FloatingBar({
   const offset = useSyncExternalStore(barOffset.subscribe, barOffset.get);
   const [width, setWidth] = useState(0);
   const [searching, setSearching] = useState(false);
-  const centered = { transform: [{ translateX: -offset }] };
+  // Moved by layout: an accessibility frame leaves a transform out, so a press would miss the toast.
+  const centered = { left: -offset, right: offset };
   return (
     <>
       <View
@@ -408,12 +414,13 @@ export function FloatingBar({
       </View>
       <View
         pointerEvents="box-none"
-        style={[
-          styles.notice,
-          centered,
-          { display: hidden ? 'none' : 'flex' },
-        ]}>
-        {notice}
+        style={[styles.notice, centered]}>
+        <View
+          pointerEvents="box-none"
+          style={[styles.notices, { display: hidden ? 'none' : 'flex' }]}>
+          {notice}
+        </View>
+        {moved}
       </View>
     </>
   );

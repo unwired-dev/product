@@ -214,6 +214,27 @@ export const restoreAfter = (
         remove: action.add.filter((label) => !before.includes(label)),
       };
 
+// The change that reverses a notice's: Not Spam moves back to Spam, and a removal from the Inbox
+// back to where it was. An Undo is final, and Move to Inbox from Trash offers none.
+export const undoOf = ({
+  kind,
+  action,
+  message,
+  undoing,
+}: Readonly<{
+  kind: string;
+  action: GmailAction;
+  message: Readonly<{ labels?: readonly string[] }>;
+  undoing?: true;
+}>) => {
+  if (kind !== 'done' || undoing === true) {
+    return undefined;
+  }
+  return action.kind === 'restore' && action.remove.includes('SPAM')
+    ? gmailAction.spam
+    : restoreAfter(action, message.labels);
+};
+
 // What the Inbox says about an organizing action's outcome at `provider`, the mail provider's
 // name; only unsaved changes are counted.
 export const gmailActionCopy = (
@@ -223,12 +244,15 @@ export const gmailActionCopy = (
     action,
     message,
     count = 1,
+    undoing = false,
   }: Readonly<{
     kind: 'done' | 'rejected' | 'unsaved' | 'blocked';
     // An IMAP change uses the same kinds.
     action: Readonly<{ kind: GmailAction['kind'] }>;
     message: Readonly<{ subject: string }>;
     count?: number;
+    // Whether the change is itself an Undo: one to Spam reports nothing.
+    undoing?: boolean;
   }>,
   provider: string,
 ) =>
@@ -240,7 +264,10 @@ export const gmailActionCopy = (
         provider,
       })
     : t(`gmailActions.${kind}`, {
-        context: action.kind,
+        context:
+          kind === 'done' && undoing && action.kind === 'spam'
+            ? 'notSpamUndone'
+            : action.kind,
         subject: message.subject,
         provider,
       });

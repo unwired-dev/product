@@ -340,6 +340,10 @@ export type ImapNotice = Readonly<{
   action: ImapAction;
   // The message as shown when the change was made.
   message: ImapMessage;
+  // The change is itself an Undo, which offers none.
+  undoing?: true;
+  // Undo reverses the change, at once or after the move under way ends.
+  undoable?: true;
 }>;
 
 export type ImapInboxState =
@@ -621,6 +625,7 @@ const roleChanged = (change: ImapPending, folders: readonly ImapFolder[]) => {
     (role === 'archive' || role === 'trash' || role === 'junk') &&
     moves(change.action) &&
     change.attempts === 0 &&
+    change.undoing !== true &&
     imapRoleFolder(folders, role) !== change.action.destination
   );
 };
@@ -647,8 +652,7 @@ const deliveredTo = (change: ImapPending, answer: Answer) =>
     ? change.action.destination
     : undefined;
 
-// Where a move the server mapped to a new UID left the message, which Undo moves back. Undo
-// itself is not undone.
+// Where a move the server mapped to a new UID left the message, which Undo moves back.
 const movedTo = (
   { action, message }: ImapPending,
   answer: Answer,
@@ -656,8 +660,7 @@ const movedTo = (
   answer.outcome === 'moved' &&
   answer.uid !== undefined &&
   answer.uidValidity !== undefined &&
-  moves(action) &&
-  action.kind !== 'restore'
+  moves(action)
     ? {
         ...message,
         id: messageId(action.destination, answer.uidValidity, answer.uid),
@@ -1363,12 +1366,15 @@ export function createImapInbox(
       noticed = undefined;
     }
   };
+  const inSpam = ({ folder }: ImapMessage) =>
+    roleFolders(document?.folders ?? []).some(
+      ({ name, roles }) => name === folder && roles.includes('junk'),
+    );
   // A queued move can still be withdrawn; an applied one is reversed where the server put it.
   const undoable = () =>
     notice?.kind === 'done' &&
+    notice.undoable === true &&
     noticed !== undefined &&
-    moves(notice.action) &&
-    notice.action.kind !== 'restore' &&
     (noticed.restore !== undefined || unsent(noticed.id));
   // What row motion reads: messages whose organizing work is unfinished, and the ID each verified
   // move started from.
@@ -2251,8 +2257,12 @@ export function createImapInbox(
   const organize = async (
     message: ImapMessage,
     action: ImapAction,
-    { quiet = false }: Readonly<{ quiet?: boolean }> = {},
+    {
+      quiet = false,
+      undoing,
+    }: Readonly<{ quiet?: boolean; undoing?: true }> = {},
   ) => {
+    const undo = undoing === undefined ? {} : { undoing };
     const started = await runLogged(
       Effect.gen(function* () {
         if (forgotten || opened === undefined || document === undefined) {
@@ -2267,9 +2277,10 @@ export function createImapInbox(
             message,
             attempts: 0,
             ...(quiet ? { quiet: true as const } : {}),
+            ...undo,
           },
         ];
-        if (action.kind === 'restore') {
+        if (action.kind === 'restore' || (undoing === true && moves(action))) {
           restoring.set(id, {
             message: message.id,
             destination: action.destination,
@@ -2280,6 +2291,13 @@ export function createImapInbox(
             kind: 'done',
             action,
             message,
+            ...undo,
+            // An Undo is final, and of the moves back to the Inbox only Not Spam offers one.
+            ...(undoing !== true &&
+            moves(action) &&
+            (action.kind !== 'restore' || inSpam(message))
+              ? { undoable: true as const }
+              : {}),
           };
           noticed = { id, original: message };
         }
@@ -2300,12 +2318,19 @@ export function createImapInbox(
       return Promise.resolve();
     }
     if (target.restore !== undefined) {
-      return organize(target.restore, {
-        kind: 'restore',
-        destination: target.original.folder,
-      });
+      return organize(
+        target.restore,
+        {
+          // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is
+          // restored as any move.
+          kind: notice?.action.kind === 'restore' ? 'spam' : 'restore',
+          destination: target.original.folder,
+        },
+        { undoing: true },
+      );
     }
     const withdrawn = () => {
+      restoring.delete(target.id);
       if (noticed === target) {
         notice = undefined;
         noticed = undefined;
