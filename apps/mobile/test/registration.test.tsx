@@ -5078,24 +5078,30 @@ describe('product registration', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(text);
       expect(announce).toHaveBeenLastCalledWith(text);
     };
+    // Closing the detail moves an outcome without announcing it again.
+    const moved = async (text: string) => {
+      announce.mockClear();
+      await act(async () => {
+        await fireEvent(
+          screen.getByTestId('trusted-device-detail'),
+          'dismissed',
+          { nativeEvent: { dismissCount: 1 } },
+        );
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(text);
+      expect(announce).not.toHaveBeenCalled();
+    };
     synthetic.sync.offline = true;
     await prepare();
     failed(english('revocation.prepare-failed'));
     expect(screen.getByLabelText(addedFact)).toBeVisible();
-    // Leaving the detail moves the failure to the list without announcing it again.
-    announce.mockClear();
-    await act(async () => {
-      await fireEvent(
-        screen.getByTestId('trusted-device-detail'),
-        'dismissed',
-        { nativeEvent: { dismissCount: 1 } },
-      );
-    });
+    await moved(english('revocation.prepare-failed'));
+    // The detail still answers the removal tried there.
+    await openDevice(name);
     expect(screen.getByRole('alert')).toHaveTextContent(
       english('revocation.prepare-failed'),
     );
     expect(announce).not.toHaveBeenCalled();
-    await openDevice(name);
     synthetic.sync.offline = false;
     await prepare();
     // Prepared, not removed: the replacement key waits for confirmation instead of the facts.
@@ -5126,6 +5132,13 @@ describe('product registration', () => {
     expect(screen.queryByTestId('revocation-recovery-key')).toBeNull();
     expect(screen.getByLabelText(addedFact)).toBeVisible();
     expect(screen.queryByTestId('device-removal-confirmation')).toBeNull();
+    // A refused entry moves to Account & Devices with its proposal, which Cancel still ends.
+    await prepare();
+    await confirm(lastFour(recoveryKey));
+    failed(english('revocation.mismatch'));
+    await moved(english('revocation.mismatch'));
+    await cancel();
+    await openDevice(name);
     await prepare();
     const replacement = shown(store, 'revocationRecoveryKey');
     // Convex refuses the activation, so the proposal stays.

@@ -46,7 +46,7 @@ import {
 
 import type { SettingsButton, SettingsDetail } from './settings.tsx';
 
-import { AnnouncedAlert, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
+import { SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { useNow } from './mailbox-state.ts';
 import {
@@ -346,14 +346,16 @@ function RevocationProposal({
         value={entry}
       />
       {mismatch ? (
-        <AnnouncedAlert
+        // TrustedDeviceNotice announces it, wherever it shows.
+        <Text
+          accessibilityRole="alert"
           style={[
             styles.note,
             styles.inset,
             { color: colors.statusDestructive },
           ]}>
           {t('revocation.mismatch')}
-        </AnnouncedAlert>
+        </Text>
       ) : (
         <Text
           // The field already speaks it.
@@ -505,23 +507,30 @@ function DeviceFacts({ device }: { readonly device: TrustedDevice }) {
   );
 }
 
+// The removal last tried, which a preparation's failure answers. Account & Devices keeps it, so its
+// detail can close and open while it is prepared.
+type Removal = Readonly<{ id: string; preparing: boolean }>;
+
 // Removal is confirmed here; the native side then asks for a new sign-in and prepares it.
 function RemoveDevice({
   busy,
   device,
   failure,
+  onRemoval,
+  removal,
   store,
 }: {
   readonly busy: boolean;
   readonly device: TrustedDevice;
   readonly failure: RevocationFailure | undefined;
+  readonly onRemoval: (removal: Removal | undefined) => void;
+  readonly removal: Removal | undefined;
   readonly store: Registration;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [confirming, setConfirming] = useState<RegistrationSnapshot>();
-  // Whether this removal is being prepared or has been tried, which its failure answers.
-  const [removal, setRemoval] = useState<'preparing' | 'tried'>();
+  const tried = removal?.id === device.id ? removal : undefined;
   const isCurrent = useConfirmationLifetime();
   // A changed snapshot retires an open confirmation, so an identical later one cannot reopen it.
   if (confirming !== undefined && confirming !== store.getSnapshot().snapshot) {
@@ -529,11 +538,9 @@ function RemoveDevice({
   }
   const prepare = async () => {
     setConfirming(undefined);
-    setRemoval('preparing');
+    onRemoval({ id: device.id, preparing: true });
     await store.revokeTrustedDevice(device.id);
-    if (isCurrent()) {
-      setRemoval('tried');
-    }
+    onRemoval({ id: device.id, preparing: false });
   };
   return (
     <>
@@ -545,20 +552,20 @@ function RemoveDevice({
           onPress={() => {
             const state = store.getSnapshot();
             if (!state.busy) {
-              setRemoval(undefined);
+              onRemoval(undefined);
               setConfirming(state.snapshot);
             }
           }}>
           <SettingsRow
             title={t('settings.remove')}
             titleTone="destructive">
-            {removal === 'preparing' ? (
+            {tried?.preparing === true ? (
               <ActivityIndicator color={colors.textSecondary} />
             ) : undefined}
           </SettingsRow>
         </SettingsActionRow>
       </SettingsGroup>
-      {removal === 'tried' && failure === 'prepare-failed' ? (
+      {tried?.preparing === false && failure === 'prepare-failed' ? (
         <RevocationNotice message={t('revocation.prepare-failed')} />
       ) : null}
       {confirming === undefined ||
@@ -620,10 +627,16 @@ function PreparedRemoval({
 // Recovery Key.
 function DeviceDetail({
   device,
-  ...removal
-}: Parameters<typeof PreparedRemoval>[0] & { readonly device: TrustedDevice }) {
+  onRemoval,
+  removal,
+  ...preparation
+}: Parameters<typeof PreparedRemoval>[0] &
+  Pick<
+    Parameters<typeof RemoveDevice>[0],
+    'device' | 'onRemoval' | 'removal'
+  >) {
   const { t } = useLocalization();
-  const { account, busy, failure, store } = removal;
+  const { account, busy, failure, store } = preparation;
   // While a removal waits for confirmation, no other one starts.
   const prepared = revocationProposal(t, account) !== undefined;
   const shown = prepared && account.revocationDevice === device.id;
@@ -631,12 +644,14 @@ function DeviceDetail({
     <>
       {/* iPhone gives the prepared removal the whole page, as its frame does. */}
       {shown && !settingsColumns ? null : <DeviceFacts device={device} />}
-      {shown ? <PreparedRemoval {...removal} /> : null}
+      {shown ? <PreparedRemoval {...preparation} /> : null}
       {prepared || device.current === true ? null : (
         <RemoveDevice
           busy={busy}
           device={device}
           failure={failure}
+          onRemoval={onRemoval}
+          removal={removal}
           store={store}
         />
       )}
@@ -665,6 +680,7 @@ export function useTrustedDeviceDetail({
 }): DeviceDetailState {
   const [opened, setOpened] =
     useState<Readonly<{ id: string; open: boolean }>>();
+  const [removal, setRemoval] = useState<Removal>();
   const { snapshot, busy, revocationFailure } = store.getSnapshot();
   const account = snapshot.kind === 'signed-out' ? undefined : snapshot;
   const device =
@@ -702,6 +718,8 @@ export function useTrustedDeviceDetail({
                 button={button}
                 device={device}
                 failure={revocationFailure}
+                onRemoval={setRemoval}
+                removal={removal}
                 store={store}
               />
             ),
@@ -724,8 +742,12 @@ export function TrustedDeviceNotice({
   const { t } = useLocalization();
   const notice = revocationNotice(t, account, failure);
   const prepared = revocationProposal(t, account) !== undefined;
-  // Account & Devices stays mounted under a detail, so moving the notice never announces it again.
+  // Account & Devices stays mounted under a detail, so moving an outcome never announces it again.
   useOutcomeAnnouncement(approves || prepared ? notice : undefined, false);
+  useOutcomeAnnouncement(
+    failure === 'mismatch' ? t('revocation.mismatch') : undefined,
+    false,
+  );
   return !approves ||
     notice === undefined ||
     detail.shown !== undefined ||
