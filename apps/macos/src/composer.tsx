@@ -62,6 +62,7 @@ import {
   sameDraftAssistanceSource,
   slashToolGroups,
   slashTools,
+  wholeBody,
 } from '@private-email/mail-core/assistance';
 import { draftCommands } from '@private-email/mail-core/commands';
 import {
@@ -187,6 +188,7 @@ import {
   Glass,
   Popover,
   SFSymbol,
+  showMenu,
   ToolbarButton,
   useOutcomeAnnouncement,
 } from './design.tsx';
@@ -2101,8 +2103,11 @@ const textToolSymbols: Readonly<Record<TextTool, string>> = {
 // The format bar's Writing tools menu. A choice reports its purpose; the composer checks it
 // against its current Draft before capturing text. Generate a Draft, which the Slash Command Menu
 // also opens through `ref`, first asks for a prompt in a popover below the menu; the prompt is
-// never kept.
-export type WritingToolsHandle = Readonly<{ openPrompt: () => void }>;
+// never kept. Its Translate to… opens the languages there, to translate the whole body.
+export type WritingToolsHandle = Readonly<{
+  openPrompt: () => void;
+  openLanguages: () => void;
+}>;
 export function WritingTools({
   ref,
   draft,
@@ -2118,10 +2123,12 @@ export function WritingTools({
   readonly onCapture: (
     purpose: DraftTextPurpose,
     target?: TranslationLanguage,
+    whole?: boolean,
   ) => void;
   readonly onGenerate: (prompt: string) => void;
 }) {
   const { t } = useLocalization();
+  const colors = usePalette();
   const assistance = use(AssistanceContext);
   // Each opening of Generate a Draft is a new prompt; none outlives Mail Assistance.
   const [prompting, setPrompting] = useState(false);
@@ -2133,15 +2140,54 @@ export function WritingTools({
     setOpenings((current) => current + 1);
     setPrompting(true);
   }, []);
-  useImperativeHandle(ref, () => ({ openPrompt }), [openPrompt]);
+  // AppKit tracks the languages on the main queue, so they open after the edit that removed the
+  // slash query is committed, which then shows behind them.
+  const anchor = useRef<View>(null);
+  const [choosing, setChoosing] = useState(0);
+  const chosen = useRef(choosing);
+  const openLanguages = useCallback(() => {
+    setChoosing((current) => current + 1);
+  }, []);
+  useImperativeHandle(ref, () => ({ openPrompt, openLanguages }), [
+    openPrompt,
+    openLanguages,
+  ]);
   const translation = use(TranslationContext);
+  // Whether the language being chosen translates the whole body rather than the selection.
+  const whole = useRef(false);
   const targetLanguages = useTargetLanguages(
     translation,
     undefined,
     (language) => {
-      onCapture('translate', language);
+      onCapture('translate', language, whole.current);
     },
   );
+  useEffect(() => {
+    if (chosen.current !== choosing) {
+      chosen.current = choosing;
+      const items = targetLanguages.map(
+        ({
+          key,
+          title,
+          accessibilityLabel = title,
+          disabled: unavailable = false,
+          run = () => undefined,
+        }) => ({
+          key,
+          title,
+          symbol: '',
+          accessibilityLabel,
+          disabled: unavailable,
+          run: () => {
+            whole.current = true;
+            run();
+            whole.current = false;
+          },
+        }),
+      );
+      void showMenu(anchor.current, [{ items }], colors.statusDestructive);
+    }
+  }, [choosing, targetLanguages, colors]);
   const rewritable = canRewrite(draft.body, selection);
   const tools = (...names: TextTool[]): PopUpItem[] =>
     assistance === undefined
@@ -2157,7 +2203,9 @@ export function WritingTools({
           },
         }));
   return assistance === undefined && translation === undefined ? null : (
-    <View>
+    <View
+      ref={anchor}
+      collapsable={false}>
       <PopUp
         disabled={disabled}
         accessibilityLabel={t('drafts.writingTools')}
@@ -2439,6 +2487,7 @@ export function CapturedAssistance({
       <DraftTranslation
         translator={translation}
         text={captured.text}
+        whole={captured.whole}
         target={captured.target}
         onApply={onApply}
         onClose={onClose}
@@ -3327,17 +3376,21 @@ export const runSlash = (
   {
     add,
     generate,
+    translate,
     capture,
   }: Readonly<{
     add: (source: PickSource, inline: boolean) => void;
     generate: () => void;
-    capture: (purpose: Exclude<SlashTool, 'generate'>) => void;
+    translate: () => void;
+    capture: (purpose: Exclude<SlashTool, 'generate' | 'translate'>) => void;
   }>,
 ) => {
   if (isSlashInsert(kind)) {
     add(...slashPickers[kind]);
   } else if (kind === 'generate') {
     generate();
+  } else if (kind === 'translate') {
+    translate();
   } else if (!isSlashBlock(kind)) {
     capture(kind);
   }
@@ -3444,6 +3497,7 @@ export function useSlashMenu(
   const bodyID = 'bodyID' in options ? options.bodyID : undefined;
   const { t } = useLocalization();
   const assistance = use(AssistanceContext);
+  const translation = use(TranslationContext);
   const titleOf = (kind: SlashCommand) => {
     if (kind === 'paragraph') {
       return t('drafts.slashMenu.text');
@@ -3473,13 +3527,11 @@ export function useSlashMenu(
     slashCommands(
       query.text,
       titleOf,
-      assistance === undefined
-        ? []
-        : slashTools(body, query, {
-            assistance: true,
-            translation: false,
-            reply: canSuggestReply(draft),
-          }),
+      slashTools(body, query, {
+        assistance: assistance !== undefined,
+        translation: translation !== undefined,
+        reply: canSuggestReply(draft),
+      }),
     );
   // Where the / that opened the menu is.
   const [armed, setArmed] = useState<number>();
@@ -4501,12 +4553,14 @@ function Editor({
       capture(captureDraftText(tool, authored.current, at));
     }
   };
-  // A chosen writing tool, which captures what it reads now.
+  // A chosen writing tool, which captures what it reads now: for Translate, the selection or the
+  // `whole` body.
   const captureText = (
     purpose: DraftTextPurpose,
     target?: TranslationLanguage,
+    whole = false,
   ) => {
-    const at = selectionNow.current;
+    const at = whole ? wholeBody(authored.current.body) : selectionNow.current;
     if (isTextTool(purpose)) {
       rewrite(purpose);
     } else if (
@@ -4519,7 +4573,10 @@ function Editor({
         ),
       )
     ) {
-      capture(captureDraftText(purpose, authored.current, at), target);
+      capture(
+        { ...captureDraftText(purpose, authored.current, at), whole },
+        target,
+      );
     }
   };
   const block = (kind: BlockKind) => {
@@ -4819,6 +4876,7 @@ function Editor({
       add: (source, inline) =>
         void choose(source, inline, inline ? at : undefined),
       generate: () => writingTools.current?.openPrompt(),
+      translate: () => writingTools.current?.openLanguages(),
       capture: captureText,
     });
   };

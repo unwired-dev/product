@@ -41,6 +41,7 @@ import {
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import { palette } from '@private-email/mail-core/theme';
+import { translationInputLimit } from '@private-email/mail-core/translation';
 import {
   act,
   fireEvent,
@@ -3030,6 +3031,134 @@ describe('composing Drafts', () => {
       expect(lines()).toStrictEqual(['Hi', '']);
     } finally {
       scrollTo.mockRestore();
+      modules.mockRestore();
+    }
+  });
+
+  it('translates the whole body from the Slash Command Menu once a language is chosen', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const frame = async () => ({ x: 32, y: 34, width: 6, height: 22 });
+    const host: TurboModule &
+      Readonly<{
+        addListener: typeof ignore;
+        removeListeners: typeof ignore;
+        guardClose: typeof ignore;
+        forgetComposerTyping: typeof ignore;
+        setComposerIndents: typeof ignore;
+        composerCharacterFrame: typeof frame;
+      }> = {
+      addListener: ignore,
+      removeListeners: ignore,
+      guardClose: ignore,
+      forgetComposerTyping: ignore,
+      setComposerIndents: ignore,
+      composerCharacterFrame: frame,
+    };
+    const modules = windowHostWith(host);
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const asked: Array<
+        Readonly<{ input: string; answer: ReturnType<typeof deferred> }>
+      > = [];
+      const translation: NativeTranslation = {
+        translationLanguages: () =>
+          Promise.resolve([
+            { code: 'en', name: 'English' },
+            { code: 'de', name: 'German' },
+          ]),
+        translate: (_request, input) => {
+          const answer = deferred();
+          asked.push({ input, answer });
+          return answer.promise;
+        },
+        cancel: () => Promise.resolve(null),
+      };
+      await render(
+        <TranslationContext value={translation}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            registration={registration}
+          />
+        </TranslationContext>,
+      );
+      await press('New Message');
+      const body = () => screen.getByLabelText('Message body');
+      const type = async (text: string) => {
+        await fireEvent.changeText(body(), text);
+        await fireEvent(body(), 'selectionChange', {
+          nativeEvent: { selection: { start: text.length, end: text.length } },
+        });
+      };
+      const typeEach = async (before: string, typed: string) => {
+        await type(before);
+        for (let end = 1; end <= typed.length; end += 1) {
+          await type(before + typed.slice(0, end));
+        }
+      };
+      const enter = async () => {
+        await fireEvent(body(), 'keyDown', { nativeEvent: { key: 'Enter' } });
+      };
+      const row = () => screen.queryByRole('button', { name: 'Translate to…' });
+      const lines = () =>
+        shownBody().map((spans) => spans.map(({ text }) => text).join(''));
+
+      // The row needs text besides the query that fits the limit without it.
+      await typeEach('', '/');
+      await screen.findByLabelText('Slash commands');
+      expect(row()).toBeNull();
+      await typeEach(`${'a'.repeat(translationInputLimit)}\n`, '/');
+      await screen.findByLabelText('Slash commands');
+      expect(row()).toBeNull();
+      await typeEach(`${'a'.repeat(translationInputLimit - 1)}\n`, '/tra');
+      await waitFor(() => {
+        expect(row()).toBeOnTheScreen();
+      });
+
+      // Choosing it removes the query and opens the languages; closing them keeps the body.
+      await typeEach('Hola\n', '/tra');
+      await waitFor(() => {
+        expect(row()).toBeOnTheScreen();
+      });
+      await enter();
+      expect(lines()).toStrictEqual(['Hola', '']);
+      expect(menuItems().map(({ title }) => title)).toStrictEqual([
+        'English',
+        'German',
+      ]);
+      await dismissMenu();
+      expect(asked).toHaveLength(0);
+      expect(lines()).toStrictEqual(['Hola', '']);
+      expect(screen.queryByLabelText('Translation of your text')).toBeNull();
+      await press('Undo');
+      expect(lines()).toStrictEqual(['Hola', '/tra']);
+
+      // A language translates the whole body, whose reviewed result replaces it as one Undo step.
+      await typeEach('Hola\n', '/tra');
+      await enter();
+      await chooseMenuItem('German');
+      expect(asked.map(({ input }) => input)).toStrictEqual(['Hola\n']);
+      asked[0]?.answer.resolve({ source: 'es', text: 'Hallo' });
+      await screen.findByText('Hallo');
+      expect(
+        screen.getByLabelText('Translation of your text'),
+      ).toBeOnTheScreen();
+      expect(lines()).toStrictEqual(['Hola', '']);
+      await press('Replace your text with this translation');
+      expect(lines()).toStrictEqual(['Hallo', '']);
+      await press('Undo');
+      expect(lines()).toStrictEqual(['Hola', '']);
+
+      // The format bar keeps translating only the selection.
+      await fireEvent(body(), 'selectionChange', {
+        nativeEvent: { selection: { start: 0, end: 2 } },
+      });
+      await writingTool('Translate To', 'German');
+      expect(asked[1]?.input).toBe('Ho');
+      expect(
+        screen.getByLabelText('Translation of the selected text'),
+      ).toBeOnTheScreen();
+    } finally {
       modules.mockRestore();
     }
   });
