@@ -519,7 +519,11 @@ function EvaluationEditor({
   const afterSlash = (replaced: number | undefined) => {
     const pending = slashNext.current;
     slashNext.current = undefined;
-    if (pending !== undefined && pending.revision === replaced) {
+    if (
+      pending !== undefined &&
+      pending.revision === replaced &&
+      !busy.current
+    ) {
       runSlash(pending.kind, {
         add: (source, inline) => void add(source, inline),
         generate: () => writingTools.current?.openPrompt(),

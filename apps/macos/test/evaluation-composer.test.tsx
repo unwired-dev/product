@@ -1095,6 +1095,15 @@ describe('the Tiptap evaluation composer', () => {
         'plan.pdf',
       ]);
     });
+
+    // A removal the page reports once Close started runs none.
+    const pick = jest.spyOn(storage.native, 'pickDraftFiles');
+    await chooseTyped('/att');
+    await press('Close', false);
+    await removed();
+    expect(pick).not.toHaveBeenCalled();
+    await report({ frozen: true });
+    await answer('Don’t Save');
   });
 
   it('suggests a reply in a reply Draft and replaces the whole authored body', async () => {
