@@ -302,7 +302,9 @@ Numbered List, Quote, Code Block) and, after a separator, **Insert** (Attach
 File…, Insert Image…), then, with Mail Assistance on, the format bar's
 Writing tools that apply in their untitled groups: Generate a Draft…, Suggest
 Reply in a Draft that admits one, and the text tools from Rewrite to Make More
-Neutral while the body has text besides the query. Each row but Suggest Reply
+Neutral while the body has text besides the query, with **Translate to…** in its
+own group before Expand Text while that text also fits the
+[translation limit](message-translation.md), counted without the query. Each row but Suggest Reply
 is led by its icon;
 the menu is 320pt wide and scrolls
 inside the room above the keyboard and the format pill, or over the line when
@@ -318,9 +320,10 @@ its own Undo step and opens the same picker as the format bar's Attach File
 or Insert Image; as from the format bar, an inline image goes at the caret,
 which the removal leaves where the `/` was. Choosing a writing tool removes the
 slash query the same way and then runs as the format bar's item does: Generate a
-Draft… opens its prompt, and a text tool rewrites the whole authored body. With an iPad hardware
+Draft… opens its prompt, a text tool rewrites the whole authored body, and
+Translate to… opens the Draft translation panel on it. With an iPad hardware
 keyboard, Up and Down Arrow move the highlight through every section and Escape
-or Command-period closes the menu. Insert Template…, Translate to… and the Mac
+or Command-period closes the menu. Insert Template… and the Mac
 menu's Insert and writing tools are later slices
 ([#2117](https://github.com/unwired-dev/product/issues/2117)).
 

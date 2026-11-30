@@ -87,6 +87,7 @@ import {
   withoutImage,
 } from '../src/semantic-document.ts';
 import { createSyntheticDrafts } from '../src/testing/drafts.ts';
+import { translationInputLimit } from '../src/translation.ts';
 
 const alex = { id: 'connection-alex', address: 'alex@example.invalid' };
 const other = { id: 'connection-other', address: 'other@example.invalid' };
@@ -1322,6 +1323,7 @@ describe('entering Draft recipients', () => {
       reply: 'Suggest Reply',
       proofread: 'Proofread',
       paragraphs: 'Break into Paragraphs',
+      translate: 'Translate to…',
       expand: 'Expand Text',
       shorten: 'Shorten Text',
       friendly: 'Make More Friendly',
@@ -1347,12 +1349,14 @@ describe('entering Draft recipients', () => {
     expect(slashCommands('file', titleOf)).toStrictEqual(['attachFile']);
     expect(slashCommands('x', titleOf)).toStrictEqual([]);
     // The writing tools that apply follow Insert and filter the same way.
-    const tools = slashTools(body, { start: 5, end: 8 }, false);
+    const offered = { assistance: true, translation: true, reply: false };
+    const tools = slashTools(body, { start: 5, end: 8 }, offered);
     expect(slashCommands('', titleOf, tools).slice(10)).toStrictEqual([
       'generate',
       'rewrite',
       'proofread',
       'paragraphs',
+      'translate',
       'expand',
       'shorten',
       'friendly',
@@ -1368,9 +1372,27 @@ describe('entering Draft recipients', () => {
       slashTools(
         [block('paragraph', ' /'), block('paragraph', '')],
         { start: 1, end: 2 },
-        true,
+        { ...offered, reply: true },
       ),
     ).toStrictEqual(['generate', 'reply']);
+    // Without Mail Assistance's model only Translate applies, while the body without the query fits
+    // its limit.
+    const translation = { assistance: false, translation: true, reply: true };
+    const atLength = (length: number) =>
+      slashTools(
+        [block('paragraph', 'a'.repeat(length)), block('paragraph', '/tra')],
+        { start: length + 1, end: length + 5 },
+        translation,
+      );
+    expect(atLength(translationInputLimit - 1)).toStrictEqual(['translate']);
+    expect(atLength(translationInputLimit)).toStrictEqual([]);
+    expect(
+      slashTools(
+        body,
+        { start: 5, end: 8 },
+        { ...offered, translation: false },
+      ),
+    ).not.toContain('translate');
 
     // Applying removes the query and sets the caret's block; its kind already set stays.
     const query = { start: 5, end: 8, text: 'he' };

@@ -611,34 +611,54 @@ export const canRewrite = (body: Draft['body'], at: Selection) =>
 export const canSuggestReply = ({ quoted, response }: Draft) =>
   quoted !== undefined && response !== undefined && response.kind !== 'forward';
 
-// The Slash Command Menu's writing tools, in the format bar's Writing tools groups. Translate is not
-// one: it reads only selected text, and a slash query's caret is collapsed.
+// The Slash Command Menu's writing tools, in the format bar's Writing tools groups.
 export const slashToolGroups = [
   ['generate', 'rewrite', 'reply'],
   ['proofread', 'paragraphs'],
+  ['translate'],
   ['expand', 'shorten'],
   ['friendly', 'neutral'],
 ] as const satisfies ReadonlyArray<
-  ReadonlyArray<'generate' | 'reply' | TextTool>
+  ReadonlyArray<'generate' | 'reply' | 'translate' | TextTool>
 >;
 export type SlashTool = (typeof slashToolGroups)[number][number];
 
-// The writing tools that apply at a slash query, as the format bar offers them with Mail Assistance
-// on: Generate a Draft, Suggest Reply when the Draft admits one, and the text tools while the body
-// has authored text besides the query.
+// The whole authored body, as a selection.
+export const wholeBody = (body: Draft['body']): Selection => ({
+  start: 0,
+  end: displayOf(textOf(body)).text.length,
+});
+
+// The writing tools that apply at a slash query, while the format bar offers `assistance` or
+// `translation`: Generate a Draft, Suggest Reply when the Draft admits one, and, while the body has
+// authored text besides the query, the text tools and Translate, when that text fits its limit.
 export function slashTools(
   body: Draft['body'],
   query: Selection,
-  reply: boolean,
+  {
+    assistance,
+    translation,
+    reply,
+  }: Readonly<{ assistance: boolean; translation: boolean; reply: boolean }>,
 ): readonly SlashTool[] {
-  const caret = { start: query.start, end: query.start };
-  const text = canRewrite(
-    replaceSelection(textOf(body), query, '').document,
-    caret,
-  );
-  return slashToolGroups
-    .flat()
-    .filter((tool) => tool === 'generate' || (tool === 'reply' ? reply : text));
+  if (!assistance && !translation) {
+    return [];
+  }
+  const rest = replaceSelection(textOf(body), query, '').document;
+  const text = canRewrite(rest, { start: query.start, end: query.start });
+  return slashToolGroups.flat().filter((tool) => {
+    if (tool === 'translate') {
+      return (
+        translation &&
+        text &&
+        selectedText(rest, wholeBody(rest), summaryInputLimit + 1).length <=
+          summaryInputLimit
+      );
+    }
+    return (
+      assistance && (tool === 'generate' || (tool === 'reply' ? reply : text))
+    );
+  });
 }
 
 // Selected authored text, or the whole authored body, for one text tool.
@@ -813,7 +833,7 @@ export function captureDraftText(
   // A text tool defaults to the whole body; a reply suggestion always replaces the whole body.
   const selection =
     purpose === 'reply' || (isTextTool(purpose) && at.start === at.end)
-      ? { start: 0, end: displayOf(textOf(draft.body)).text.length }
+      ? wholeBody(draft.body)
       : at;
   const text = selectedText(
     textOf(draft.body),

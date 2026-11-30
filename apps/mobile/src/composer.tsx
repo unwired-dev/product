@@ -60,6 +60,7 @@ import {
   sameDraftAssistanceSource,
   slashToolGroups,
   slashTools,
+  wholeBody,
 } from '@private-email/mail-core/assistance';
 import {
   acceptRecipient,
@@ -4175,6 +4176,9 @@ export function useSlashMenu(
       if (kind === 'reply') {
         return t('assistance.suggestReply');
       }
+      if (kind === 'translate') {
+        return t('drafts.slashMenu.translate');
+      }
       if (isSlashTool(kind)) {
         return t(`assistance.${kind}`);
       }
@@ -4307,6 +4311,7 @@ const slashIcons: Readonly<Record<SlashCommand, string>> = {
   insertImage: 'photo.on.rectangle',
   generate: 'square.and.pencil',
   reply: '',
+  translate: 'translate',
   ...textToolSymbols,
 };
 
@@ -4920,9 +4925,11 @@ function Editor({
     pausedNow: sendingNow,
     // The format bar's Writing tools, while it offers them.
     tools: (body, query) =>
-      assistance === undefined
-        ? []
-        : slashTools(body, query, canSuggestReply(draft)),
+      slashTools(body, query, {
+        assistance: assistance !== undefined,
+        translation: translation !== undefined,
+        reply: canSuggestReply(draft),
+      }),
   });
   const menuKeys = bodyMenuKeys(recipientMenu, slashMenu);
   // Where the body starts, for the Recipient Suggestions under its query.
@@ -5174,7 +5181,7 @@ function Editor({
   // Choosing a block in the Slash Command Menu removes its query and sets the caret's block, as one
   // edit, so one Undo restores the text as typed. Choosing an Insert command removes the query and
   // opens its picker, which places an inline image where the query was. Choosing a writing tool
-  // removes the query and runs it as the format bar's Writing tools do.
+  // removes the query and runs it as the format bar's Writing tools do, Translate on the whole body.
   const chooseBlock = (kind?: SlashCommand) => {
     const latest = authored.current;
     const choice = slashMenu.choice(
@@ -5209,6 +5216,10 @@ function Editor({
       generatePrompt.open();
     } else if (choice.kind === 'reply') {
       suggestReply();
+    } else if (choice.kind === 'translate') {
+      capture((edited) =>
+        captureDraftText('translate', edited, wholeBody(edited.body)),
+      );
     } else if (isTextTool(choice.kind)) {
       rewrite(choice.kind);
     }
