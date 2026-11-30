@@ -35,8 +35,8 @@ import os
   }
 
   @MainActor private final class RecoveryKeyPrint: NSObject {
-    // `runModal` does not retain its delegate.
-    private static var open: RecoveryKeyPrint?
+    // `runModal` does not retain its delegate, and each window may have a panel open.
+    private static var open: Set<RecoveryKeyPrint> = []
     private let ended: () -> Void
     private init(ended: @escaping () -> Void) { self.ended = ended }
 
@@ -60,7 +60,7 @@ import os
       // The heading names the job and a PDF saved from the panel.
       operation.jobTitle = contents.components(separatedBy: "\n")[0]
       let delegate = RecoveryKeyPrint(ended: ended)
-      open = delegate
+      open.insert(delegate)
       operation.runModal(
         for: window, delegate: delegate,
         didRun: #selector(printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
@@ -70,7 +70,7 @@ import os
     @objc private func printOperationDidRun(
       _ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?
     ) {
-      Self.open = nil
+      Self.open.remove(self)
       ended()
     }
   }
