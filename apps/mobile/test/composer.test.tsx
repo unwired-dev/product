@@ -2813,7 +2813,7 @@ describe('composing Drafts', () => {
     await translateInto('English');
     await screen.findByText('Hello\nSee you');
     expect(asked).toStrictEqual(['Hola\nNos vemos\n']);
-    await press('Replace the selected text with this translation');
+    await press('Replace your text with this translation');
     expect(lines()).toStrictEqual(['Hello', 'See you', '']);
     await openFormat();
     await press('Undo');

@@ -2518,6 +2518,7 @@ export function CapturedAssistance({
       <DraftTranslation
         translator={translation}
         text={captured.text}
+        whole={captured.whole}
         onApply={onApply}
         onClose={onClose}
       />
@@ -5224,9 +5225,10 @@ function Editor({
     } else if (choice.kind === 'reply') {
       suggestReply();
     } else if (choice.kind === 'translate') {
-      capture((edited) =>
-        captureDraftText('translate', edited, wholeBody(edited.body)),
-      );
+      capture((edited) => ({
+        ...captureDraftText('translate', edited, wholeBody(edited.body)),
+        whole: true,
+      }));
     } else if (isTextTool(choice.kind)) {
       rewrite(choice.kind);
     }

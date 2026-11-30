@@ -623,6 +623,7 @@ function EvaluationEditor({
     captureGeneration.current += 1;
     const next = {
       ...captureDraftText(purpose, authored.current, at ?? reported.selection),
+      whole: at !== undefined,
       id: captureGeneration.current,
       profile,
     };

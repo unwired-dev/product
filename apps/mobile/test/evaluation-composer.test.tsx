@@ -1019,7 +1019,7 @@ describe('the Tiptap evaluation composer', () => {
     });
     await translateInto('German');
     await screen.findByText(syntheticTranslation);
-    await press('Replace the selected text with this translation');
+    await press('Replace your text with this translation');
     const translated = lines(`${syntheticTranslation}\n`);
     expect(lastCommand()).toBe(
       sent({

@@ -596,6 +596,8 @@ export type CapturedDraftText = Readonly<{
   input: DraftAssistanceInput | undefined;
   // Why a rewrite, reply or prompt input was refused, when the person can act on it.
   issue: 'too-long' | 'inline-image' | undefined;
+  // Translate to… read the whole body without a selection, so its panel does not name one.
+  whole?: boolean;
 }>;
 
 // Whether Rewrite and the other text tools have text: the selection's, or with a collapsed caret any authored text.

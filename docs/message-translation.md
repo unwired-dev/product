@@ -65,8 +65,9 @@ fallback and nothing is downloaded by the app.
   [Slash Command Menu](drafts.md#composing) opens the same panel on the whole
   authored body, without the slash query or quoted history
   ([#3217](https://github.com/unwired-dev/product/issues/3217)). Nothing is
-  translated until a language is chosen. The row shows only while that text is not
-  blank and fits the 6,000 characters.
+  translated until a language is chosen, and **Replace Text** replaces that text. The
+  row shows only while that text is not blank and fits the 6,000 characters. A body
+  containing an Inline Image is refused as a selection is.
 - A Draft selection containing an Inline Image is refused with guidance to select
   text without images. Text selected before or after an image still translates;
   the image and its stored bytes stay unchanged.

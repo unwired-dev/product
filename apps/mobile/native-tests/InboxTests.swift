@@ -5800,7 +5800,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertEqual(body.value as? String, original)
     attachScreen("Translation from Translate to…", of: app, to: self)
-    app.buttons["Replace the selected text with this translation"].tap()
+    app.buttons["Replace your text with this translation"].tap()
     waitUntil(
       { (body.value as? String)?.trimmingCharacters(in: .newlines) == translation }, timeout: 60)
     formatControl("Undo", in: app).tap()
