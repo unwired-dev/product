@@ -698,6 +698,21 @@ window is kept as an attachment named with the appearance. The Mac Jest tests co
 the rows' labels for a device that reported its activity today or earlier, and that
 the Mac in hand offers no Remove.
 
+## Mac Recovery Key actions journey
+
+The `testRecoveryKeyActions` journey and its `Dark` variant run on a
+`registration-revocation` `Testing` build
+([#2807](https://github.com/unwired-dev/product/issues/2807)). After Google sign-in
+the Save your Recovery Key step shows **Copy** and **Print…** under the key. Copy puts
+exactly the key on the pasteboard, marked concealed, and the line beneath says so.
+Print… opens the system print panel as a sheet, where Cancel closes it; the panel
+looks for printers, so the journey declines the system's local network prompt.
+**Confirm Recovery Key** without the last four characters then still refuses, with the
+key shown. The window after Copy, the print panel and the window after it are kept
+as attachments named with the appearance. The pasteboard's earlier contents are restored
+afterwards. The journey does not print, wait out the two minutes, or check that
+another device cannot paste the key.
+
 ## Mac composer recovery journey
 
 The `testComposerRecoveryAfterForceQuit` journey uses the same

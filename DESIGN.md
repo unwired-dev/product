@@ -718,8 +718,9 @@ app follows under the issue named:
   last activity (#2607 on iPhone and iPad, #2800 on the Mac), with the exact
   time where the frames draw "3 days ago". The disclosure chevron and the device
   detail wait for the rest of #2107, so Remove stays on each other device's row.
-- **Recovery Key:** the Mac's Copy, Print… and Save to Passwords… wait for
-  #2108; iPhone and iPad have Copy and Save to Files (#2616).
+- **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
+  Passwords…: macOS offers no public way to save a secret that is not a website
+  login. iPhone and iPad have Copy and Save to Files (#2616).
 - **Copy:** one name per action, Spam and Thread wait for #2083. The iPhone
   heading's "All read" waits for #2068.
 - **Reader loading:** the reader's states for a message that is loading, failed

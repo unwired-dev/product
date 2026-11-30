@@ -19,6 +19,9 @@ interface RegistrationModule
   // `mailboxReadProgress`, `{ request, received }`, while a provider read's answer arrives.
   readonly addListener: (eventName: string) => void;
   readonly removeListeners: (count: number) => void;
+  // The Recovery Key step's Copy, and its Print…, which resolves once the print panel closes.
+  readonly copyRecoveryKey: (key: string) => Promise<unknown>;
+  readonly printRecoveryKey: (contents: string) => Promise<unknown>;
 }
 
 interface ReportingModule extends TurboModule, NativeErrorReporting {

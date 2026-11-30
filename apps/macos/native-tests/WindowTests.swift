@@ -200,6 +200,84 @@ final class WindowTests: XCTestCase {
     add(capture)
   }
 
+  // #2807: Copy and Print… under the Recovery Key; neither confirms it.
+  func testRecoveryKeyActions() throws {
+    try recoveryKeyActions(appearance: "Light")
+  }
+
+  func testRecoveryKeyActionsDark() throws {
+    try recoveryKeyActions(appearance: "Dark")
+  }
+
+  private func recoveryKeyActions(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-revocation")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let first = app.windows["Inbox 1"]
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: first.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    XCTAssertTrue(first.buttons["Continue"].waitForExistence(timeout: 30))
+    first.buttons["Continue"].click()
+    first.buttons["Sign in with Google"].click()
+    XCTAssertTrue(recoveryKey(in: first).waitForExistence(timeout: 15))
+    let key = try XCTUnwrap(recoveryKey(in: first).value as? String)
+    let pasteboard = NSPasteboard.general
+    let saved = (pasteboard.pasteboardItems ?? []).map { item in
+      let copy = NSPasteboardItem()
+      for type in item.types {
+        if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+      }
+      return copy
+    }
+    first.buttons["Copy"].click()
+    XCTAssertTrue(text("Recovery Key copied.", in: first).waitForExistence(timeout: 10))
+    // Give the person their pasteboard back before the app quits and clears the key.
+    let written = pasteboard.changeCount
+    addTeardownBlock {
+      guard pasteboard.changeCount == written else { return }
+      pasteboard.prepareForNewContents(with: .currentHostOnly)
+      pasteboard.writeObjects(saved)
+    }
+    XCTAssertEqual(pasteboard.string(forType: .string), key)
+    XCTAssertEqual(
+      pasteboard.types?.contains(.init("org.nspasteboard.ConcealedType")), true)
+    attach("Recovery Key copied")
+    first.buttons["Print…"].click()
+    let panel = first.sheets.firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 20))
+    // The panel looks for printers, so the system asks for the local network; decline this run's
+    // prompt, which outlives the app.
+    let prompt = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter").dialogs
+      .containing(
+        NSPredicate(
+          format: "label CONTAINS %@ OR value CONTAINS %@",
+          "“Mock” to find devices on local networks", "“Mock” to find devices on local networks")
+      ).firstMatch
+    if prompt.waitForExistence(timeout: 10) {
+      prompt.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "Don")).firstMatch.click()
+      XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+    }
+    attach("Recovery Key print panel")
+    panel.buttons["Cancel"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+    attach("Recovery Key actions")
+    first.buttons["Confirm Recovery Key"].click()
+    XCTAssertTrue(
+      text("does not match the end of your Recovery Key", in: first).waitForExistence(timeout: 10))
+    XCTAssertEqual(recoveryKey(in: first).value as? String, key)
+  }
+
   // #2789: / first in a body block opens the Slash Command Menu's Basic Blocks under it; typing
   // filters them, Down and Return set the block, and one Undo restores the typed query.
   func testSlashCommandMenu() throws {

@@ -10,6 +10,81 @@ import os
   import AppKit
 #endif
 
+#if os(macOS)
+  // AppKit has no expiring pasteboard item, so the app clears the copied key itself: after two
+  // minutes, counted through sleep, or when it quits first. A copy made since then is left alone.
+  // `org.nspasteboard.ConcealedType` asks clipboard managers to keep no copy of their own; it is
+  // published with the key, so none reads the key without it.
+  @MainActor private enum RecoveryKeyPasteboard {
+    static func copy(_ key: String) -> Bool {
+      let pasteboard = NSPasteboard.general
+      let copied = pasteboard.prepareForNewContents(with: .currentHostOnly)
+      let item = NSPasteboardItem()
+      item.setString(key, forType: .string)
+      item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+      let written = pasteboard.writeObjects([item])
+      let clear = {
+        if pasteboard.changeCount == copied { pasteboard.clearContents() }
+      }
+      let quitting = NotificationCenter.default.addObserver(
+        forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+      ) { _ in MainActor.assumeIsolated(clear) }
+      DispatchQueue.main.asyncAfter(wallDeadline: .now() + 120) {
+        NotificationCenter.default.removeObserver(quitting)
+        clear()
+      }
+      return written
+    }
+  }
+
+  // The page carries no date or page number, also when the person's print settings add them.
+  private final class RecoveryKeyPage: NSTextView {
+    override var pageHeader: NSAttributedString { NSAttributedString() }
+    override var pageFooter: NSAttributedString { NSAttributedString() }
+  }
+
+  @MainActor private final class RecoveryKeyPrint: NSObject {
+    // `runModal` does not retain its delegate, and each window may have a panel open.
+    private static var open: Set<RecoveryKeyPrint> = []
+    private let ended: () -> Void
+    private init(ended: @escaping () -> Void) { self.ended = ended }
+
+    static func present(
+      _ contents: String, from origin: PresentationOrigin, ended: @escaping () -> Void
+    ) -> Bool {
+      guard let window = origin.window, window.isVisible, window.attachedSheet == nil
+      else { return false }
+      let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+      info.horizontalPagination = .fit
+      info.verticalPagination = .fit
+      info.isVerticallyCentered = false
+      // The width between the margins and a size that keeps the key's line whole.
+      let width = info.paperSize.width - info.leftMargin - info.rightMargin
+      let page = RecoveryKeyPage(frame: NSRect(x: 0, y: 0, width: width, height: 1))
+      page.string = contents
+      page.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+      page.appearance = NSAppearance(named: .aqua)
+      page.sizeToFit()
+      let operation = NSPrintOperation(view: page, printInfo: info)
+      // The heading names the job and a PDF saved from the panel.
+      operation.jobTitle = contents.components(separatedBy: "\n")[0]
+      let delegate = RecoveryKeyPrint(ended: ended)
+      open.insert(delegate)
+      operation.runModal(
+        for: window, delegate: delegate,
+        didRun: #selector(printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
+      return true
+    }
+
+    @objc private func printOperationDidRun(
+      _ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?
+    ) {
+      Self.open.remove(self)
+      ended()
+    }
+  }
+#endif
+
 @MainActor final class NativeGoogleRegistrationProvider: GoogleRegistrationProvider {
   let clientID: String
   private let mailSession = URLSession(configuration: .ephemeral)
@@ -2664,7 +2739,7 @@ extension UnwiredRegistration {
   }
 
   // Copy on the Recovery Key step: the key stays off Universal Clipboard and leaves the
-  // pasteboard after two minutes. The Mac copies through its own slice of #2108.
+  // pasteboard after two minutes.
   @objc(copyRecoveryKey:resolver:rejecter:)
   func copyRecoveryKey(
     _ key: String, resolve: @escaping RCTPromiseResolveBlock,
@@ -2676,6 +2751,25 @@ extension UnwiredRegistration {
           [["public.utf8-plain-text": key]],
           options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 120)])
         resolve(NSNull())
+      #else
+        RecoveryKeyPasteboard.copy(key) ? resolve(NSNull()) : reject("unavailable", nil, nil)
+      #endif
+    }
+  }
+
+  // Print… on the Mac's Recovery Key step: the system print panel, as a sheet on the window that
+  // asked, with `contents` on one page. Resolves once the panel closes, printed or cancelled.
+  @objc(printRecoveryKey:resolver:rejecter:)
+  func printRecoveryKey(
+    _ contents: String, resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.main.async {
+      #if os(macOS)
+        let presented = RecoveryKeyPrint.present(
+          contents, from: AttachmentPresenter.origin()
+        ) { resolve(NSNull()) }
+        if !presented { reject("unavailable", nil, nil) }
       #else
         reject("unavailable", nil, nil)
       #endif
