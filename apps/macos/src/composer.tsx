@@ -116,6 +116,7 @@ import {
   previewOf,
   record,
   redo,
+  plainText,
   replaceSelection,
   selectedText,
   setBlockKind,
@@ -3299,6 +3300,10 @@ const isSlashBlock = (command: SlashCommand): command is BlockKind =>
   Object.hasOwn(slashMarkers, command);
 const isSlashInsert = (command: SlashCommand): command is SlashInsert =>
   slashInserts.some((each) => each === command);
+// The body's text as shown, with list markers, and as written: a body keeps both only while its
+// positions stay. An import that settles changes neither.
+const writtenText = (body: Draft['body']) =>
+  `${displayOf(textOf(body)).text}\n${plainText(textOf(body))}`;
 // The open panel an Insert command shows, and whether its images go inline.
 const slashPickers: Readonly<
   Record<SlashInsert, readonly [PickSource, boolean]>
@@ -4279,7 +4284,7 @@ function Editor({
     if (discarded.current) {
       return;
     }
-    const { text } = displayOf(textOf(authored.current.body));
+    const text = writtenText(authored.current.body);
     addFiles(
       await store.pick(
         source,
@@ -4287,8 +4292,7 @@ function Editor({
           lifetime.current.mounted &&
           lifetime.current.finishing === 0 &&
           !discarded.current &&
-          (at === undefined ||
-            displayOf(textOf(authored.current.body)).text === text),
+          (at === undefined || writtenText(authored.current.body) === text),
       ),
       inline,
       at,

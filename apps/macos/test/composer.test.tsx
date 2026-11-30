@@ -2995,6 +2995,27 @@ describe('composing Drafts', () => {
         expect(discard).toHaveBeenCalledWith([chart.uri]);
       });
       expect(lines()).toStrictEqual(['Hi', 'Maya']);
+
+      // The Undo of a list leaves the same displayed text, but not the same body.
+      discard.mockClear();
+      await type('');
+      await typeEach('', '1. ');
+      const list = deferred();
+      pick.mockReturnValueOnce(list.promise);
+      await typeEach('1. ', '/ins');
+      await key('Enter');
+      for (let step = 0; step < 3; step += 1) {
+        await press('Undo');
+      }
+      expect(lines()).toStrictEqual(['1. ']);
+      await act(async () => {
+        list.resolve([chart]);
+        await list.promise;
+      });
+      await waitFor(() => {
+        expect(discard).toHaveBeenCalledWith([chart.uri]);
+      });
+      expect(lines()).toStrictEqual(['1. ']);
       pick.mockRestore();
 
       // Attach File… attaches, and a click chooses it.
