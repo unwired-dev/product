@@ -1552,6 +1552,14 @@ if (draftEditor !== undefined && element !== null) {
   // Images go inline at the selection and the rest become Attachments, as one edit. A table cell
   // holds no Inline Image, so there every file becomes an Attachment.
   const add = (command: Extract<Command, { type: 'add' }>) => {
+    if (command.at !== undefined) {
+      if (command.at.revision !== revision) {
+        return;
+      }
+      editor.commands.setTextSelection(
+        editorPosition(linesOfDocument(editor.state.doc), command.at.offset),
+      );
+    }
     const inCell = isInTable(editor.state);
     const images = inCell ? [] : command.images;
     const attachments = inCell

@@ -29,6 +29,7 @@ import type { SettingsButton, SettingsDestination } from './settings.tsx';
 
 import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { AnnouncedAlert, Button, Notice, SFSymbol } from './design.tsx';
+import { native } from './host.ts';
 import { ImapSetup } from './imap-setup.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
@@ -335,6 +336,66 @@ function useCardButton(store: Registration) {
   };
 }
 
+type RecoveryKeyNotice = 'copied' | 'copyFailed' | 'printFailed';
+
+// Copy and Print… under the Recovery Key. Neither confirms the key; the line beneath says what the
+// last one did, and VoiceOver hears it. macOS has no public way to save the key in Passwords, so
+// the frames' Save to Passwords… is left out (#2807).
+function RecoveryKeyActions({ recoveryKey }: { readonly recoveryKey: string }) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const [notice, setNotice] = useState<RecoveryKeyNotice>();
+  // One panel at a time: a second press while the panel opens starts nothing.
+  const printing = useRef(false);
+  const copy = async () => {
+    setNotice(undefined);
+    try {
+      await native().copyRecoveryKey(recoveryKey);
+      setNotice('copied');
+    } catch {
+      setNotice('copyFailed');
+    }
+  };
+  const print = async () => {
+    if (printing.current) {
+      return;
+    }
+    printing.current = true;
+    setNotice(undefined);
+    try {
+      await native().printRecoveryKey(
+        t('recoveryKeyConfirmation.file', { recoveryKey }),
+      );
+    } catch {
+      setNotice('printFailed');
+    }
+    printing.current = false;
+  };
+  return (
+    <>
+      <View style={styles.recoveryKeyActions}>
+        <Button
+          label={t('recoveryKeyConfirmation.copy')}
+          onPress={() => {
+            void copy();
+          }}
+        />
+        <Button
+          label={t('recoveryKeyConfirmation.print')}
+          onPress={() => {
+            void print();
+          }}
+        />
+      </View>
+      {notice === undefined ? null : (
+        <AnnouncedAlert style={[styles.text, { color: colors.textPrimary }]}>
+          {t(`recoveryKeyConfirmation.${notice}`)}
+        </AnnouncedAlert>
+      )}
+    </>
+  );
+}
+
 // End-to-End Encrypted Product Sync; the Recovery Key stays visible until its setup is confirmed.
 function PrivateSync({
   copy,
@@ -382,6 +443,7 @@ function PrivateSync({
           ]}>
           {recoveryKey}
         </Text>
+        <RecoveryKeyActions recoveryKey={recoveryKey} />
         <Label style={[styles.text, { color: colors.textSecondary }]}>
           {t('recoveryKeyConfirmation.prompt')}
         </Label>

@@ -3,10 +3,13 @@ import type {
   PageMessage,
 } from '@private-email/draft-editor/messages';
 import type { CapturedDraftText } from '@private-email/mail-core/assistance';
-import type { Draft, PickSource } from '@private-email/mail-core/drafts';
+import type {
+  Draft,
+  PickSource,
+  SlashCommand,
+} from '@private-email/mail-core/drafts';
 import type { SendRefusal } from '@private-email/mail-core/outbox';
 import type {
-  BlockKind,
   Link,
   Selection,
   SemanticDocument,
@@ -27,7 +30,6 @@ import {
 } from '@private-email/mail-core/assistance';
 import {
   addRecipients,
-  applySlashBlock,
   draftOf,
   entryOf,
   isEmptyDraft,
@@ -63,6 +65,7 @@ import type {
   Recovered,
   ReturnTo,
   Toolbar,
+  WritingToolsHandle,
 } from './composer.tsx';
 import type {
   CaptureRequest,
@@ -79,7 +82,9 @@ import {
   DraftAssets,
   Notice,
   retires,
+  runSlash,
   SendingMailbox,
+  slashEdit,
   useRecoveryJournal,
   useSlashMenu,
 } from './composer.tsx';
@@ -111,7 +116,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, minHeight: 160 },
 });
 
-// The Slash Command Menu, as in the current composer: its blocks follow the body and selection the
+// The Slash Command Menu, as in the current composer: its rows follow the body and selection the
 // page reports, it hangs from the line the page reports, and the page hands it its keys while it
 // shows.
 function usePageSlashMenu(
@@ -377,11 +382,20 @@ function EvaluationEditor({
     [store],
   );
   // Files the person chose become Attachments, and images placed inline go at the page's
-  // selection, as one edit in the page; native code then imports their bytes.
-  const add = async (from: PickSource, inline: boolean) => {
+  // selection, or at `at` while the body is the one it was chosen in, as one edit in the page;
+  // native code then imports their bytes.
+  const add = async (
+    from: PickSource,
+    inline: boolean,
+    at?: Readonly<{ revision: number; offset: number }>,
+  ) => {
     const files = await store.pick(
       from,
-      () => mounted.current && !pageStopped.current && !busy.current,
+      () =>
+        mounted.current &&
+        !pageStopped.current &&
+        !busy.current &&
+        (at === undefined || at.revision === bodyRevision.current),
     );
     // A pasted image has no name of its own, as in the current composer.
     const imports = files.map((picked) => {
@@ -404,6 +418,7 @@ function EvaluationEditor({
         attachments: imports
           .filter((each) => !inlined.includes(each))
           .map(({ asset }) => asset),
+        ...(at === undefined ? {} : { at }),
       });
     }
     for (const { asset, file } of imports) {
@@ -440,9 +455,17 @@ function EvaluationEditor({
     busy,
     run,
   });
+  const writingTools = useRef<WritingToolsHandle>(null);
+  // An Insert command or writing tool chosen in the menu, which runs once the page reports the edit
+  // the choice's replacement made; a page that refused it as stale runs none.
+  const slashNext =
+    useRef<Readonly<{ revision: number; kind: SlashCommand; start: number }>>(
+      undefined,
+    );
   // Choosing a block removes the query and sets the caret's block as one edit in the page, so one
-  // Undo restores the text as typed.
-  const chooseBlock = (kind?: BlockKind) => {
+  // Undo restores the text as typed. An Insert command or writing tool removes the query and then
+  // runs as from the format bar.
+  const chooseSlash = (kind?: SlashCommand) => {
     const reported = pageNow.current;
     const body = textOf(authored.current.body);
     const choice = reported && slashMenu.choice(body, reported.selection, kind);
@@ -456,7 +479,7 @@ function EvaluationEditor({
       return;
     }
     slashMenu.close();
-    const result = applySlashBlock(body, choice.query, choice.kind);
+    const result = slashEdit(body, choice);
     run({
       type: 'replace',
       revision: reported.revision,
@@ -466,6 +489,11 @@ function EvaluationEditor({
         end: choice.query.start,
       },
     });
+    slashNext.current = {
+      revision: reported.revision,
+      kind: choice.kind,
+      start: choice.query.start,
+    };
   };
   useEffect(() => {
     if (ready && previews.current.size > 0) {
@@ -503,6 +531,30 @@ function EvaluationEditor({
     };
     captureNow.current = next;
     setCaptured(next);
+  };
+  const afterSlash = (replaced: number | undefined) => {
+    const pending = slashNext.current;
+    slashNext.current = undefined;
+    if (
+      pending !== undefined &&
+      pending.revision === replaced &&
+      !busy.current
+    ) {
+      runSlash(pending.kind, {
+        add: (source, inline) =>
+          void add(
+            source,
+            inline,
+            inline
+              ? { revision: bodyRevision.current, offset: pending.start }
+              : undefined,
+          ),
+        generate: () => writingTools.current?.openPrompt(),
+        capture: (purpose) => {
+          capture({ purpose });
+        },
+      });
+    }
   };
   // Replaces exactly the captured text with its reviewed result, in the body revision it was
   // captured from, as one undoable edit in the page.
@@ -578,7 +630,7 @@ function EvaluationEditor({
           at: pageNow.current?.selection ?? { start: 0, end: 0 },
         },
         () => {
-          chooseBlock();
+          chooseSlash();
         },
       );
     }
@@ -919,6 +971,7 @@ function EvaluationEditor({
             }}
             onCapture={capture}
             onLink={editLink}
+            writingTools={writingTools}
           />
         )}
       </MenuPresence>
@@ -1048,6 +1101,7 @@ function EvaluationEditor({
                   { body: textOf(previous.body), selection: was },
                   { ...next, body },
                 );
+                afterSlash(next.replaced);
                 if (frozen) {
                   paused.current?.(true);
                 }
@@ -1068,7 +1122,7 @@ function EvaluationEditor({
           shown={slashMenu.shown}
           titleOf={slashMenu.titleOf}
           labelOf={slashMenu.labelOf}
-          onChoose={chooseBlock}
+          onChoose={chooseSlash}
         />
         <DraftAssets
           draft={owned}

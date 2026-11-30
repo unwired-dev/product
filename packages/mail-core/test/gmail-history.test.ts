@@ -659,6 +659,26 @@ describe('gmail history backfill', () => {
     expect(view?.limited).toBeUndefined();
   });
 
+  it('keeps whom downloaded Sent mail was addressed to', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const sent = gmail.deliver({
+      headers: { To: 'Maya Chen <maya@example.invalid>' },
+    });
+    gmail.setLabel(sent, 'SENT', true);
+    mailbox(gmail, 250, 0);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    expect(savedIds(gmail)).not.toContain(sent);
+    await inbox.openView(allMail);
+    await scrolled(inbox, allMail, 251);
+    expect(shown(inbox, allMail).at(-1)).toMatchObject({
+      id: sent,
+      recipients: ['maya@example.invalid'],
+    });
+  });
+
   it('reveals one batch of downloaded history per scroll', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
