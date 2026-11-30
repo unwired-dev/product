@@ -350,7 +350,6 @@ const renderBarWindow = async (initially: 'connected' | 'signed-out') => {
   };
 };
 
-// Welcome comes first; its Continue opens Sign In and its sign-in actions.
 // Presses a Trusted Device's row, which opens its detail.
 const openDevice = async (name: string) => {
   const row = await screen.findByRole('button', {
@@ -361,6 +360,7 @@ const openDevice = async (name: string) => {
   });
 };
 
+// Welcome comes first; its Continue opens Sign In and its sign-in actions.
 const continueToSignIn = async () => {
   await act(async () => {
     await fireEvent.press(
@@ -4869,10 +4869,28 @@ describe('product registration', () => {
     synthetic.sync.offline = true;
     await prepare();
     failed(english('revocation.prepare-failed'));
+    const back = async () => {
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', { name: english('settings.back') }),
+        );
+      });
+    };
+    // The warning returns with the detail it answers.
+    await back();
+    await openDevice(name);
+    failed(english('revocation.prepare-failed'));
     synthetic.sync.offline = false;
     await prepare();
     // Prepared, not removed: the replacement key waits for confirmation in the detail.
     expect(screen.getByRole('header', { name: proposal })).toBeVisible();
+    expect(screen.getByTestId('revocation-recovery-key')).toHaveTextContent(
+      replacementKey(),
+    );
+    // Back keeps the list, whose row reopens the proposal.
+    await back();
+    expect(screen.queryByTestId('revocation-recovery-key')).toBeNull();
+    await openDevice(name);
     expect(screen.getByTestId('revocation-recovery-key')).toHaveTextContent(
       replacementKey(),
     );
@@ -4899,11 +4917,7 @@ describe('product registration', () => {
       screen.queryByText(english('revocation.confirm', { name })),
     ).toBeNull();
     // Back returns to the list, whose row opens the detail again.
-    await act(async () => {
-      await fireEvent.press(
-        screen.getByRole('button', { name: english('settings.back') }),
-      );
-    });
+    await back();
     expect(screen.getByText(added)).toBeVisible();
     await openDevice(name);
     await prepare();

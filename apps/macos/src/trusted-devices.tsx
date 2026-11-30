@@ -14,6 +14,8 @@ import {
 } from '@private-email/mail-core/registration';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import {
+  use,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -41,6 +43,7 @@ import {
 import { Label } from './label.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import {
+  RevealRow,
   SettingsCard,
   SettingsGroup,
   SettingsRow,
@@ -247,6 +250,8 @@ const symbols = {
 const symbolOf = ({ kind }: TrustedDevice) =>
   kind === undefined ? 'laptopcomputer.and.iphone' : symbols[kind];
 
+type RemovalPhase = 'preparing' | 'tried';
+
 function useAddedDate() {
   const { settings } = useLocalization();
   return useMemo(
@@ -299,7 +304,8 @@ function DeviceFacts({ device }: { readonly device: TrustedDevice }) {
             style={[styles.symbol, { backgroundColor: colors.surfaceContent }]}>
             <SFSymbol
               name={symbolOf(device)}
-              size={24}
+              // The frames' neutral symbol is drawn larger than a kind's.
+              size={device.kind === undefined ? 27 : 22}
               monochrome
               color={colors.accentInk}
               style={styles.glyph}
@@ -339,18 +345,21 @@ function RemoveDevice({
   busy,
   device,
   failure,
+  removal,
+  onRemoval,
   store,
 }: {
   readonly busy: boolean;
   readonly device: TrustedDevice;
   readonly failure: RevocationFailure | undefined;
+  // Whether this removal is being prepared or has been tried, which its failure answers.
+  readonly removal: RemovalPhase | undefined;
+  readonly onRemoval: (phase: RemovalPhase) => void;
   readonly store: Registration;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const { anchor, confirm } = useConfirmation();
-  // Whether this removal is being prepared or has been tried, which its failure answers.
-  const [removal, setRemoval] = useState<'preparing' | 'tried'>();
   const { name } = device;
   const remove = async () => {
     const owner = store.getSnapshot().snapshot;
@@ -360,13 +369,17 @@ function RemoveDevice({
         detail: t('revocation.confirm', { name }),
         cancel: t('revocation.cancel'),
         action: t('revocation.remove', { name }),
-        symbol: { name: symbolOf(device), color: colors.accentInk },
+        symbol: {
+          name: symbolOf(device),
+          color: colors.accentInk,
+          monochrome: true,
+        },
       })) &&
       store.getSnapshot().snapshot === owner
     ) {
-      setRemoval('preparing');
+      onRemoval('preparing');
       await store.revokeTrustedDevice(device.id);
-      setRemoval('tried');
+      onRemoval('tried');
     }
   };
   return (
@@ -441,26 +454,32 @@ function PreparedRemoval({
 function DeviceDetail({
   busy,
   device,
-  ...removal
+  removal,
+  onRemoval,
+  ...proposal
 }: Parameters<typeof PreparedRemoval>[0] & {
   readonly busy: boolean;
   readonly device: TrustedDevice;
+  readonly removal: RemovalPhase | undefined;
+  readonly onRemoval: (phase: RemovalPhase) => void;
 }) {
   const { t } = useLocalization();
-  const { account, failure, store } = removal;
+  const { account, failure, store } = proposal;
   // While a removal waits for confirmation, no other one starts.
   const prepared = revocationProposal(t, account) !== undefined;
   return (
     <>
       <DeviceFacts device={device} />
       {prepared && account.revocationDevice === device.id ? (
-        <PreparedRemoval {...removal} />
+        <PreparedRemoval {...proposal} />
       ) : null}
       {prepared || device.current === true ? null : (
         <RemoveDevice
           busy={busy}
           device={device}
           failure={failure}
+          removal={removal}
+          onRemoval={onRemoval}
           store={store}
         />
       )}
@@ -496,6 +515,9 @@ export function useTrustedDeviceDetail({
     account?.privateSync === 'ready';
   const [opened, setOpened] =
     useState<Readonly<{ id: string; open: boolean }>>();
+  // The device last asked to be removed, which outlives its detail: a failure answers it there.
+  const [attempt, setAttempt] =
+    useState<Readonly<{ id: string; phase: RemovalPhase }>>();
   const device =
     opened?.open === true && listed
       ? trustedDevicesOf(account).find(({ id }) => id === opened.id)
@@ -528,6 +550,10 @@ export function useTrustedDeviceDetail({
                 button={settingsButton(busy)}
                 device={device}
                 failure={revocationFailure}
+                removal={attempt?.id === device.id ? attempt.phase : undefined}
+                onRemoval={(phase) => {
+                  setAttempt({ id: device.id, phase });
+                }}
                 store={store}
               />
             ),
@@ -563,13 +589,6 @@ export function TrustedDeviceNotice({
   );
 }
 
-// Gives a row the keyboard and VoiceOver focus. React Native's own `focus` acts on no View here.
-const focusRow = (view: View | undefined) => {
-  if (view !== undefined) {
-    AccessibilityInfo.sendAccessibilityEvent(view, 'focus');
-  }
-};
-
 // Up and Down Arrow move between rows, beside the keys that press one.
 const rowKeys = [
   { key: ' ' },
@@ -604,6 +623,18 @@ export function TrustedDevices({
   // Closing the detail gives the keyboard and VoiceOver back the row that opened it.
   const { row } = detail;
   const open = detail.shown !== undefined;
+  const reveal = use(RevealRow);
+  // Gives a row the keyboard and VoiceOver focus and scrolls it into view. React Native's own
+  // `focus` acts on no View here.
+  const focusRow = useCallback(
+    (view: View | undefined) => {
+      if (view !== undefined) {
+        AccessibilityInfo.sendAccessibilityEvent(view, 'focus');
+        reveal?.(view);
+      }
+    },
+    [reveal],
+  );
   const opened = useRef(open);
   useEffect(() => {
     const closed = opened.current && !open && row !== undefined;
@@ -618,7 +649,7 @@ export function TrustedDevices({
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [open, row]);
+  }, [focusRow, open, row]);
   // The Mac in hand says so; another device shows when it was last active, with its exact time, or
   // when it was added until it reports.
   const secondLine = (device: TrustedDevice) => {
@@ -642,9 +673,19 @@ export function TrustedDevices({
     }
     return t('revocation.lastActive', { date: dates.header(t, at, now) });
   };
+  const devices =
+    approves && account.privateSync === 'ready'
+      ? trustedDevicesOf(account)
+      : [];
   // A retained proposal stays confirmable after this device loses its encryption key, when it
-  // can no longer approve devices but may still need to repeat the exact removal it sent.
-  if (!open && revocationProposal(t, account) !== undefined) {
+  // can no longer approve devices but may still need to repeat the exact removal it sent. Once
+  // its detail was opened, its row reopens the proposal.
+  if (
+    !open &&
+    revocationProposal(t, account) !== undefined &&
+    (row === undefined ||
+      !devices.some(({ id }) => id === account.revocationDevice))
+  ) {
     return (
       <PreparedRemoval
         account={account}
@@ -654,10 +695,6 @@ export function TrustedDevices({
       />
     );
   }
-  const devices =
-    approves && account.privateSync === 'ready'
-      ? trustedDevicesOf(account)
-      : [];
   if (devices.length === 0) {
     return null;
   }
@@ -730,7 +767,7 @@ export function TrustedDevices({
               <SFSymbol
                 name="chevron.right"
                 semibold
-                size={13}
+                size={10}
                 color={colors.labelTertiary}
                 style={styles.chevron}
               />

@@ -5,6 +5,7 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import {
   createContext,
   Fragment,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -312,6 +313,11 @@ export const SettingsScroll = createContext<
   | undefined
 >(undefined);
 
+// Scrolls a row the keyboard moves to into its page's view.
+export const RevealRow = createContext<((row: View) => void) | undefined>(
+  undefined,
+);
+
 // A page's scroll view, which keeps its place and its content's state while a detail covers it.
 // Hidden, it lays out empty, so it returns to the offset it had.
 export function CoveredScrollView({
@@ -331,18 +337,40 @@ export function CoveredScrollView({
       scroll.current?.scrollTo({ y: offset.current, animated: false });
     }
   }, [covered, scroll]);
+  const reveal = useCallback(
+    (row: View) => {
+      row.measureInWindow((...[, top, , height]) => {
+        const list = scroll.current?.getNativeScrollRef();
+        list?.measureInWindow((...[, start, , visible]) => {
+          // The Command Input floats over the page's top.
+          const above = top - start - 56;
+          const below = top - start + height - visible;
+          const shift = above < 0 ? above : Math.max(below, 0);
+          if (shift !== 0) {
+            scroll.current?.scrollTo({
+              y: Math.max(0, offset.current + shift),
+              animated: false,
+            });
+          }
+        });
+      });
+    },
+    [scroll],
+  );
   return (
-    <ScrollView
-      {...props}
-      ref={scroll}
-      onScroll={({ nativeEvent }) => {
-        if (!covered) {
-          offset.current = nativeEvent.contentOffset.y;
-        }
-      }}
-      scrollEventThrottle={16}
-      style={[style, covered && styles.covered]}
-    />
+    <RevealRow value={reveal}>
+      <ScrollView
+        {...props}
+        ref={scroll}
+        onScroll={({ nativeEvent }) => {
+          if (!covered) {
+            offset.current = nativeEvent.contentOffset.y;
+          }
+        }}
+        scrollEventThrottle={16}
+        style={[style, covered && styles.covered]}
+      />
+    </RevealRow>
   );
 }
 
@@ -783,6 +811,8 @@ export function SettingsRowButton({
   return (
     <Pressable
       {...props}
+      // A focused row's Space and Return press it even when it is disabled.
+      onPress={props.disabled === true ? undefined : props.onPress}
       enableFocusRing={false}
       focusable
       onBlur={() => {

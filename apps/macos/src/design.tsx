@@ -457,7 +457,7 @@ type SheetQuestion = Readonly<{
   cancel?: number;
   destructive?: number;
   // An SF Symbol in place of the app icon.
-  symbol?: Readonly<{ name: string; color: ColorValue }>;
+  symbol?: Readonly<{ name: string; color: ColorValue; monochrome?: boolean }>;
   // A complete selectable text below the detail that scrolls beyond a few lines.
   passage?: string;
   // A focused text field's placeholder; see askForText.
@@ -469,7 +469,11 @@ interface NativeAlert extends TurboModule {
     anchor: number,
     request: number,
     question: Omit<SheetQuestion, 'symbol'> & {
-      readonly symbol?: Readonly<{ name: string; color: unknown }>;
+      readonly symbol?: Readonly<{
+        name: string;
+        color: unknown;
+        monochrome?: boolean;
+      }>;
     },
   ) => Promise<unknown>;
   readonly retire: (request: number) => void;
@@ -501,7 +505,11 @@ function sheet<A>(
         ? question
         : {
             ...question,
-            symbol: { name: symbol.name, color: processColor(symbol.color) },
+            symbol: {
+              name: symbol.name,
+              color: processColor(symbol.color),
+              ...(symbol.monochrome === true ? { monochrome: true } : {}),
+            },
           },
     );
     return current && answers(chosen) ? chosen : null;

@@ -279,7 +279,7 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
     _button.borderShape = NSControlBorderShapeCircle;
     _button.imagePosition = NSImageOnly;
     _button.image = [[NSImage imageWithSystemSymbolName:self.symbol accessibilityDescription:nil]
-        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium]];
+        imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:11 weight:NSFontWeightMedium]];
     _button.contentTintColor = self.textColor;
     return;
   }
@@ -1605,7 +1605,9 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   NSDictionary *symbol = RCTNilIfNull(question[@"symbol"]);
   if (symbol != nil) {
     NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:40 weight:NSFontWeightRegular]
-        configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:[RCTConvert NSColor:symbol[@"color"]]]];
+        configurationByApplyingConfiguration:[symbol[@"monochrome"] boolValue]
+            ? [NSImageSymbolConfiguration configurationWithPaletteColors:@[[RCTConvert NSColor:symbol[@"color"]]]]
+            : [NSImageSymbolConfiguration configurationWithHierarchicalColor:[RCTConvert NSColor:symbol[@"color"]]]];
     alert.icon = [[NSImage imageWithSystemSymbolName:[RCTConvert NSString:symbol[@"name"]] accessibilityDescription:nil]
         imageWithSymbolConfiguration:look];
   }

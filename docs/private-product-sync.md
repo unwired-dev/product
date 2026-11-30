@@ -458,8 +458,8 @@ adopts the account's newest keys, creates a new key epoch and seals the complete
 key ring separately to each remaining Trusted Device's encryption key, its own
 included, and to a new Recovery Key. The host shows that replacement Recovery Key
 and asks for its last four characters; on the Mac it does so in the detail, which
-**Cancel** keeps open and a removal closes. A removal prepared before a relaunch
-waits in the list's place. Cancelling discards the prepared removal and
+**Cancel** keeps open and a removal closes; Back keeps the list, whose row reopens the
+proposal. A removal prepared before a relaunch waits in the list's place. Cancelling discards the prepared removal and
 its key; nothing reaches the account. An entry that does not match removes nothing.
 
 A matching entry activates the removal. The fresh sign-in is the bearer proof; when
