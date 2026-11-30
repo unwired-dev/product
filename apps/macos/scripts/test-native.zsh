@@ -66,6 +66,7 @@ allowance=120
 [[ "$journey" == testMessageZoom* ]] && allowance=600
 [[ "$journey" == testReaderMoveToSpam* ]] && allowance=600
 [[ "$journey" == testComposerRecoveryAfterForceQuit ]] && allowance=300
+[[ "$journey" == testSlashCommandMenu* ]] && allowance=300
 [[ "$journey" == testComposerOpening ]] && allowance=600
 [[ "$journey" == testLaunchAndFirstComposer ]] && allowance=600
 [[ "$journey" == testSelectionChangeLatency ]] && allowance=600

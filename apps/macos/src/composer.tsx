@@ -3345,6 +3345,7 @@ const slashSymbolSizes: Readonly<Partial<Record<SlashCommand, number>>> = {
   code: 11,
   attachFile: 11,
   insertImage: 10,
+  translate: 8,
 };
 const isSlashBlock = (command: SlashCommand): command is BlockKind =>
   Object.hasOwn(slashMarkers, command);
