@@ -620,6 +620,7 @@
     "addedLabel": "Added",
     "lastActiveLabel": "Last active",
     "notReported": "Its kind and when it was last active appear after it next syncs.",
+    "signOutMac": "To remove this Mac, sign out on it.",
     "signOutIphone": "To remove this iPhone, sign out on it.",
     "signOutIpad": "To remove this iPad, sign out on it.",
     "showsDetails": "Shows details"

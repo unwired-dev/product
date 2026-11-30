@@ -87,7 +87,7 @@ Graphite neutrals with a single warm seal.
 | Secondary text    | `text/secondary`           | Previews, timestamps, captions, section headers                      |
 | Detail text       | `textDetail` (code only)   | iPhone and iPad Settings Row second line: 60% black or white         |
 | Secondary label   | `labelSecondary`           | Code only: Mac Labels/Secondary, such as Current Device              |
-| Tertiary label    | `labelTertiary`            | Code only: iPhone Labels/Tertiary, a disclosure chevron              |
+| Tertiary label    | `labelTertiary`            | Code only: Mac and iPhone Labels/Tertiary, a disclosure chevron      |
 | Content surface   | `surface/content`          | Message list and reading pane                                        |
 | Sidebar surface   | `surface/sidebar`          | Opaque stand-in for the sidebar material                             |
 | Panel surface     | `surface/panel`            | iPad floating sidebar panels, as the frames' glass reads             |
@@ -732,10 +732,10 @@ app follows under the issue named:
   both as native rendering (#2789).
 - **Trusted Devices:** the rows show the device symbol, Current Device and
   last activity (#2607 on iPhone and iPad, #2800 on the Mac), with the exact
-  time where the frames draw "3 days ago". iPhone and iPad rows open the device
-  detail (#2802), whose removal alert has no device symbol, which the system alert
-  does not draw. On the Mac the chevron and the detail wait for the rest of #2107,
-  so Remove stays on each other device's row.
+  time where the frames draw "3 days ago". Each row ends with a chevron that opens
+  the device's detail with its Remove (#2805 on the Mac, #2802 on iPhone and iPad);
+  the iPhone and iPad removal alert has no device symbol, which the system alert
+  does not draw.
 - **Recovery Key:** the Mac has Copy and Print… (#2807) and leaves out Save to
   Passwords…: macOS offers no public way to save a secret that is not a website
   login. iPhone and iPad have Copy and Save to Files (#2616).

@@ -26,6 +26,7 @@ import {
 
 import type { SettingsRequest } from './settings-window.ts';
 import type { SettingsButton, SettingsDestination } from './settings.tsx';
+import type { DeviceDetailState } from './trusted-devices.tsx';
 
 import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { AnnouncedAlert, Button, Notice, SFSymbol } from './design.tsx';
@@ -775,6 +776,7 @@ export function AccountSettings({
   request,
   screen,
   store,
+  trustedDevice,
 }: {
   readonly assistance: NativeAssistance;
   readonly button: SettingsButton;
@@ -785,6 +787,8 @@ export function AccountSettings({
   readonly request?: SettingsRequest | undefined;
   readonly screen: RegistrationScreen;
   readonly store: Registration;
+  // The Trusted Device whose detail covers these settings.
+  readonly trustedDevice: DeviceDetailState;
 }) {
   const {
     snapshot,
@@ -902,6 +906,7 @@ export function AccountSettings({
             account={snapshot}
             approves={privateSync.approvesDevices}
             button={button}
+            detail={trustedDevice}
             failure={revocationFailure}
             store={store}
           />

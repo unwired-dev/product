@@ -68,7 +68,7 @@ export const palette = {
     textDetail: 'rgba(0, 0, 0, 0.6)',
     // The Mac's secondary label, such as a Trusted Device's Current Device.
     labelSecondary: 'rgba(0, 0, 0, 0.5)',
-    // An iPhone row's disclosure chevron, such as a Trusted Device's.
+    // A row's disclosure chevron, such as a Trusted Device's.
     labelTertiary: 'rgba(0, 0, 0, 0.25)',
     surfaceContent: '#FFFFFF',
     surfaceSidebar: '#F3F2F5',
