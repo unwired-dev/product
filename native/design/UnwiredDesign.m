@@ -260,13 +260,13 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 - (void)setReturnKey:(BOOL)returnKey { _returnKey = returnKey; [self updateKeyEquivalent]; }
 // Escape presses a sheet's Cancel button.
 - (void)setEscapeKey:(BOOL)escapeKey { _escapeKey = escapeKey; [self updateKeyEquivalent]; }
-- (void)updateKeyEquivalent { _button.keyEquivalent = self.returnKey ? @"\r" : self.escapeKey ? @"\033" : @""; }
 // Command-[ presses a detail's Back wherever focus is in its window.
-- (void)setBackKey:(BOOL)backKey
+- (void)setBackKey:(BOOL)backKey { _backKey = backKey; [self updateKeyEquivalent]; }
+// From every key, because React Native sets the properties in no fixed order.
+- (void)updateKeyEquivalent
 {
-  _backKey = backKey;
-  _button.keyEquivalent = backKey ? @"[" : @"";
-  _button.keyEquivalentModifierMask = backKey ? NSEventModifierFlagCommand : 0;
+  _button.keyEquivalent = self.backKey ? @"[" : self.returnKey ? @"\r" : self.escapeKey ? @"\033" : @"";
+  _button.keyEquivalentModifierMask = self.backKey ? NSEventModifierFlagCommand : 0;
 }
 // A symbol in place of the title, on a circle.
 - (void)setSymbol:(NSString *)symbol { _symbol = [symbol copy]; [self render]; }
