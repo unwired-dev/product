@@ -485,6 +485,40 @@ describe('device revocation', () => {
     },
   );
 
+  it.each([
+    { by: 'cancelling', settle: settleBy.cancelling },
+    { by: 'confirming', settle: settleBy.confirming },
+  ])(
+    'stops listing a removed device although the roster cannot be read again, settled by $by',
+    async ({ settle }) => {
+      expect.hasAssertions();
+      const { flow, sync, vault, createKeys, recovered } = setup();
+      const target = await recovered(await createKeys());
+      await flow.refreshPrivateSync();
+      const key = field(
+        await flow.revokeTrustedDevice(target.id),
+        'revocationRecoveryKey',
+      );
+      sync.loseActivationReply = true;
+      const unconfirmed = await flow.confirmRevocation(lastGroup(key));
+      expect(field(unconfirmed, 'trustedDevices')).toContain(target.id);
+      const { call } = vault;
+      vi.spyOn(vault, 'call').mockImplementation((request) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- The external boundary refuses only roster reads; every other real flow step still runs.
+        request.path === 'productAccount:listTrustedDevices'
+          ? Promise.reject(
+              Object.assign(new Error('Roster unavailable'), {
+                code: 'offline',
+              }),
+            )
+          : call(request),
+      );
+      const settled = await settle(flow, key);
+      expect(settled).toMatchObject({ revocationNotice: 'removed' });
+      expect(field(settled, 'trustedDevices')).not.toContain(target.id);
+    },
+  );
+
   // Replaces ProductSyncTests.aFailedAdoptionAcknowledgementDoesNotStrandRevocation.
   it.each([
     { by: 'cancelling', settle: settleBy.cancelling },

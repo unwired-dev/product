@@ -203,10 +203,11 @@ const styles = StyleSheet.create({
   toastSymbol: { width: 22, alignItems: 'center' },
   toastMessage: { flexShrink: 1 },
   toastMessageText: { ...textStyles.title3Emphasized },
-  // 6pt more before the action; its 28pt target extends 3pt above and below the 22pt label.
+  // The frames' 26pt before the action: the 6pt spacer and the gap on both its sides. Its 28pt
+  // target extends 3pt above and below the 22pt label.
   toastAction: {
     minHeight: 28,
-    marginLeft: 6,
+    marginLeft: 16,
     marginVertical: -3,
     justifyContent: 'center',
     outlineWidth: 2,
@@ -713,7 +714,7 @@ export function MenuPresence({
   );
 }
 
-// The glass toast above the search bar, with its symbol, message and one action.
+// The glass toast above the search bar, with its symbol, message and at most one action.
 export function Toast({
   open,
   symbol,
@@ -731,10 +732,10 @@ export function Toast({
   readonly messageLabel?: string;
   // The least width its frame gives the message, when the frame holds it wider than its text.
   readonly messageWidth?: number;
-  readonly action: string;
+  readonly action?: string | undefined;
   // What VoiceOver says for the action, when its title alone is not enough.
-  readonly actionLabel?: string;
-  readonly onAction: () => void;
+  readonly actionLabel?: string | undefined;
+  readonly onAction?: (() => void) | undefined;
 }) {
   const colors = usePalette();
   const dark = useColorScheme() === 'dark';
@@ -770,30 +771,32 @@ export function Toast({
           {message}
         </Text>
       </View>
-      <Pressable
-        accessibilityLabel={actionLabel}
-        accessibilityRole="button"
-        enableFocusRing={false}
-        focusable
-        onBlur={() => {
-          setFocused(false);
-        }}
-        onFocus={() => {
-          setFocused(true);
-        }}
-        onPress={onAction}
-        style={[
-          styles.toastAction,
-          { outlineColor: focused ? colors.accentInk : 'transparent' },
-        ]}>
-        <Text
+      {action === undefined ? null : (
+        <Pressable
+          accessibilityLabel={actionLabel}
+          accessibilityRole="button"
+          enableFocusRing={false}
+          focusable
+          onBlur={() => {
+            setFocused(false);
+          }}
+          onFocus={() => {
+            setFocused(true);
+          }}
+          onPress={onAction}
           style={[
-            styles.toastActionLabel,
-            { color: dark ? colors.textPrimary : colors.accentInk },
+            styles.toastAction,
+            { outlineColor: focused ? colors.accentInk : 'transparent' },
           ]}>
-          {action}
-        </Text>
-      </Pressable>
+          <Text
+            style={[
+              styles.toastActionLabel,
+              { color: dark ? colors.textPrimary : colors.accentInk },
+            ]}>
+            {action}
+          </Text>
+        </Pressable>
+      )}
     </MenuPresence>
   );
 }

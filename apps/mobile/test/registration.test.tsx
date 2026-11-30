@@ -286,6 +286,17 @@ async function connectImap(
   return mailbox.id;
 }
 
+// Opens a Trusted Device's detail from its row.
+const openDevice = async (name: string) => {
+  await act(async () => {
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: new RegExp(`^${name}, `, 'u'),
+      }),
+    );
+  });
+};
+
 describe('product registration', () => {
   it.each([
     { kind: 'connected', gmail: undefined },
@@ -4924,12 +4935,9 @@ describe('product registration', () => {
         {null}
       </RegistrationGate>,
     );
-    const remove = english('revocation.remove', {
-      name: syntheticTrustedDevice.name,
-    });
-    await expect(
-      screen.findByRole('button', { name: remove }),
-    ).resolves.toBeVisible();
+    const { name } = syntheticTrustedDevice;
+    const remove = english('revocation.remove', { name });
+    await openDevice(name);
     await act(async () => {
       await fireEvent.press(screen.getByRole('button', { name: remove }));
     });
@@ -4945,48 +4953,47 @@ describe('product registration', () => {
     await view.unmount();
   });
 
-  it.each([
-    [false, 'revocation.confirmPhone', 'revocation.confirm'],
-    [true, 'revocation.confirm', 'revocation.confirmPhone'],
-  ] as const)(
-    'explains a device removal in two sentences on iPhone and in full on iPad (isPad=%s)',
-    async (isPad, shown, hidden) => {
-      expect.hasAssertions();
-      const platform = jest.replaceProperty(
-        jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
-        'ipad',
-        isPad,
-      );
-      try {
-        const { synthetic, setup } = await signedIn('registration-revocation');
-        await confirmRecoveryKey(setup);
-        const store = createRegistration(synthetic.relaunch());
-        const view = await render(
-          <RegistrationGate
-            store={started(store)}
-            preview={false}>
-            {null}
-          </RegistrationGate>,
+  it('opens a Trusted Device from Account & Devices and returns to its selected row', async () => {
+    expect.hasAssertions();
+    const { synthetic, setup } = await signedIn('registration-revocation');
+    await setup.addMailbox('gmail');
+    await confirmRecoveryKey(setup);
+    const view = await render(
+      <RegistrationGate
+        store={started(createRegistration(synthetic.relaunch()))}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Account & Devices');
+    const { name } = syntheticTrustedDevice;
+    const row = { name: new RegExp(`^${name}, `, 'u') };
+    const dismiss = (dismissCount: number) =>
+      act(async () => {
+        await fireEvent(
+          screen.getByTestId('trusted-device-detail'),
+          'dismissed',
+          { nativeEvent: { dismissCount } },
         );
-        const { name } = syntheticTrustedDevice;
-        await act(async () => {
-          await fireEvent.press(
-            await screen.findByRole('button', {
-              name: english('revocation.remove', { name }),
-            }),
-          );
-        });
-        const dialog = within(
-          screen.getByTestId('device-removal-confirmation'),
-        );
-        expect(dialog.getByText(english(shown, { name }))).toBeVisible();
-        expect(dialog.queryByText(english(hidden, { name }))).toBeNull();
-        await view.unmount();
-      } finally {
-        platform.restore();
-      }
-    },
-  );
+      });
+    await openDevice(name);
+    expect(
+      screen.getByRole('button', {
+        name: english('revocation.remove', { name }),
+      }),
+    ).toBeVisible();
+    await dismiss(1);
+    expect(screen.queryByTestId('trusted-device-detail')).toBeNull();
+    expect(screen.getByRole('button', row)).toBeSelected();
+    // Back past Account & Devices leaves the list of destinations, which forgets the row.
+    await openDevice(name);
+    await dismiss(2);
+    expect(screen.queryByTestId('settings-destination')).toBeNull();
+    await openSettings('Account & Devices');
+    expect(screen.getByRole('button', row)).not.toBeSelected();
+    await view.unmount();
+  });
 
   it('removes another trusted device only after its replacement Recovery Key is confirmed', async () => {
     expect.hasAssertions();
@@ -5030,11 +5037,17 @@ describe('product registration', () => {
         syntheticTrustedDevice.registeredAt,
       ),
     });
-    expect(screen.getByText(added)).toBeVisible();
     const { name } = syntheticTrustedDevice;
+    const row = { name: `${name}, ${added}` };
+    expect(screen.getByRole('button', row)).toBeVisible();
     const remove = english('revocation.remove', { name });
     const entry = english('revocation.label');
     const proposal = english('revocation.proposal', { name });
+    await openDevice(name);
+    const addedFact = `${english('revocation.addedLabel')}, ${new Intl.DateTimeFormat(
+      'en',
+      { dateStyle: 'medium' },
+    ).format(syntheticTrustedDevice.registeredAt)}`;
     const prepare = async () => {
       // The first press only explains what removal does and cannot do.
       await act(async () => {
@@ -5064,23 +5077,45 @@ describe('product registration', () => {
         await fireEvent.press(screen.getByRole('button', { name: remove }));
       });
     };
-    // Each failed step names itself and the button to choose again, and keeps the list or proposal.
+    // Each failed step names itself and the button to choose again, and keeps the detail or proposal.
     const failed = (text: string) => {
       expect(screen.getByRole('alert')).toHaveTextContent(text);
       expect(announce).toHaveBeenLastCalledWith(text);
     };
+    // Closing the detail moves an outcome without announcing it again.
+    const moved = async (text: string) => {
+      announce.mockClear();
+      await act(async () => {
+        await fireEvent(
+          screen.getByTestId('trusted-device-detail'),
+          'dismissed',
+          { nativeEvent: { dismissCount: 1 } },
+        );
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(text);
+      expect(announce).not.toHaveBeenCalled();
+    };
     synthetic.sync.offline = true;
     await prepare();
     failed(english('revocation.prepare-failed'));
-    expect(screen.getByText(added)).toBeVisible();
+    expect(screen.getByLabelText(addedFact)).toBeVisible();
+    await moved(english('revocation.prepare-failed'));
+    // The detail still answers the removal tried there.
+    await openDevice(name);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      english('revocation.prepare-failed'),
+    );
+    expect(announce).not.toHaveBeenCalled();
     synthetic.sync.offline = false;
     await prepare();
-    // Prepared, not removed: the replacement key waits for confirmation instead of the list.
+    // Prepared, not removed: the replacement key waits for confirmation instead of the facts.
     expect(screen.getByRole('header', { name: proposal })).toBeVisible();
     expect(screen.getByTestId('revocation-recovery-key')).toHaveTextContent(
       shown(store, 'revocationRecoveryKey'),
     );
-    expect(screen.queryByText(added)).toBeNull();
+    expect(screen.queryByLabelText(addedFact)).toBeNull();
+    // Four characters are needed before the device can be removed.
+    expect(screen.getByRole('button', { name: remove })).toBeDisabled();
     const cancel = async () => {
       await act(async () => {
         await fireEvent.press(
@@ -5097,10 +5132,17 @@ describe('product registration', () => {
     failed(english('revocation.cancel-failed'));
     expect(screen.getByRole('header', { name: proposal })).toBeVisible();
     await cancel();
-    // Cancellation changes nothing: the device stays listed and no key is offered.
+    // Cancellation changes nothing: the detail returns unchanged and no key is offered.
     expect(screen.queryByTestId('revocation-recovery-key')).toBeNull();
-    expect(screen.getByText(added)).toBeVisible();
+    expect(screen.getByLabelText(addedFact)).toBeVisible();
     expect(screen.queryByTestId('device-removal-confirmation')).toBeNull();
+    // A refused entry moves to Account & Devices with its proposal, which Cancel still ends.
+    await prepare();
+    await confirm(lastFour(recoveryKey));
+    failed(english('revocation.mismatch'));
+    await moved(english('revocation.mismatch'));
+    await cancel();
+    await openDevice(name);
     await prepare();
     const replacement = shown(store, 'revocationRecoveryKey');
     // Convex refuses the activation, so the proposal stays.
@@ -5140,7 +5182,8 @@ describe('product registration', () => {
     await expect(
       screen.findByText(english('revocation.removed')),
     ).resolves.toBeVisible();
-    expect(screen.queryByText(added)).toBeNull();
+    expect(screen.queryByTestId('trusted-device-detail')).toBeNull();
+    expect(screen.queryByRole('button', row)).toBeNull();
     expect(screen.queryByTestId('revocation-recovery-key')).toBeNull();
     // The replacement key was confirmed before removal, so nothing else waits for it.
     expect(screen.queryByTestId('recovery-key')).toBeNull();
@@ -5171,12 +5214,70 @@ describe('product registration', () => {
     await expect(
       screen.findByRole('header', { name: 'Sync is on' }),
     ).resolves.toBeVisible();
+    // A preparation that fails behind another device's detail returns to Account & Devices with it,
+    // and stays in the tried device's detail after another device's confirmation is cancelled.
+    const { revokeTrustedDevice } = store;
+    const entered = Promise.withResolvers<undefined>();
+    const held = jest
+      .spyOn(store, 'revokeTrustedDevice')
+      .mockImplementationOnce(async (id) => {
+        await entered.promise;
+        await revokeTrustedDevice(id);
+      });
+    const back = () =>
+      act(async () => {
+        await fireEvent(
+          screen.getByTestId('trusted-device-detail'),
+          'dismissed',
+          { nativeEvent: { dismissCount: 1 } },
+        );
+      });
+    const confirmation = async (name: string, choice: string) => {
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', {
+            name: english('revocation.remove', { name }),
+          }),
+        );
+      });
+      await act(async () => {
+        await fireEvent.press(
+          within(screen.getByTestId('device-removal-confirmation')).getByRole(
+            'button',
+            { name: choice },
+          ),
+        );
+      });
+    };
+    const tried = syntheticTrustedDevice.name;
+    const other = syntheticSecondTrustedDevice.name;
+    await openDevice(tried);
+    await confirmation(tried, english('revocation.remove', { name: tried }));
+    await back();
+    await openDevice(other);
+    synthetic.sync.offline = true;
+    await act(async () => {
+      entered.resolve(undefined);
+      await held.mock.results[0]?.value;
+    });
+    synthetic.sync.offline = false;
+    const failure = english('revocation.prepare-failed');
+    expect(screen.queryByTestId('trusted-device-detail')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(failure);
+    await openDevice(other);
+    await confirmation(other, english('revocation.cancel'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await back();
+    await openDevice(tried);
+    expect(screen.getByRole('alert')).toHaveTextContent(failure);
+    await back();
     let latest = recoveryKey;
     for (const { name } of [
       syntheticTrustedDevice,
       syntheticSecondTrustedDevice,
     ]) {
       const remove = english('revocation.remove', { name });
+      await openDevice(name);
       await act(async () => {
         await fireEvent.press(screen.getByRole('button', { name: remove }));
       });

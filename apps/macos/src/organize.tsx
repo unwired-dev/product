@@ -20,7 +20,7 @@ import {
   leavesView,
   paletteOnly,
   quickActions,
-  restoreAfter,
+  undoOf,
 } from '@private-email/mail-core/gmail-actions';
 import {
   imapActionCopy,
@@ -60,7 +60,7 @@ import {
   useWindowIdentifier,
 } from './command-palette.tsx';
 import { PopUp } from './composer-controls.tsx';
-import { GlassGroup, Notice, ToolbarButton } from './design.tsx';
+import { GlassGroup, Notice, Toast, ToolbarButton } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import {
   useInbox,
@@ -468,16 +468,45 @@ function Toolbar({
 
 type Folder = Readonly<{ id: string; name: string; symbol?: string }>;
 
-// The More menu holds what the toolbar's own buttons do not: for Gmail, Labels, each applied label
-// checked, then New Label…. Mark as Read or Unread and Move to are toolbar buttons beside it. Keys
-// carry the mailbox and message, so a late choice acts only on the message the menu opened for.
+// Splits off the action More lists instead of the toolbar: Move to Spam, or Not Spam for mail in
+// Spam. Trash keeps Move to Inbox in the toolbar.
+const splitSpam = (buttons: readonly Named[], inSpam: boolean) => {
+  const name = inSpam ? 'restore' : 'spam';
+  return {
+    spam: buttons.find((button) => button.name === name),
+    rest: buttons.filter((button) => button.name !== name),
+  };
+};
+
+// The More menu holds what the toolbar's own buttons do not: Move to Spam or Not Spam, then for
+// Gmail, Labels, each applied label checked, then New Label…. Mark as Read or Unread and Move to
+// are toolbar buttons beside it. Keys carry the mailbox and message, so a late choice acts only on
+// the message the menu opened for.
 const moreMenu = (
   t: Translate,
   target: string,
-  // Gmail's Labels submenu, in groups.
-  labels: PopUpItem['sections'] | undefined,
-): readonly PopUpItem[] =>
-  labels === undefined
+  {
+    spam,
+    labels,
+  }: Readonly<{
+    // Move to Spam, or Not Spam where its action is restore; absent where the connection offers none.
+    spam: Named | undefined;
+    // Gmail's Labels submenu, in groups.
+    labels?: PopUpItem['sections'];
+  }>,
+): readonly PopUpItem[] => [
+  ...(spam === undefined
+    ? []
+    : [
+        {
+          key: `${target}\n${spam.name}`,
+          title:
+            spam.name === 'restore' ? t('contextMenu.notSpam') : spam.label,
+          symbol: icons[spam.name] ?? 'ellipsis',
+          run: spam.onPress,
+        },
+      ]),
+  ...(labels === undefined
     ? []
     : [
         {
@@ -486,7 +515,8 @@ const moreMenu = (
           symbol: 'tag',
           sections: labels,
         },
-      ];
+      ]),
+];
 
 // Move to a folder from the system menu dropped below the Move button; notes are disabled items.
 // Keys carry the mailbox and message, so a late choice moves only the message the menu opened for.
@@ -642,7 +672,12 @@ function ImapMessageActions({
     act({ kind: 'move', destination });
   };
   const actions = imapQuickActions(t, message, state);
-  const buttons = named(actions, act);
+  const { spam, rest } = splitSpam(
+    named(actions, act),
+    state.folders.some(
+      ({ name, roles }) => name === message.folder && roles.includes('junk'),
+    ),
+  );
   const target = commandTarget(mailbox?.id, message).id;
   return (
     <>
@@ -671,7 +706,7 @@ function ImapMessageActions({
       />
       <Toolbar
         ref={anchor}
-        actions={buttons}
+        actions={rest}
         pin={pinFor(message)}
         move={
           folders.length === 0 ? undefined : (
@@ -683,7 +718,7 @@ function ImapMessageActions({
           )
         }
         below={unsubscribe.confirmation(message.sender)}
-        more={[...moreMenu(t, target, undefined), ...unsubscribe.items]}>
+        more={[...moreMenu(t, target, { spam }), ...unsubscribe.items]}>
         {children}
       </Toolbar>
     </>
@@ -782,7 +817,7 @@ function GmailMessageActions({
     unavailableActions: state.unavailableActions,
     view,
   });
-  const buttons = named(actions, act);
+  const { spam, rest } = splitSpam(named(actions, act), view === 'SPAM');
   const target = commandTarget(mailbox?.id, message).id;
   const limited =
     state.labelsLimited === true
@@ -814,7 +849,7 @@ function GmailMessageActions({
       />
       <Toolbar
         ref={anchor}
-        actions={buttons}
+        actions={rest}
         pin={pinFor(message)}
         move={
           <MoveMenu
@@ -857,42 +892,42 @@ function GmailMessageActions({
         }
         // A Microsoft message is in one folder: it moves, but has no labels to add or remove.
         more={[
-          ...moreMenu(
-            t,
-            target,
-            provider === 'gmail'
-              ? [
-                  {
-                    items: state.labels.map(({ id: label, name }) => ({
-                      key: `${target}\nlabel\n${label}`,
-                      title: name,
-                      checked: applied.has(label),
-                      run: () => {
-                        act(
-                          applied.has(label)
-                            ? gmailAction.unlabel(label)
-                            : gmailAction.label(label),
-                        );
-                      },
-                    })),
-                  },
-                  {
-                    items: [
-                      {
-                        key: `${target}\nnewLabel`,
-                        title: t('gmailActions.newLabel'),
+          ...moreMenu(t, target, {
+            spam,
+            labels:
+              provider === 'gmail'
+                ? [
+                    {
+                      items: state.labels.map(({ id: label, name }) => ({
+                        key: `${target}\nlabel\n${label}`,
+                        title: name,
+                        checked: applied.has(label),
                         run: () => {
-                          setLabelling((last) => ({
-                            message,
-                            opening: (last?.opening ?? 0) + 1,
-                          }));
+                          act(
+                            applied.has(label)
+                              ? gmailAction.unlabel(label)
+                              : gmailAction.label(label),
+                          );
                         },
-                      },
-                    ],
-                  },
-                ]
-              : undefined,
-          ),
+                      })),
+                    },
+                    {
+                      items: [
+                        {
+                          key: `${target}\nnewLabel`,
+                          title: t('gmailActions.newLabel'),
+                          run: () => {
+                            setLabelling((last) => ({
+                              message,
+                              opening: (last?.opening ?? 0) + 1,
+                            }));
+                          },
+                        },
+                      ],
+                    },
+                  ]
+                : undefined,
+          }),
           ...unsubscribe.items,
         ]}>
         {children}
@@ -916,18 +951,16 @@ const offeredFirst = Order.mapInput(
   (notice: object) => offerOrder.get(notice) ?? 0,
 );
 
-// The Undo notice's button, which Edit › Undo chosen in this window also presses while `notice` is
-// the newest one offered there.
-function UndoButton({
-  notice,
-  undo,
-}: {
-  readonly notice: object;
-  readonly undo: () => void;
-}) {
-  const { t } = useLocalization();
+// Offers `notice`'s Undo to Edit › Undo, which runs it while it is the newest one in this window.
+function useOfferedUndo(
+  notice: object | undefined,
+  undo: (() => void) | undefined,
+) {
   const window = useWindowIdentifier();
   useEffect(() => {
+    if (notice === undefined) {
+      return undefined;
+    }
     if (!offerOrder.has(notice)) {
       offerOrder.set(notice, (offers += 1));
     }
@@ -947,21 +980,119 @@ function UndoButton({
     };
   }, [notice, window]);
   useMenuCommand('undo', () => {
-    if (offeredUndos.get(window)?.at(-1) === notice) {
-      undo();
+    if (notice !== undefined && offeredUndos.get(window)?.at(-1) === notice) {
+      undo?.();
     }
   });
-  return (
-    <View style={styles.bar}>
-      <ActionButton
-        label={t('gmailActions.undo')}
-        onPress={undo}
-      />
-    </View>
+}
+
+// The organizing actions that move mail, whose outcome the toast shows instead of the list.
+const moving: ReadonlySet<string> = new Set([
+  'archive',
+  'trash',
+  'spam',
+  'move',
+  'restore',
+]);
+
+// The latest move, for the toast, with its Undo when it has one. An IMAP move's Undo is also
+// offered while the move is under way, and then waits (`ready`) for where the server put it.
+function useMoved() {
+  const state = useInbox();
+  const store = useInboxActions();
+  const { t } = useLocalization();
+  const provider = useProviderName();
+  if (state.kind !== 'ready') {
+    return undefined;
+  }
+  const shown = (notice: Parameters<typeof gmailActionCopy>[1]) =>
+    notice.kind === 'done' && moving.has(notice.action.kind)
+      ? {
+          notice,
+          symbol: icons[notice.action.kind] ?? 'folder',
+          message: gmailActionCopy(t, notice, provider),
+        }
+      : undefined;
+  if ('imap' in state && 'openFolder' in store) {
+    const { notice } = state;
+    const moved = notice && shown(notice);
+    return moved !== undefined &&
+      notice?.undoable === true &&
+      (state.undo || state.organizing?.includes(notice.message.id) === true)
+      ? {
+          ...moved,
+          ready: state.undo,
+          undo: () => {
+            void store.undo();
+          },
+        }
+      : moved;
+  }
+  if (!('sync' in state) || !('resolvePending' in store)) {
+    return undefined;
+  }
+  const { notice } = state;
+  const moved = notice && shown(notice);
+  const undo = notice && undoOf(notice);
+  return moved !== undefined && notice !== undefined && undo !== undefined
+    ? {
+        ...moved,
+        ready: true,
+        undo: () => {
+          void store.organize(notice.message, undo, { undoing: true });
+        },
+      }
+    : moved;
+}
+
+// Outcomes whose Undo was pressed before it could run.
+const pressed = new WeakSet();
+
+// The mailbox's latest move, with Undo, as the glass toast above the search bar. It stays until
+// the next outcome replaces it.
+export function OrganizeToast() {
+  const { t } = useLocalization();
+  const moved = useMoved();
+  // The words outlast the toast so it can fade out.
+  const [said, setSaid] = useState(moved);
+  if (moved !== undefined && moved.notice !== said?.notice) {
+    setSaid(moved);
+  }
+  const undo =
+    moved === undefined || !('undo' in moved)
+      ? undefined
+      : () => {
+          if (moved.ready) {
+            moved.undo();
+          } else {
+            pressed.add(moved.notice);
+          }
+        };
+  useOfferedUndo(undo === undefined ? undefined : moved?.notice, undo);
+  useEffect(() => {
+    if (
+      moved !== undefined &&
+      'undo' in moved &&
+      moved.ready &&
+      pressed.delete(moved.notice)
+    ) {
+      moved.undo();
+    }
+  }, [moved]);
+  const shown = moved ?? said;
+  return shown === undefined ? null : (
+    <Toast
+      open={moved !== undefined}
+      symbol={shown.symbol}
+      message={shown.message}
+      action={'undo' in shown ? t('gmailActions.undo') : undefined}
+      onAction={undo}
+    />
   );
 }
 
-// The latest organizing outcome for the mailbox's provider, and changes that still wait for it.
+// The latest organizing outcome for the mailbox's provider, unless the toast shows it, and changes
+// that still wait for it.
 export function OrganizeStatus() {
   const store = useInboxActions();
   return 'openFolder' in store ? (
@@ -971,13 +1102,13 @@ export function OrganizeStatus() {
   );
 }
 
-// An IMAP change's outcome, Undo while a move can still be reversed, and changes saved on this
-// device while the server cannot be reached.
+// An IMAP change's outcome, and changes saved on this device while the server cannot be reached.
 function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
   const state = useInbox();
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
+  const moved = useMoved() !== undefined;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
@@ -996,7 +1127,7 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
     (imap.status === 'retry' || imap.status === 'authentication');
   return (
     <View style={styles.status}>
-      {notice === undefined ? null : (
+      {notice === undefined || moved ? null : (
         <View
           accessible
           accessibilityLabel={imapActionCopy(t, notice, provider)}
@@ -1006,14 +1137,6 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
           </Text>
         </View>
       )}
-      {imap.undo && notice !== undefined ? (
-        <UndoButton
-          notice={notice}
-          undo={() => {
-            void inbox.undo();
-          }}
-        />
-      ) : null}
       {imap.blocked === undefined ? null : (
         <ActionButton
           label={t('gmailActions.discardChange')}
@@ -1040,6 +1163,7 @@ function GmailOrganizeStatus() {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
+  const moved = useMoved() !== undefined;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it
@@ -1059,16 +1183,12 @@ function GmailOrganizeStatus() {
   ) {
     return null;
   }
-  const undo =
-    notice === undefined
-      ? undefined
-      : restoreAfter(notice.action, notice.message.labels);
   const waiting =
     state.pending > 0 &&
     (state.sync === 'retry' || state.sync === 'authentication');
   return (
     <View style={styles.status}>
-      {notice === undefined ? null : (
+      {notice === undefined || moved ? null : (
         <View
           accessible
           accessibilityLabel={gmailActionCopy(t, notice, provider)}
@@ -1079,15 +1199,7 @@ function GmailOrganizeStatus() {
           </Text>
         </View>
       )}
-      {notice?.kind === 'done' && undo !== undefined ? (
-        <UndoButton
-          notice={notice}
-          undo={() => {
-            void store.organize(notice.message, undo);
-          }}
-        />
-      ) : null}
-      {state.saving > 0 ? (
+      {state.savingKinds.some((kind) => !moving.has(kind)) ? (
         <Text
           accessibilityRole="alert"
           style={[styles.secondary, { color: colors.textSecondary }]}>

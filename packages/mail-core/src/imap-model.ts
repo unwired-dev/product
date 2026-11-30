@@ -77,6 +77,8 @@ const PendingSchema = Schema.Struct({
   attempts: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   // Opening the message asked for it, so neither its outcome nor a refusal is announced.
   quiet: Schema.optionalKey(Schema.Literal(true)),
+  // An Undo moves the message back to the folder it came from, whatever role that folder has now.
+  undoing: Schema.optionalKey(Schema.Literal(true)),
   // COPYUID is committed before the fallback may delete its source. Recovery finishes this copy.
   copied: Schema.optionalKey(
     Schema.Struct({ uidValidity: Validity, uid: Uid }),

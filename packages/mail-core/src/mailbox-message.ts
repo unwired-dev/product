@@ -24,8 +24,9 @@ export const GmailMessageSchema = Schema.Struct({
   unread: Schema.Boolean,
   // Provider placement and read-state labels; absent in older caches, which are listed again.
   labels: Schema.optionalKey(Schema.Array(Schema.String)),
-  // The To, Cc and Bcc addresses of Gmail Sent mail, each once; empty when it names none. Absent
-  // for other mail and for Sent mail stored before they were kept, whose recipients are unknown.
+  // The To, Cc and Bcc addresses of Gmail and Microsoft Sent mail, each once; empty when it names
+  // none. Absent for other mail and for Sent mail stored before they were kept, whose recipients
+  // are unknown.
   recipients: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
