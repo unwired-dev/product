@@ -94,7 +94,7 @@ import {
   useSavedBodies,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
-import { OrganizeStatus } from './organize.tsx';
+import { OrganizeStatus, OrganizeToast } from './organize.tsx';
 import {
   OutboxRow,
   forgetRetired,
@@ -1583,6 +1583,13 @@ export function Inbox({
             {readerToast}
           </>
         }
+        moved={shown.map(({ id }) => (
+          <MailboxScope
+            key={id}
+            id={id}>
+            <OrganizeToast />
+          </MailboxScope>
+        ))}
       />
     </View>
   );

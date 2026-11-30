@@ -231,6 +231,8 @@ export type OrganizeNotice = Readonly<
   {
     action: GmailAction;
     message: GmailMessage;
+    // The change is itself an Undo, which offers none.
+    undoing?: true;
   } & ({ kind: 'done' | 'rejected' } | { kind: 'unsaved'; count: number })
 >;
 
@@ -289,6 +291,8 @@ export type GmailInboxState =
       // Changes saved on this device that Gmail has not confirmed yet.
       readonly pending: number;
       readonly saving: number;
+      // What each of the changes being saved does.
+      readonly savingKinds: ReadonlyArray<GmailAction['kind']>;
       readonly blocked: boolean;
       readonly blockedAction?: PendingAction;
       // Messages with organizing changes still being saved or awaiting provider confirmation.
@@ -1528,6 +1532,7 @@ export function createInboxStore(
       ...(unavailableActions === undefined ? {} : { unavailableActions }),
       pending: durable.length,
       saving: queued.length,
+      savingKinds: queued.map(({ pending }) => pending.action.kind),
       ...(changes.length === 0
         ? {}
         : { organizing: changes.map(({ message }) => message.id) }),
@@ -4010,7 +4015,8 @@ export function createInboxStore(
     {
       label,
       quiet = false,
-    }: Readonly<{ label?: GmailLabel; quiet?: boolean }> = {},
+      undoing,
+    }: Readonly<{ label?: GmailLabel; quiet?: boolean; undoing?: true }> = {},
   ) => {
     if (
       forgotten ||
@@ -4032,7 +4038,12 @@ export function createInboxStore(
     queued.push(request);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
-      notice = { kind: 'done', action, message };
+      notice = {
+        kind: 'done',
+        action,
+        message,
+        ...(undoing === undefined ? {} : { undoing }),
+      };
     }
     publish(render());
     // Resolves false when the change rolled back unsaved.
@@ -4207,7 +4218,7 @@ export function createInboxStore(
     organize: async (
       message: GmailMessage,
       action: GmailAction,
-      options?: Readonly<{ quiet?: boolean }>,
+      options?: Readonly<{ quiet?: boolean; undoing?: true }>,
     ) => {
       await organize(message, action, options);
     },

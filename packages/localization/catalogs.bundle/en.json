@@ -1156,6 +1156,7 @@
     "unsaved_trash_other": "{{count}} changes could not be saved, including the request to move to Trash “{{subject}}”. Showing mail saved on this device. Try again to reconnect, then repeat the changes.",
     "blocked_trash": "{{provider}} has not confirmed the request to move to Trash “{{subject}}” after five attempts. Try again or discard it to continue.",
     "done_spam": "Reported as spam: “{{subject}}”.",
+    "done_notSpamUndone": "Moved back to Spam: “{{subject}}”.",
     "rejected_spam": "{{provider}} could not report as spam “{{subject}}”. The Inbox shows it as {{provider}} has it.",
     "unsaved_spam_one": "The request to report as spam “{{subject}}” could not be saved. Showing mail saved on this device. Try again to reconnect, then repeat the change.",
     "unsaved_spam_other": "{{count}} changes could not be saved, including the request to report as spam “{{subject}}”. Showing mail saved on this device. Try again to reconnect, then repeat the changes.",

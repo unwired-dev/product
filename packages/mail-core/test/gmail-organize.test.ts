@@ -10,8 +10,9 @@ import {
   gmailActionCopy,
   quickActions,
   restoreAfter,
+  undoOf,
 } from '../src/gmail-actions.ts';
-import { createInboxStore } from '../src/inbox-store.ts';
+import { createInboxStore, viewMessage } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -711,6 +712,44 @@ describe('organizing Gmail mail', () => {
     const relaunched = createInboxStore(gmail.native);
     await relaunched.load();
     expect(shown(relaunched, trashed)).toBeDefined();
+  });
+
+  it('moves mail back to Spam on Undo of Not Spam, which offers no Undo of its own', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const spam = gmail.deliver({ subject: 'Seed catalogue' });
+    gmail.setLabel(spam, 'SPAM', true);
+    gmail.setLabel(spam, 'INBOX', false);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView('SPAM');
+    await inbox.organize(
+      required(viewMessage(ready(inbox.getSnapshot()), spam, 'SPAM'), 'spam'),
+      gmailAction.restore('SPAM'),
+    );
+    expect(gmail.labelsOf(spam)).toContain('INBOX');
+    const notice = required(ready(inbox.getSnapshot()).notice, 'a notice');
+    await inbox.organize(notice.message, required(undoOf(notice), 'an undo'), {
+      undoing: true,
+    });
+    expect(gmail.labelsOf(spam)).toContain('SPAM');
+    expect(gmail.labelsOf(spam)).not.toContain('INBOX');
+    const undone = required(ready(inbox.getSnapshot()).notice, 'a notice');
+    expect(undoOf(undone)).toBeUndefined();
+    expect(gmailActionCopy(english, undone, 'Gmail')).toBe(
+      'Moved back to Spam: “Seed catalogue”.',
+    );
+  });
+
+  it('offers no Undo for Move to Inbox from Trash', () => {
+    expect.hasAssertions();
+    expect(
+      undoOf({
+        kind: 'done',
+        action: gmailAction.restore('TRASH'),
+        message: { labels: ['TRASH'] },
+      }),
+    ).toBeUndefined();
   });
 
   it('marks an opened message read without announcing it or replacing the Undo before it', async () => {
