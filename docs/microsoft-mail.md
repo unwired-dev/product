@@ -126,8 +126,8 @@ listed again for them.
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
 changes. Graph's `receivedDateTime` dates a message, as everywhere in this mailbox. Other folders'
-history is not read, and a message that left Sent Items no longer counts once its history recorded
-that, even while its saved folder still lists it.
+history is not read. A message that left Sent Items counts until every saved row of it is read
+again: the saved folder's and the history's, which are read one after the other.
 
 ## Historical Metadata Backfill
 

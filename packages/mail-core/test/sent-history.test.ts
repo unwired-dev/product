@@ -38,15 +38,6 @@ const synchronized = async (inbox: Inbox) => {
   return inbox;
 };
 
-const viewed = (inbox: Inbox, label: string) => {
-  const state = inbox.getSnapshot();
-  return state.kind === 'ready'
-    ? state.views
-        ?.find((view) => view.label === label)
-        ?.messages.map(({ id }) => id)
-    : undefined;
-};
-
 const quiet = () => {
   const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
   onTestFinished(() => {
@@ -155,28 +146,6 @@ const isSecondHistoryPage: Parameters<typeof holding>[1] = (path, query) =>
   query.get('pageToken') === '100';
 const isOlderSentPage = (url: string) =>
   url.includes('sentitems') && url.includes('$filter');
-
-// Refuses the next request to Sent Items once told to.
-const refusingSent = (native: Native) => {
-  let refused = false;
-  return {
-    refuse: () => {
-      refused = true;
-    },
-    native: {
-      ...native,
-      graphRequest: (url, owner) => {
-        if (refused && url.includes('sentitems')) {
-          refused = false;
-          return Promise.reject(
-            Object.assign(new Error('Refused'), { code: 'unavailable' }),
-          );
-        }
-        return native.graphRequest(url, owner);
-      },
-    } satisfies Native,
-  };
-};
 
 // Refuses the reads of `operation` once told to, with an error that names the address.
 const refusing = (
@@ -424,6 +393,21 @@ describe('the latest saved Gmail Sent message to an address', () => {
     ]);
   });
 
+  it('counts a message with unknown recipients as newer only when it was sent later', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const match = filed(gmail, day(1), { To: maya });
+    // Its ID sorts ahead of the match's.
+    filed(gmail, day(1));
+    await synchronized(createInbox(gmail.native));
+    gmail.setLabel(match, 'STARRED', true);
+    const inbox = createInbox(withOldSegments(gmail.native));
+    await inbox.load();
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(me, sentOn(1)),
+    );
+  });
+
   it.each(['openCachedMailbox', 'openMailboxSegment'] as const)(
     'fails when %s cannot read, and logs no address',
     async (operation) => {
@@ -590,25 +574,6 @@ describe('the latest saved Microsoft Sent message to an address', () => {
       none,
       { latest: { from: me } },
     ]);
-  });
-
-  it('counts no message the history saw leave the folder while its saved view was not read', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph();
-    const sent = posted(graph, day(2), { to: [maya] });
-    const provider = refusingSent(graph.native);
-    const inbox = await synchronized(createMicrosoft(provider.native));
-    await inbox.openView('SENT');
-    await expect(inbox.latestSentTo(maya)).resolves.toMatchObject({
-      latest: { from: me },
-    });
-    graph.move(sent, 'deleteditems');
-    provider.refuse();
-    await inbox.load();
-    await vi.waitFor(async () => {
-      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
-    });
-    expect(viewed(inbox, 'SENT')).toStrictEqual([sent]);
   });
 
   it('lets a new pass after an expired link show again what left the folder before it', async () => {

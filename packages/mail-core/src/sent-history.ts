@@ -54,20 +54,6 @@ const stored = (
   ];
 };
 
-// Whether the latest change recorded for a message removed it, which a view read before then does
-// not know yet. A pass listing anew started after the changes before it.
-const removedIn = (histories: readonly MailboxHistory[]) => {
-  const changes = new Map(
-    histories.flatMap((history) =>
-      history.changes
-        .slice(history.reconcilingThrough ?? 0)
-        .map(({ id, message }) => [id, message] as const),
-    ),
-  );
-  return ({ id }: GmailMessage) =>
-    changes.has(id) && changes.get(id) === undefined;
-};
-
 // The answer among these messages, later states of one message last. An older state, or a row the
 // segments `listed` before a change replaced it, may know the recipients a later one, such as a
 // change made before they were kept, does not: they never change.
@@ -87,13 +73,14 @@ const answered = (
     [...new Map(messages.map((message) => [message.id, message])).values()],
     newestFirst,
   ).filter(isSent);
-  const latest = sent.findIndex(({ id }) =>
+  const match = sent.find(({ id }) =>
     recipients.get(id)?.some((each) => each.toLowerCase() === wanted),
   );
-  const unknown = sent
-    .slice(0, latest === -1 ? sent.length : latest)
-    .find(({ id }) => !recipients.has(id));
-  const match = sent[latest];
+  const unknown = sent.find(
+    ({ id, receivedAt }) =>
+      !recipients.has(id) &&
+      (match === undefined || receivedAt > match.receivedAt),
+  );
   return {
     kind: 'read',
     ...(match === undefined
@@ -170,14 +157,11 @@ export const latestSentIn = Effect.fnUntraced(function* <E>(
       (name) => read(cache, name),
     );
     if (complete) {
-      const removed = removedIn(histories);
       return answered(
         [
           ...histories.flatMap((history) => stored(history, segments)),
-          ...[
-            ...(document.views ?? []).flatMap(({ messages }) => messages),
-            ...document.messages,
-          ].filter((message) => !removed(message)),
+          ...(document.views ?? []).flatMap(({ messages }) => messages),
+          ...document.messages,
         ],
         [...segments.values()].flat(),
         address,
