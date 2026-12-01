@@ -1759,7 +1759,7 @@ describe('mac window selection with the shared mock mailbox', () => {
     );
     const reopened = within(app.getByTestId('inbox-window-first'));
     await expect(
-      reopened.findByText('Select a message to start reading.'),
+      reopened.findByText('No Thread Selected'),
     ).resolves.toBeVisible();
     expect(
       within(app.getByTestId('inbox-window-second')).getByText(
@@ -1790,9 +1790,7 @@ describe('mac window selection with the shared mock mailbox', () => {
         second
       />,
     );
-    await expect(
-      app.findByText('Select a message to start reading.'),
-    ).resolves.toBeVisible();
+    await expect(app.findByText('No Thread Selected')).resolves.toBeVisible();
     await fireEvent.press(await app.findByRole('button', { name: oliver }));
     expect(app.getByText('oliver@example.com')).toBeVisible();
     expect(app.queryByText('maya@example.com')).toBeNull();
@@ -1839,7 +1837,7 @@ describe('mac window selection with the shared mock mailbox', () => {
         name: 'Maya Chen. A little more room to think',
       }),
     ).resolves.toBeVisible();
-    expect(app.getByText('Select a message to start reading.')).toBeVisible();
+    expect(app.getByText('No Thread Selected')).toBeVisible();
   });
 
   it('scrolls the keyboard-highlighted command into view', async () => {
@@ -2842,7 +2840,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     await act(async () => {
       await fireEvent.press(first.getByRole('button', { name: 'Archive' }));
     });
-    expect(first.getByText('Select a message to start reading.')).toBeVisible();
+    expect(first.getByText('No Thread Selected')).toBeVisible();
     expect(second.queryByRole('button', { name: readMaya })).toBeNull();
     expect(second.getByText('oliver@example.invalid')).toBeVisible();
     expect(
@@ -2874,7 +2872,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         { nativeEvent: { actionName: 'trash' } },
       );
     });
-    expect(first.getByText('Select a message to start reading.')).toBeVisible();
+    expect(first.getByText('No Thread Selected')).toBeVisible();
     expect(second.getByText('oliver@example.invalid')).toBeVisible();
     // Each outcome is announced once although both windows show it.
     expect(announce.mock.calls).toStrictEqual([
@@ -2893,7 +2891,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await fireEvent.press(first.getByRole('button', { name: 'Undo' }));
     });
     expect(first.getByRole('button', { name: readMaya })).toBeVisible();
-    expect(first.getByText('Select a message to start reading.')).toBeVisible();
+    expect(first.getByText('No Thread Selected')).toBeVisible();
     expect(second.getByText('oliver@example.invalid')).toBeVisible();
     // The same action again is a new outcome with the same words, and is announced again.
     await act(async () => {
@@ -2965,9 +2963,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(window.getByRole('alert', { name: unsaved })).toBeVisible();
       expect(window.queryByRole('button', { name: 'Undo' })).toBeNull();
     }
-    expect(
-      second.getByText('Select a message to start reading.'),
-    ).toBeVisible();
+    expect(second.getByText('No Thread Selected')).toBeVisible();
     expect(
       announce.mock.calls.filter(([message]) => message === unsaved),
     ).toStrictEqual([[unsaved]]);
@@ -3036,9 +3032,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       ]);
       await chooseFromMenu(message, 'Delete');
       expect(gmail.labelsOf(id)).toContain('TRASH');
-      expect(
-        window.getByText('Select a message to start reading.'),
-      ).toBeVisible();
+      expect(window.getByText('No Thread Selected')).toBeVisible();
       expect(gmail.labelsOf(id)).not.toContain(travel);
     } finally {
       await app.unmount();
@@ -3660,9 +3654,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         expect(gmail.labelsOf(id)).not.toContain('INBOX');
       });
       expect(gmail.labelsOf(id)).toContain(travel);
-      expect(
-        window.getByText('Select a message to start reading.'),
-      ).toBeVisible();
+      expect(window.getByText('No Thread Selected')).toBeVisible();
     } finally {
       await app.unmount();
     }

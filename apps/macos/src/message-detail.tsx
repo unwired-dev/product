@@ -129,6 +129,9 @@ const styles = StyleSheet.create({
   emptyPrompt: { alignItems: 'center', gap: spacing.s },
   emptyTitle: { ...textStyles.title3Emphasized, textAlign: 'center' },
   emptyDescription: { ...textStyles.body, textAlign: 'center' },
+  noSelection: { ...textStyles.title3, textAlign: 'center' },
+  // The frames centre the line 16pt below the pane's middle.
+  noSelectionPrompt: { marginTop: 32 },
 });
 
 // Receives the reader toolbar's laid-out width, so the window's floating Command input stops short
@@ -166,18 +169,24 @@ function EmptyDetail({ id }: { readonly id: string | undefined }) {
         accessible
         accessibilityRole="text"
         accessibilityLabel={
-          id ? t('message.unavailableLabel') : t('message.select')
+          id ? t('message.unavailableLabel') : t('message.empty')
         }
-        style={styles.emptyPrompt}>
+        style={[styles.emptyPrompt, id ? null : styles.noSelectionPrompt]}>
         <Text
           accessibilityRole="header"
-          style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+          style={
+            id
+              ? [styles.emptyTitle, { color: colors.textPrimary }]
+              : [styles.noSelection, { color: colors.textSecondary }]
+          }>
           {id ? t('message.unavailable') : t('message.empty')}
         </Text>
-        <Text
-          style={[styles.emptyDescription, { color: colors.textSecondary }]}>
-          {id ? t('message.chooseAnother') : t('message.select')}
-        </Text>
+        {id ? (
+          <Text
+            style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+            {t('message.chooseAnother')}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
