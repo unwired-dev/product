@@ -6014,28 +6014,31 @@ final class InboxTests: XCTestCase {
     // The page's Markdown shortcut starts the list.
     body.typeText("- Seats")
     XCTAssertTrue(webText("Seats", in: app).waitForExistence(timeout: 30))
-    let outdent = formatControl("Outdent", in: app)
-    let indent = formatControl("Indent", in: app)
+    // A tap on a row of iPad's overflow menu closes it: resolve each control when it is used.
+    func control(_ name: String) -> XCUIElement { formatControl(name, in: app) }
     func level(_ outdents: Bool, _ indents: Bool) {
-      waitUntil({ outdent.isEnabled == outdents && indent.isEnabled == indents }, timeout: 60)
+      waitUntil(
+        {
+          control("Outdent").isEnabled == outdents && control("Indent").isEnabled == indents
+        }, timeout: 60)
     }
     func left() -> CGFloat { webText("Seats", in: app).frame.minX }
     level(false, true)
     let first = left()
-    indent.tap()
+    control("Indent").tap()
     level(true, true)
     waitUntil({ left() > first }, timeout: 60)
     attachScreen("Draft editor page List Indent", of: app, to: self)
-    indent.tap()
+    control("Indent").tap()
     level(true, false)
     attachScreen("Draft editor page List Indent third level", of: app, to: self)
     formatControl("Undo", in: app).tap()
     level(true, true)
     formatControl("Redo", in: app).tap()
     level(true, false)
-    outdent.tap()
+    control("Outdent").tap()
     level(true, true)
-    outdent.tap()
+    control("Outdent").tap()
     level(false, true)
     waitUntil({ abs(left() - first) <= 1 }, timeout: 60)
   }

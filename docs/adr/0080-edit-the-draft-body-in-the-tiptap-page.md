@@ -175,8 +175,8 @@ the body from the document, and editor HTML is never sent.
    cannot reach it; its downward swipe closes it as **Close** does, run natively on
    the iPhone Simulator by [#2961](https://github.com/unwired-dev/product/issues/2961).
    A compact iPad window has not run it.
-3. File drops on iPhone and iPad, and **Paste Image** and in-page paste on a
-   device. Image paste on Mac is met by
+3. **Paste Image** and in-page paste on a device. File drops on iPhone and iPad are
+   not required: they are a known release limit. Image paste on Mac is met by
    [#2929](https://github.com/unwired-dev/product/issues/2929): native code reads
    the pasteboard, and the Mac journey pastes an image that reopens in place. The
    Mac Inline Image journey passed natively in

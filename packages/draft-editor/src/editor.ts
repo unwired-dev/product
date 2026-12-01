@@ -499,11 +499,24 @@ const indentItems = (
   editor.view.dispatch(tr.scrollIntoView());
 };
 
-// Tab and Shift-Tab in a list, also at its first or last level, where they change nothing.
+// Whether the page edits `selection` as text: selected cells and a selected table are the table
+// editing's and ProseMirror's.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
+const editsAsText = (selection: Selection) =>
+  !(selection instanceof CellSelection) &&
+  !(selection instanceof NodeSelection && selection.node.isBlock);
+
+// Tab and Shift-Tab in a list, also at its first or last level, where they change nothing. A selected
+// table, whose cells may hold lists, keeps both keys' own meaning.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this dispatches through its view.
 const tabInList = (editor: TiptapEditor, direction: 'indent' | 'outdent') => {
   const [kind] = kindsIn(editor);
-  if (kind === undefined || !isListKind(kind) || menuOpen) {
+  if (
+    kind === undefined ||
+    !isListKind(kind) ||
+    menuOpen ||
+    !editsAsText(editor.state.selection)
+  ) {
     return false;
   }
   indentItems(editor, direction);
@@ -792,13 +805,6 @@ const flatDelete = (tr: Transaction, from: number, to: number) => {
   tr.setSelection(TextSelection.create(tr.doc, start - shift));
   tr.setMeta('preventClearDocument', true);
 };
-
-// Whether the page edits `selection` as text: selected cells and a selected table are the table
-// editing's and ProseMirror's.
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
-const editsAsText = (selection: Selection) =>
-  !(selection instanceof CellSelection) &&
-  !(selection instanceof NodeSelection && selection.node.isBlock);
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is a class; this edits it.
 const deleteSelected = (tr: Transaction) => {

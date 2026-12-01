@@ -754,6 +754,19 @@ describe('the Tiptap evaluation page', () => {
     expect(bodyOf(page)?.[2]).toStrictEqual(listItem('Foods'));
   });
 
+  it('indents a list item whose Inline Image is selected with Tab', async () => {
+    expect.hasAssertions();
+    const page = await open(
+      [{ kind: 'bulleted', spans: [{ text: '\uFFFC', image: photo }] }],
+      [photo],
+    );
+    const { editor } = page;
+    editor.commands.setNodeSelection(nth(textblocks(editor), 0).from);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    expect(press(page, 'Tab')).toBe(true);
+    expect(bodyOf(page)?.[0]).toMatchObject({ indent: 1 });
+  });
+
   it('keeps Tab and Shift-Tab in a list at its last and first levels', async () => {
     expect.hasAssertions();
     const { page, block, levels } = await openList();
@@ -2663,6 +2676,26 @@ describe('tables in the Tiptap page', () => {
     expect(bodyOf(page)).toStrictEqual([
       { kind: 'table', rows: [[cell(''), cell('')]] },
     ]);
+  });
+
+  it('leaves a list in a selected table as it is on Tab and Shift-Tab', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      {
+        kind: 'table',
+        rows: [[{ blocks: [listItem('Seats', 1)] }, cell('')]],
+      },
+      paragraph('After'),
+    ]);
+    const { editor } = page;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)),
+    );
+    press(page, 'Tab');
+    press(page, 'Tab', { shiftKey: true });
+    expect(bodyOf(page)).toBeUndefined();
+    // Nothing changed even between the two keys.
+    expect(editor.can().undo()).toBe(false);
   });
 
   it('indents a list inside a cell, whose Tab still moves between cells', async () => {
