@@ -1114,20 +1114,19 @@ export function Inbox({
     now,
   });
   const inboxRows = filtering.rows;
-  // iPad shows the first match under Top Results and the rest in their day groups; iPhone lists
-  // matches without dividers.
-  const dated = useMemo(() => {
-    if (!searching) {
-      return messageDateSections(inboxRows, now, settings.timeZone);
-    }
-    const matches = results ?? [];
-    return ipad && matches.length > 1
-      ? [
-          { key: 'saved', data: matches.slice(0, 1) },
-          ...messageDateSections(matches.slice(1), now, settings.timeZone),
-        ]
-      : [{ key: 'saved', data: matches }];
-  }, [searching, results, inboxRows, now, settings.timeZone]);
+  // Search keeps iPad's day groups beneath Top Results; iPhone lists matches without dividers.
+  const dated = useMemo(
+    () =>
+      searching
+        ? [
+            { key: 'saved', data: ipad ? [] : (results ?? []) },
+            ...(ipad && (results?.length ?? 0) > 0
+              ? messageDateSections(results ?? [], now, settings.timeZone)
+              : []),
+          ]
+        : messageDateSections(inboxRows, now, settings.timeZone),
+    [searching, results, inboxRows, now, settings.timeZone],
+  );
   const outboxView = useOutboxView({
     chosen: view.outbox === true,
     onEmptied: () => {
@@ -1169,6 +1168,11 @@ export function Inbox({
   });
   // The rows the list shows, with leaving rows beside their former neighbours.
   const placed = motion.place();
+  // iPad search draws the first section's divider beneath its first row, the top match, which keeps
+  // its section and so its cell when another match takes its place.
+  const topSection = searching
+    ? placed.find(({ key }) => key.startsWith('saved\n'))
+    : undefined;
   const list =
     useRef<
       SectionList<
@@ -1491,6 +1495,7 @@ export function Inbox({
                 ) : null;
               }
               return section.key === 'saved' ||
+                section === topSection ||
                 first === undefined ||
                 !('message' in first) ? null : (
                 <DateDivider
@@ -1591,6 +1596,10 @@ export function Inbox({
             ListFooterComponent={footer}
             ListFooterComponentStyle={styles.listFooter}
             renderItem={({ item, section, index }) => {
+              const dividerBelow =
+                section === topSection &&
+                index === 0 &&
+                section.data.length > 1;
               if ('outbox' in item) {
                 const { draft, invitation } = item.outbox;
                 return (
@@ -1617,69 +1626,78 @@ export function Inbox({
                   selected={composing === item.draft.id}
                 />
               ) : (
-                <MovingRow
-                  motion={motion.motionOf(rowKey(item))}
-                  onSettled={() => {
-                    motion.settle(rowKey(item));
-                  }}>
-                  <MessageRow
-                    mailbox={
-                      several || view.unified !== undefined
-                        ? item.mailbox.address
-                        : undefined
-                    }
-                    message={item.message}
-                    pinned={pinned(item.mailbox.id, item.message)}
-                    actions={
-                      // A server result offers only Pin, which needs no provider access.
-                      section.key === 'gmail'
-                        ? [
-                            pinAction(
-                              item.mailbox.id,
-                              item.message,
-                              pinned(item.mailbox.id, item.message),
-                            ),
-                          ]
-                        : rowActions(item.mailbox, item.message).filter(
-                            ({ name }) => !paletteOnly(name),
-                          )
-                    }
-                    now={now}
-                    // The next day's divider follows a day's last row.
-                    beforeDivider={
-                      index === section.data.length - 1 &&
-                      placed[placed.indexOf(section) + 1]?.key.startsWith(
-                        'saved\n',
-                      ) === true
-                    }
-                    query={searching ? searched : undefined}
-                    onSelect={() => {
-                      motion.interrupt();
-                      void select({
-                        mailbox: item.mailbox.id,
-                        id: item.message.id,
-                        ...(section.key === 'gmail'
-                          ? {}
-                          : selectionOf(item.mailbox.id, item.message.id)),
-                      });
-                    }}
-                    selected={
-                      selected?.mailbox === item.mailbox.id &&
-                      selected.id === item.message.id
-                    }
-                    reader={
-                      selected?.mailbox === item.mailbox.id &&
-                      selected.id === item.message.id
-                        ? commandTarget(item.mailbox.id, item.message)
-                        : undefined
-                    }
-                    status={
-                      section.key === 'gmail' || !searching
-                        ? undefined
-                        : savedStatus(t, saved?.get(resultKey(item)))
-                    }
-                  />
-                </MovingRow>
+                <>
+                  <MovingRow
+                    motion={motion.motionOf(rowKey(item))}
+                    onSettled={() => {
+                      motion.settle(rowKey(item));
+                    }}>
+                    <MessageRow
+                      mailbox={
+                        several || view.unified !== undefined
+                          ? item.mailbox.address
+                          : undefined
+                      }
+                      message={item.message}
+                      pinned={pinned(item.mailbox.id, item.message)}
+                      actions={
+                        // A server result offers only Pin, which needs no provider access.
+                        section.key === 'gmail'
+                          ? [
+                              pinAction(
+                                item.mailbox.id,
+                                item.message,
+                                pinned(item.mailbox.id, item.message),
+                              ),
+                            ]
+                          : rowActions(item.mailbox, item.message).filter(
+                              ({ name }) => !paletteOnly(name),
+                            )
+                      }
+                      now={now}
+                      // The next day's divider follows a day's last row.
+                      beforeDivider={
+                        dividerBelow ||
+                        (index === section.data.length - 1 &&
+                          placed[placed.indexOf(section) + 1]?.key.startsWith(
+                            'saved\n',
+                          ) === true)
+                      }
+                      query={searching ? searched : undefined}
+                      onSelect={() => {
+                        motion.interrupt();
+                        void select({
+                          mailbox: item.mailbox.id,
+                          id: item.message.id,
+                          ...(section.key === 'gmail'
+                            ? {}
+                            : selectionOf(item.mailbox.id, item.message.id)),
+                        });
+                      }}
+                      selected={
+                        selected?.mailbox === item.mailbox.id &&
+                        selected.id === item.message.id
+                      }
+                      reader={
+                        selected?.mailbox === item.mailbox.id &&
+                        selected.id === item.message.id
+                          ? commandTarget(item.mailbox.id, item.message)
+                          : undefined
+                      }
+                      status={
+                        section.key === 'gmail' || !searching
+                          ? undefined
+                          : savedStatus(t, saved?.get(resultKey(item)))
+                      }
+                    />
+                  </MovingRow>
+                  {dividerBelow ? (
+                    <DateDivider
+                      receivedAt={item.message.receivedAt}
+                      now={now}
+                    />
+                  ) : null}
+                </>
               );
             }}
           />

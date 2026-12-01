@@ -1390,6 +1390,9 @@ describe('connected Gmail Inbox', () => {
         'ipad',
         isPad,
       );
+      const clock = jest
+        .spyOn(Date, 'now')
+        .mockReturnValue(Date.parse('2026-09-28T12:00:00Z'));
       try {
         const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
         gmail.deliver({ subject: 'Lisbon first' });
@@ -1408,7 +1411,17 @@ describe('connected Gmail Inbox', () => {
         for (const [index, text] of listed.entries()) {
           expect(order[index]).toHaveTextContent(text, { exact: false });
         }
+        // A newer match takes the top without remounting the row it displaces, which would lose
+        // the list's scroll anchor.
+        const displaced = screen.getByText('Lisbon third');
+        gmail.deliver({ subject: 'Lisbon fourth' });
+        await act(async () => {
+          await fireEvent(screen.getByLabelText('Inbox messages'), 'refresh');
+        });
+        await screen.findByRole('button', { name: /Lisbon fourth/u });
+        expect(screen.getByText('Lisbon third')).toBe(displaced);
       } finally {
+        clock.mockRestore();
         platform.restore();
       }
     },
