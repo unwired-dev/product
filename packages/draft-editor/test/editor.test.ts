@@ -442,6 +442,7 @@ describe('the Tiptap evaluation page', () => {
         kind: 'paragraph',
         undo: false,
         redo: false,
+        indents: { outdent: false, indent: false },
       },
     ]);
     editor.commands.setTextSelection({ from: 1, to: 4 });
@@ -656,6 +657,96 @@ describe('the Tiptap evaluation page', () => {
     editor.view.dom.dispatchEvent(new FocusEvent('blur'));
     expect(page.keys).toStrictEqual([...keys, 'Escape', 'Escape']);
     expect(textBodyOf(page)).toStrictEqual(paragraphs('/he', ''));
+  });
+
+  // The current composer's rules (`indentList` and `listIndentAt` in mail-core).
+  it('indents and outdents the selected list items within three levels, each as one Undo step', async () => {
+    expect.hasAssertions();
+    const item = (text: string, indent = 0): Block => ({
+      kind: 'bulleted',
+      ...(indent === 0 ? {} : { indent }),
+      spans: [{ text }],
+    });
+    const page = await open([
+      paragraph('Plan'),
+      item('Seats'),
+      item('Food'),
+      { ...item('Drinks'), align: 'right' },
+    ]);
+    const { editor } = page;
+    const block = (index: number) => nth(textblocks(editor), index);
+    const indents = () => page.posted.at(-1)?.indents;
+    const indent = () => {
+      page.command({ type: 'indent', direction: 'indent' });
+    };
+    const levels = () =>
+      bodyOf(page)?.map((each) =>
+        each.kind === 'table' ? undefined : (each.indent ?? 0),
+      );
+    // Outside a list neither applies, and Tab stays the page's as before.
+    editor.commands.setTextSelection(block(0).to);
+    expect(indents()).toStrictEqual({ outdent: false, indent: false });
+    expect(press(page, 'Tab')).toBeFalsy();
+    indent();
+    expect(bodyOf(page)).toBeUndefined();
+    // A selection that ends before the next item's text stops at the item before it, and one
+    // reaching past a paragraph moves only its list items.
+    editor.commands.setTextSelection({
+      from: block(0).from,
+      to: block(2).from,
+    });
+    expect(indents()).toStrictEqual({ outdent: false, indent: true });
+    indent();
+    expect(levels()).toStrictEqual([0, 1, 0, 0]);
+    // Each change is one Undo step, also right after another, and keeps text and formatting.
+    editor.commands.setTextSelection({ from: block(1).from, to: block(3).to });
+    indent();
+    expect(bodyOf(page)).toStrictEqual([
+      paragraph('Plan'),
+      item('Seats', 2),
+      item('Food', 1),
+      { ...item('Drinks', 1), align: 'right' },
+    ]);
+    // Indent switches off when an item would pass the third level, and changes nothing.
+    expect(indents()).toStrictEqual({ outdent: true, indent: false });
+    indent();
+    expect(press(page, 'Tab')).toBeTruthy();
+    expect(levels()).toStrictEqual([0, 2, 1, 1]);
+    page.command({ type: 'undo' });
+    expect(levels()).toStrictEqual([0, 1, 0, 0]);
+    page.command({ type: 'redo' });
+    expect(levels()).toStrictEqual([0, 2, 1, 1]);
+    // The keyboard does the same, until the items are at the first level.
+    press(page, 'Tab', { shiftKey: true });
+    expect(levels()).toStrictEqual([0, 1, 0, 0]);
+    expect(press(page, 'Tab', { shiftKey: true })).toBeTruthy();
+    expect(levels()).toStrictEqual([0, 1, 0, 0]);
+    // Typing and indenting are steps of their own.
+    editor.commands.setTextSelection(block(2).to);
+    page.type('s');
+    press(page, 'Tab');
+    expect(levels()).toStrictEqual([0, 1, 1, 0]);
+    page.command({ type: 'undo' });
+    expect(levels()).toStrictEqual([0, 1, 0, 0]);
+    expect(bodyOf(page)?.[2]).toStrictEqual(item('Foods'));
+    // A paused page changes nothing.
+    page.command({ type: 'editable', editable: false });
+    indent();
+    expect(levels()).toStrictEqual([0, 1, 0, 0]);
+  });
+
+  it('leaves Tab and Shift-Tab in a list to the Slash Command Menu while it shows', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      { kind: 'bulleted', indent: 1, spans: [{ text: '/he' }] },
+    ]);
+    page.editor.commands.setTextSelection(nth(textblocks(page.editor), 0).to);
+    page.command({ type: 'menu', open: true });
+    press(page, 'Tab');
+    press(page, 'Tab', { shiftKey: true });
+    expect(page.keys).toStrictEqual(['Tab']);
+    expect(bodyOf(page)).toBeUndefined();
+    page.command({ type: 'menu', open: false });
   });
 
   it('continues an empty list item or quote line with Return, as the current composer does', async () => {
@@ -2538,6 +2629,52 @@ describe('tables in the Tiptap page', () => {
     expect(bodyOf(page)).toStrictEqual([
       { kind: 'table', rows: [[cell(''), cell('')]] },
     ]);
+  });
+
+  it('indents a list inside a cell, whose Tab still moves between cells', async () => {
+    expect.hasAssertions();
+    const listed: Table = {
+      ...handover,
+      rows: handover.rows.with(2, [
+        {
+          blocks: [{ kind: 'bulleted', spans: [{ text: 'Meter readings' }] }],
+        },
+        cell('2 Dec'),
+        cell('Tomáš'),
+      ]),
+    };
+    const page = await open([paragraph('Dear Tomáš,'), listed]);
+    const at = textblocks(page.editor).find(
+      ({ text }) => text === 'Meter readings',
+    );
+    ok(at, 'Expected the list in the cell');
+    page.editor.commands.setTextSelection(at.to);
+    expect(page.posted.at(-1)?.indents).toStrictEqual({
+      outdent: false,
+      indent: true,
+    });
+    page.command({ type: 'indent', direction: 'indent' });
+    expect(bodyOf(page)).toStrictEqual([
+      paragraph('Dear Tomáš,'),
+      {
+        ...listed,
+        rows: listed.rows.with(2, [
+          {
+            blocks: [
+              {
+                kind: 'bulleted',
+                indent: 1,
+                spans: [{ text: 'Meter readings' }],
+              },
+            ],
+          },
+          cell('2 Dec'),
+          cell('Tomáš'),
+        ]),
+      },
+    ]);
+    press(page, 'Tab');
+    expect(selected(page)).toBe('2 Dec');
   });
 
   it('keeps cell text when Return or text input meets a selected table or cells', async () => {

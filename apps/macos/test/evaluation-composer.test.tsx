@@ -247,6 +247,7 @@ describe('the Tiptap evaluation composer', () => {
             kind: 'paragraph',
             undo: true,
             redo: false,
+            indents: { outdent: false, indent: false },
           }),
         },
       });
@@ -528,7 +529,19 @@ describe('the Tiptap evaluation composer', () => {
         spans: [{ text: 'lets ', marks: ['bold'] }, { text: 'meet friday' }],
       },
     ];
-    await report({ document: body, marks: ['bold'], kind: 'numbered' });
+    for (const name of ['Outdent', 'Indent']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    await report({
+      document: body,
+      marks: ['bold'],
+      kind: 'numbered',
+      indents: { outdent: false, indent: true },
+    });
+    // The page says which of them the selected list items allow.
+    expect(screen.getByRole('button', { name: 'Outdent' })).toBeDisabled();
+    await press('Indent');
+    expect(lastCommand()).toBe(sent({ type: 'indent', direction: 'indent' }));
     expect(screen.getByRole('button', { name: 'Bold' })).toBeSelected();
     expect(
       screen.getByRole('button', { name: 'Numbered List' }),
@@ -809,6 +822,7 @@ describe('the Tiptap evaluation composer', () => {
               kind: 'paragraph',
               undo: true,
               redo: false,
+              indents: { outdent: false, indent: false },
             }),
           },
         });
@@ -873,7 +887,7 @@ describe('the Tiptap evaluation composer', () => {
 
     // A / first in a block opens the Basic Blocks, as in the current composer, 7pt right of the /
     // and 3pt under its line, and the page hands the menu its keys.
-    await fireEvent(screen.getByTestId('draft-page'), 'layout', {
+    await fireEvent(screen.getByTestId(/^composer-body/u), 'layout', {
       nativeEvent: { layout: { x: 0, y: 40, width: 500, height: 400 } },
     });
     const scroll = scrollOf(page());
@@ -978,6 +992,7 @@ describe('the Tiptap evaluation composer', () => {
       marks: [],
       undo: true,
       redo: false,
+      indents: { outdent: false, indent: false },
     });
     const batched = async (...messages: readonly object[]) => {
       const { onMessage } = page().props;

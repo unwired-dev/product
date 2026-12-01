@@ -13,6 +13,10 @@ import type { EditorView } from '@tiptap/pm/view';
 
 import { formatStyleOf } from '@private-email/mail-core/body-display';
 import { vettedHref } from '@private-email/mail-core/link-inspection';
+import {
+  isListKind,
+  listLevels,
+} from '@private-email/mail-core/semantic-document';
 import { Editor, Extension, Mark, Node } from '@tiptap/core';
 import Blockquote from '@tiptap/extension-blockquote';
 import Bold from '@tiptap/extension-bold';
@@ -424,8 +428,9 @@ const selectTableBefore = ({ state, view }: TiptapEditor) => {
   return true;
 };
 
-// Table editing: Tab between cells, Backspace after a table selects it and a second deletes it as
-// one Undo step, and the cell holding the caret is outlined. No edit puts an Inline Image in a cell.
+// Table editing: Tab between cells, else in a list, Backspace after a table selects it and a second
+// deletes it as one Undo step, and the cell holding the caret is outlined. No edit puts an Inline
+// Image in a cell.
 const Tables = Extension.create({
   name: 'draftTables',
   // Ahead of the list item's own Tab.
@@ -435,8 +440,9 @@ const Tables = Extension.create({
     return tableRole === undefined ? {} : { tableRole };
   },
   addKeyboardShortcuts: () => ({
-    Tab: ({ editor }) => nextCell(editor, 1),
-    'Shift-Tab': ({ editor }) => nextCell(editor, -1),
+    Tab: ({ editor }) => nextCell(editor, 1) || tabInList(editor, 'indent'),
+    'Shift-Tab': ({ editor }) =>
+      nextCell(editor, -1) || tabInList(editor, 'outdent'),
     Backspace: ({ editor }) => selectTableBefore(editor),
   }),
   addProseMirrorPlugins: () => [
@@ -525,6 +531,71 @@ const kindsIn = ({ state }: TiptapEditor) => {
 const setBlockKind = (editor: TiptapEditor, kind: BlockKind) => {
   const all = [...kindsIn(editor)].every((each) => each === kind);
   return setKind(editor.chain(), all ? 'paragraph' : kind).run();
+};
+
+// The selected list items' positions and levels. As in the current composer, a selection ending at
+// the start of a line stops at the line before.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state is a class; this only reads it.
+const selectedItems = ({ doc, selection }: EditorState) => {
+  const items = new Map<number, number>();
+  for (const { $from, $to } of selection.ranges) {
+    doc.nodesBetween($from.pos, $to.pos, (node, position, parent) => {
+      const start = position + 1;
+      if (
+        node.isTextblock &&
+        parent?.type.name === 'listItem' &&
+        ($from.pos >= start || $to.pos > start)
+      ) {
+        items.set(position - 1, Number(parent.attrs.indent));
+      }
+      return !node.isTextblock;
+    });
+  }
+  return items;
+};
+
+// Whether Outdent and Indent can move the selected list items: there are some, and each stays
+// within the list's levels.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const indentsAt = ({ state }: TiptapEditor) => {
+  const levels = [...selectedItems(state).values()];
+  return {
+    outdent: levels.length > 0 && levels.every((level) => level > 0),
+    indent:
+      levels.length > 0 && levels.every((level) => level < listLevels - 1),
+  };
+};
+
+// Moves every selected list item one level in or out, as one edit, unless one would leave the
+// list's levels.
+const indentItems = (
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this dispatches through its view.
+  editor: TiptapEditor,
+  direction: 'indent' | 'outdent',
+) => {
+  if (!indentsAt(editor)[direction]) {
+    return;
+  }
+  const { tr } = editor.state;
+  for (const [position, level] of selectedItems(editor.state)) {
+    tr.setNodeAttribute(
+      position,
+      'indent',
+      level + (direction === 'indent' ? 1 : -1),
+    );
+  }
+  editor.view.dispatch(tr.scrollIntoView());
+};
+
+// Tab and Shift-Tab in a list, also at its first or last level, where they change nothing.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this dispatches through its view.
+const tabInList = (editor: TiptapEditor, direction: 'indent' | 'outdent') => {
+  const [kind] = kindsIn(editor);
+  if (kind === undefined || !isListKind(kind) || menuOpen) {
+    return false;
+  }
+  indentItems(editor, direction);
+  return true;
 };
 
 // Tiptap's block kind shortcuts.
@@ -1386,6 +1457,7 @@ if (draftEditor !== undefined && element !== null) {
       kind: [...kindsIn(editor)][0] ?? 'paragraph',
       undo: editor.can().undo(),
       redo: editor.can().redo(),
+      indents: indentsAt(editor),
       ...(slashLine === undefined
         ? {}
         : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),
@@ -1634,6 +1706,8 @@ if (draftEditor !== undefined && element !== null) {
       editor.commands.toggleMark(tiptapMarks[command.mark]);
     } else if (command.type === 'block') {
       setBlockKind(editor, command.kind);
+    } else if (command.type === 'indent') {
+      indentItems(editor, command.direction);
     } else if (command.type === 'undo') {
       editor.commands.undo();
     } else if (command.type === 'redo') {

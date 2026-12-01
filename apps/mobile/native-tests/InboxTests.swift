@@ -5990,6 +5990,56 @@ final class InboxTests: XCTestCase {
     keep.tap()
   }
 
+  // #3261: in the Draft editor page, Outdent and Indent, iPhone's in the Format panel and iPad's on
+  // the format bar, nest list items as the current composer does, one Undo step each.
+  func testDraftEditorListIndent() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    app.buttons["New Message"].tap()
+    let body = app.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 30))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+      .withOffset(CGVector(dx: 24, dy: 24))
+    for _ in 0..<3 where !app.keyboards.firstMatch.exists {
+      firstParagraph.tap()
+      _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
+    }
+    // The page's Markdown shortcut starts the list.
+    body.typeText("- Seats")
+    XCTAssertTrue(webText("Seats", in: app).waitForExistence(timeout: 30))
+    let outdent = formatControl("Outdent", in: app)
+    let indent = formatControl("Indent", in: app)
+    func level(_ outdents: Bool, _ indents: Bool) {
+      waitUntil({ outdent.isEnabled == outdents && indent.isEnabled == indents }, timeout: 60)
+    }
+    func left() -> CGFloat { webText("Seats", in: app).frame.minX }
+    level(false, true)
+    let first = left()
+    indent.tap()
+    level(true, true)
+    waitUntil({ left() > first }, timeout: 60)
+    attachScreen("Draft editor page List Indent", of: app, to: self)
+    indent.tap()
+    level(true, false)
+    attachScreen("Draft editor page List Indent third level", of: app, to: self)
+    formatControl("Undo", in: app).tap()
+    level(true, true)
+    formatControl("Redo", in: app).tap()
+    level(true, false)
+    outdent.tap()
+    level(true, true)
+    outdent.tap()
+    level(false, true)
+    waitUntil({ abs(left() - first) <= 1 }, timeout: 60)
+  }
+
   private func inboxJourney(_ app: XCUIApplication) throws {
     let title = UIDevice.current.userInterfaceIdiom == .pad ? "All Inboxes" : "Inbox"
     XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 20))

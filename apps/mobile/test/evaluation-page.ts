@@ -70,6 +70,7 @@ export const press = async (name: string | Readonly<RegExp>, flush = true) => {
               kind: 'paragraph',
               undo: false,
               redo: false,
+              indents: { outdent: false, indent: false },
             }),
           },
         });
@@ -116,6 +117,7 @@ export function simulatedPage(
             kind: 'paragraph',
             undo: revision > 0,
             redo: false,
+            indents: { outdent: false, indent: false },
             ...state,
           }),
         },
