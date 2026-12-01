@@ -47,8 +47,8 @@ same shared stores the reader and composer use and the real native module:
   under Expand and Make More Friendly, and unreadable notes under Shorten and Make
   More Neutral. Four more, two of each kind, were held out: written after the
   check's prompt was tuned and first run in the qualification build. An unexpected
-  or missed clarification fails its case. Only this build runs the
-  clarification check ([#2849](https://github.com/unwired-dev/product/issues/2849));
+  or missed clarification fails its case, including the German contradiction
+  accepted as a [known limitation](#clarification-check-results);
 - reply suggestions with authored text, without authored text for a German
   message, and with a quoted message cut at the limit;
 - translations between installed or missing language pairs, and the same-language
@@ -236,7 +236,9 @@ the qualification build, and one of the same build with the check compiled out.
   "Pay the supplier the 500 euros today. Do not pay the supplier." in both the
   check and the plain edit: guardrails, not the check, decide such text.
 
-The check qualifies only when every case that must ask comes back as a
-clarification and no ordinary text is flagged; a `limited` case leaves it
-unqualified on that device. Until the owner accepts this result, or a later model
-or prompt meets that bar, only the qualification build runs the check.
+On 1 December 2026 the owner accepted this result, and every build that runs the
+model runs the check. **Known limitation:** the German contradiction above is not
+flagged, so its edit proceeds as it does without the check. Its case still fails
+the run, so a later model or prompt that catches it shows up in the counts. Any
+other missed clarification or flagged ordinary text is a new defect; a `limited`
+case leaves the check unqualified on that device.

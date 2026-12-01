@@ -233,12 +233,9 @@ final class UnwiredAssistance: NSObject {
         let name = Locale(identifier: "en").localizedString(forLanguageCode: source.rawValue)
         instructions += " Respond in \(name ?? source.rawValue)."
       }
-      // Only the qualification build asks until the check qualifies (#2849).
-      #if UNWIRED_ASSISTANCE_QUALIFICATION
-        if operation.asksForClarification, try await needsClarification(input) {
-          throw NeedsClarification()
-        }
-      #endif
+      if operation.asksForClarification, try await needsClarification(input) {
+        throw NeedsClarification()
+      }
       let session = LanguageModelSession(instructions: instructions)
       let text = try await session.respond(
         to: input,
