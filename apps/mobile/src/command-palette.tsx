@@ -929,7 +929,9 @@ function CommandList({
   });
 }
 
-// A command, highlighted in the accent fill while Return would run it.
+// A command, highlighted in the accent fill while Return would run it: the system button, with the
+// row as its label. An unavailable command is the row alone, dimmed, as the Move picker's
+// unavailable folders are (#3209).
 function CommandRow({
   icon,
   title,
@@ -948,21 +950,19 @@ function CommandRow({
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
+  // A text size changed while the palette is open keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
+  const label = detail === undefined ? title : `${title}. ${detail}`;
   const dimmed = disabled ? styles.dimmed : null;
   const ink = highlighted ? colors.accentOnFill : colors.textPrimary;
   const secondaryInk = highlighted ? colors.accentOnFill : colors.textSecondary;
-  return (
-    <Pressable
-      accessibilityLabel={detail === undefined ? title : `${title}. ${detail}`}
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.row,
-        pressed && { backgroundColor: colors.accentSelectionSubtle },
-        highlighted && { backgroundColor: colors.accentFill },
-      ]}>
+  const row = [
+    styles.row,
+    highlighted && { backgroundColor: colors.accentFill },
+  ];
+  const content = (
+    <>
       <View style={dimmed}>
         <SFSymbol
           name={icon}
@@ -984,7 +984,38 @@ function CommandRow({
           size={12}
         />
       ) : null}
-    </Pressable>
+    </>
+  );
+  if (disabled) {
+    return (
+      <View
+        accessible
+        accessibilityLabel={label}
+        accessibilityRole="button"
+        accessibilityState={{ disabled }}
+        style={row}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Host
+      key={fontScale}
+      matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        <RNHostView
+          boundedByHost
+          matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={row}>
+            {content}
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
   );
 }
 

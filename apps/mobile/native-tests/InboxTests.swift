@@ -4033,10 +4033,23 @@ final class InboxTests: XCTestCase {
     try audit(app, "Reader", monograms: 1)
 
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
-    // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette.
+    // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette. #3209: the command
+    // rows are system buttons too: a scroll of the list that starts on one runs nothing, and a tap
+    // on Move to… opens the picker.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
-    submit("Move to", into: query, in: app)
+    let palette = app.descendants(matching: .any).matching(identifier: "command-palette").firstMatch
+    let move = palette.buttons["Move to…"]
+    XCTAssertTrue(move.waitForExistence(timeout: 10))
+    let top = settledFrame(of: move).minY
+    let start = move.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(
+      forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertTrue(query.exists, "A scroll from Move to… ran it")
+    XCTAssertLessThan(settledFrame(of: move).minY, top, "The command list did not scroll")
+    pressText("Move to", into: query, in: app)
+    move.tap()
     waitForFocus(app.textFields["Choose a folder"])
     app.buttons["Back to commands"].tap()
     waitForFocus(query)
@@ -4321,6 +4334,11 @@ final class InboxTests: XCTestCase {
   // the next key as the software keyboard rises, so a field still without `text` is retyped once
   // (#1873).
   private func submit(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
+    pressText(text, into: field, in: app)
+    press("\n", in: app)
+  }
+
+  private func pressText(_ text: String, into field: XCUIElement, in app: XCUIApplication) {
     press(text, in: app)
     let typed = NSPredicate { _, _ in field.value as? String == text }
     let wait = XCTNSPredicateExpectation(predicate: typed, object: nil)
@@ -4329,7 +4347,6 @@ final class InboxTests: XCTestCase {
       press(text, in: app)
     }
     waitUntil { field.value as? String == text }
-    press("\n", in: app)
   }
 
   private func hasFocus(_ element: XCUIElement) -> Bool {
