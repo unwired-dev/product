@@ -1,9 +1,6 @@
-import * as Effect from 'effect/Effect';
-
 import type { ImapInboxState } from '../src/imap-inbox.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
-import { decodeDocument, encodeDocument } from '../src/imap-model.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
@@ -113,14 +110,11 @@ const ageSegments = (imap: Imap, ...fields: readonly RegExp[]) => {
     );
   }
 };
-// Takes a folder out of the saved cache, as opening many others does.
-const evict = (imap: Imap, folder: string) => {
-  const document = Effect.runSync(decodeDocument(String(imap.cache.document)));
-  imap.cache.document = Effect.runSync(
-    encodeDocument({
-      ...document,
-      mailboxes: document.mailboxes.filter(({ name }) => name !== folder),
-    }),
+// Takes Sent out of the saved cached folders, as opening many others does.
+const evictSent = (imap: Imap) => {
+  imap.cache.document = String(imap.cache.document).replace(
+    '"name":"Sent","cache"',
+    '"name":"Other","cache"',
   );
 };
 // Native code, which refuses to read a segment for an earlier generation.
@@ -315,7 +309,7 @@ describe('the latest saved IMAP Sent message to an address', () => {
       imap.setFlags('Sent', uid, flags);
       await inbox.openFolder('Sent');
       const { document } = imap.cache;
-      evict(imap, 'Sent');
+      evictSent(imap);
       answers.push(await inbox.latestSentTo(maya));
       imap.cache.document = document;
     }
@@ -356,7 +350,7 @@ describe('the latest saved IMAP Sent message to an address', () => {
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
       found(alias, sentOn(1)),
     );
-    evict(imap, 'Sent');
+    evictSent(imap);
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
       found(alias, sentOn(1)),
     );
