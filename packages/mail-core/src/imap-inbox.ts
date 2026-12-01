@@ -655,6 +655,10 @@ const refused = (kind: ImapFailure['kind']) =>
 const applied = (answer: Answer) =>
   answer.outcome === 'stored' || answer.outcome === 'moved';
 
+// Whether the message left its folder, or had left it before.
+const leftFolder = (answer: Answer) =>
+  answer.outcome === 'moved' || answer.outcome === 'absent';
+
 // The folder an applied move delivered the message to.
 const deliveredTo = (change: ImapPending, answer: Answer) =>
   moves(change.action) && applied(answer)
@@ -732,7 +736,7 @@ const settledMessages = (
   change: ImapPending,
   answer: Answer,
 ) =>
-  answer.outcome === 'moved' || answer.outcome === 'absent'
+  leftFolder(answer)
     ? messages.filter(({ id }) => id !== change.message.id)
     : messages.map((item) =>
         item.id === change.message.id &&
@@ -2263,14 +2267,14 @@ export function createImapInbox(
     }
   };
 
-  // Commits the answer, the downloaded row of a message that left its folder keeping no recipients.
+  // Commits the answer. The downloaded row of a message that left its folder keeps no recipients.
   const commitSettled = Effect.fnUntraced(function* (
     change: ImapPending,
     answer: Answer,
   ) {
     const scope = opened;
     const row =
-      scope === undefined || deliveredTo(change, answer) === undefined
+      scope === undefined || !leftFolder(answer)
         ? undefined
         : yield* revisedSegments(
             scope,

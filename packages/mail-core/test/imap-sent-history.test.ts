@@ -404,6 +404,23 @@ describe('the latest saved IMAP Sent message to an address', () => {
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
   });
 
+  it.each([
+    { kind: 'move', destination: 'Archive' },
+    { kind: 'star' },
+  ] as const)(
+    'counts no downloaded message a $kind found gone',
+    async (action) => {
+      expect.hasAssertions();
+      const imap = createServer();
+      const uid = filed(imap, day(1));
+      const inbox = await synchronized(imap.native, 'Sent');
+      const [message] = listed(inbox, 'Sent');
+      imap.expunge('Sent', uid);
+      await inbox.organize(message!, action);
+      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
+    },
+  );
+
   it('counts no row of a Sent folder that was made anew', async () => {
     expect.hasAssertions();
     const imap = createServer();

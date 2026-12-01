@@ -236,8 +236,10 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   folder, answers nothing. When the cached folder and the history name different
   UIDVALIDITYs, only the rows of the higher one count. A read of the folder that finds a
   cached row gone, or its `\Draft` flag changed, also updates the row in Sent's
-  downloaded history, as a move does. A missing or damaged history segment does not hold
-  up either, and the lookup fails while the history names it; a locked store leaves the
+  downloaded history, as does a move or a flag change the server answers for a message
+  that moved or is gone. A `\Draft` flag that only the history row holds stays until
+  a read finds the cached row's changed, which can only leave the message out. A missing or damaged history segment holds up none
+  of these, and the lookup fails while the history names it; a locked store leaves the
   update to the next read. A message no row of which was cached counts as it was
   downloaded until the folder's next expunge check.
 - The folder list is read on each synchronization, with the special-use roles the
