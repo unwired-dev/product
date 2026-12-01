@@ -612,6 +612,15 @@ opens them pre-filled; Escape keeps them. Both sheets pass an accessibility audi
 the All Mail notice and Email Accounts behind them, audited without a sheet in front. Each
 step's capture is kept as an attachment. VoiceOver speech is not covered.
 
+## Mac mailbox row label journey
+
+The `testSettingsMailboxRowLabels` journey uses the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#2621](https://github.com/unwired-dev/product/issues/2621)). It connects two IMAP
+mailboxes in Settings › Email Accounts and checks, in row order, that each row's Enter the
+Password…, Remove… and Choose Folders… buttons name that row's own address to
+accessibility, then checks again after a relaunch. VoiceOver speech is not covered.
+
 ## Mac sidebar connection problem journey
 
 The `testSidebarConnectionProblem` journey and its `Dark` variant use the same
@@ -1208,11 +1217,14 @@ place and sets no reminder ([#3135](https://github.com/unwired-dev/product/issue
 line must name the device's time zone in full, such as "Times in Central European
 Standard Time (Prague)" ([#2147](https://github.com/unwired-dev/product/issues/2147)). The captures are
 named "Send menu", "Remind Me to Send sheet" or "popover" and "Draft with a Send
-Reminder". **Change** then opens **Choose Date and Time…**, whose system calendar
+Reminder". On iPhone a downward swipe released early from **Change**, a system button in the
+composer sheet, opens nothing ([#3202](https://github.com/unwired-dev/product/issues/3202)). **Change** then opens **Choose Date and Time…**, whose system calendar
 starts at the stored reminder ("Choose Date and Time"); from 8:00, today's date
 shows the passed-time message with **Set Reminder** dimmed ("Choose Date and
 Time, time has passed"), and Return sets the day after tomorrow, which the
-banner names ([#2979](https://github.com/unwired-dev/product/issues/2979)). The journey fails later on iPhone
+banner names ([#2979](https://github.com/unwired-dev/product/issues/2979)). On iPhone, with the
+keyboard up in **Subject**, **Remove Reminder** then takes the banner away and leaves the keyboard up
+([#3202](https://github.com/unwired-dev/product/issues/3202)). The journey fails later on iPhone
 ([#2587](https://github.com/unwired-dev/product/issues/2587)).
 
 ## iPhone and iPad Gmail pause journey

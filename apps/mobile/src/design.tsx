@@ -24,6 +24,7 @@ import {
 import {
   buttonStyle,
   contentShape,
+  disabled as inactive,
   font,
   foregroundStyle,
   frame as sized,
@@ -69,6 +70,10 @@ const NativeSymbol = requireNativeComponent<
 
 // Controls inside interactive glass keep only the native glass press, with no added fill.
 const InteractiveGlass = createContext(false);
+
+// Push buttons that sit side by side, as a notice's actions do, take their label's width; elsewhere
+// one spans its column.
+export const InlineButtons = createContext(false);
 
 export function Glass({
   cornerRadius,
@@ -321,6 +326,8 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   chipTarget: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
+  // Layout passes through to the button, as if this view were not there.
+  buttonResponder: { display: 'contents' },
   buttonTarget: { minHeight: 44, justifyContent: 'center' },
   buttonFill: {
     minHeight: 28,
@@ -1027,7 +1034,9 @@ export function Notice({
         </View>
       </View>
       {children === undefined ? null : (
-        <View style={styles.noticeActions}>{children}</View>
+        <View style={styles.noticeActions}>
+          <InlineButtons value>{children}</InlineButtons>
+        </View>
       )}
     </View>
   );
@@ -1105,6 +1114,10 @@ export function SignInNotice({
 
 // A push button: the accent fill carries the view's main action, the quiet fill the rest. The
 // compact size is the 28pt pill of the compose format bar and banners inside a 44pt touch target.
+// It is the system button, with the push button as its label and the system's press feedback
+// (#3202). It dims the label while disabled, to half strength; the frames draw a disabled button
+// at 40%, so the label adds 80%. A text size or window width changed while it shows keeps the
+// hosted label's old size; a fresh host measures it again.
 export function Button({
   label,
   onPress,
@@ -1123,11 +1136,13 @@ export function Button({
   readonly accessibilityLabel?: string;
 }) {
   const colors = usePalette();
+  const { fontScale, width } = useWindowDimensions();
+  const inline = use(InlineButtons);
   const primary = fill === 'accent';
   const compact = size === 'compact';
-  const idle = primary ? colors.accentFill : colors.fillQuiet;
-  // Pressed, the accent fill shows at 80% (CC) and the quiet fill takes the selection tint.
-  const pressedFill = primary ? `${idle}CC` : colors.accentSelectionSubtle;
+  const filled = {
+    backgroundColor: primary ? colors.accentFill : colors.fillQuiet,
+  };
   let color = primary ? colors.accentOnFill : colors.textPrimary;
   if (destructive) {
     color = colors.statusDestructive;
@@ -1136,30 +1151,47 @@ export function Button({
   if (compact) {
     labelStyle = textStyles.subheadline;
   }
-  const fillOf = (pressed: boolean) => ({
-    backgroundColor: pressed ? pressedFill : idle,
-  });
   const text = <Text style={[labelStyle, { color }]}>{label}</Text>;
+  const matched = inline ? true : { vertical: true };
   return (
-    <Pressable
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      focusable
-      onPress={onPress}
-      style={({ pressed }) => [
-        compact ? styles.buttonTarget : [styles.button, fillOf(pressed)],
-        { opacity: disabled ? 0.4 : 1 },
-      ]}>
-      {({ pressed }) =>
-        compact ? (
-          <View style={[styles.buttonFill, fillOf(pressed)]}>{text}</View>
-        ) : (
-          text
-        )
-      }
-    </Pressable>
+    // SwiftUI runs the press, outside React Native's responder system. This claims the touch as the
+    // responder, so a scroll view with `handled` taps keeps the keyboard up.
+    <View
+      onStartShouldSetResponder={() => !disabled}
+      style={styles.buttonResponder}>
+      {/* The button fills its React Native frame; the host's own safe area inset would narrow and
+          move it. */}
+      <Host
+        key={`${fontScale} ${width}`}
+        ignoreSafeArea="all"
+        matchContents={matched}>
+        <SwiftUIButton
+          role={destructive ? 'destructive' : 'default'}
+          onPress={onPress}
+          modifiers={[
+            buttonStyle('plain'),
+            inactive(disabled),
+            spokenLabel(accessibilityLabel ?? label),
+          ]}>
+          <RNHostView
+            boundedByHost
+            matchContents={matched}>
+            <View
+              accessibilityElementsHidden
+              style={[
+                compact ? styles.buttonTarget : [styles.button, filled],
+                { opacity: disabled ? 0.8 : 1 },
+              ]}>
+              {compact ? (
+                <View style={[styles.buttonFill, filled]}>{text}</View>
+              ) : (
+                text
+              )}
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
   );
 }
 
