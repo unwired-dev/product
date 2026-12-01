@@ -1,8 +1,9 @@
 # Figma frame lint
 
-A frame drawn with raw colours, loose text or detached component copies
-disagrees with the file's own tokens, so the app cannot match it and stay on
-DESIGN.md. Run this lint on every frame you add or change before you ask for
+A frame drawn with raw colours, loose text, detached component copies, unbound
+radii or gaps, raw drop shadows or scaled instances disagrees with the file's
+own tokens, so the app cannot match it and stay on DESIGN.md. Run this lint on
+every frame you add or change before you ask for
 [design approval](implementation-review.md#design-approval), and fix what it
 reports.
 
@@ -17,13 +18,23 @@ The script returns:
 - `looseText`: text, or a range of it, without a text style.
 - `possibleDetachedCopies`: frames named like a component on the Components
   page but not an instance of it. Confirm each one by eye.
+- `unboundRadii`: non-zero corner radii (`topLeftRadius`…`bottomRightRadius`)
+  not bound to a `radius/*` variable, grouped by numeric value.
+- `unboundGaps`: positive Auto Layout `itemSpacing` and wrap
+  `counterAxisSpacing` values (excluding `SPACE_BETWEEN`) not bound to a
+  `space/*` variable, grouped by value.
+- `unboundShadows`: visible `DROP_SHADOW` or `INNER_SHADOW` effects not linked
+  to a local effect style, grouped by shadow signature.
+- `scaledInstances`: component instances with `scaleFactor !== 1` (such as
+  legacy `1.15×` iPad scaling or scaled icons), grouped by instance name and
+  scale factor.
 
 Inside an instance only overridden fields count; lint a component's own layers
 by passing its id.
 
-A frame is clean when all four lists are empty. A finding that is deliberate
-(a colour no variable carries yet, such as the popover background) goes in
-the approval request with its reason.
+A frame is clean when all eight lists are empty. A finding that is deliberate
+(for example, a system popover material or a colour no variable carries yet)
+goes in the approval request with its reason.
 
 ```js
 const ROOT_IDS = ['1312:96205'];
@@ -37,6 +48,7 @@ const componentNames = new Set(
     .map((c) => c.name),
 );
 
+const round = (n) => Math.round(n * 1000) / 1000;
 const hex = (c) =>
   '#' +
   [c.r, c.g, c.b]
@@ -46,10 +58,33 @@ const hex = (c) =>
         .padStart(2, '0'),
     )
     .join('');
+
+const record = (map, key, nodeId) => {
+  const entry = map.get(key) ?? { count: 0, samples: [] };
+  entry.count += 1;
+  if (entry.samples.length < MAX_SAMPLES && !entry.samples.includes(nodeId)) {
+    entry.samples.push(nodeId);
+  }
+  map.set(key, entry);
+};
+const sortedMap = (map) =>
+  Object.fromEntries([...map].sort((a, b) => b[1].count - a[1].count));
+
 const rawPaints = new Map();
 const looseText = [];
 const possibleDetachedCopies = [];
+const unboundRadii = new Map();
+const unboundGaps = new Map();
+const unboundShadows = new Map();
+const scaledInstances = new Map();
 const missing = [];
+
+const CORNERS = [
+  'topLeftRadius',
+  'topRightRadius',
+  'bottomLeftRadius',
+  'bottomRightRadius',
+];
 
 const checkPaints = (node, kind, paints) => {
   for (const paint of paints) {
@@ -57,11 +92,7 @@ const checkPaints = (node, kind, paints) => {
     if (paint.boundVariables?.color) continue;
     const alpha =
       paint.opacity < 1 ? ` @${Math.round(paint.opacity * 100)}%` : '';
-    const key = `${kind} ${hex(paint.color)}${alpha}`;
-    const entry = rawPaints.get(key) ?? { count: 0, samples: [] };
-    entry.count += 1;
-    if (entry.samples.length < MAX_SAMPLES) entry.samples.push(node.id);
-    rawPaints.set(key, entry);
+    record(rawPaints, `${kind} ${hex(paint.color)}${alpha}`, node.id);
   }
 };
 
@@ -71,6 +102,73 @@ const owns = (node, ...fields) =>
   !node.id.startsWith('I') ||
   fields.some((f) => overrides.get(node.id)?.has(f));
 
+const checkRadii = (node) => {
+  if (!('topLeftRadius' in node)) return;
+  const seen = new Set();
+  for (const corner of CORNERS) {
+    const value = node[corner];
+    if (typeof value !== 'number' || value <= 0) continue;
+    if (!owns(node, 'cornerRadius', corner)) continue;
+    if (node.boundVariables?.[corner] || node.boundVariables?.cornerRadius) {
+      continue;
+    }
+    const key = String(round(value));
+    if (seen.has(key)) continue;
+    seen.add(key);
+    record(unboundRadii, key, node.id);
+  }
+};
+
+const checkGaps = (node) => {
+  if (!('layoutMode' in node) || node.layoutMode === 'NONE') return;
+  if (
+    node.primaryAxisAlignItems !== 'SPACE_BETWEEN' &&
+    typeof node.itemSpacing === 'number' &&
+    node.itemSpacing > 0 &&
+    owns(node, 'itemSpacing') &&
+    !node.boundVariables?.itemSpacing
+  ) {
+    record(unboundGaps, `gap ${round(node.itemSpacing)}`, node.id);
+  }
+  if (
+    node.layoutWrap === 'WRAP' &&
+    node.counterAxisAlignContent !== 'SPACE_BETWEEN' &&
+    typeof node.counterAxisSpacing === 'number' &&
+    node.counterAxisSpacing > 0 &&
+    owns(node, 'counterAxisSpacing') &&
+    !node.boundVariables?.counterAxisSpacing
+  ) {
+    record(unboundGaps, `wrapGap ${round(node.counterAxisSpacing)}`, node.id);
+  }
+};
+
+const checkShadows = (node) => {
+  if (!('effects' in node) || !Array.isArray(node.effects)) return;
+  const shadows = node.effects.filter(
+    (e) =>
+      (e.type === 'DROP_SHADOW' || e.type === 'INNER_SHADOW') &&
+      e.visible !== false,
+  );
+  if (shadows.length === 0) return;
+  if (!owns(node, 'effects', 'effectStyleId')) return;
+  if (node.effectStyleId) return;
+  const sig = shadows
+    .map(
+      (e) =>
+        `${e.type} r${round(e.radius)} x${round(e.offset.x)} y${round(e.offset.y)} ${hex(e.color)}@${Math.round(e.color.a * 100)}%`,
+    )
+    .join(' + ');
+  record(unboundShadows, sig, node.id);
+};
+
+const checkScale = (node) => {
+  if (node.type !== 'INSTANCE') return;
+  if (typeof node.scaleFactor !== 'number') return;
+  if (Math.abs(node.scaleFactor - 1) <= 0.001) return;
+  if (!owns(node, 'scaleFactor')) return;
+  record(scaledInstances, `${node.name} @${round(node.scaleFactor)}x`, node.id);
+};
+
 const visit = (node) => {
   if (node.visible === false) return;
   if (node.type === 'INSTANCE') {
@@ -79,6 +177,7 @@ const visit = (node) => {
       for (const f of o.overriddenFields) fields.add(f);
       overrides.set(o.id, fields);
     }
+    checkScale(node);
   }
   if (node.type === 'TEXT') {
     const segments = node.getStyledTextSegments(['textStyleId', 'fills']);
@@ -98,6 +197,9 @@ const visit = (node) => {
     if (Array.isArray(node[kind]) && owns(node, kind))
       checkPaints(node, kind, node[kind]);
   }
+  checkRadii(node);
+  checkGaps(node);
+  checkShadows(node);
   if (node.type === 'FRAME' && componentNames.has(node.name)) {
     possibleDetachedCopies.push({ id: node.id, name: node.name });
   }
@@ -112,12 +214,14 @@ for (const id of ROOT_IDS) {
 
 return {
   missing,
-  rawPaints: Object.fromEntries(
-    [...rawPaints].sort((a, b) => b[1].count - a[1].count),
-  ),
+  rawPaints: sortedMap(rawPaints),
   looseText: looseText.slice(0, 50),
   looseTextCount: looseText.length,
   possibleDetachedCopies: possibleDetachedCopies.slice(0, 50),
   possibleDetachedCopyCount: possibleDetachedCopies.length,
+  unboundRadii: sortedMap(unboundRadii),
+  unboundGaps: sortedMap(unboundGaps),
+  unboundShadows: sortedMap(unboundShadows),
+  scaledInstances: sortedMap(scaledInstances),
 };
 ```

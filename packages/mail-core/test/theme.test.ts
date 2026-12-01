@@ -85,7 +85,6 @@ const codeOnly = new Set([
   // Graphite is `brand/monogram`.
   'profileGraphite',
   // Single values with no variable yet.
-  'statusSuccess',
   'fillBanner',
   'textDetail',
   // The frames' Apple `Labels/Secondary`, outside the Unwired collection.

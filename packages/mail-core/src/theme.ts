@@ -40,6 +40,7 @@ export const radius = {
 export const palette = {
   light: {
     accentFill: '#3A3D44',
+    accentFillHover: '#2C2F35',
     accentOnFill: '#FFFFFF',
     accentInk: '#3A3D44',
     // The unread dot; Dark lifts it above the fill for non-text contrast on the content surface.
@@ -52,6 +53,7 @@ export const palette = {
     brandDeep: '#15171B',
     brandOnDeep: '#FFFFFF',
     brandSeal: '#C2412A',
+    brandSealHover: '#AF3823',
     brandOnSeal: '#FFFFFF',
     brandMonogram: '#15171B',
     // The Recovery Key's well on brand deep, alike in Light and Dark.
@@ -59,11 +61,16 @@ export const palette = {
     brandWellBorder: 'rgba(255, 255, 255, 0.16)',
     // iPhone's Recovery Key actions on brand deep.
     brandAction: 'rgba(255, 255, 255, 0.12)',
+    // AA-compliant disabled buttons on brand deep, replacing opacity dimming.
+    brandDisabledFill: 'rgba(255, 255, 255, 0.1)',
+    brandDisabledInk: '#9A9EA7',
     // Sign in with Apple follows Apple's black and white button styles.
     appleButton: '#000000',
     appleOnButton: '#FFFFFF',
     textPrimary: 'rgba(0, 0, 0, 0.85)',
     textSecondary: '#4F4F54',
+    // AA-compliant disabled text on content and disabled fills.
+    textDisabled: '#60626A',
     // A grouped row's second line, as the iPhone and iPad Settings Row draws it.
     textDetail: 'rgba(0, 0, 0, 0.6)',
     // The Mac's secondary label, such as a Trusted Device's Current Device.
@@ -107,11 +114,21 @@ export const palette = {
     fillBanner: '#F2F2F5',
     // A pop-up button's disc within a grouped row.
     fillControl: 'rgba(0, 0, 0, 0.08)',
+    // AA-compliant disabled control fill, paired with textDisabled.
+    fillDisabled: 'rgba(58, 61, 68, 0.1)',
     fillTrack: 'rgba(0, 0, 0, 0.09)',
+    // Pointer hover washes for rows, controls, chips and sidebar items.
+    hoverRow: 'rgba(0, 0, 0, 0.025)',
+    hoverSubtle: 'rgba(0, 0, 0, 0.04)',
+    hoverQuietFill: 'rgba(0, 0, 0, 0.09)',
+    hoverSelectionSubtle: 'rgba(58, 61, 68, 0.18)',
     separator: 'rgba(0, 0, 0, 0.1)',
     statusWarning: '#9A5B00',
-    statusSuccess: '#1A8C40',
+    statusSuccess: '#147A36',
     statusDestructive: '#D70015',
+    statusDestructiveHoverBg: 'rgba(215, 0, 21, 0.1)',
+    statusDestructivePressedBg: 'rgba(215, 0, 21, 0.16)',
+    statusDestructiveMenuFill: '#D70015',
     // Glass controls of 48pt or less.
     smallGlassShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
     largeGlassShadow: '0px 4px 16px rgba(0, 0, 0, 0.08)',
@@ -128,6 +145,7 @@ export const palette = {
   },
   dark: {
     accentFill: '#6A6E78',
+    accentFillHover: '#717580',
     accentOnFill: '#FFFFFF',
     accentInk: '#C8CBD2',
     accentUnread: '#7A7E88',
@@ -138,16 +156,20 @@ export const palette = {
     brandDeep: '#15171B',
     brandOnDeep: '#FFFFFF',
     brandSeal: '#C2412A',
+    brandSealHover: '#AF3823',
     brandOnSeal: '#FFFFFF',
     brandMonogram: '#6A6E78',
     brandWell: 'rgba(255, 255, 255, 0.08)',
     brandWellBorder: 'rgba(255, 255, 255, 0.16)',
     // iPhone's Recovery Key actions on brand deep.
     brandAction: 'rgba(255, 255, 255, 0.12)',
+    brandDisabledFill: 'rgba(255, 255, 255, 0.1)',
+    brandDisabledInk: '#9A9EA7',
     appleButton: '#FFFFFF',
     appleOnButton: '#000000',
     textPrimary: 'rgba(255, 255, 255, 0.85)',
     textSecondary: '#B0B0B5',
+    textDisabled: '#A2A5AE',
     textDetail: 'rgba(255, 255, 255, 0.6)',
     labelSecondary: 'rgba(255, 255, 255, 0.55)',
     labelTertiary: 'rgba(255, 255, 255, 0.25)',
@@ -173,11 +195,19 @@ export const palette = {
     fillQuiet: 'rgba(255, 255, 255, 0.06)',
     fillBanner: '#2B2B2E',
     fillControl: 'rgba(255, 255, 255, 0.07)',
+    fillDisabled: 'rgba(255, 255, 255, 0.08)',
     fillTrack: 'rgba(255, 255, 255, 0.16)',
+    hoverRow: 'rgba(255, 255, 255, 0.03)',
+    hoverSubtle: 'rgba(255, 255, 255, 0.06)',
+    hoverQuietFill: 'rgba(255, 255, 255, 0.11)',
+    hoverSelectionSubtle: 'rgba(200, 203, 210, 0.22)',
     separator: 'rgba(255, 255, 255, 0.1)',
     statusWarning: '#FFB340',
     statusSuccess: '#40CC66',
     statusDestructive: '#FF6961',
+    statusDestructiveHoverBg: 'rgba(255, 105, 97, 0.16)',
+    statusDestructivePressedBg: 'rgba(255, 105, 97, 0.24)',
+    statusDestructiveMenuFill: '#CF3830',
     smallGlassShadow: '0px 2px 8px rgba(0, 0, 0, 0.3)',
     largeGlassShadow: '0px 4px 16px rgba(0, 0, 0, 0.3)',
     menuGlassShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
