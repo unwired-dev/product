@@ -2092,6 +2092,36 @@ async function connectedRegistration() {
   return { synthetic, registration, authorized };
 }
 
+// Pin storage on this device, over `registration`'s account.
+const pinStorage = (
+  registration: Awaited<
+    ReturnType<typeof connectedRegistration>
+  >['registration'],
+) => {
+  const saved = { revision: 0, document: null as string | null };
+  const commitPins = jest
+    .fn<
+      Promise<{ owner: string; revision: number }>,
+      [string, number, string]
+    >()
+    .mockImplementation((owner, revision, document) => {
+      Object.assign(saved, { revision: revision + 1, document });
+      return Promise.resolve({ owner, revision: saved.revision });
+    });
+  const pins = createPins(
+    {
+      openPins: () =>
+        Promise.resolve({
+          owner: ownerOf(registration.getSnapshot().snapshot),
+          ...saved,
+        }),
+      commitPins,
+    },
+    registration,
+  );
+  return { pins, commitPins };
+};
+
 describe('mac windows over a connected Gmail mailbox', () => {
   it.each([
     ['Travel', 'Inbox', true],
@@ -3454,30 +3484,10 @@ describe('mac windows over a connected Gmail mailbox', () => {
       thread: first,
     });
     const { registration } = await connectedRegistration();
-    // Pin storage on this device, which refuses the first write and accepts the rest.
-    const saved = { revision: 0, document: null as string | null };
-    const commitPins = jest
-      .fn<
-        Promise<{ owner: string; revision: number }>,
-        [string, number, string]
-      >()
-      .mockRejectedValueOnce(
-        Object.assign(new Error('conflict'), { code: 'conflict' }),
-      )
-      .mockImplementation((owner, revision, document) => {
-        Object.assign(saved, { revision: revision + 1, document });
-        return Promise.resolve({ owner, revision: saved.revision });
-      });
-    const pins = createPins(
-      {
-        openPins: () =>
-          Promise.resolve({
-            owner: ownerOf(registration.getSnapshot().snapshot),
-            ...saved,
-          }),
-        commitPins,
-      },
-      registration,
+    // Pin storage refuses the first write and accepts the rest.
+    const { pins, commitPins } = pinStorage(registration);
+    commitPins.mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { code: 'conflict' }),
     );
     showMailboxes(
       createMailboxes(
@@ -3578,6 +3588,94 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await expect(
         window.findByRole('button', { name: `${row}. Pinned` }),
       ).resolves.toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('pins and unpins a Gmail server search result no cached view lists', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    const thread = gmail.deliver({ subject: 'Spring', unread: false });
+    const archived = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Garden plans',
+      unread: false,
+      thread,
+    });
+    gmail.archive(thread);
+    gmail.archive(archived);
+    const { registration } = await connectedRegistration();
+    const { pins } = pinStorage(registration);
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <PinsContext value={pins}>
+        <RegistrationGate
+          store={started(registration)}
+          preview={false}>
+          <InboxWindow windowId="first" />
+        </RegistrationGate>
+      </PinsContext>,
+    );
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      const press = async (name: string) => {
+        await act(async () => {
+          await fireEvent.press(await window.findByRole('button', { name }));
+        });
+      };
+      await window.findByRole('button', { name: /Lunch on Friday/u });
+      // A server result no cached view lists offers Pin alone, which needs no Gmail access.
+      await fireEvent.changeText(
+        window.getByLabelText('Search senders and subjects'),
+        'Garden',
+      );
+      await press('Search Mail Servers for “Garden”');
+      const result = 'Oliver Park. Garden plans';
+      const found = await window.findByRole('button', { name: result });
+      expect(menuSections(contextMenuOf(found))).toStrictEqual([['Pin']]);
+      expect(found).toHaveProp('accessibilityActions', [
+        { name: 'pin', label: 'Pin' },
+      ]);
+      await chooseFromMenu(contextMenuOf(found), 'Pin');
+      const pinnedResult = await window.findByRole('button', {
+        name: `${result}. Pinned`,
+      });
+      expect(menuSections(contextMenuOf(pinnedResult))).toStrictEqual([
+        ['Unpin'],
+      ]);
+      await expect(pins.pins([alex])).resolves.toContainEqual(
+        expect.objectContaining({ connection: alex, thread }),
+      );
+      // Its reader offers Unpin, then Pin, while Gmail's actions wait for the message to be listed.
+      await fireEvent.press(pinnedResult);
+      await press('Unpin');
+      await expect(
+        window.findByRole('button', { name: result }),
+      ).resolves.toBeVisible();
+      expect(window.getByRole('button', { name: 'Pin' })).toBeVisible();
+      for (const name of ['Archive', 'Delete', 'Folders', 'Mark as Unread']) {
+        expect(window.queryByRole('button', { name })).toBeNull();
+      }
+      // The Command Palette pins it too, while its provider commands stay off.
+      await press('Open Command Palette');
+      const palette = within(window.getByTestId('command-palette'));
+      expect(
+        palette.getByRole('button', { name: /^Move to…/u }),
+      ).toBeDisabled();
+      await act(async () => {
+        await fireEvent.press(palette.getByRole('button', { name: 'Pin' }));
+      });
+      await expect(
+        window.findByRole('button', { name: `${result}. Pinned` }),
+      ).resolves.toBeVisible();
+      expect(gmail.labelsOf(archived)).not.toContain('STARRED');
     } finally {
       await app.unmount();
     }
