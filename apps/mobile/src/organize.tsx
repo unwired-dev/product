@@ -1551,8 +1551,6 @@ function GmailMessageActions({
           })
         }
       />
-      {/* Microsoft folders have no labels to create. */}
-      {compact && !folders ? newLabel : null}
       <Toolbar
         id={id}
         onPanel={setPanel}
@@ -1660,6 +1658,9 @@ function GmailMessageActions({
         }}>
         {children}
       </Toolbar>
+      {/* After the toolbar: iPhone's reader stacks these upwards from the bottom edge, so even a
+          sheet without height lifts what follows it. Microsoft folders have no labels to create. */}
+      {compact && !folders ? newLabel : null}
     </>
   );
 }
