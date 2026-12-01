@@ -214,14 +214,28 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   already carries them, so nothing more is requested, and those of mail elsewhere are
   dropped, also when that folder is the server's `\All` folder. A move out of it drops
   them too, also from the message's row in Sent's downloaded history, which is saved
-  without them with the move and goes with that folder's next expunge check. Which
+  with an empty list with the move and goes with that folder's next expunge check. Which
   folder is Sent is what the last folder listing said when the rows are saved to the
   cache or history, or when search results are published; a change of the mark applies
   from the next listing. The list is empty when the message names no address; a Sent row without it
   was saved before [#3231](https://github.com/unwired-dev/product/issues/3231), or read
   while its folder was not marked, so its recipients are unknown and it is not listed
   again for them. They stay in the encrypted device-local cache, or only in memory for a
-  search result.
+  search result. Beside them the row keeps `sentAt`: the envelope's date or, where it
+  names none from the years 1970 to 9999, INTERNALDATE. Any folder's row also keeps the
+  `\Draft` flag, which each read of the cached folder brings up to date.
+- The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address)
+  is answered as for Gmail, from the cached Sent folder and that folder's history segments,
+  asking neither the mail server nor the product backend. Messages are ordered and dated
+  here by `sentAt`, since INTERNALDATE is when the server filed the copy. A row saved
+  before [#3245](https://github.com/unwired-dev/product/issues/3245) has none: it is dated
+  by INTERNALDATE, unless another saved row of the message knows more. A message flagged
+  `\Draft` never counts, nor does mail in the Outbox or any other folder; mail moved into
+  Sent does, as nothing in a listing tells it apart. A connection without exactly one
+  Sent folder, or whose Sent folder is also its `\All` folder, answers nothing. When the
+  cached folder and the history name different UIDVALIDITYs, only the rows of the higher
+  one count. A message that left Sent on another device counts until every saved row of it
+  is read again.
 - The folder list is read on each synchronization, with the special-use roles the
   server declares. The unified Sent, Archive, Spam and Trash mailboxes under
   Favorites list the one selectable folder declaring `\Sent`, `\Archive`, `\Junk` or
@@ -691,7 +705,8 @@ endpoint. `test/imap-remote-content.test.ts` checks that remote images load only
 presentation authorizes them, cache restoration and Never, loads ending with the last
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
-addressed to. `test/imap-attachments.test.ts` lists an attachment without a server
+addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
+is the latest. `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
 cancellation that aborts the source read and frees its load once the read ends, a new

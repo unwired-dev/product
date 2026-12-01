@@ -435,6 +435,7 @@ const boundImap = (
     imapAppend: (mailbox, request) =>
       native.imapAppend(scope(mailbox), request),
     openMailbox: cache.openMailbox,
+    openCachedMailbox: cache.openCachedMailbox,
     commitMailbox: cache.commitMailbox,
     openMailboxSegment: cache.openMailboxSegment,
     openMessageBody: cache.openMessageBody,

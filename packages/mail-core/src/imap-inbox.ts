@@ -44,6 +44,7 @@ import type {
 } from './message-body.ts';
 import type { ChosenFolders } from './registration-snapshot.ts';
 import type { NativeRemoteContentCache } from './remote-content-loader.ts';
+import type { LatestSent } from './sent-history.ts';
 
 import {
   createAttachmentDownloads,
@@ -113,6 +114,7 @@ import {
 } from './inbox-store.ts';
 import { inlineImageLimits } from './inline-images.ts';
 import { withResponse } from './invitation-record.ts';
+import { sameMailbox } from './mailbox-document.ts';
 import { SyncFailure } from './mailbox-read.ts';
 import {
   bodyParts,
@@ -136,6 +138,7 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
+import { latestSentIn, savedImapSent } from './sent-history.ts';
 
 export { applyFolderRead, inboxFolder } from './imap-model.ts';
 export type {
@@ -155,6 +158,7 @@ export interface NativeImapMailbox
     Pick<
       NativeGmailMailbox,
       | 'openMailbox'
+      | 'openCachedMailbox'
       | 'commitMailbox'
       | 'openMailboxSegment'
       | 'openMessageBody'
@@ -598,6 +602,7 @@ const refusal = (
 type Scope = Readonly<{
   address: string;
   generation: string;
+  owner?: string;
   lifetime: number;
 }>;
 
@@ -665,7 +670,7 @@ const movedTo = (
   answer.uidValidity !== undefined &&
   moves(action)
     ? {
-        ...Struct.omit(message, ['recipients']),
+        ...Struct.omit(message, ['recipients', 'sentAt']),
         id: messageId(action.destination, answer.uidValidity, answer.uid),
         folder: action.destination,
         uidValidity: answer.uidValidity,
@@ -1457,6 +1462,7 @@ export function createImapInbox(
     opened = {
       address: cache.address,
       generation: cache.generation,
+      ...(cache.owner === undefined ? {} : { owner: cache.owner }),
       revision: cache.revision,
       lifetime,
     };
@@ -2148,21 +2154,35 @@ export function createImapInbox(
     }
   };
 
-  // A checkpoint's segment must be readable before an expunge check can replace it.
-  const readSegment = Effect.fnUntraced(function* (scope: Scope, name: string) {
+  const missingSegment = new ImapFailure({
+    kind: 'failed',
+    cause: 'segment',
+    diagnostic: 'history segment missing',
+  });
+  const storedSegment = Effect.fnUntraced(function* (
+    scope: Pick<Scope, 'address' | 'generation'>,
+    name: string,
+  ) {
     const { document: text } = yield* decodeCachedBody(
       yield* call(() => native.openMailboxSegment(scope, name)),
     ).pipe(Effect.mapError(malformed));
-    if (text === null) {
-      return yield* new ImapFailure({
-        kind: 'failed',
-        cause: 'segment',
-        diagnostic: 'history segment missing',
-      });
-    }
-    return yield* decodeSegment(text).pipe(Effect.mapError(malformed));
+    return text === null
+      ? Option.none()
+      : Option.some(
+          yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
+        );
   });
-  // The downloaded row of a message that left a folder whose history has recipients, without them:
+  // A checkpoint's segment must be readable before an expunge check can replace it.
+  const readSegment = (scope: Scope, name: string) =>
+    storedSegment(scope, name).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(missingSegment),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+  // The downloaded row of a message that left a folder whose history has recipients, with none:
   // its segment saved under a new name. A segment that cannot be read must not hold up the move.
   const withoutRecipients = Effect.fnUntraced(function* (
     scope: Scope,
@@ -2185,9 +2205,7 @@ export function createImapInbox(
         const name = yield* segmentName;
         const text = yield* encodeSegment(
           messages.map((message) =>
-            message.uid === uid
-              ? Struct.omit(message, ['recipients'])
-              : message,
+            message.uid === uid ? { ...message, recipients: [] } : message,
           ),
         ).pipe(Effect.mapError(malformed));
         return { replaced, name, text };
@@ -2664,6 +2682,12 @@ export function createImapInbox(
     scope.lifetime === lifetime &&
     opened?.address === scope.address &&
     opened.generation === scope.generation;
+  // Still the mailbox the caller read, though a restore may have renewed its generation.
+  const owns = (scope: Scope) =>
+    !forgotten &&
+    scope.lifetime === lifetime &&
+    opened !== undefined &&
+    sameMailbox(opened, scope);
   const listed = (id: string) =>
     document?.mailboxes.some(({ cache }) =>
       cache.messages.some((message) => message.id === id),
@@ -2868,6 +2892,52 @@ export function createImapInbox(
       ),
     );
   };
+
+  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
+  // Inbox closed or changed mailbox meanwhile, or without one Sent folder, answers nothing.
+  const latestSent = Effect.fnUntraced(function* (address: string) {
+    const scope = opened;
+    if (scope === undefined) {
+      // The saved mail was never read.
+      return state.kind === 'locked' || state.kind === 'failed'
+        ? ({ kind: 'failed' } satisfies LatestSent)
+        : undefined;
+    }
+    const answer = yield* latestSentIn(address, {
+      open: decoded(() => native.openCachedMailbox(), decodeCache).pipe(
+        Effect.flatMap((cache) =>
+          cache.document !== null && sameMailbox(cache, scope)
+            ? decodeDocument(cache.document).pipe(
+                Effect.mapError(malformed),
+                Effect.map((stored) => ({
+                  cache,
+                  sent: savedImapSent(stored),
+                })),
+              )
+            : Effect.undefined,
+        ),
+      ),
+      // A foreground restore renews the generation of the same mailbox; it is opened again.
+      read: (cache, name) =>
+        storedSegment(cache, name).pipe(
+          Effect.catchIf(
+            ({ kind }) => kind === 'invalidated',
+            () => Effect.succeedNone,
+          ),
+        ),
+      missing: Effect.fail(missingSegment),
+    }).pipe(
+      Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
+        kind === 'invalidated' || !owns(scope)
+          ? Effect.undefined
+          : Effect.logError(
+              'The latest Sent message could not be looked up:',
+              diagnostic,
+            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+      ),
+    );
+    return owns(scope) ? answer : undefined;
+  });
 
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
   const readMessage = (id: string) => {
@@ -3868,6 +3938,9 @@ export function createImapInbox(
         : undefined;
     },
     savedBodies,
+    // The latest saved Sent message to exactly this address, without asking the server; undefined
+    // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.
+    latestSentTo: (address: string) => runLogged(latestSent(address)),
     readMessage,
     messageBody: (id: string, reader?: symbol) => {
       if (reader === undefined) {

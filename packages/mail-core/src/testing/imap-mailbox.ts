@@ -20,6 +20,8 @@ interface ServerMessage {
   sender: string;
   address: string;
   subject: string;
+  // Its envelope's date, where it names one.
+  sent?: number;
   // The addresses in its To, Cc and Bcc.
   recipients: readonly string[];
   raw: string;
@@ -197,6 +199,7 @@ export function createSyntheticImap({
   const cache = {
     revision: 0,
     generation: 'generation-1',
+    owner: undefined as string | undefined,
     document: null as string | null,
     availability: undefined as 'retry' | undefined,
     commits: 0,
@@ -296,6 +299,17 @@ export function createSyntheticImap({
       owner.address === address && owner.generation === cache.generation,
     () => address,
   );
+  const openedCache = () =>
+    Promise.resolve({
+      revision: cache.revision,
+      address,
+      generation: cache.generation,
+      ...(cache.owner === undefined ? {} : { owner: cache.owner }),
+      document: cache.document,
+      ...(cache.availability === undefined
+        ? {}
+        : { availability: cache.availability }),
+    });
   const native: NativeImapMailbox = {
     ...remote.native,
     imapSend: (message) => {
@@ -575,16 +589,8 @@ export function createSyntheticImap({
           .map(({ uid, raw }) => ({ uid, headers: mimeHeaders(raw) })),
       });
     },
-    openMailbox: () =>
-      Promise.resolve({
-        revision: cache.revision,
-        address,
-        generation: cache.generation,
-        document: cache.document,
-        ...(cache.availability === undefined
-          ? {}
-          : { availability: cache.availability }),
-      }),
+    openMailbox: () => openedCache(),
+    openCachedMailbox: () => openedCache(),
     // Writes history segments before the document, then removes those `keep` leaves out.
     // oxlint-disable-next-line eslint/max-params -- The history write rides on the native commit.
     commitMailbox: (mailbox, expectedRevision, document, history) => {
@@ -680,6 +686,7 @@ export function createSyntheticImap({
         body?: string;
         raw?: string;
         received?: number;
+        sent?: number;
         flags?: string[];
         address?: string;
         recipients?: readonly string[];
@@ -693,6 +700,7 @@ export function createSyntheticImap({
         flags: message.flags ?? [],
         // Older than any recent working set, so only mail a test dates is prefetched.
         received: message.received ?? Date.UTC(2020, 0, 1, 9, uid),
+        ...(message.sent === undefined ? {} : { sent: message.sent }),
         sender: 'Synthetic Sender',
         address: message.address ?? 'sender@example.invalid',
         subject: message.subject,
