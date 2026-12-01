@@ -160,7 +160,7 @@ behavior until each issue ships.
 - A **Thread** uses a reliable provider conversation identity when available, otherwise RFC message and reply identifiers
 - Subject similarity alone never combines messages into a **Thread**, and messages without reliable linkage remain separate
 - Selecting a **Thread** opens its conversation rather than only its latest message
-- The conversation reader orders messages newest to oldest and expands every message, with the newest message at the top; bodies intersecting the visible viewport have priority over every off-screen body, with immediate reprioritization when scrolling changes visibility
+- The conversation reader orders messages newest to oldest and expands every message on Mac and iPad, with the newest message at the top; on iPhone, long Threads may collapse older messages behind a trailing "N earlier messages" capsule as the approved iOS Thread frames show. Bodies intersecting the visible viewport have priority over every off-screen body, with immediate reprioritization when scrolling changes visibility
 - The reader uses one flat detail-column scroll with subject and Thread summary first, then compact sender-and-date headers, disclosed recipient details, message bodies, and thin message separators rather than stacked cards
 - Thread-level actions remain in one fixed reader toolbar instead of repeating controls on every expanded message
 - After visible bodies finish, off-screen bodies load automatically in distance-from-viewport order until the Thread is ready; **Remote Message Content** begins only within the visible viewport or a one-viewport prefetch margin

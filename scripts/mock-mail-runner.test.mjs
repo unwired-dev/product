@@ -662,13 +662,11 @@ test(
         );
         assert.equal(readFileSync(sentinel, 'utf8'), 'another session');
       }
-      // The unsigned helper can reach the Keychain boundary for its own session.
+      // The unsigned helper's own session cannot reach the Keychain, so it reports the failure and exits.
       const ownSession = run(directory, [executable, identifier]);
       assert.ifError(ownSession.error);
-      assert.doesNotMatch(
-        ownSession.stderr,
-        /Expected this helper|Refusing cleanup outside/u,
-      );
+      assert.equal(ownSession.status, 1, ownSession.stderr);
+      assert.match(ownSession.stderr, /Mock Keychain cleanup failed/u);
       assert.equal(readFileSync(sentinel, 'utf8'), 'another session');
     } finally {
       rmSync(otherStorage, { recursive: true, force: true });
