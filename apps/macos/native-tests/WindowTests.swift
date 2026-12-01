@@ -3642,6 +3642,70 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(text(chosen, in: settings).exists)
   }
 
+  // #2621: each Email Accounts row's buttons name that row's own mailbox to accessibility, with two
+  // IMAP mailboxes connected and after a relaunch.
+  func testSettingsMailboxRowLabels() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let settings = app.windows["settings-window"]
+    let addresses = ["pat@example.invalid", "robin@example.invalid"]
+    func openEmailAccounts() {
+      app.typeKey(",", modifierFlags: .command)
+      XCTAssertTrue(settings.waitForExistence(timeout: 15))
+      settings.buttons["Email Accounts"].click()
+    }
+    // In row order, so a row carrying another row's address fails.
+    func checkRows(_ context: String) {
+      let titles = ["Enter the Password…", "Remove…", "Choose Folders…"]
+      let labels = settings.buttons.matching(NSPredicate(format: "title IN %@", titles))
+        .allElementsBoundByIndex.map(\.label)
+      XCTAssertEqual(
+        labels,
+        ["Remove casey@example.invalid", "Remove other@example.invalid"]
+          + addresses.flatMap { ["Enter the Password for \($0) Again", "Remove \($0)"] }
+          + addresses.map { "Choose Folders… \($0)" },
+        context)
+    }
+    openEmailAccounts()
+    for address in addresses {
+      settings.buttons["Add an IMAP Mailbox"].click()
+      settings.buttons["Other IMAP Account"].click()
+      for (label, value) in [
+        ("Email address", address), ("User name", address), ("IMAP server", "imap.example.invalid"),
+        ("SMTP server", "smtp.example.invalid"), ("Password", "synthetic"),
+      ] {
+        // By label: #3253, the form opened again loses some fields' role.
+        let field = settings.descendants(matching: .any)[label].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.click()
+        field.typeText(value)
+      }
+      XCTAssertTrue(settings.buttons["Connect"].waitForExistence(timeout: 15))
+      // Connect is below the fold of the Settings window.
+      settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -600)
+      settings.buttons["Connect"].click()
+      XCTAssertTrue(settings.buttons["Choose Folders… \(address)"].waitForExistence(timeout: 60))
+    }
+    checkRows("after connecting")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(
+      window.buttons["Inbox. In robin@example.invalid"].waitForExistence(timeout: 60))
+    openEmailAccounts()
+    // Each mailbox loads on its own, so wait until both rows have their button.
+    XCTAssertTrue(
+      settings.buttons.matching(NSPredicate(format: "title == %@", "Choose Folders…"))
+        .element(boundBy: 1).waitForExistence(timeout: 60))
+    checkRows("after a relaunch")
+  }
+
   // #2235: a Mailbox Connection's problem stays beside its sidebar header, expanded and collapsed.
   func testSidebarConnectionProblem() throws {
     try sidebarConnectionProblem(appearance: "Light")

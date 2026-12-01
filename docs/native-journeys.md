@@ -612,6 +612,15 @@ opens them pre-filled; Escape keeps them. Both sheets pass an accessibility audi
 the All Mail notice and Email Accounts behind them, audited without a sheet in front. Each
 step's capture is kept as an attachment. VoiceOver speech is not covered.
 
+## Mac mailbox row label journey
+
+The `testSettingsMailboxRowLabels` journey uses the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#2621](https://github.com/unwired-dev/product/issues/2621)). It connects two IMAP
+mailboxes in Settings › Email Accounts and checks, in row order, that each row's Enter the
+Password…, Remove… and Choose Folders… buttons name that row's own address to
+accessibility, then checks again after a relaunch. VoiceOver speech is not covered.
+
 ## Mac sidebar connection problem journey
 
 The `testSidebarConnectionProblem` journey and its `Dark` variant use the same
