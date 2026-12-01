@@ -2104,8 +2104,7 @@ function AssetRow({
           onPress={retry}
         />
       ) : null}
-      {/* R1 and R2 of #2092 draw the chip's actions at the reader's 15pt, its capsule reaching
-          past the label. */}
+      {/* R1 and R2 of #2092 draw the chip's actions at the reader's 15pt. */}
       {onTryAgain === undefined || running ? null : (
         <Action
           variant="reader"

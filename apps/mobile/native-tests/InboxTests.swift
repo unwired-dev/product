@@ -5574,6 +5574,10 @@ final class InboxTests: XCTestCase {
     // The fields stay clear of the keyboard inside the sheet.
     XCTAssertLessThanOrEqual(subject.frame.maxY, keyboard.frame.minY)
     attachScreen("Composer sheet with keyboard", of: app, to: self)
+    // #3269: the system text action keeps the keyboard up.
+    app.buttons["Show Cc and Bcc"].tap()
+    XCTAssertTrue(app.textFields["Cc"].waitForExistence(timeout: 10))
+    XCTAssertTrue(keyboard.exists)
     app.buttons["Send"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
     // Send admitted the message: the Outbox offers its Undo inside the Undo Send Window.
