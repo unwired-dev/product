@@ -51,6 +51,16 @@ the Mac retains its AppKit glass view manager without importing Expo. Native
 visual, Dynamic Type and accessibility qualification remains required;
 JavaScript tests and bundle checks do not establish that evidence.
 
+The plugin also compiles `UnwiredTextStorageObservers.m`. UIKit's search field
+leaves a main-queue observer for its text storage behind when the field is freed.
+A text storage that React Native later allocates at the same address, while it
+measures text on the JavaScript thread, then matched that observer. The edit waited
+for the main queue, and the main thread waited for React Native's text-measure lock
+to lay out a SwiftUI host, so the app froze for good (#3239). The file wraps
+main-queue text storage observers: on the main thread they still run at once, and
+from other threads they are queued without waiting.
+`native/design/test/native.test.mjs` checks both cases.
+
 The pinned `expo-glass-effect@58.0.6` patch keeps its internal effect/content views
 from claiming empty-space hits. React Native can then apply `pointerEvents` to
 the enclosing Expo view, so the reader's `box-none` toolbar padding reaches the
