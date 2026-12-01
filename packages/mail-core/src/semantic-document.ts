@@ -177,8 +177,8 @@ const isText = (body: TableDocument): body is SemanticDocument =>
   body.every((part) => part.kind !== 'table');
 const texts = new WeakMap<TableDocument, SemanticDocument>();
 
-// The text a composer edits: the body without its tables, which no composer shows yet. The same
-// array for the same body.
+// The text a composer edits: the body without its tables, which only the Draft editor page shows.
+// The same array for the same body.
 export const textOf = (body: TableDocument): SemanticDocument => {
   if (isText(body)) {
     return body;

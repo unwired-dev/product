@@ -205,9 +205,13 @@ the current composer's:
 - **Tables.** The page edits a Draft's tables
   ([#2858](https://github.com/unwired-dev/product/issues/2858)) as the
   [table-editing plan](architecture/draft-table-editing.md#approved-behaviour)
-  describes, with `prosemirror-tables` from `@tiptap/pm`; the hosts give the page
-  the Draft's text without its tables until
-  [#2865](https://github.com/unwired-dev/product/issues/2865). The caret's cell
+  describes, with `prosemirror-tables` from `@tiptap/pm`. The composers give the
+  page the Draft with its tables and store the tables it reports
+  ([#3268](https://github.com/unwired-dev/product/issues/3268)). Draft rewrites,
+  translation, reply suggestions, links, the Slash Command Menu and images placed
+  after an import act on the text around the tables and leave every table in place;
+  while the selection is in a table, the Link control, Writing tools and the Slash
+  Command Menu are unavailable. The caret's cell
   has a 2 pt `accent/fill` outline. Tab moves to the next cell and selects its
   text; Shift-Tab moves back and stays in the first cell. Tab in the last cell
   moves to the text after the table, adding a paragraph when the table ends the

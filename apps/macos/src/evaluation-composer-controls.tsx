@@ -5,10 +5,7 @@ import type { Link } from '@private-email/mail-core/semantic-document';
 import type { TranslationLanguage } from '@private-email/mail-core/translation';
 import type { ReactNode, Ref } from 'react';
 
-import {
-  editableLinkAt,
-  textOf,
-} from '@private-email/mail-core/semantic-document';
+import { linkAt } from '@private-email/draft-editor/messages';
 import { Text, TextInput, View } from 'react-native';
 
 import type { WritingToolsHandle } from './composer.tsx';
@@ -73,7 +70,7 @@ export function PageFormatBar({
       }}>
       <LinkEditor
         disabled={false}
-        link={editableLinkAt(textOf(draft.body), page.selection)}
+        link={linkAt(draft.body, page)}
         onChange={onLink}
       />
       <View style={[s.divider, { backgroundColor: colors.separator }]} />
@@ -98,6 +95,7 @@ export function PageFormatBar({
         ref={writingTools}
         draft={draft}
         selection={page.selection}
+        disabled={page.table === true}
         onCapture={(purpose, target, whole) => {
           onCapture({ purpose }, target, whole);
         }}

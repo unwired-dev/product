@@ -726,6 +726,15 @@ const editsAsText = (selection: Selection) =>
   !(selection instanceof CellSelection) &&
   !(selection instanceof NodeSelection && selection.node.isBlock);
 
+// Whether `selection` is a table or cells, or has an end in a cell.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
+const inTable = (selection: Selection) =>
+  selection instanceof NodeSelection
+    ? ['table', 'keptTable'].includes(selection.node.type.name)
+    : [selection.$from, selection.$to].some(
+        ($end) => cellAround($end) !== null,
+      );
+
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is a class; this edits it.
 const deleteSelected = (tr: Transaction) => {
   flatDelete(tr, tr.selection.from, tr.selection.to);
@@ -1348,10 +1357,11 @@ if (draftEditor !== undefined && element !== null) {
     }
     const lines = linesOfDocument(editor.state.doc);
     const { from, to, $from } = editor.state.selection;
-    // The caret's line, while its text before the caret starts with `/`, as a slash query does.
+    // The caret's line, while its text before the caret starts with `/`, as a slash query does,
+    // outside tables.
     // Each leaf is one character there, so the match ends just after the `/`.
     const slashLine =
-      from === to
+      from === to && !inTable(editor.state.selection)
         ? /^\s*\//u.exec(
             $from.parent.textBetween(
               0,
@@ -1381,6 +1391,7 @@ if (draftEditor !== undefined && element !== null) {
         start: displayOffset(lines, from),
         end: displayOffset(lines, to),
       },
+      ...(inTable(editor.state.selection) ? { table: true as const } : {}),
       marks: markOrder.filter((mark) => editor.isActive(tiptapMarks[mark])),
       // The first selected textblock's; Select All's selection starts outside every textblock.
       kind: [...kindsIn(editor)][0] ?? 'paragraph',
