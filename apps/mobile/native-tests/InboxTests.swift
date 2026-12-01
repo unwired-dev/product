@@ -6481,12 +6481,13 @@ final class InboxTests: XCTestCase {
     let window = app.windows.firstMatch.frame
     let reply = app.buttons["Reply"]
     XCTAssertTrue(reply.waitForExistence(timeout: 20))
-    // Each 44pt button sits 4pt inside its 52pt glass.
-    XCTAssertEqual(window.maxY - settledFrame(of: reply).maxY, 40, accuracy: 1)
+    // Reply's 48pt button sits 2pt inside the 52pt glass, as the frames draw it.
+    XCTAssertEqual(window.maxY - settledFrame(of: reply).maxY, 38, accuracy: 1)
     let compose = app.buttons.matching(identifier: "New Message").allElementsBoundByIndex
       .filter { $0.isHittable }
     XCTAssertEqual(compose.count, 1)
     if let compose = compose.first {
+      // New Message's 44pt button sits 4pt inside its own 52pt glass.
       XCTAssertEqual(window.maxY - compose.frame.maxY, 40, accuracy: 1)
     }
     // A reopened HTML body is still opening when the toolbar appears.
