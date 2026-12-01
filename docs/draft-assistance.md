@@ -278,10 +278,7 @@ placeholder characters are rejected, keeping the Draft unchanged rather than
 applying text the editor would drop. A text tool that may ask for clarification
 rejects with `needs-clarification` and carries no text; the core reads that code
 as a clarification only for `rewrite`, `expand`, `shorten`, `friendly` and
-`neutral`, and as a failure for any other operation. Only the
-[assistance qualification build](assistance-qualification.md) emits it while the
-check below qualifies ([#2849](https://github.com/unwired-dev/product/issues/2849));
-every other build edits as before. For those five operations
+`neutral`, and as a failure for any other operation. For those five operations
 the binding first asks the model, in its own session with guided generation, whether
 the text can be edited without guessing. It answers only
 `needsClarification`, true only for text that contradicts itself or cannot be read;
@@ -290,7 +287,9 @@ rejects with `needs-clarification` before generating, so no model-written text o
 reason leaves it; otherwise the edit is the same plain-text generation as before.
 Guided generation always applies the system's default guardrails, which reject some
 ordinary text the plain edit accepts, such as a request to transfer money, so a check
-that fails for any reason other than cancellation lets the edit proceed. Answering
+that fails for any reason other than cancellation lets the edit proceed. A
+contradiction the check misses is edited too; the owner accepted one German case as a
+[known limitation](assistance-qualification.md#clarification-check-results). Answering
 the flag and the edit in one guided response was tested and rejected because it
 changed the edits themselves. Failure logs carry only the
 allow-listed native code or decode path, never Draft or generated text.
