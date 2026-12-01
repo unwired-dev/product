@@ -50,6 +50,11 @@ import type {
   ViewStyle,
 } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel as spokenLabel,
+  buttonStyle,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   canRewrite,
   canSuggestReply,
@@ -162,6 +167,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -2579,6 +2585,53 @@ export function CloseButton({
   );
 }
 
+// One answer of the Close question: the system button, with the filled capsule as its label. A text
+// size or window width changed while it shows keeps the hosted label's old size; a fresh host
+// measures it again.
+function CloseChoice({
+  label,
+  destructive = false,
+  onPress,
+}: {
+  readonly label: string;
+  readonly destructive?: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { fontScale, width } = useWindowDimensions();
+  return (
+    <Host
+      key={`${fontScale} ${width}`}
+      ignoreSafeArea="all"
+      matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        role={destructive ? 'destructive' : 'default'}
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        <RNHostView
+          boundedByHost
+          matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={[styles.closeChoice, { backgroundColor: colors.fillQuiet }]}>
+            <Text
+              style={[
+                styles.closeChoiceText,
+                {
+                  color: destructive
+                    ? colors.statusDestructive
+                    : colors.textPrimary,
+                },
+              ]}>
+              {label}
+            </Text>
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
+  );
+}
+
 // Delete Draft and Save Draft open over the header's Close (`anchor`) and grow out of it, as a
 // system menu does; a tap outside them (Keep Editing) keeps editing.
 export function CloseQuestion({
@@ -2595,7 +2648,6 @@ export function CloseQuestion({
   readonly onCancel: () => void;
 }) {
   const { t } = useLocalization();
-  const colors = usePalette();
   const layer = useRef<ViewInstance>(null);
   const [at, setAt] = useState<Readonly<{ left: number; top: number }>>();
   // Measured as it opens, so the panel covers Close wherever its header placed it.
@@ -2608,31 +2660,12 @@ export function CloseQuestion({
       });
     }
   }, [anchor, open]);
-  const choice = (label: string, destructive: boolean, onPress: () => void) => (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.closeChoice,
-        {
-          // The selection tint lowers destructive text below AA contrast.
-          backgroundColor:
-            pressed && !destructive
-              ? colors.accentSelectionSubtle
-              : colors.fillQuiet,
-        },
-      ]}>
-      <Text
-        style={[
-          styles.closeChoiceText,
-          {
-            color: destructive ? colors.statusDestructive : colors.textPrimary,
-          },
-        ]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
+  // A press the system delivers once the question starts to close does nothing.
+  const answer = (run: () => void) => () => {
+    if (open) {
+      run();
+    }
+  };
   return (
     <View
       ref={layer}
@@ -2661,8 +2694,15 @@ export function CloseQuestion({
           origin="22px 22px"
           from={0.2}
           style={styles.closeQuestionPanel}>
-          {choice(t('drafts.deleteDraft'), true, onDelete)}
-          {choice(t('drafts.saveDraft'), false, onSave)}
+          <CloseChoice
+            destructive
+            label={t('drafts.deleteDraft')}
+            onPress={answer(onDelete)}
+          />
+          <CloseChoice
+            label={t('drafts.saveDraft')}
+            onPress={answer(onSave)}
+          />
         </GlassPanel>
       </View>
     </View>

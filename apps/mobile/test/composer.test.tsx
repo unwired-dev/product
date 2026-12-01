@@ -62,6 +62,7 @@ import { StrictMode, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AccessibilityInfo,
   Alert,
+  Animated,
   AppState,
   DeviceEventEmitter,
   Dimensions,
@@ -2963,6 +2964,24 @@ describe('composing Drafts', () => {
     expect(
       screen.getByRole('button', { name: 'Save Draft' }),
     ).toBeOnTheScreen();
+    // While the question closes, a press the system still delivers to an answer does nothing.
+    jest.mocked(Animated.timing).mockReturnValueOnce({
+      start: () => undefined,
+      stop: () => undefined,
+      reset: () => undefined,
+    });
+    await press('Keep Editing');
+    const closing = screen.getByRole('button', {
+      name: 'Delete Draft',
+      includeHiddenElements: true,
+    });
+    await act(() => {
+      closing.props.onClick({ nativeEvent: {} });
+    });
+    expect(subjects()).toStrictEqual(['']);
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Asked');
+    // The next question opens and closes as before.
+    await press('Close');
     await press('Keep Editing');
     expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull();
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Asked');
