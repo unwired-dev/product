@@ -659,26 +659,38 @@ function CapsuleButton({
   readonly children: ReactNode;
 }) {
   const matched = hugs ? true : { vertical: true };
+  // A label that fills its frame is measured at the frame's width, once known: Try Again takes its
+  // share of the row after the message's first measure, and a host never narrows its label.
+  const [filled, setFilled] = useState(0);
   return (
-    // The capsule already clears the safe area; a second inset would move the label.
-    <Host
-      ignoreSafeArea="all"
-      matchContents={matched}
-      style={style}>
-      <SwiftUIButton
-        onPress={onPress}
-        modifiers={[buttonStyle('plain'), ...modifiers]}>
-        <RNHostView
-          boundedByHost
-          matchContents={matched}>
-          <View
-            accessibilityElementsHidden
-            style={styles.label}>
-            {children}
-          </View>
-        </RNHostView>
-      </SwiftUIButton>
-    </Host>
+    <View
+      style={style}
+      onLayout={({ nativeEvent }) => {
+        setFilled(Math.round(nativeEvent.layout.width));
+      }}>
+      {/* The capsule already clears the safe area; a second inset would move the label. */}
+      <Host
+        key={hugs ? undefined : filled}
+        ignoreSafeArea="all"
+        matchContents={matched}>
+        <SwiftUIButton
+          onPress={onPress}
+          modifiers={[buttonStyle('plain'), ...modifiers]}>
+          <RNHostView
+            boundedByHost={hugs}
+            matchContents={matched}>
+            <View
+              accessibilityElementsHidden
+              style={[
+                styles.label,
+                !hugs && filled > 0 && { minWidth: filled, maxWidth: filled },
+              ]}>
+              {children}
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
   );
 }
 
