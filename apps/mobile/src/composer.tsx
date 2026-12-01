@@ -2650,6 +2650,10 @@ export function CloseQuestion({
   const { t } = useLocalization();
   const layer = useRef<ViewInstance>(null);
   const [at, setAt] = useState<Readonly<{ left: number; top: number }>>();
+  const [opened, setOpened] = useState(false);
+  if (opened && !open) {
+    setOpened(false);
+  }
   // Measured as it opens, so the panel covers Close wherever its header placed it.
   useLayoutEffect(() => {
     if (open) {
@@ -2684,7 +2688,9 @@ export function CloseQuestion({
       ) : null}
       <View
         accessibilityRole="menu"
-        accessibilityElementsHidden={!open}
+        // SwiftUI keeps the frame accessibility first reads, and the panel's scale never updates it:
+        // read while it grows, Save Draft's would lie on Delete Draft.
+        accessibilityElementsHidden={!opened}
         pointerEvents="box-none"
         style={[styles.closeQuestionPlace, at]}>
         <GlassPanel
@@ -2693,6 +2699,9 @@ export function CloseQuestion({
           // Grows out of Close's centre, 22pt into the panel's corner.
           origin="22px 22px"
           from={0.2}
+          onOpened={() => {
+            setOpened(true);
+          }}
           style={styles.closeQuestionPanel}>
           <CloseChoice
             destructive
