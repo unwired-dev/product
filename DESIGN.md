@@ -859,8 +859,6 @@ app follows under the issue named:
 - **Thread view toolbar:** the Thread Long frames draw the reader toolbar over
   the Thread; the Thread view offers its actions once #846 tells message actions
   from Thread actions.
-- **iPad top search match:** the frames put the best match directly under Top
-  Results, above the date sections, which waits for #2372.
 - **Mac sidebar selected hover (Light):** the approved
   [2026-12-01 Mac hover frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)
   draws a 16% Light wash on a hovered selected sidebar item, while the exported

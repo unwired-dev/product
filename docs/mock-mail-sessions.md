@@ -160,8 +160,9 @@ the Thread's row, and Account reopens Settings on its list of destinations. On
 iPad, which the journey starts in Portrait, Mailboxes stays hidden beside the 391pt
 list; the flat Thread scrolls to Crew 5, the list opens Crew 6 under the reader's
 toolbar, Reply All docks a 442×720pt reply beneath it (#2411), a search for
-"Trail" shows Top Results, and Show Sidebar leads to Settings, each captured for
-the iPad Portrait frames (#2361). Rotating to Landscape and back keeps Crew 5 on
+"Trail" shows Crew 6 directly under Top Results, above the date divider, in Portrait
+and Landscape (#2372), and Show Sidebar leads to Settings, each captured for
+the iPad frames (#2361). Rotating to Landscape and back keeps Crew 5 on
 screen in the Thread, and keeps Crew 6 selected in the list with its reader
 scrolled to note 20. Landscape shows Mailboxes beside the list; back in Portrait
 each returns to its place and Mailboxes hides. A reply typed

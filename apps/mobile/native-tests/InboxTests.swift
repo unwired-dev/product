@@ -2518,10 +2518,26 @@ final class InboxTests: XCTestCase {
     type("Trail", into: search)
     press("\n", in: app)
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-    XCTAssertTrue(
-      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Top Results"))
-        .firstMatch.waitForExistence(timeout: 10))
+    // #2372: the newest match sits directly under Top Results, above the rest's date section.
+    let results = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Top Results"))
+      .firstMatch
+    XCTAssertTrue(results.waitForExistence(timeout: 10))
+    let divider = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label == %@", "October 2025")).firstMatch
+    let second = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Crew 5."))
+      .firstMatch
+    func topMatchPlaced() {
+      waitUntil {
+        selected.frame.minY >= results.frame.maxY && divider.frame.minY >= selected.frame.maxY
+          && second.frame.minY >= divider.frame.maxY
+      }
+    }
+    topMatchPlaced()
     attachScreen("Portrait Search Results", of: app, to: self)
+    rotate(app, to: .landscapeLeft)
+    topMatchPlaced()
+    attachScreen("Landscape Search Results", of: XCUIScreen.main, to: self)
+    rotate(app, to: .portrait)
     closeSearch(app).tap()
     showSidebar(app)
     let settings = app.buttons["Settings"].firstMatch

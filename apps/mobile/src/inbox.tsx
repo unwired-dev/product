@@ -109,7 +109,7 @@ import {
   useReloadMailboxes,
   useSavedBodies,
 } from './mailbox.tsx';
-import { MovingRow, useRowMotion } from './organize-motion.tsx';
+import { dividerBelow, MovingRow, useRowMotion } from './organize-motion.tsx';
 import { OrganizeStatus, OrganizeToast } from './organize-status.tsx';
 import {
   OutboxRow,
@@ -1168,6 +1168,9 @@ export function Inbox({
   });
   // The rows the list shows, with leaving rows beside their former neighbours.
   const placed = motion.place();
+  // iPad search draws the first section's divider beneath its first row, the top match, which keeps
+  // its section and so its cell when another match takes its place.
+  const topSection = topSectionOf(placed, searching);
   const list =
     useRef<
       SectionList<
@@ -1490,6 +1493,7 @@ export function Inbox({
                 ) : null;
               }
               return section.key === 'saved' ||
+                section === topSection ||
                 first === undefined ||
                 !('message' in first) ? null : (
                 <DateDivider
@@ -1590,6 +1594,11 @@ export function Inbox({
             ListFooterComponent={footer}
             ListFooterComponentStyle={styles.listFooter}
             renderItem={({ item, section, index }) => {
+              const divider = dividerBelow(
+                item,
+                { section, topSection },
+                (row) => motion.motionOf(rowKey(row)),
+              );
               if ('outbox' in item) {
                 const { draft, invitation } = item.outbox;
                 return (
@@ -1646,10 +1655,11 @@ export function Inbox({
                     now={now}
                     // The next day's divider follows a day's last row.
                     beforeDivider={
-                      index === section.data.length - 1 &&
-                      placed[placed.indexOf(section) + 1]?.key.startsWith(
-                        'saved\n',
-                      ) === true
+                      divider !== undefined ||
+                      (index === section.data.length - 1 &&
+                        placed[placed.indexOf(section) + 1]?.key.startsWith(
+                          'saved\n',
+                        ) === true)
                     }
                     query={searching ? searched : undefined}
                     onSelect={() => {
@@ -1677,6 +1687,11 @@ export function Inbox({
                         ? undefined
                         : savedStatus(t, saved?.get(resultKey(item)))
                     }
+                  />
+                  <TopMatchDivider
+                    below={divider}
+                    receivedAt={item.message.receivedAt}
+                    now={now}
                   />
                 </MovingRow>
               );
@@ -1711,6 +1726,30 @@ export function Inbox({
         </View>
       </SafeAreaView>
     </View>
+  );
+}
+
+function topSectionOf<S extends Readonly<{ key: string }>>(
+  placed: readonly S[],
+  searching: boolean,
+) {
+  return searching
+    ? placed.find(({ key }) => key.startsWith('saved\n'))
+    : undefined;
+}
+
+function TopMatchDivider({
+  below,
+  ...divider
+}: {
+  readonly below: ReturnType<typeof dividerBelow>;
+} & ComponentProps<typeof DateDivider>) {
+  return below === undefined ? null : (
+    <MovingRow
+      motion={below.motion}
+      onSettled={() => undefined}>
+      <DateDivider {...divider} />
+    </MovingRow>
   );
 }
 
