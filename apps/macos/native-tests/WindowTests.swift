@@ -709,6 +709,87 @@ final class WindowTests: XCTestCase {
     shows(0)
   }
 
+  // #3261: the Draft editor page nests list items as the current composer does: the format bar,
+  // Format › Increase Indent and Decrease Indent, and Tab and Shift-Tab, one Undo step each.
+  func testDraftEditorListIndent() throws {
+    try draftEditorListIndent(appearance: "Light")
+  }
+
+  func testDraftEditorListIndentDark() throws {
+    try draftEditorListIndent(appearance: "Dark")
+  }
+
+  private func draftEditorListIndent(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    let body = window.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    body.click()
+    body.typeText("Plan")
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Seats")
+    XCTAssertTrue(webText("Seats", in: window).waitForExistence(timeout: 10))
+    let outdent = window.buttons["Outdent"]
+    let indent = window.buttons["Indent"]
+    XCTAssertFalse(outdent.isEnabled)
+    XCTAssertFalse(indent.isEnabled)
+    window.buttons["Bulleted List"].click()
+    // Which of them the page allows, and how far the item's text has moved in.
+    func level(_ outdents: Bool, _ indents: Bool) {
+      waitUntil { outdent.isEnabled == outdents && indent.isEnabled == indents }
+    }
+    func left() -> CGFloat { webText("Seats", in: window).frame.minX }
+    level(false, true)
+    let first = left()
+    body.click()
+    app.typeKey(.downArrow, modifierFlags: .command)
+    let format = app.menuBars.menuBarItems["Format"]
+    app.typeKey("]", modifierFlags: .command)
+    level(true, true)
+    XCTAssertGreaterThan(left(), first)
+    attach("Draft editor page List Indent")
+    format.click()
+    format.menuItems["Increase Indent"].click()
+    level(true, false)
+    format.click()
+    XCTAssertFalse(format.menuItems["Increase Indent"].isEnabled)
+    XCTAssertTrue(format.menuItems["Decrease Indent"].isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    attach("Draft editor page List Indent third level")
+    // One Undo takes back one level; Shift-Tab and Tab outdent and indent; Command-[ outdents.
+    app.typeKey("z", modifierFlags: .command)
+    level(true, true)
+    app.typeKey(.tab, modifierFlags: .shift)
+    level(false, true)
+    XCTAssertEqual(left(), first, accuracy: 1)
+    app.typeKey(.tab, modifierFlags: [])
+    level(true, true)
+    app.typeKey("[", modifierFlags: .command)
+    level(false, true)
+    indent.click()
+    level(true, true)
+  }
+
   // #2350: Send stays unavailable until the Draft has a complete recipient, and To says why.
   func testSendBlockedReason() throws {
     try sendBlockedReason(appearance: "Light")

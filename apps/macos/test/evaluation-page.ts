@@ -98,6 +98,7 @@ export function simulatedPage(
       marks?: readonly string[];
       kind?: string;
       undo?: boolean;
+      indents?: Readonly<{ outdent: boolean; indent: boolean }>;
       // The caret's line and its /, which the page reports while that line starts with a slash.
       caret?: Readonly<{ top: number; bottom: number; left: number }>;
       restored?: true;
@@ -120,6 +121,7 @@ export function simulatedPage(
             kind: 'paragraph',
             undo: revision > 0,
             redo: false,
+            indents: { outdent: false, indent: false },
             ...state,
           }),
         },

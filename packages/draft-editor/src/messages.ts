@@ -45,6 +45,11 @@ const PageMessageSchema = Schema.fromJsonString(
       kind: BlockKindSchema,
       undo: Schema.Boolean,
       redo: Schema.Boolean,
+      // Whether Outdent and Indent can move the selected list items, as in the current composer.
+      indents: Schema.Struct({
+        outdent: Schema.Boolean,
+        indent: Schema.Boolean,
+      }),
       // An Undo or Redo made this edit, not typing.
       restored: Schema.optionalKey(Schema.Literal(true)),
       // The host's replacement computed from this revision made this edit.
@@ -86,6 +91,8 @@ export const decodeMessage = (message: string) =>
 export type Command =
   | Readonly<{ type: 'mark'; mark: typeof MarkSchema.Type }>
   | Readonly<{ type: 'block'; kind: typeof BlockKindSchema.Type }>
+  // Moves every selected list item one level in or out, as one undoable edit.
+  | Readonly<{ type: 'indent'; direction: 'indent' | 'outdent' }>
   | Readonly<{ type: 'undo' }>
   | Readonly<{ type: 'redo' }>
   // Ends editing in the page, which hides the software keyboard, or resumes it at the selection.

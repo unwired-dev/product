@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 
 // The composer's JavaScript owns the body's Semantic Document, but its render reaches the text view
@@ -229,10 +230,12 @@ void UnwiredForgetComposerTyping(NSString *identifier)
   if ([identifier isEqualToString:composer]) forget(TypingAwaitingText);
 }
 
-// The key window's focused composer body, as its testID; nil when another view has focus.
+// The key window's focused composer body, as its testID, a text view or the Draft editor page's web
+// view; nil when another view has focus.
 NSString *UnwiredFocusedComposerBody(void)
 {
   id responder = NSApp.keyWindow.firstResponder;
+  if ([responder isKindOfClass:WKWebView.class]) return composerOf(responder);
   if (![responder isKindOfClass:NSTextView.class] || [responder isFieldEditor]) return nil;
   return composerOf(responder);
 }

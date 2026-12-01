@@ -13,6 +13,10 @@ import type { EditorView } from '@tiptap/pm/view';
 
 import { formatStyleOf } from '@private-email/mail-core/body-display';
 import { vettedHref } from '@private-email/mail-core/link-inspection';
+import {
+  isListKind,
+  listLevels,
+} from '@private-email/mail-core/semantic-document';
 import { Editor, Extension, Mark, Node } from '@tiptap/core';
 import Blockquote from '@tiptap/extension-blockquote';
 import Bold from '@tiptap/extension-bold';
@@ -424,8 +428,104 @@ const selectTableBefore = ({ state, view }: TiptapEditor) => {
   return true;
 };
 
-// Table editing: Tab between cells, Backspace after a table selects it and a second deletes it as
-// one Undo step, and the cell holding the caret is outlined. No edit puts an Inline Image in a cell.
+// Whether the host's Slash Command Menu shows.
+let menuOpen = false;
+
+// The block kinds of every selected textblock.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const kindsIn = ({ state }: TiptapEditor) => {
+  const kinds = new Set<BlockKind>();
+  const { from, to } = state.selection;
+  state.doc.nodesBetween(from, to, (node, position) => {
+    if (node.isTextblock) {
+      kinds.add(kindAt(state.doc.resolve(position + 1)));
+    }
+    return !node.isTextblock;
+  });
+  return kinds;
+};
+
+// The selected list items' positions and levels. As in the current composer, a selection ending at
+// the start of a line stops at the line before.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state is a class; this only reads it.
+const selectedItems = ({ doc, selection }: EditorState) => {
+  const items = new Map<number, number>();
+  for (const { $from, $to } of selection.ranges) {
+    doc.nodesBetween($from.pos, $to.pos, (node, position, parent) => {
+      const start = position + 1;
+      if (
+        node.isTextblock &&
+        parent?.type.name === 'listItem' &&
+        ($from.pos >= start || $to.pos > start)
+      ) {
+        items.set(position - 1, Number(parent.attrs.indent));
+      }
+      return !node.isTextblock;
+    });
+  }
+  return items;
+};
+
+// Whether Outdent and Indent can move the selected list items: there are some, and each stays
+// within the list's levels.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const indentsAt = ({ state }: TiptapEditor) => {
+  const levels = [...selectedItems(state).values()];
+  return {
+    outdent: levels.length > 0 && levels.every((level) => level > 0),
+    indent:
+      levels.length > 0 && levels.every((level) => level < listLevels - 1),
+  };
+};
+
+// Moves every selected list item one level in or out, as one edit, unless one would leave the
+// list's levels.
+const indentItems = (
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this dispatches through its view.
+  editor: TiptapEditor,
+  direction: 'indent' | 'outdent',
+) => {
+  if (!indentsAt(editor)[direction]) {
+    return;
+  }
+  const { tr } = editor.state;
+  for (const [position, level] of selectedItems(editor.state)) {
+    tr.setNodeAttribute(
+      position,
+      'indent',
+      level + (direction === 'indent' ? 1 : -1),
+    );
+  }
+  editor.view.dispatch(tr.scrollIntoView());
+};
+
+// Whether the page edits `selection` as text: selected cells and a selected table are the table
+// editing's and ProseMirror's.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
+const editsAsText = (selection: Selection) =>
+  !(selection instanceof CellSelection) &&
+  !(selection instanceof NodeSelection && selection.node.isBlock);
+
+// Tab and Shift-Tab in a list, also at its first or last level, where they change nothing. A selected
+// table, whose cells may hold lists, keeps both keys' own meaning.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this dispatches through its view.
+const tabInList = (editor: TiptapEditor, direction: 'indent' | 'outdent') => {
+  const [kind] = kindsIn(editor);
+  if (
+    kind === undefined ||
+    !isListKind(kind) ||
+    menuOpen ||
+    !editsAsText(editor.state.selection)
+  ) {
+    return false;
+  }
+  indentItems(editor, direction);
+  return true;
+};
+
+// Table editing: Tab between cells, else in a list, Backspace after a table selects it and a second
+// deletes it as one Undo step, and the cell holding the caret is outlined. No edit puts an Inline
+// Image in a cell.
 const Tables = Extension.create({
   name: 'draftTables',
   // Ahead of the list item's own Tab.
@@ -435,8 +535,9 @@ const Tables = Extension.create({
     return tableRole === undefined ? {} : { tableRole };
   },
   addKeyboardShortcuts: () => ({
-    Tab: ({ editor }) => nextCell(editor, 1),
-    'Shift-Tab': ({ editor }) => nextCell(editor, -1),
+    Tab: ({ editor }) => nextCell(editor, 1) || tabInList(editor, 'indent'),
+    'Shift-Tab': ({ editor }) =>
+      nextCell(editor, -1) || tabInList(editor, 'outdent'),
     Backspace: ({ editor }) => selectTableBefore(editor),
   }),
   addProseMirrorPlugins: () => [
@@ -503,20 +604,6 @@ const setKind = (chain: Chain, kind: BlockKind) => {
     }
     return true;
   });
-};
-
-// The block kinds of every selected textblock.
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
-const kindsIn = ({ state }: TiptapEditor) => {
-  const kinds = new Set<BlockKind>();
-  const { from, to } = state.selection;
-  state.doc.nodesBetween(from, to, (node, position) => {
-    if (node.isTextblock) {
-      kinds.add(kindAt(state.doc.resolve(position + 1)));
-    }
-    return !node.isTextblock;
-  });
-  return kinds;
 };
 
 // Sets every selected block to `kind`, or to paragraphs when they all have it, as the current
@@ -718,13 +805,6 @@ const flatDelete = (tr: Transaction, from: number, to: number) => {
   tr.setSelection(TextSelection.create(tr.doc, start - shift));
   tr.setMeta('preventClearDocument', true);
 };
-
-// Whether the page edits `selection` as text: selected cells and a selected table are the table
-// editing's and ProseMirror's.
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
-const editsAsText = (selection: Selection) =>
-  !(selection instanceof CellSelection) &&
-  !(selection instanceof NodeSelection && selection.node.isBlock);
 
 // Whether `selection` is a table or cells, or has an end in a cell.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
@@ -1303,7 +1383,6 @@ const DraftBehavior = Extension.create<unknown, { typing: boolean }>({
 // While the host's Slash Command Menu shows, Return, Tab, Up Arrow, Down Arrow and Escape reach the
 // host, which chooses, moves or closes, instead of editing, ahead of every other key handler.
 // Leaving the body closes the menu as Escape does, even one the host opened as the body left.
-let menuOpen = false;
 const postKey = (key: string) => {
   globalThis.ReactNativeWebView?.postMessage(
     JSON.stringify({ type: 'key', key }),
@@ -1409,6 +1488,7 @@ if (draftEditor !== undefined && element !== null) {
       kind: [...kindsIn(editor)][0] ?? 'paragraph',
       undo: editor.can().undo(),
       redo: editor.can().redo(),
+      indents: indentsAt(editor),
       ...(slashLine === undefined
         ? {}
         : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),
@@ -1658,6 +1738,8 @@ if (draftEditor !== undefined && element !== null) {
       editor.commands.toggleMark(tiptapMarks[command.mark]);
     } else if (command.type === 'block') {
       setBlockKind(editor, command.kind);
+    } else if (command.type === 'indent') {
+      indentItems(editor, command.direction);
     } else if (command.type === 'undo') {
       editor.commands.undo();
     } else if (command.type === 'redo') {

@@ -2,6 +2,7 @@ import { ok } from 'node:assert/strict';
 
 import type { TurboModule } from 'react-native';
 
+import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
@@ -24,6 +25,7 @@ import {
 import { App, alex, registration } from './evaluation-app.tsx';
 import { answer, press, simulatedPage } from './evaluation-page.ts';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
+import { injectedScripts } from './webview.tsx';
 
 // What a `registration-draft-editor` build substitutes; the page itself runs only in WebKit.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -515,11 +517,13 @@ describe('evaluation composer lifetime', () => {
         addListener: () => void;
         removeListeners: () => void;
         guardClose: () => void;
+        setComposerIndents: () => void;
         recordPageProbe: ReturnType<typeof jest.fn>;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       guardClose: () => undefined,
+      setComposerIndents: () => undefined,
       recordPageProbe: jest.fn(),
     };
     const registry = commandModule(menu);
@@ -563,6 +567,7 @@ describe('evaluation composer lifetime', () => {
         removeListeners: () => void;
         saveFocus: () => void;
         restoreFocus: () => void;
+        setComposerIndents: () => void;
         guardClose: ReturnType<typeof jest.fn>;
         finishClose: ReturnType<typeof jest.fn>;
       }> = {
@@ -570,6 +575,7 @@ describe('evaluation composer lifetime', () => {
       removeListeners: () => undefined,
       saveFocus: () => undefined,
       restoreFocus: () => undefined,
+      setComposerIndents: () => undefined,
       guardClose: jest.fn(),
       finishClose: jest.fn(),
     };
@@ -633,6 +639,65 @@ describe('evaluation composer lifetime', () => {
         { kind: 'paragraph', spans: [{ text: 'Keep this Draft' }] },
       ]);
       expect(menu.guardClose).toHaveBeenLastCalledWith('inbox-window-', false);
+    } finally {
+      registry.mockRestore();
+    }
+  });
+
+  it('offers Format › Increase Indent and Decrease Indent as the page reports, for this page only', async () => {
+    expect.hasAssertions();
+    const indents = jest.fn<undefined, [string, boolean, boolean]>();
+    const menu: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        guardClose: () => void;
+        setComposerIndents: typeof indents;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      guardClose: () => undefined,
+      setComposerIndents: indents,
+    };
+    const registry = commandModule(menu);
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await render(<App drafts={drafts} />);
+      await press('New Message');
+      const offered = () => indents.mock.calls.at(-1);
+      expect(offered()?.slice(1)).toStrictEqual([false, false]);
+      const { report } = simulatedPage();
+      await report({
+        kind: 'bulleted',
+        indents: { outdent: true, indent: false },
+      });
+      // The identifier that native code finds around the focused web view.
+      const body: unknown = screen.getByTestId(/^composer-body/u).props.testID;
+      expect(offered()).toStrictEqual([body, true, false]);
+      const choose = async (target: unknown) => {
+        await act(async () => {
+          DeviceEventEmitter.emit('indent', {
+            body: target,
+            direction: 'outdent',
+          });
+        });
+      };
+      injectedScripts.length = 0;
+      await choose('composer-body-another');
+      expect(injectedScripts).toStrictEqual([]);
+      await choose(body);
+      expect(injectedScripts).toStrictEqual([
+        commandScript({ type: 'indent', direction: 'outdent' }),
+      ]);
+      // A stopped page takes no command, so neither item is offered.
+      await act(async () => {
+        await fireEvent(
+          screen.getByTestId('message-webview'),
+          'contentProcessDidTerminate',
+        );
+      });
+      expect(offered()?.slice(1)).toStrictEqual([false, false]);
     } finally {
       registry.mockRestore();
     }

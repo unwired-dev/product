@@ -195,6 +195,7 @@ describe('the Tiptap evaluation composer', () => {
             kind: 'paragraph',
             undo: true,
             redo: false,
+            indents: { outdent: false, indent: false },
           }),
         },
       });
@@ -386,7 +387,19 @@ describe('the Tiptap evaluation composer', () => {
         spans: [{ text: 'lets ', marks: ['bold'] }, { text: 'meet friday' }],
       },
     ];
-    await report({ document: body, marks: ['bold'], kind: 'numbered' });
+    for (const name of ['Outdent', 'Indent']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    await report({
+      document: body,
+      marks: ['bold'],
+      kind: 'numbered',
+      indents: { outdent: false, indent: true },
+    });
+    // The page says which of them the selected list items allow.
+    expect(screen.getByRole('button', { name: 'Outdent' })).toBeDisabled();
+    await press('Indent');
+    expect(lastCommand()).toBe(sent({ type: 'indent', direction: 'indent' }));
     expect(screen.getByRole('button', { name: 'Bold' })).toBeSelected();
     expect(
       screen.getByRole('button', { name: 'Numbered List' }),
@@ -531,6 +544,8 @@ describe('the Tiptap evaluation composer', () => {
     expect(menuGroups('More Lists and Links')).toStrictEqual([
       [
         ['Numbered List', 'list.number', undefined],
+        ['Outdent', 'decrease.indent', true],
+        ['Indent', 'increase.indent', true],
         ['Edit Link', 'link', true],
       ],
       [
@@ -811,6 +826,7 @@ describe('the Tiptap evaluation composer', () => {
               kind: 'paragraph',
               undo: true,
               redo: false,
+              indents: { outdent: false, indent: false },
             }),
           },
         });
