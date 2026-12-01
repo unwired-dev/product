@@ -1,23 +1,33 @@
-import { radius } from '@private-email/mail-core/theme';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  buttonStyle,
+  contentShape,
+  disabled as inactive,
+  shapes,
+  accessibilityLabel as spokenLabel,
+  accessibilityValue as spokenValue,
+} from '@expo/ui/swift-ui/modifiers';
+import { StyleSheet, Text, View } from 'react-native';
 
+import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
-  target: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
-  // A reader action's capsule reaches past its label, which stays aligned with the text around it.
-  outset: { marginHorizontal: -8 },
-  capsule: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.control,
-    borderCurve: 'continuous',
+  target: {
+    flexGrow: 1,
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
   },
+  composer: { paddingHorizontal: 8 },
+  hidden: { opacity: 0 },
 });
 
-// A text button: pressed fills, disabled greys. Composer actions are padded
-// controls at the body size of its fields.
+// A text button, the system button with its text as the label (#3269). Disabled greys; composer
+// actions are padded controls at the body size of its fields. React Native lays the text out, and
+// the button, drawn over it, takes its place and size: a new width or text size resizes both. The
+// system dims a disabled button's label below the frames' grey, so then the text beneath shows.
 export function Action({
   label,
   accessibilityLabel,
@@ -36,39 +46,55 @@ export function Action({
   readonly variant?: 'reader' | 'composer';
 }) {
   const colors = usePalette();
+  const { t } = useLocalization();
   let color = destructive ? colors.statusDestructive : colors.accentInk;
   if (disabled) {
     color = colors.textSecondary;
   }
+  const composer = variant === 'composer';
+  const text = (
+    <Text
+      style={[composer ? textStyles.body : textStyles.subheadline, { color }]}>
+      {label}
+    </Text>
+  );
+  const target = [styles.target, composer && styles.composer];
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled, expanded }}
-      disabled={disabled}
-      focusable
-      onPress={onPress}
-      style={styles.target}>
-      {({ pressed }) => (
-        <View
-          style={[
-            styles.capsule,
-            variant === 'composer' ? null : styles.outset,
-            {
-              backgroundColor: pressed
-                ? colors.accentSelectionSubtle
-                : 'transparent',
-            },
+    // SwiftUI runs the press, outside React Native's responder system. This claims the touch as the
+    // responder, so a scroll view with `handled` taps keeps the keyboard up.
+    <View onStartShouldSetResponder={() => !disabled}>
+      <View
+        accessibilityElementsHidden
+        style={[target, !disabled && styles.hidden]}>
+        {text}
+      </View>
+      <Host
+        ignoreSafeArea="all"
+        style={StyleSheet.absoluteFill}>
+        <SwiftUIButton
+          onPress={onPress}
+          modifiers={[
+            buttonStyle('plain'),
+            contentShape(shapes.rectangle()),
+            inactive(disabled),
+            spokenLabel(accessibilityLabel ?? label),
+            ...(expanded === undefined
+              ? []
+              : [
+                  spokenValue(
+                    t(`common.${expanded ? 'expanded' : 'collapsed'}`),
+                  ),
+                ]),
           ]}>
-          <Text
-            style={[
-              variant === 'composer' ? textStyles.body : textStyles.subheadline,
-              { color },
-            ]}>
-            {label}
-          </Text>
-        </View>
-      )}
-    </Pressable>
+          <RNHostView>
+            <View
+              accessibilityElementsHidden
+              style={[target, disabled && styles.hidden]}>
+              {text}
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
   );
 }

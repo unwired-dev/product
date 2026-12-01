@@ -299,7 +299,10 @@ describe('thread view', () => {
     expect(screen.getByText(/Earlier reply/u)).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Hide Quoted Text' }),
-    ).toBeExpanded();
+    ).toHaveAccessibilityValue({ text: 'Expanded' });
+    expect(
+      screen.getByRole('button', { name: 'Show Quoted Text' }),
+    ).toHaveAccessibilityValue({ text: 'Collapsed' });
 
     await act(async () => {
       await fireEvent.press(
