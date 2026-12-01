@@ -19,6 +19,7 @@ const styles = StyleSheet.create({
     minWidth: 44,
     justifyContent: 'center',
     alignItems: 'flex-start',
+    paddingVertical: 4,
   },
   composer: { paddingHorizontal: 8 },
   hidden: { opacity: 0 },
