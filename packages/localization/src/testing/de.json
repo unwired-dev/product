@@ -39,9 +39,8 @@
   "message": {
     "loading": "Nachricht wird geladen",
     "unavailable": "Nachricht nicht verfügbar",
-    "empty": "Ein wenig Platz für Ihre E-Mails",
+    "empty": "Keine Unterhaltung ausgewählt",
     "chooseAnother": "Wählen Sie eine andere Nachricht im Posteingang.",
-    "select": "Wählen Sie eine Nachricht aus, um mit dem Lesen zu beginnen.",
     "markRead": "Als gelesen markieren",
     "markUnread": "Als ungelesen markieren",
     "count_one": "{{count}} Nachricht",
