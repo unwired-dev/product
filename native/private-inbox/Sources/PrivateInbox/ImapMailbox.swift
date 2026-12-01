@@ -68,6 +68,8 @@ struct ImapEnvelope: Sendable, Equatable {
   let flags: [String]
   // Milliseconds since 1970: the server's internal date, else the Date header.
   let received: Double
+  // Milliseconds since 1970: the envelope's date, where it names one.
+  var sent: Double?
   let size: Int
   let sender: String
   let address: String
@@ -378,6 +380,7 @@ struct SwiftMailImap: ImapProvider {
     let date = info.internalDate ?? info.date ?? Date(timeIntervalSince1970: 0)
     return ImapEnvelope(
       uid: uid, flags: info.flags.map(flag), received: (date.timeIntervalSince1970 * 1000).rounded(),
+      sent: info.date.map { ($0.timeIntervalSince1970 * 1000).rounded() },
       size: info.size ?? 0, sender: from?.name ?? from?.address ?? info.from ?? "",
       address: from?.address ?? "", subject: info.subject ?? "",
       recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address))
@@ -514,11 +517,13 @@ extension RegistrationStore {
   }
 
   nonisolated static func envelopeReply(_ envelope: ImapEnvelope) -> [String: Any] {
-    [
+    var reply: [String: Any] = [
       "uid": Double(envelope.uid), "flags": envelope.flags, "received": envelope.received,
       "size": Double(envelope.size), "sender": envelope.sender, "address": envelope.address,
       "subject": envelope.subject, "recipients": envelope.recipients,
     ]
+    if let sent = envelope.sent { reply["sent"] = sent }
+    return reply
   }
 
   // The raw message as standard base64.

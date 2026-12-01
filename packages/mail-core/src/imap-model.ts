@@ -1,6 +1,7 @@
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 import * as Schema from 'effect/Schema';
+import * as Struct from 'effect/Struct';
 
 import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
@@ -50,9 +51,15 @@ const ImapMessageSchema = Schema.Struct({
   unread: Schema.Boolean,
   // The \Flagged flag, shown as Gmail's star; absent from caches saved before it was kept.
   flagged: Schema.optionalKey(Schema.Boolean),
-  // The To, Cc and Bcc addresses of Sent mail, each once; empty when it names none. Absent for other
-  // mail and for Sent mail stored before they were kept, whose recipients are unknown.
+  // The To, Cc and Bcc addresses of Sent mail, each once; empty when it names none, and in the
+  // history of a folder it was moved out of. Absent for other mail and for Sent mail stored before
+  // they were kept, whose recipients are unknown.
   recipients: Schema.optionalKey(Schema.Array(Schema.String)),
+  // When Sent mail was sent, or received where its envelope names no such time; beside `recipients`,
+  // and absent where they were kept before it.
+  sentAt: Schema.optionalKey(Schema.String),
+  // The \Draft flag; absent from rows saved before it was kept.
+  draft: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ImapMessage = typeof ImapMessageSchema.Type;
 
@@ -168,6 +175,7 @@ const CacheSchema = Schema.Struct({
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   address: Schema.NonEmptyString,
   generation: Schema.NonEmptyString,
+  owner: Schema.optionalKey(Schema.NonEmptyString),
   document: Schema.NullOr(Schema.String),
   availability: Schema.optionalKey(Schema.Literal('retry')),
 });
@@ -287,6 +295,8 @@ const EnvelopeSchema = Schema.Struct({
   sender: Schema.String,
   address: Schema.String,
   subject: Schema.String,
+  // When the sender says it was sent; absent where it doesn't. Kept of Sent mail only.
+  sent: Schema.optionalKey(Schema.Finite),
   // The addresses in its To, Cc and Bcc; dropped unless it is Sent mail.
   recipients: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -387,12 +397,23 @@ export const ofOtherGeneration = (
 };
 
 const flagged = String.raw`\flagged`;
+const draft = String.raw`\draft`;
 
-// The read state and star the message's flags give it.
+// The read state, star and draft mark the message's flags give it.
 const flagsOf = (flags: readonly string[]) => {
   const set = new Set(flags.map((flag) => flag.toLowerCase()));
-  return { unread: !set.has(seen), flagged: set.has(flagged) };
+  return {
+    unread: !set.has(seen),
+    flagged: set.has(flagged),
+    ...(set.has(draft) ? { draft: true as const } : {}),
+  };
 };
+
+// A message with the flags the server gives it now.
+const withFlags = (
+  message: ImapMessage,
+  flags: readonly string[],
+): ImapMessage => ({ ...Struct.omit(message, ['draft']), ...flagsOf(flags) });
 
 // A message with a flag change shown: read state or the star.
 export const withFlag = (
@@ -402,6 +423,14 @@ export const withFlag = (
   kind === 'read' || kind === 'unread'
     ? { ...message, unread: kind === 'unread' }
     : { ...message, flagged: kind === 'star' };
+
+// The last instant of the years an ISO instant writes with four digits, which sort as text.
+const lastSent = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+// When Sent mail was sent: its envelope's date, unless it names none or one no row can order by.
+const sentAt = ({ sent, received }: Envelope) =>
+  new Date(
+    sent !== undefined && sent >= 0 && sent <= lastSent ? sent : received,
+  ).toISOString();
 
 // A listed message from its envelope in the folder at that UIDVALIDITY.
 export const listedMessage = (
@@ -421,7 +450,10 @@ export const listedMessage = (
   ...flagsOf(message.flags),
   ...(message.recipients === undefined
     ? {}
-    : { recipients: recipientAddresses(message.recipients) }),
+    : {
+        recipients: recipientAddresses(message.recipients),
+        sentAt: sentAt(message),
+      }),
 });
 
 // Newest UID first: the order a folder's arrivals take, which trims the cache window.
@@ -456,9 +488,7 @@ export function applyFolderRead(
     ? []
     : cached.messages.flatMap((message) => {
         const current = flags.get(message.uid);
-        return current === undefined
-          ? []
-          : [{ ...message, ...flagsOf(current) }];
+        return current === undefined ? [] : [withFlags(message, current)];
       });
   const known = new Set(kept.map(({ uid }) => uid));
   const merged = Arr.sort(
@@ -471,6 +501,30 @@ export function applyFolderRead(
     messages: newestFirst(merged),
   };
 }
+
+// A message as the history of a folder it left keeps it.
+export const withoutRecipients = (message: ImapMessage): ImapMessage => ({
+  ...message,
+  recipients: [],
+});
+
+// What a read learned of the cached rows: those gone, and those whose \Draft flag changed.
+export const revisions = (
+  cached: FolderCache | undefined,
+  read: FolderRead,
+) => {
+  const flags = new Map(read.flags.map(({ uid, flags: set }) => [uid, set]));
+  const revised = new Map<number, (message: ImapMessage) => ImapMessage>();
+  for (const row of read.reset ? [] : (cached?.messages ?? [])) {
+    const current = flags.get(row.uid);
+    if (current === undefined) {
+      revised.set(row.uid, withoutRecipients);
+    } else if (withFlags(row, current).draft !== row.draft) {
+      revised.set(row.uid, (message) => withFlags(message, current));
+    }
+  }
+  return revised;
+};
 
 // The unread mail a read brought newly into the folder: UIDs from the cached UIDNEXT on, under the
 // same UIDVALIDITY, with an INTERNALDATE no earlier than the previous read began. A first listing,
