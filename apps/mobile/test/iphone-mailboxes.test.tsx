@@ -933,7 +933,7 @@ describe('iPhone Mailboxes', () => {
     await act(mailboxes.load);
     expect([
       app.queryAllByText(/@example\.invalid/u),
-      app.queryAllByText(/needs attention/u),
+      app.queryAllByText(/needs attention/u, { includeHiddenElements: true }),
     ]).toStrictEqual([[], []]);
     await app.unmount();
   });
