@@ -194,6 +194,17 @@ function usePageSlashMenu(
   };
 }
 
+// Format › Increase Indent and Decrease Indent act on this editor's page.
+function usePageIndentMenu(
+  body: string,
+  page: PageState | undefined,
+  run: (command: Command) => void,
+) {
+  useIndentMenu(body, page?.indents ?? noIndents, (direction) => {
+    run({ type: 'indent', direction });
+  });
+}
+
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save on Close, as in Mail; Don't Save removes the Draft. Unsaved
@@ -909,10 +920,7 @@ function EvaluationEditor({
   const { quoted: _quoted, ...owned } = draft;
   // Controls appear once the page reports that it is ready for commands.
   const shown = stopped || closing === 'saving' ? undefined : pageState;
-  // Format › Increase Indent and Decrease Indent act on this editor's page.
-  useIndentMenu(bodyID, shown?.indents ?? noIndents, (direction) => {
-    run({ type: 'indent', direction });
-  });
+  usePageIndentMenu(bodyID, shown, run);
   const sender = (
     <SendingMailbox
       draft={draft}
