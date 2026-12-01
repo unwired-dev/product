@@ -990,9 +990,9 @@ function Connection({
     limit === undefined
       ? connectionStatus(t, mailbox, now)
       : limitStatus(t, limit, { time: format, popover });
-  // Try Again stays unavailable until the time Gmail named.
   // The row action wraps within half the row, so the title stays beside it at large text sizes.
   const [row, setRow] = useState<number>();
+  // Try Again stays unavailable until the time Gmail named.
   const waiting =
     limit?.until !== undefined && now < Date.parse(limit.until)
       ? limit.until
