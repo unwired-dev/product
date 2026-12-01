@@ -549,10 +549,11 @@ export function SyncStatusCapsule({
         motion.style,
       ]}>
       <Glass cornerRadius={height / 2} />
-      {/* A hosted label is bounded by its old size, so another state, text size, width or longer
-          text takes fresh hosts. Its length, unlike the text, keeps them while the percentage ticks. */}
+      {/* A hosted label keeps its old size in another state or at another text size or width, and
+          the paused one, which hugs its text, in other text: fresh hosts measure it again. A
+          percentage that ticks keeps its button. */}
       <CapsuleStatus
-        key={`${fontScale} ${width} ${said.kind} ${(said.spoken ?? said.label).length}`}
+        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined}`}
         said={said}
         onShowDetails={() => {
           setDetails(true);
@@ -665,9 +666,13 @@ function CapsuleButton({
   return (
     <View
       style={style}
-      onLayout={({ nativeEvent }) => {
-        setFilled(Math.round(nativeEvent.layout.width));
-      }}>
+      onLayout={
+        hugs
+          ? undefined
+          : ({ nativeEvent }) => {
+              setFilled(Math.round(nativeEvent.layout.width));
+            }
+      }>
       {/* The capsule already clears the safe area; a second inset would move the label. */}
       <Host
         key={hugs ? undefined : filled}
