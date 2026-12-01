@@ -44,6 +44,7 @@ import type {
 } from './message-body.ts';
 import type { ChosenFolders } from './registration-snapshot.ts';
 import type { NativeRemoteContentCache } from './remote-content-loader.ts';
+import type { LatestSent } from './sent-history.ts';
 
 import {
   createAttachmentDownloads,
@@ -101,8 +102,10 @@ import {
   messageId,
   newestFirst,
   ofOtherGeneration,
+  revisions,
   window,
   withFlag,
+  withoutRecipients,
 } from './imap-model.ts';
 import {
   createBodyLoads,
@@ -113,6 +116,7 @@ import {
 } from './inbox-store.ts';
 import { inlineImageLimits } from './inline-images.ts';
 import { withResponse } from './invitation-record.ts';
+import { sameMailbox } from './mailbox-document.ts';
 import { SyncFailure } from './mailbox-read.ts';
 import {
   bodyParts,
@@ -136,6 +140,7 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
+import { latestSentIn, savedImapSent } from './sent-history.ts';
 
 export { applyFolderRead, inboxFolder } from './imap-model.ts';
 export type {
@@ -155,6 +160,7 @@ export interface NativeImapMailbox
     Pick<
       NativeGmailMailbox,
       | 'openMailbox'
+      | 'openCachedMailbox'
       | 'commitMailbox'
       | 'openMailboxSegment'
       | 'openMessageBody'
@@ -598,6 +604,7 @@ const refusal = (
 type Scope = Readonly<{
   address: string;
   generation: string;
+  owner?: string;
   lifetime: number;
 }>;
 
@@ -648,6 +655,10 @@ const refused = (kind: ImapFailure['kind']) =>
 const applied = (answer: Answer) =>
   answer.outcome === 'stored' || answer.outcome === 'moved';
 
+// Whether the message left its folder, or had left it before.
+const leftFolder = (answer: Answer) =>
+  answer.outcome === 'moved' || answer.outcome === 'absent';
+
 // The folder an applied move delivered the message to.
 const deliveredTo = (change: ImapPending, answer: Answer) =>
   moves(change.action) && applied(answer)
@@ -665,7 +676,7 @@ const movedTo = (
   answer.uidValidity !== undefined &&
   moves(action)
     ? {
-        ...Struct.omit(message, ['recipients']),
+        ...Struct.omit(message, ['recipients', 'sentAt']),
         id: messageId(action.destination, answer.uidValidity, answer.uid),
         folder: action.destination,
         uidValidity: answer.uidValidity,
@@ -725,7 +736,7 @@ const settledMessages = (
   change: ImapPending,
   answer: Answer,
 ) =>
-  answer.outcome === 'moved' || answer.outcome === 'absent'
+  leftFolder(answer)
     ? messages.filter(({ id }) => id !== change.message.id)
     : messages.map((item) =>
         item.id === change.message.id &&
@@ -1457,6 +1468,7 @@ export function createImapInbox(
     opened = {
       address: cache.address,
       generation: cache.generation,
+      ...(cache.owner === undefined ? {} : { owner: cache.owner }),
       revision: cache.revision,
       lifetime,
     };
@@ -1806,6 +1818,105 @@ export function createImapInbox(
       earlier,
     } satisfies FolderRead;
   });
+  const missingSegment = new ImapFailure({
+    kind: 'failed',
+    cause: 'segment',
+    diagnostic: 'history segment missing',
+  });
+  const storedSegment = Effect.fnUntraced(function* (
+    scope: Pick<Scope, 'address' | 'generation'>,
+    name: string,
+  ) {
+    const { document: text } = yield* decodeCachedBody(
+      yield* call(() => native.openMailboxSegment(scope, name)),
+    ).pipe(Effect.mapError(malformed));
+    return text === null
+      ? Option.none()
+      : Option.some(
+          yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
+        );
+  });
+  // A checkpoint's segment must be readable before an expunge check can replace it.
+  const readSegment = (scope: Scope, name: string) =>
+    storedSegment(scope, name).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(missingSegment),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+  // The downloaded rows of Sent, or of a folder whose history has recipients, as `revised`: each
+  // segment that holds one, saved under a new name. A missing or damaged segment must not hold up
+  // the commit; a locked store does.
+  const revisedSegments = Effect.fnUntraced(function* (
+    scope: Scope,
+    { folder, uidValidity }: Pick<ImapMessage, 'folder' | 'uidValidity'>,
+    revised: ReadonlyMap<number, (message: ImapMessage) => ImapMessage>,
+  ) {
+    const names = new Map<string, string>();
+    const segments: Record<string, string> = {};
+    const sent = imapOwnFolder(document?.folders ?? [], 'sent') === folder;
+    const history = document?.history?.find(
+      (saved) =>
+        (sent || saved.addressed === true) &&
+        saved.folder === folder &&
+        saved.uidValidity === uidValidity,
+    );
+    let left = revised.size;
+    for (const { name: replaced } of history?.segments ?? []) {
+      if (left === 0) {
+        break;
+      }
+      const messages = yield* readSegment(scope, replaced).pipe(
+        Effect.catchIf(
+          ({ kind }) => kind === 'failed' || kind === 'retry',
+          () => Effect.succeed<readonly ImapMessage[]>([]),
+        ),
+      );
+      const held = messages.filter(({ uid }) => revised.has(uid)).length;
+      if (held > 0) {
+        left -= held;
+        const name = yield* segmentName;
+        names.set(replaced, name);
+        segments[name] = yield* encodeSegment(
+          messages.map(
+            (message) => revised.get(message.uid)?.(message) ?? message,
+          ),
+        ).pipe(Effect.mapError(malformed));
+      }
+    }
+    return { names, segments };
+  });
+  // Commits with the revised segments in place of those they replace.
+  const commitRevised = (
+    next: ImapDocument,
+    {
+      names,
+      segments,
+    }: Readonly<{
+      names: ReadonlyMap<string, string>;
+      segments: Readonly<Record<string, string>>;
+    }>,
+  ) => {
+    if (names.size === 0) {
+      return commit(next);
+    }
+    const rewritten: ImapDocument = {
+      ...next,
+      history: (next.history ?? []).map((history) => ({
+        ...history,
+        segments: history.segments.map((segment) => ({
+          ...segment,
+          name: names.get(segment.name) ?? segment.name,
+        })),
+      })),
+    };
+    return commit(rewritten, {
+      segments,
+      keep: historySegmentNames(rewritten),
+    });
+  };
   const synchronizeFolder = Effect.fnUntraced(function* (name: string) {
     const scope = opened;
     if (scope === undefined || document === undefined) {
@@ -1815,6 +1926,11 @@ export function createImapInbox(
     const started = DateTime.formatIso(yield* DateTime.now);
     const read = yield* withSession(scope, (session) =>
       readFolder(scope, { ...session, folder: name }, cached),
+    );
+    const changed = yield* revisedSegments(
+      scope,
+      { folder: name, uidValidity: read.uidValidity },
+      revisions(cached, read),
     );
     if (forgotten || document === undefined) {
       return;
@@ -1830,13 +1946,16 @@ export function createImapInbox(
         synchronizedAt: started,
       },
     };
-    yield* commit({
-      ...current,
-      mailboxes:
-        name === inboxFolder
-          ? [entry, ...rest]
-          : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
-    });
+    yield* commitRevised(
+      {
+        ...current,
+        mailboxes:
+          name === inboxFolder
+            ? [entry, ...rest]
+            : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
+      },
+      changed,
+    );
     retireRestorations(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.
@@ -2148,64 +2267,20 @@ export function createImapInbox(
     }
   };
 
-  // A checkpoint's segment must be readable before an expunge check can replace it.
-  const readSegment = Effect.fnUntraced(function* (scope: Scope, name: string) {
-    const { document: text } = yield* decodeCachedBody(
-      yield* call(() => native.openMailboxSegment(scope, name)),
-    ).pipe(Effect.mapError(malformed));
-    if (text === null) {
-      return yield* new ImapFailure({
-        kind: 'failed',
-        cause: 'segment',
-        diagnostic: 'history segment missing',
-      });
-    }
-    return yield* decodeSegment(text).pipe(Effect.mapError(malformed));
-  });
-  // The downloaded row of a message that left a folder whose history has recipients, without them:
-  // its segment saved under a new name. A segment that cannot be read must not hold up the move.
-  const withoutRecipients = Effect.fnUntraced(function* (
-    scope: Scope,
-    { folder, uidValidity, uid }: ImapMessage,
-  ) {
-    const history = document?.history?.find(
-      (saved) =>
-        saved.addressed === true &&
-        saved.folder === folder &&
-        saved.uidValidity === uidValidity,
-    );
-    for (const { name: replaced } of history?.segments ?? []) {
-      const messages = yield* readSegment(scope, replaced).pipe(
-        Effect.catchIf(
-          ({ kind }) => kind === 'failed',
-          () => Effect.succeed<readonly ImapMessage[]>([]),
-        ),
-      );
-      if (messages.some((message) => message.uid === uid)) {
-        const name = yield* segmentName;
-        const text = yield* encodeSegment(
-          messages.map((message) =>
-            message.uid === uid
-              ? Struct.omit(message, ['recipients'])
-              : message,
-          ),
-        ).pipe(Effect.mapError(malformed));
-        return { replaced, name, text };
-      }
-    }
-    return undefined;
-  });
-
-  // Commits the answer, with the segment it rewrote in place of the one it replaces.
+  // Commits the answer. The downloaded row of a message that left its folder keeps no recipients.
   const commitSettled = Effect.fnUntraced(function* (
     change: ImapPending,
     answer: Answer,
   ) {
     const scope = opened;
     const row =
-      scope === undefined || deliveredTo(change, answer) === undefined
+      scope === undefined || !leftFolder(answer)
         ? undefined
-        : yield* withoutRecipients(scope, change.message);
+        : yield* revisedSegments(
+            scope,
+            change.message,
+            new Map([[change.message.uid, withoutRecipients]]),
+          );
     if (document === undefined) {
       return yield* new ImapFailure({
         kind: 'invalidated',
@@ -2214,24 +2289,7 @@ export function createImapInbox(
       });
     }
     const next = settle(document, change, answer);
-    if (row === undefined) {
-      return yield* commit(next);
-    }
-    const rewritten: ImapDocument = {
-      ...next,
-      history: (next.history ?? []).map((history) => ({
-        ...history,
-        segments: history.segments.map((segment) =>
-          segment.name === row.replaced
-            ? { ...segment, name: row.name }
-            : segment,
-        ),
-      })),
-    };
-    return yield* commit(rewritten, {
-      segments: { [row.name]: row.text },
-      keep: historySegmentNames(rewritten),
-    });
+    return yield* row === undefined ? commit(next) : commitRevised(next, row);
   });
 
   const acceptAnswer = Effect.fnUntraced(function* (
@@ -2664,6 +2722,12 @@ export function createImapInbox(
     scope.lifetime === lifetime &&
     opened?.address === scope.address &&
     opened.generation === scope.generation;
+  // Still the mailbox the caller read, though a restore may have renewed its generation.
+  const owns = (scope: Scope) =>
+    !forgotten &&
+    scope.lifetime === lifetime &&
+    opened !== undefined &&
+    sameMailbox(opened, scope);
   const listed = (id: string) =>
     document?.mailboxes.some(({ cache }) =>
       cache.messages.some((message) => message.id === id),
@@ -2868,6 +2932,52 @@ export function createImapInbox(
       ),
     );
   };
+
+  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
+  // Inbox closed or changed mailbox meanwhile, or without one Sent folder, answers nothing.
+  const latestSent = Effect.fnUntraced(function* (address: string) {
+    const scope = opened;
+    if (scope === undefined) {
+      // The saved mail was never read.
+      return state.kind === 'locked' || state.kind === 'failed'
+        ? ({ kind: 'failed' } satisfies LatestSent)
+        : undefined;
+    }
+    const answer = yield* latestSentIn(address, {
+      open: decoded(() => native.openCachedMailbox(), decodeCache).pipe(
+        Effect.flatMap((cache) =>
+          cache.document !== null && sameMailbox(cache, scope)
+            ? decodeDocument(cache.document).pipe(
+                Effect.mapError(malformed),
+                Effect.map((stored) => ({
+                  cache,
+                  sent: savedImapSent(stored),
+                })),
+              )
+            : Effect.undefined,
+        ),
+      ),
+      // A foreground restore renews the generation of the same mailbox; it is opened again.
+      read: (cache, name) =>
+        storedSegment(cache, name).pipe(
+          Effect.catchIf(
+            ({ kind }) => kind === 'invalidated',
+            () => Effect.succeedNone,
+          ),
+        ),
+      missing: Effect.fail(missingSegment),
+    }).pipe(
+      Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
+        kind === 'invalidated' || !owns(scope)
+          ? Effect.undefined
+          : Effect.logError(
+              'The latest Sent message could not be looked up:',
+              diagnostic,
+            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+      ),
+    );
+    return owns(scope) ? answer : undefined;
+  });
 
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
   const readMessage = (id: string) => {
@@ -3868,6 +3978,9 @@ export function createImapInbox(
         : undefined;
     },
     savedBodies,
+    // The latest saved Sent message to exactly this address, without asking the server; undefined
+    // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.
+    latestSentTo: (address: string) => runLogged(latestSent(address)),
     readMessage,
     messageBody: (id: string, reader?: symbol) => {
       if (reader === undefined) {

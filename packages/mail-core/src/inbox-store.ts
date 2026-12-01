@@ -146,7 +146,7 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
-import { latestSentIn } from './sent-history.ts';
+import { latestSentIn, savedSent } from './sent-history.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -3910,7 +3910,10 @@ export function createInboxStore(
             ? documentOf(cache).pipe(
                 Effect.map((document) => ({
                   cache,
-                  document: Option.getOrUndefined(document),
+                  sent: document.pipe(
+                    Option.map(savedSent),
+                    Option.getOrUndefined,
+                  ),
                 })),
               )
             : Effect.undefined,
@@ -3924,6 +3927,11 @@ export function createInboxStore(
             () => Effect.succeedNone,
           ),
         ),
+      missing: new SyncFailure({
+        kind: 'failed',
+        cause: 'segment',
+        diagnostic: 'history segment missing',
+      }),
     }).pipe(
       Effect.catchTag('SyncFailure', ({ kind, diagnostic }) =>
         kind === 'invalidated' || owner !== reading

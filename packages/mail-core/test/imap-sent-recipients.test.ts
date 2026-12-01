@@ -251,7 +251,7 @@ describe('the recipients IMAP mail keeps on the device', () => {
     });
     expect(saved(imap)).toStrictEqual([
       ['Sent/Stays', kept],
-      ['Sent/Moved', undefined],
+      ['Sent/Moved', []],
     ]);
     expect(reading).not.toHaveBeenCalled();
     inbox.forget();
@@ -280,7 +280,7 @@ describe('the recipients IMAP mail keeps on the device', () => {
       kind: 'move',
       destination: 'Archive',
     });
-    expect(saved(imap)).toStrictEqual([['Sent/Moved', undefined]]);
+    expect(saved(imap)).toStrictEqual([['Sent/Moved', []]]);
   });
 
   it('reads no saved history for a move out of a folder that never kept recipients', async () => {

@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Order from 'effect/Order';
 
+import type { ImapDocument, ImapMessage } from './imap-model.ts';
 import type {
   Cache,
   GmailMessage,
@@ -12,7 +13,7 @@ import type {
 
 import { inView, labelsOf } from './gmail-actions.ts';
 import { overlaid, segmentNames } from './gmail-history.ts';
-import { SyncFailure } from './mailbox-read.ts';
+import { imapOwnFolder } from './imap-actions.ts';
 
 // Which saved Sent message to one address is the latest, if any; `failed` when the saved mail could
 // not be read, which is not the same as no match.
@@ -24,6 +25,20 @@ export type LatestSent =
       unknownSince?: string;
     }>
   | Readonly<{ kind: 'failed' }>;
+
+// What a lookup reads of one saved row.
+type SentRow = Pick<
+  GmailMessage,
+  'id' | 'address' | 'receivedAt' | 'recipients' | 'sentAt'
+>;
+
+// The Sent mail one saved document names: its history segments, and every row, later states of one
+// message last, once those are read.
+export type SavedSent<M> = Readonly<{
+  names: readonly string[];
+  rows: (segments: ReadonlyMap<string, readonly M[]>) => readonly M[];
+  isSent: (message: M) => boolean;
+}>;
 
 const isSent = (message: GmailMessage) => inView('SENT', labelsOf(message));
 
@@ -57,7 +72,7 @@ const stored = (
 // Whom Sent mail was addressed to and when it was sent, by ID, where recipients are known. A row that
 // kept its time of sending is never replaced by one that did not. Gmail's rows keep none, as they
 // are dated by it.
-const knownSent = (messages: readonly GmailMessage[]) => {
+const knownSent = (messages: readonly SentRow[]) => {
   const known = new Map<
     string,
     Pick<GmailMessage, 'sentAt'> & { recipients: readonly string[] }
@@ -84,19 +99,20 @@ const newestSent = Order.flip(
   ),
 );
 
-// The answer among these messages, later states of one message last. An older state, or a row the
-// segments `listed` before a change replaced it, may know what a later one, such as a change made
+// The answer among these segments and rows, later states of one message last. An older state, or a
+// row the segments listed before a change replaced it, may know what a later one, such as a change made
 // before recipients were kept, does not: it never changes.
-const answered = (
-  messages: readonly GmailMessage[],
-  listed: readonly GmailMessage[],
+const answered = <M extends SentRow>(
+  sentMail: SavedSent<M>,
+  segments: ReadonlyMap<string, readonly M[]>,
   address: string,
 ): LatestSent => {
+  const messages = sentMail.rows(segments);
   const wanted = address.toLowerCase();
-  const known = knownSent([...listed, ...messages]);
+  const known = knownSent([...[...segments.values()].flat(), ...messages]);
   const sent = Arr.sort(
     [...new Map(messages.map((message) => [message.id, message])).values()]
-      .filter(isSent)
+      .filter(sentMail.isSent)
       .map(({ id, address: from, receivedAt }) => ({
         id,
         from,
@@ -122,87 +138,126 @@ const answered = (
   };
 };
 
+// The Sent mail of a Gmail or Microsoft mailbox.
+export const savedSent = (
+  document: MailboxDocument,
+): SavedSent<GmailMessage> => {
+  const histories = sentHistories(document);
+  const microsoft = document.checkpoint.kind.startsWith('graph-');
+  const rows = [
+    ...(document.views ?? []).flatMap(({ messages }) => messages),
+    ...document.messages,
+  ];
+  return {
+    names: histories.flatMap(segmentNames),
+    // Each Microsoft row knows only the folder it was read in, so one elsewhere takes none away.
+    rows: (segments) => [
+      ...histories.flatMap((history) => stored(history, segments)),
+      ...(microsoft ? rows.filter(isSent) : rows),
+    ],
+    isSent,
+  };
+};
+
+// IMAP's Sent folder, with the cached rows, whose flags are read again, after its history; undefined
+// without exactly one. Where the two disagree about its UIDVALIDITY, which only rises, the folder
+// was made anew and the lower one's rows no longer name its mail.
+export const savedImapSent = ({
+  folders,
+  history,
+  mailboxes,
+}: ImapDocument): SavedSent<ImapMessage> | undefined => {
+  const folder = imapOwnFolder(folders, 'sent');
+  if (folder === undefined) {
+    return undefined;
+  }
+  const cached = mailboxes.find(({ name }) => name === folder)?.cache;
+  const downloaded = history?.find((saved) => saved.folder === folder);
+  const cachedAs = cached?.uidValidity ?? 0;
+  const downloadedAs = downloaded?.uidValidity ?? 0;
+  const names =
+    downloadedAs < cachedAs
+      ? []
+      : (downloaded?.segments ?? []).map(({ name }) => name);
+  return {
+    names,
+    rows: (segments) => {
+      const rows = [
+        ...names.flatMap((name) => segments.get(name) ?? []),
+        ...(cachedAs < downloadedAs ? [] : (cached?.messages ?? [])),
+      ];
+      // Either of a message's rows may be the one read since it was flagged \Draft.
+      const drafts = new Set(
+        rows.filter(({ draft }) => draft).map(({ id }) => id),
+      );
+      return rows.filter(({ id }) => !drafts.has(id));
+    },
+    isSent: () => true,
+  };
+};
+
 // Adds the Sent mail of each segment not read yet; false once one is missing.
-const readInto = Effect.fnUntraced(function* <E>(
-  segments: Map<string, readonly GmailMessage[]>,
-  names: readonly string[],
-  read: (
-    name: string,
-  ) => Effect.Effect<Option.Option<readonly GmailMessage[]>, E>,
+const readInto = Effect.fnUntraced(function* <M, E>(
+  segments: Map<string, readonly M[]>,
+  saved: SavedSent<M>,
+  read: (name: string) => Effect.Effect<Option.Option<readonly M[]>, E>,
 ) {
-  for (const name of names) {
+  for (const name of saved.names) {
     if (!segments.has(name)) {
       const segment = yield* read(name);
       if (Option.isNone(segment)) {
         return false;
       }
-      segments.set(name, segment.value.filter(isSent));
+      segments.set(name, segment.value.filter(saved.isSent));
     }
   }
   return true;
 });
 
-// Reads the mailbox's saved document and every segment it names. A segment a concurrent commit
-// replaced is looked for again in the newer document, and those already read are kept, as a
-// segment's content never changes. Undefined when the mailbox is no longer open here.
+// Reads the mailbox's saved document and every segment it names, failing with `missing` without one.
+// A segment a concurrent commit replaced is looked for again in the newer document, and those
+// already read are kept, as a segment's content never changes. Undefined when the mailbox is no
+// longer open here, or what it saved names no Sent mail.
 // ponytail: each lookup reads the whole history, which a mailbox without a match needs anyway; an
 // index of Sent addresses beside the document would avoid it.
-export const latestSentIn = Effect.fnUntraced(function* <E>(
+export const latestSentIn = Effect.fnUntraced(function* <
+  C extends Pick<Cache, 'revision' | 'generation'>,
+  M extends SentRow,
+  E,
+>(
   address: string,
   {
     open,
     read,
+    missing,
   }: Readonly<{
     open: Effect.Effect<
-      | Readonly<{ cache: Cache; document: MailboxDocument | undefined }>
-      | undefined,
+      Readonly<{ cache: C; sent: SavedSent<M> | undefined }> | undefined,
       E
     >;
     read: (
-      scope: Cache,
+      scope: C,
       name: string,
-    ) => Effect.Effect<Option.Option<readonly GmailMessage[]>, E>;
+    ) => Effect.Effect<Option.Option<readonly M[]>, E>;
+    missing: Effect.Effect<never, E>;
   }>,
-): Effect.fn.Return<LatestSent | undefined, E | SyncFailure> {
-  const segments = new Map<string, readonly GmailMessage[]>();
-  for (let tried: Cache | undefined = undefined; ;) {
+): Effect.fn.Return<LatestSent | undefined, E> {
+  const segments = new Map<string, readonly M[]>();
+  for (let tried: C | undefined = undefined; ;) {
     const saved: Effect.Success<typeof open> = yield* open;
-    if (saved?.document === undefined) {
+    if (saved?.sent === undefined) {
       return undefined;
     }
-    const { cache, document } = saved;
+    const { cache, sent } = saved;
     if (
       tried?.revision === cache.revision &&
       tried.generation === cache.generation
     ) {
-      return yield* new SyncFailure({
-        kind: 'failed',
-        cause: 'segment',
-        diagnostic: 'history segment missing',
-      });
+      return yield* missing;
     }
     tried = cache;
-    const histories = sentHistories(document);
-    const complete = yield* readInto(
-      segments,
-      histories.flatMap(segmentNames),
-      (name) => read(cache, name),
-    );
-    if (complete) {
-      const microsoft = document.checkpoint.kind.startsWith('graph-');
-      const rows = [
-        ...(document.views ?? []).flatMap(({ messages }) => messages),
-        ...document.messages,
-      ];
-      // Each Microsoft row knows only the folder it was read in, so one elsewhere takes none away.
-      return answered(
-        [
-          ...histories.flatMap((history) => stored(history, segments)),
-          ...(microsoft ? rows.filter(isSent) : rows),
-        ],
-        [...segments.values()].flat(),
-        address,
-      );
+    if (yield* readInto(segments, sent, (name) => read(cache, name))) {
+      return answered(sent, segments, address);
     }
   }
 });
