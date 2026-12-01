@@ -42,7 +42,7 @@ const touch = {
 
 describe('design components', () => {
   it.each(['light', 'dark'] as const)(
-    'shows the primary fill at 80% with legible text while pressed in %s appearance',
+    'draws the primary fill with legible text in %s appearance',
     async (appearance) => {
       expect.hasAssertions();
       const colors = palette[appearance];
@@ -62,21 +62,45 @@ describe('design components', () => {
             onPress={() => undefined}
           />,
         );
-        const button = screen.getByRole('button', {
-          name: 'Allow Gmail access',
-        });
-        await fireEvent(button, 'responderGrant', touch);
-        expect(button).toHaveStyle({
-          backgroundColor: `${colors.accentFill}CC`,
-        });
-        expect(within(button).getByText('Allow Gmail access')).toHaveStyle({
-          color: colors.accentOnFill,
+        const label = within(
+          screen.getByRole('button', { name: 'Allow Gmail access' }),
+          // The system button's label is hidden; the button reads it.
+        ).getByText('Allow Gmail access', { includeHiddenElements: true });
+        expect(label).toHaveStyle({ color: colors.accentOnFill });
+        expect(label.parent).toHaveStyle({
+          backgroundColor: colors.accentFill,
         });
       } finally {
         paletteSpy.mockRestore();
       }
     },
   );
+
+  it('ignores presses on a disabled push button', async () => {
+    expect.hasAssertions();
+    const onPress = jest.fn();
+    await render(
+      <Button
+        disabled
+        label="Retry"
+        onPress={onPress}
+      />,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    expect(onPress).not.toHaveBeenCalled();
+  });
+
+  it('claims a push button touch, so a scroll view keeps the keyboard up', async () => {
+    expect.hasAssertions();
+    await render(
+      <Button
+        label="Remove Reminder"
+        onPress={() => undefined}
+      />,
+    );
+    const { root } = screen;
+    expect(root?.props.onStartShouldSetResponder()).toBe(true);
+  });
 
   it('retires closing menu controls immediately and keeps an interrupted exit open', async () => {
     expect.hasAssertions();

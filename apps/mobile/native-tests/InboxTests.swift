@@ -1822,6 +1822,18 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Remove Reminder"].exists)
     XCTAssertTrue(app.otherElements["composer-overlay"].exists, "Setting a reminder closed the composer")
     capture("Draft with a Send Reminder")
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      // #3202, #3077: Change is a system button in the composer sheet; a swipe released early from
+      // it opens nothing.
+      // The drag may scroll the composer's content; the sheet stays where it was.
+      let sheet = app.otherElements["composer-overlay"]
+      let rest = settledFrame(of: sheet)
+      swipeReleasedEarly(
+        from: app.buttons["Change"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+      XCTAssertEqual(settledFrame(of: sheet), rest, "The composer sheet moved after a swipe released early")
+      XCTAssertFalse(
+        app.buttons["Choose Date and Time…"].exists, "A swipe released early from Change opened the times")
+    }
 
     // #2979: Change, then Choose Date and Time…, shows the system calendar from the stored
     // reminder. Today at 8:00 has passed later in the day, so Set Reminder waits; tomorrow sets it.
@@ -1864,6 +1876,26 @@ final class InboxTests: XCTestCase {
     app.typeKey("\n", modifierFlags: [])
     XCTAssertTrue(labelled("Reminder for \(later.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: "en"))))").waitForExistence(timeout: 15))
     XCTAssertFalse(picker.exists)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      // #3202: a push button's tap leaves the keyboard up. The drag uncovers the button first; a
+      // scroll by the tap itself could lower the keyboard.
+      let subject = app.textFields["Subject"]
+      let remove = app.buttons["Remove Reminder"]
+      let typing = { self.hasFocus(subject) && app.keyboards.firstMatch.exists }
+      focus(subject, until: typing)
+      for _ in 0..<3 where !remove.isHittable {
+        let start = app.otherElements["composer-overlay"].coordinate(
+          withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(
+          forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 100)),
+          withVelocity: .slow, thenHoldForDuration: 0.5)
+      }
+      XCTAssertTrue(remove.isHittable, "The composer still covers Remove Reminder")
+      XCTAssertTrue(typing(), "Uncovering Remove Reminder lowered the keyboard")
+      remove.tap()
+      XCTAssertTrue(remove.waitForNonExistence(timeout: 15))
+      XCTAssertTrue(typing(), "Remove Reminder lowered the keyboard")
+    }
   }
 
   // Linking verifies both identities; the Gmail grant never becomes a sign-in method.
