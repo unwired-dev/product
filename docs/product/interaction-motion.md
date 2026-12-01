@@ -239,8 +239,11 @@ replacements under #1057/#1058 keep system feedback and motion.
   `accent/selection-subtle`.
 - On the Mac, keyboard focus is a 2pt `accent/ink` ring on every focusable custom
   control. On iPhone and iPad, focusable custom controls show only the system
-  keyboard focus indicator, with no ring of their own; the owner chose this on
-  31 October 2026 ([#1238](https://github.com/unwired-dev/product/issues/1238)).
+  keyboard focus indicator, with no ring of their own, except the focused iPad
+  Command Palette query field, which draws a 2pt `accent/focus-ring` outline
+  around the query pill; the owner chose the system-only default on
+  31 October 2026 ([#1238](https://github.com/unwired-dev/product/issues/1238))
+  and approved the iPad Command Palette focus ring in the 2026-12-01 frames.
   Disabled filled, quiet and toolbar buttons swap to explicit AA tokens
   (`fill/disabled` + `text/disabled`, or `brand/disabled-fill` +
   `brand/disabled-ink` on `brand/deep`) instead of dimming to 40% opacity, per

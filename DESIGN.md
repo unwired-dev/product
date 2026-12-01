@@ -549,7 +549,8 @@ form accessories, keyboards, status bar).
   Snooze and More; on iPhone Archive, Move and Reply. On iPad, reader toolbar
   buttons use `40×36pt` visual targets inside `44pt` Liquid Glass capsules at a
   `52pt` center-to-center pitch (`12pt` intra-group visual gap giving an `8pt`
-  dead zone between `44×44pt` touch frames, and `12pt` between glass capsules;
+  dead zone between `44×44pt` touch frames, and a `12pt` visual gap giving
+  `16pt` touch separation between glass capsules;
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213516)).
   On the Mac, pointer hover uses `hover/subtle` (100ms enter, 120ms exit) and
   opens a 500ms shortcut discovery tooltip 6pt below the control
