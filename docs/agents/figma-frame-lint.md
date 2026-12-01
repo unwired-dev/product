@@ -48,6 +48,14 @@ const componentNames = new Set(
     .findAllWithCriteria({ types: ['COMPONENT', 'COMPONENT_SET'] })
     .map((c) => c.name),
 );
+const localVarNames = new Map(
+  (await figma.variables.getLocalVariablesAsync()).map((v) => [v.id, v.name]),
+);
+const localEffectStyleIds = new Set(
+  (await figma.getLocalEffectStylesAsync()).map((s) => s.id),
+);
+const hasVarPrefix = (alias, prefix) =>
+  Boolean(alias?.id && localVarNames.get(alias.id)?.startsWith(prefix));
 
 const round = (n) => Math.round(n * 1000) / 1000;
 const hex = (c) =>
@@ -110,10 +118,13 @@ const checkRadii = (node) => {
     const value = node[corner];
     if (typeof value !== 'number' || value <= 0) continue;
     if (!owns(node, 'cornerRadius', corner)) continue;
-    if (node.boundVariables?.[corner] || node.boundVariables?.cornerRadius) {
+    if (
+      hasVarPrefix(node.boundVariables?.[corner], 'radius/') ||
+      hasVarPrefix(node.boundVariables?.cornerRadius, 'radius/')
+    ) {
       continue;
     }
-    const key = String(round(value));
+    const key = `radius ${round(value)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     record(unboundRadii, key, node.id);
@@ -132,7 +143,7 @@ const checkGaps = (node) => {
     typeof node.itemSpacing === 'number' &&
     node.itemSpacing > 0 &&
     owns(node, 'itemSpacing') &&
-    !node.boundVariables?.itemSpacing
+    !hasVarPrefix(node.boundVariables?.itemSpacing, 'space/')
   ) {
     record(unboundGaps, `gap ${round(node.itemSpacing)}`, node.id);
   }
@@ -142,7 +153,7 @@ const checkGaps = (node) => {
     typeof node.counterAxisSpacing === 'number' &&
     node.counterAxisSpacing > 0 &&
     owns(node, 'counterAxisSpacing') &&
-    !node.boundVariables?.counterAxisSpacing
+    !hasVarPrefix(node.boundVariables?.counterAxisSpacing, 'space/')
   ) {
     record(unboundGaps, `wrapGap ${round(node.counterAxisSpacing)}`, node.id);
   }
@@ -167,13 +178,13 @@ const checkShadows = (node) => {
   );
   if (shadows.length === 0) return;
   if (!owns(node, 'effects', 'effectStyleId')) return;
-  if (node.effectStyleId) return;
+  if (node.effectStyleId && localEffectStyleIds.has(node.effectStyleId)) return;
   const unbound = shadows.filter((e) => !isBoundShadow(e));
   if (unbound.length === 0) return;
   const sig = unbound
     .map(
       (e) =>
-        `${e.type} r${round(e.radius)} x${round(e.offset.x)} y${round(e.offset.y)} ${hex(e.color)}@${Math.round(e.color.a * 100)}%`,
+        `${e.type} r${round(e.radius)} s${round(e.spread ?? 0)} x${round(e.offset.x)} y${round(e.offset.y)} ${hex(e.color)}@${Math.round(e.color.a * 100)}%`,
     )
     .join(' + ');
   record(unboundShadows, sig, node.id);
