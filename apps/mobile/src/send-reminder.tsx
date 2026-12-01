@@ -49,7 +49,13 @@ import {
   View,
 } from 'react-native';
 
-import { ArrowKeys, Button, ContextMenu, SFSymbol } from './design.tsx';
+import {
+  ArrowKeys,
+  Button,
+  ContextMenu,
+  InlineButtons,
+  SFSymbol,
+} from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { useNow } from './mailbox-state.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -781,31 +787,33 @@ export function ReminderBanner({
         </Text>
       </View>
       <View style={styles.actions}>
-        <ReminderPicker
-          open={open}
-          popover={popover}
-          stored={dueAt}
-          onRemind={onRemind}
-          onClose={() => {
-            setOpen(false);
-          }}
-          trigger={
-            <Button
-              size="compact"
-              disabled={disabled}
-              label={t('drafts.reminder.change')}
-              onPress={() => {
-                setOpen(true);
-              }}
-            />
-          }
-        />
-        <Button
-          size="compact"
-          disabled={disabled}
-          label={t('drafts.reminder.remove')}
-          onPress={onRemove}
-        />
+        <InlineButtons value>
+          <ReminderPicker
+            open={open}
+            popover={popover}
+            stored={dueAt}
+            onRemind={onRemind}
+            onClose={() => {
+              setOpen(false);
+            }}
+            trigger={
+              <Button
+                size="compact"
+                disabled={disabled}
+                label={t('drafts.reminder.change')}
+                onPress={() => {
+                  setOpen(true);
+                }}
+              />
+            }
+          />
+          <Button
+            size="compact"
+            disabled={disabled}
+            label={t('drafts.reminder.remove')}
+            onPress={onRemove}
+          />
+        </InlineButtons>
       </View>
     </View>
   );

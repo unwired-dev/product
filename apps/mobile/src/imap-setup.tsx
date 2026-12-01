@@ -25,7 +25,12 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { AnnouncedAlert, MenuButton, SFSymbol } from './design.tsx';
+import {
+  AnnouncedAlert,
+  InlineButtons,
+  MenuButton,
+  SFSymbol,
+} from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { ProviderList, ProviderRow } from './onboarding.tsx';
 import { registrationStyles as styles } from './registration-styles.ts';
@@ -414,7 +419,9 @@ export function ImapForm({
           {actions}
         </PushButtonRow>
       ) : (
-        <View style={formStyles.actions}>{actions}</View>
+        <View style={formStyles.actions}>
+          <InlineButtons value>{actions}</InlineButtons>
+        </View>
       )}
     </View>
   );
