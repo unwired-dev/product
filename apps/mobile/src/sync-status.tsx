@@ -549,10 +549,10 @@ export function SyncStatusCapsule({
         motion.style,
       ]}>
       <Glass cornerRadius={height / 2} />
-      {/* A text size or width changed while the capsule shows keeps the hosted labels' old size;
-          fresh hosts measure them again. */}
+      {/* A hosted label is bounded by its old size, so another state, text size, width or longer
+          text takes fresh hosts. Its length, unlike the text, keeps them while the percentage ticks. */}
       <CapsuleStatus
-        key={`${fontScale} ${width}`}
+        key={`${fontScale} ${width} ${said.kind} ${(said.spoken ?? said.label).length}`}
         said={said}
         onShowDetails={() => {
           setDetails(true);
