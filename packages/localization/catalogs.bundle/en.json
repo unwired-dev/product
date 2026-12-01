@@ -68,9 +68,8 @@
   "message": {
     "loading": "Loading message",
     "unavailable": "Message unavailable",
-    "empty": "A little space for your mail",
+    "empty": "No Thread Selected",
     "chooseAnother": "Choose another message from the Inbox.",
-    "select": "Select a message to start reading.",
     "unavailableLabel": "Message unavailable. Choose another message from the Inbox.",
     "markRead": "Mark as Read",
     "markUnread": "Mark as Unread",

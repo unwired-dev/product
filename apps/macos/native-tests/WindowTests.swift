@@ -2854,7 +2854,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(reopened.waitForExistence(timeout: 10))
     XCTAssertTrue(
       reopened.descendants(matching: .any).matching(
-        NSPredicate(format: "label == %@", "Select a message to start reading.")
+        NSPredicate(format: "label == %@", "No Thread Selected")
       ).firstMatch.waitForExistence(timeout: 10))
     reopened.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Oliver Park")).firstMatch
       .click()
@@ -4402,7 +4402,7 @@ final class WindowTests: XCTestCase {
     let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
       .firstMatch
     let more = window.menuButtons["More"]
-    let closed = text("Select a message to start reading.", in: window)
+    let closed = text("No Thread Selected", in: window)
     // The frames' 1280×800 window, where More ends the toolbar's single row.
     XCTAssertTrue(row.waitForExistence(timeout: 60))
     let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
@@ -5143,7 +5143,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(second.waitForExistence(timeout: 15))
     XCTAssertTrue(
       second.descendants(matching: .any).matching(
-        NSPredicate(format: "label == %@", "Select a message to start reading.")
+        NSPredicate(format: "label == %@", "No Thread Selected")
       ).firstMatch.waitForExistence(timeout: 15))
     XCTAssertTrue(typed.exists)
     // Windows are listed front to back.

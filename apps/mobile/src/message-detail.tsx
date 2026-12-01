@@ -288,7 +288,8 @@ function EmptyDetail({ id }: { readonly id: string | undefined }) {
   const header = usePaletteHeader();
   return (
     <SafeAreaView
-      edges={{ top: true, bottom: true, left: true, right: true }}
+      // The frames centre No Thread Selected down to the window's bottom edge.
+      edges={{ top: true, bottom: Boolean(id), left: true, right: true }}
       style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
       <ReaderCommandRow />
       <View
@@ -296,14 +297,20 @@ function EmptyDetail({ id }: { readonly id: string | undefined }) {
         {...header.swipe}>
         <Text
           accessibilityRole="header"
-          style={[styles.emptyTitle, { color: colors.textPrimary }]}
+          style={
+            id
+              ? [styles.emptyTitle, { color: colors.textPrimary }]
+              : [styles.emptyDescription, { color: colors.textSecondary }]
+          }
           {...header.action}>
           {id ? t('message.unavailable') : t('message.empty')}
         </Text>
-        <Text
-          style={[styles.emptyDescription, { color: colors.textSecondary }]}>
-          {id ? t('message.chooseAnother') : t('message.select')}
-        </Text>
+        {id ? (
+          <Text
+            style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+            {t('message.chooseAnother')}
+          </Text>
+        ) : null}
       </View>
     </SafeAreaView>
   );

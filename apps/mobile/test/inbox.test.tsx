@@ -2391,9 +2391,7 @@ describe('connected Gmail Inbox', () => {
       });
     });
     expect(screen.queryByText('Tickets for Lisbon')).toBeNull();
-    expect(
-      screen.getByText('Select a message to start reading.'),
-    ).toBeVisible();
+    expect(screen.getByText('No Thread Selected')).toBeVisible();
     expect(
       screen.getByText('Moved to Trash: “Tickets for Lisbon”.'),
     ).toBeVisible();
@@ -2451,9 +2449,7 @@ describe('connected Gmail Inbox', () => {
     const unsaved =
       'The request to archive “Saturday, by the river?” could not be saved. Showing mail saved on this device. Try again to reconnect, then repeat the change.';
     expect(screen.getByRole('alert', { name: unsaved })).toBeVisible();
-    expect(
-      screen.getByText('Select a message to start reading.'),
-    ).toBeVisible();
+    expect(screen.getByText('No Thread Selected')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     expect(
       jest
