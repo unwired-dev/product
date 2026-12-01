@@ -30,14 +30,17 @@ test('a text storage edited off the main thread does not wait for the main queue
       '-o',
       binary,
     ]);
-    assert.deepEqual(parseJson(execFileSync(binary, { encoding: 'utf8' })), {
-      // On the main thread the observer still runs before the post returns.
-      immediate: true,
-      // Off it, the post returns while the main thread is busy, and the observer runs there later.
-      waited: false,
-      mainRuns: 2,
-      otherRuns: 0,
-    });
+    assert.deepEqual(
+      parseJson(execFileSync(binary, { encoding: 'utf8', timeout: 30_000 })),
+      {
+        // On the main thread the observer still runs before the post returns.
+        immediate: true,
+        // Off it, the post returns while the main thread is busy, and the observer runs there later.
+        waited: false,
+        mainRuns: 2,
+        otherRuns: 0,
+      },
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
