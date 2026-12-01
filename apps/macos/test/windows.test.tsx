@@ -3597,11 +3597,14 @@ describe('mac windows over a connected Gmail mailbox', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
     gmail.deliver({ subject: 'Lunch on Friday' });
+    const thread = gmail.deliver({ subject: 'Spring', unread: false });
     const archived = gmail.deliver({
       from: 'Oliver Park <oliver@example.invalid>',
       subject: 'Garden plans',
       unread: false,
+      thread,
     });
+    gmail.archive(thread);
     gmail.archive(archived);
     const { registration } = await connectedRegistration();
     const { pins } = pinStorage(registration);
@@ -3648,7 +3651,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         ['Unpin'],
       ]);
       await expect(pins.pins([alex])).resolves.toContainEqual(
-        expect.objectContaining({ connection: alex, thread: archived }),
+        expect.objectContaining({ connection: alex, thread }),
       );
       // Its reader offers Unpin, then Pin, while Gmail's actions wait for the message to be listed.
       await fireEvent.press(pinnedResult);
