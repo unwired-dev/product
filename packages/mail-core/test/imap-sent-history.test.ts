@@ -1,7 +1,7 @@
-import type { ImapInboxState } from '../src/imap-inbox.ts';
+import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
 
-import { createImapInbox } from '../src/imap-inbox.ts';
-import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
 type Native = Imap['native'];
