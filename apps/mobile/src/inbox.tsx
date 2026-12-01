@@ -109,7 +109,7 @@ import {
   useReloadMailboxes,
   useSavedBodies,
 } from './mailbox.tsx';
-import { MovingRow, useRowMotion } from './organize-motion.tsx';
+import { dividerBelow, MovingRow, useRowMotion } from './organize-motion.tsx';
 import { OrganizeStatus, OrganizeToast } from './organize-status.tsx';
 import {
   OutboxRow,
@@ -1170,9 +1170,7 @@ export function Inbox({
   const placed = motion.place();
   // iPad search draws the first section's divider beneath its first row, the top match, which keeps
   // its section and so its cell when another match takes its place.
-  const topSection = searching
-    ? placed.find(({ key }) => key.startsWith('saved\n'))
-    : undefined;
+  const topSection = topSectionOf(placed, searching);
   const list =
     useRef<
       SectionList<
@@ -1596,10 +1594,11 @@ export function Inbox({
             ListFooterComponent={footer}
             ListFooterComponentStyle={styles.listFooter}
             renderItem={({ item, section, index }) => {
-              const dividerBelow =
-                section === topSection &&
-                index === 0 &&
-                section.data.length > 1;
+              const divider = dividerBelow(
+                item,
+                { section, topSection },
+                (row) => motion.motionOf(rowKey(row)),
+              );
               if ('outbox' in item) {
                 const { draft, invitation } = item.outbox;
                 return (
@@ -1626,78 +1625,75 @@ export function Inbox({
                   selected={composing === item.draft.id}
                 />
               ) : (
-                <>
-                  <MovingRow
-                    motion={motion.motionOf(rowKey(item))}
-                    onSettled={() => {
-                      motion.settle(rowKey(item));
-                    }}>
-                    <MessageRow
-                      mailbox={
-                        several || view.unified !== undefined
-                          ? item.mailbox.address
-                          : undefined
-                      }
-                      message={item.message}
-                      pinned={pinned(item.mailbox.id, item.message)}
-                      actions={
-                        // A server result offers only Pin, which needs no provider access.
-                        section.key === 'gmail'
-                          ? [
-                              pinAction(
-                                item.mailbox.id,
-                                item.message,
-                                pinned(item.mailbox.id, item.message),
-                              ),
-                            ]
-                          : rowActions(item.mailbox, item.message).filter(
-                              ({ name }) => !paletteOnly(name),
-                            )
-                      }
-                      now={now}
-                      // The next day's divider follows a day's last row.
-                      beforeDivider={
-                        dividerBelow ||
-                        (index === section.data.length - 1 &&
-                          placed[placed.indexOf(section) + 1]?.key.startsWith(
-                            'saved\n',
-                          ) === true)
-                      }
-                      query={searching ? searched : undefined}
-                      onSelect={() => {
-                        motion.interrupt();
-                        void select({
-                          mailbox: item.mailbox.id,
-                          id: item.message.id,
-                          ...(section.key === 'gmail'
-                            ? {}
-                            : selectionOf(item.mailbox.id, item.message.id)),
-                        });
-                      }}
-                      selected={
-                        selected?.mailbox === item.mailbox.id &&
-                        selected.id === item.message.id
-                      }
-                      reader={
-                        selected?.mailbox === item.mailbox.id &&
-                        selected.id === item.message.id
-                          ? commandTarget(item.mailbox.id, item.message)
-                          : undefined
-                      }
-                      status={
-                        section.key === 'gmail' || !searching
-                          ? undefined
-                          : savedStatus(t, saved?.get(resultKey(item)))
-                      }
-                    />
-                  </MovingRow>
-                  {dividerBelow ? (
-                    <DateDivider
-                      receivedAt={item.message.receivedAt}
-                      now={now}
-                    />
-                  ) : null}
-                </>
+                <MovingRow
+                  motion={motion.motionOf(rowKey(item))}
+                  onSettled={() => {
+                    motion.settle(rowKey(item));
+                  }}>
+                  <MessageRow
+                    mailbox={
+                      several || view.unified !== undefined
+                        ? item.mailbox.address
+                        : undefined
+                    }
+                    message={item.message}
+                    pinned={pinned(item.mailbox.id, item.message)}
+                    actions={
+                      // A server result offers only Pin, which needs no provider access.
+                      section.key === 'gmail'
+                        ? [
+                            pinAction(
+                              item.mailbox.id,
+                              item.message,
+                              pinned(item.mailbox.id, item.message),
+                            ),
+                          ]
+                        : rowActions(item.mailbox, item.message).filter(
+                            ({ name }) => !paletteOnly(name),
+                          )
+                    }
+                    now={now}
+                    // The next day's divider follows a day's last row.
+                    beforeDivider={
+                      divider !== undefined ||
+                      (index === section.data.length - 1 &&
+                        placed[placed.indexOf(section) + 1]?.key.startsWith(
+                          'saved\n',
+                        ) === true)
+                    }
+                    query={searching ? searched : undefined}
+                    onSelect={() => {
+                      motion.interrupt();
+                      void select({
+                        mailbox: item.mailbox.id,
+                        id: item.message.id,
+                        ...(section.key === 'gmail'
+                          ? {}
+                          : selectionOf(item.mailbox.id, item.message.id)),
+                      });
+                    }}
+                    selected={
+                      selected?.mailbox === item.mailbox.id &&
+                      selected.id === item.message.id
+                    }
+                    reader={
+                      selected?.mailbox === item.mailbox.id &&
+                      selected.id === item.message.id
+                        ? commandTarget(item.mailbox.id, item.message)
+                        : undefined
+                    }
+                    status={
+                      section.key === 'gmail' || !searching
+                        ? undefined
+                        : savedStatus(t, saved?.get(resultKey(item)))
+                    }
+                  />
+                  <TopMatchDivider
+                    below={divider}
+                    receivedAt={item.message.receivedAt}
+                    now={now}
+                  />
+                </MovingRow>
               );
             }}
           />
@@ -1730,6 +1726,30 @@ export function Inbox({
         </View>
       </SafeAreaView>
     </View>
+  );
+}
+
+function topSectionOf<S extends Readonly<{ key: string }>>(
+  placed: readonly S[],
+  searching: boolean,
+) {
+  return searching
+    ? placed.find(({ key }) => key.startsWith('saved\n'))
+    : undefined;
+}
+
+function TopMatchDivider({
+  below,
+  ...divider
+}: {
+  readonly below: ReturnType<typeof dividerBelow>;
+} & ComponentProps<typeof DateDivider>) {
+  return below === undefined ? null : (
+    <MovingRow
+      motion={below.motion}
+      onSettled={() => undefined}>
+      <DateDivider {...divider} />
+    </MovingRow>
   );
 }
 

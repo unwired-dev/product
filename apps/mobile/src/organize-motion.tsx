@@ -108,6 +108,46 @@ export function useRowMotion<I>(shown: Shown<I>) {
   };
 }
 
+type RowData<I> = Readonly<{ data: readonly I[] }>;
+
+// Whether a search section's divider, beneath its first row and above the rest, is drawn after
+// `item`, and how it moves as rows leave and return. It moves with its own row when that row does.
+export function dividerBelow<I>(
+  item: I,
+  {
+    section,
+    topSection,
+  }: Readonly<{ section: RowData<I>; topSection: RowData<I> | undefined }>,
+  motionOf: (row: I) => RowMotion | undefined,
+): Readonly<{ motion: RowMotion | undefined }> | undefined {
+  if (section !== topSection) {
+    return undefined;
+  }
+  const rows = section.data;
+  const under = (gone: RowMotion['kind']) => {
+    const stays = (row: I) => motionOf(row)?.kind !== gone;
+    return (
+      rows.find(stays) === item &&
+      rows.slice(rows.indexOf(item) + 1).some(stays)
+    );
+  };
+  const after = under('leaving');
+  const moving = rows.map(motionOf).find((motion) => motion !== undefined);
+  if (moving === undefined || moving.reduced) {
+    return after ? { motion: undefined } : undefined;
+  }
+  const before = under('returning');
+  if (!after && !before) {
+    return undefined;
+  }
+  return {
+    motion:
+      after === before || motionOf(item) !== undefined
+        ? undefined
+        : { ...moving, kind: after ? 'returning' : 'leaving' },
+  };
+}
+
 const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
   // A moving row's content keeps its own height while the row around it changes.
