@@ -1058,6 +1058,16 @@ function Connection({
                       : colors.fillQuiet,
                 },
               ]}>
+              {/* The system dims the label while disabled; a second layer keeps the fill's strength. */}
+              {waiting === undefined ? null : (
+                <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    styles.limitButton,
+                    { backgroundColor: colors.fillQuiet },
+                  ]}
+                />
+              )}
               <Text
                 style={[
                   styles.limitButtonLabel,
