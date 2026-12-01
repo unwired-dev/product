@@ -24,7 +24,8 @@ The script returns:
   `counterAxisSpacing` values (excluding `SPACE_BETWEEN`) not bound to a
   `space/*` variable, grouped by value.
 - `unboundShadows`: visible `DROP_SHADOW` or `INNER_SHADOW` effects not linked
-  to a local effect style, grouped by shadow signature.
+  to a local effect style and not fully variable-bound, grouped by shadow
+  signature.
 - `scaledInstances`: component instances with `scaleFactor !== 1` (such as
   legacy `1.15×` iPad scaling or scaled icons), grouped by instance name and
   scale factor.
@@ -103,7 +104,7 @@ const owns = (node, ...fields) =>
   fields.some((f) => overrides.get(node.id)?.has(f));
 
 const checkRadii = (node) => {
-  if (!('topLeftRadius' in node)) return;
+  if (node.type === 'SECTION' || !('topLeftRadius' in node)) return;
   const seen = new Set();
   for (const corner of CORNERS) {
     const value = node[corner];
@@ -120,7 +121,12 @@ const checkRadii = (node) => {
 };
 
 const checkGaps = (node) => {
-  if (!('layoutMode' in node) || node.layoutMode === 'NONE') return;
+  if (
+    !('layoutMode' in node) ||
+    (node.layoutMode !== 'HORIZONTAL' && node.layoutMode !== 'VERTICAL')
+  ) {
+    return;
+  }
   if (
     node.primaryAxisAlignItems !== 'SPACE_BETWEEN' &&
     typeof node.itemSpacing === 'number' &&
@@ -142,6 +148,16 @@ const checkGaps = (node) => {
   }
 };
 
+const isBoundShadow = (e) => {
+  const bv = e.boundVariables;
+  if (!bv?.color) return false;
+  if (e.radius !== 0 && !bv.radius) return false;
+  if ((e.spread ?? 0) !== 0 && !bv.spread) return false;
+  if (e.offset.x !== 0 && !bv.offsetX) return false;
+  if (e.offset.y !== 0 && !bv.offsetY) return false;
+  return true;
+};
+
 const checkShadows = (node) => {
   if (!('effects' in node) || !Array.isArray(node.effects)) return;
   const shadows = node.effects.filter(
@@ -152,7 +168,9 @@ const checkShadows = (node) => {
   if (shadows.length === 0) return;
   if (!owns(node, 'effects', 'effectStyleId')) return;
   if (node.effectStyleId) return;
-  const sig = shadows
+  const unbound = shadows.filter((e) => !isBoundShadow(e));
+  if (unbound.length === 0) return;
+  const sig = unbound
     .map(
       (e) =>
         `${e.type} r${round(e.radius)} x${round(e.offset.x)} y${round(e.offset.y)} ${hex(e.color)}@${Math.round(e.color.a * 100)}%`,

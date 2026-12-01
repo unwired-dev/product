@@ -56,67 +56,67 @@ content without the marker.
 
 Graphite neutrals with a single warm seal.
 
-| Role                   | Token                           | Use                                                                   |
-| ---------------------- | ------------------------------- | --------------------------------------------------------------------- |
-| Accent fill            | `accent/fill`                   | Selected message row, primary button, sent bubble                     |
-| Accent fill hover      | `accent/fill-hover`             | Hovered primary button                                                |
-| On accent              | `accent/on-fill`                | Text and icons on the accent fill                                     |
-| Unread                 | `accent/unread`                 | Unread dot; Dark is lighter than the fill for contrast                |
-| Accent ink             | `accent/ink`                    | Links, tinted sidebar icons, New Message                              |
-| Subtle selection       | `accent/selection-subtle`       | Selected sidebar item, pressed controls                               |
-| Focus ring             | `accent/focus-ring`             | iPad Command Palette outline around the focused query                 |
-| On device ink          | `on-device/ink`                 | The cinnabar seal: On device marker text and icon                     |
-| On device surface      | `on-device/surface`             | Summary card and Mail Assistance surfaces                             |
-| Brand deep             | `brand/deep`                    | Welcome, Recovery Key                                                 |
-| On brand deep          | `brand/on-deep`                 | Text and icons on brand deep; the Recovery Key steps' action          |
-| Brand seal             | `brand/seal`                    | Welcome "Continue" only                                               |
-| Brand seal hover       | `brand/seal-hover`              | Hovered Welcome "Continue" button                                     |
-| On brand seal          | `brand/on-seal`                 | Text and icons on brand seal                                          |
-| Monogram               | `brand/monogram`                | Account monograms; a Mail Profile in Graphite                         |
-| Brand well             | `brand/well`                    | Recovery Key's well, iPad tile and iPad field on brand deep           |
-| Brand well border      | `brand/well-border`             | The Recovery Key well's outline                                       |
-| Brand action           | `brand/action`                  | iPhone Recovery Key Copy and Save to Files on brand deep              |
-| Brand disabled fill    | `brand/disabled-fill`           | Disabled button fill on `brand/deep`, replacing opacity dimming       |
-| Brand disabled ink     | `brand/disabled-ink`            | Disabled button text and icon on `brand/disabled-fill`                |
-| Profile Blue           | `profile/blue`                  | A Mail Profile monogram in this Color                                 |
-| Profile Indigo         | `profile/indigo`                | A Mail Profile monogram in this Color                                 |
-| Profile Purple         | `profile/purple`                | A Mail Profile monogram in this Color                                 |
-| Profile Pink           | `profile/pink`                  | A Mail Profile monogram in this Color                                 |
-| Profile Teal           | `profile/teal`                  | A Mail Profile monogram in this Color                                 |
-| Profile Green          | `profile/green`                 | A Mail Profile monogram in this Color                                 |
-| Profile Brown          | `profile/brown`                 | A Mail Profile monogram in this Color                                 |
-| Apple button           | `apple/button`                  | Sign in with Apple only, per Apple's button styles                    |
-| On Apple button        | `apple/on-button`               | Text and the Apple logo on the Apple button                           |
-| Primary text           | `text/primary`                  | Mirrors macOS Labels/Primary                                          |
-| Secondary text         | `text/secondary`                | Previews, timestamps, captions, section headers                       |
-| Disabled text          | `text/disabled`                 | Disabled control text and icon, replacing opacity dimming             |
-| Detail text            | `textDetail` (code only)        | iPhone and iPad Settings Row second line: 60% black or white          |
-| Secondary label        | `labelSecondary`                | Code only: Mac Labels/Secondary, such as Current Device               |
-| Tertiary label         | `labelTertiary`                 | Code only: Mac and iPhone Labels/Tertiary, a disclosure chevron       |
-| Content surface        | `surface/content`               | Message list and reading pane                                         |
-| Sidebar surface        | `surface/sidebar`               | Opaque stand-in for the sidebar material                              |
-| Panel surface          | `surface/panel`                 | iPad floating sidebar panels, as the frames' glass reads              |
-| Sidebar backing        | `material/sidebar-backing`      | Mac sidebars only, between the glass and its text                     |
-| Glass tint             | `material/glass-tint`           | iPhone and iPad Liquid Glass tint; over content reads as panel        |
-| Bubble surface         | `surface/bubble`                | Received Catch Up bubbles                                             |
-| Quiet fill             | `fill/quiet`                    | Secondary buttons, search field, banners, chips                       |
-| Control fill           | `fill/control`                  | Pop-up button disc within a grouped row                               |
-| Disabled fill          | `fill/disabled`                 | Disabled button and control fill, paired with `text/disabled`         |
-| Banner fill            | `fillBanner` (no variable)      | Mac reader's Unsubscribe banner (`#F2F2F5` Light, `#2B2B2E` Dark)     |
-| Track                  | `fill/track`                    | Off switch track                                                      |
-| Row hover              | `hover/row`                     | Subtle pointer hover wash on an unselected message row                |
-| Subtle hover           | `hover/subtle`                  | Pointer hover wash on borderless toolbar buttons and sidebar items    |
-| Quiet fill hover       | `hover/quiet-fill`              | Pointer hover fill on secondary buttons, chips and banner actions     |
-| Subtle selection hover | `hover/selection-subtle`        | Pointer hover on selected sidebar items and subtle-selection controls |
-| Separator              | `separator`                     | Hairlines between rows and panes                                      |
-| Scrim                  | `scrim/touch`                   | iPad composer and setup sheet; link alert backdrops on touch          |
-| Mac scrim              | `scrim/mac`                     | The Mac frames' backdrop behind alerts and sheets                     |
-| Warning                | `status/warning`                | Authorization needed, Pin indicator                                   |
-| Destructive            | `status/destructive`            | Delete Unwired Account, Delete                                        |
-| Destructive hover fill | `status/destructive-hover-bg`   | Hovered destructive secondary button fill                             |
-| Destructive press fill | `status/destructive-pressed-bg` | Pressed destructive secondary button fill                             |
-| Destructive menu fill  | `status/destructive-menu-fill`  | Highlighted destructive menu item fill with white text                |
-| Success                | `status/success`                | Mac Sync Status: a connection that is up to date                      |
+| Role                   | Token                           | Use                                                                             |
+| ---------------------- | ------------------------------- | ------------------------------------------------------------------------------- |
+| Accent fill            | `accent/fill`                   | Selected message row, primary button, sent bubble                               |
+| Accent fill hover      | `accent/fill-hover`             | Hovered primary button                                                          |
+| On accent              | `accent/on-fill`                | Text and icons on the accent fill                                               |
+| Unread                 | `accent/unread`                 | Unread dot; Dark is lighter than the fill for contrast                          |
+| Accent ink             | `accent/ink`                    | Links, tinted sidebar icons, New Message                                        |
+| Subtle selection       | `accent/selection-subtle`       | Selected sidebar item, pressed controls                                         |
+| Focus ring             | `accent/focus-ring`             | iPad Command Palette outline around the focused query                           |
+| On device ink          | `on-device/ink`                 | The cinnabar seal: On device marker text and icon                               |
+| On device surface      | `on-device/surface`             | Summary card and Mail Assistance surfaces                                       |
+| Brand deep             | `brand/deep`                    | Welcome, Recovery Key                                                           |
+| On brand deep          | `brand/on-deep`                 | Text and icons on brand deep; the Recovery Key steps' action                    |
+| Brand seal             | `brand/seal`                    | Welcome "Continue" only                                                         |
+| Brand seal hover       | `brand/seal-hover`              | Hovered Welcome "Continue" button                                               |
+| On brand seal          | `brand/on-seal`                 | Text and icons on brand seal                                                    |
+| Monogram               | `brand/monogram`                | Account monograms; a Mail Profile in Graphite                                   |
+| Brand well             | `brand/well`                    | Recovery Key's well, iPad tile and iPad field on brand deep                     |
+| Brand well border      | `brand/well-border`             | The Recovery Key well's outline                                                 |
+| Brand action           | `brand/action`                  | iPhone Recovery Key Copy and Save to Files on brand deep                        |
+| Brand disabled fill    | `brand/disabled-fill`           | Disabled button fill on `brand/deep`, replacing opacity dimming                 |
+| Brand disabled ink     | `brand/disabled-ink`            | Disabled button text and icon on `brand/disabled-fill`                          |
+| Profile Blue           | `profile/blue`                  | A Mail Profile monogram in this Color                                           |
+| Profile Indigo         | `profile/indigo`                | A Mail Profile monogram in this Color                                           |
+| Profile Purple         | `profile/purple`                | A Mail Profile monogram in this Color                                           |
+| Profile Pink           | `profile/pink`                  | A Mail Profile monogram in this Color                                           |
+| Profile Teal           | `profile/teal`                  | A Mail Profile monogram in this Color                                           |
+| Profile Green          | `profile/green`                 | A Mail Profile monogram in this Color                                           |
+| Profile Brown          | `profile/brown`                 | A Mail Profile monogram in this Color                                           |
+| Apple button           | `apple/button`                  | Sign in with Apple only, per Apple's button styles                              |
+| On Apple button        | `apple/on-button`               | Text and the Apple logo on the Apple button                                     |
+| Primary text           | `text/primary`                  | Mirrors macOS Labels/Primary                                                    |
+| Secondary text         | `text/secondary`                | Previews, timestamps, captions, section headers                                 |
+| Disabled text          | `text/disabled`                 | Disabled control text and icon, replacing opacity dimming                       |
+| Detail text            | `textDetail` (code only)        | iPhone and iPad Settings Row second line: 60% black or white                    |
+| Secondary label        | `labelSecondary`                | Code only: Mac Labels/Secondary (50% black Light, 55% white Dark)               |
+| Tertiary label         | `labelTertiary`                 | Code only: Mac and iPhone Labels/Tertiary, a disclosure chevron                 |
+| Content surface        | `surface/content`               | Message list and reading pane                                                   |
+| Sidebar surface        | `surface/sidebar`               | Opaque stand-in for the sidebar material                                        |
+| Panel surface          | `surface/panel`                 | iPad floating sidebar panels, as the frames' glass reads                        |
+| Sidebar backing        | `material/sidebar-backing`      | Mac sidebars only, between the glass and its text                               |
+| Glass tint             | `material/glass-tint`           | iPhone and iPad Liquid Glass tint; over content reads as panel                  |
+| Bubble surface         | `surface/bubble`                | Received Catch Up bubbles                                                       |
+| Quiet fill             | `fill/quiet`                    | Secondary buttons, search field, banners, chips and hovered sidebar items       |
+| Control fill           | `fill/control`                  | Pop-up button disc within a grouped row                                         |
+| Disabled fill          | `fill/disabled`                 | Disabled button and control fill, paired with `text/disabled`                   |
+| Banner fill            | `fillBanner` (no variable)      | Mac reader's Unsubscribe banner (`#F2F2F5` Light, `#2B2B2E` Dark)               |
+| Track                  | `fill/track`                    | Off switch track                                                                |
+| Row hover              | `hover/row`                     | Subtle pointer hover wash on an unselected message row                          |
+| Subtle hover           | `hover/subtle`                  | Pointer hover wash on borderless toolbar/format buttons and disclosure chevrons |
+| Quiet fill hover       | `hover/quiet-fill`              | Pointer hover fill on secondary buttons, chips and banner actions               |
+| Subtle selection hover | `hover/selection-subtle`        | Pointer hover on selected sidebar items and subtle-selection controls           |
+| Separator              | `separator`                     | Hairlines between rows and panes                                                |
+| Scrim                  | `scrim/touch`                   | iPad composer and setup sheet; link alert backdrops on touch                    |
+| Mac scrim              | `scrim/mac`                     | The Mac frames' backdrop behind alerts and sheets                               |
+| Warning                | `status/warning`                | Authorization needed, Pin indicator                                             |
+| Destructive            | `status/destructive`            | Delete Unwired Account, Delete                                                  |
+| Destructive hover fill | `status/destructive-hover-bg`   | Hovered destructive secondary button fill                                       |
+| Destructive press fill | `status/destructive-pressed-bg` | Pressed destructive secondary button fill                                       |
+| Destructive menu fill  | `status/destructive-menu-fill`  | Highlighted destructive menu item fill with white text                          |
+| Success                | `status/success`                | Mac Sync Status: a connection that is up to date                                |
 
 Contrast (WCAG 2.x, AA is 4.5:1 for text and 3:1 for non-text):
 
@@ -262,10 +262,12 @@ styles) so the file stays editable.
 - **Conversation reader:** one flat scroll, subject and Thread summary first,
   then every message expanded newest to oldest with compact sender-and-date headers,
   disclosed recipients, bodies and thin `separator` hairlines between every
-  message, followed by a collapsed "N earlier messages" capsule when earlier
-  messages are hidden, per the
-  [reader loading and image requirements](docs/product/messages-and-delivery.md#thread-identity-and-reader-behavior)
-  and the approved [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3601) frames.
+  message, per the
+  [reader loading and image requirements](docs/product/messages-and-delivery.md#thread-identity-and-reader-behavior).
+  On iPhone, long Threads may collapse older messages behind a trailing
+  `"N earlier messages"` capsule at the end of the scroll, as the approved
+  [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3601)
+  frames show.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; the subject
   sits on a fixed row beneath the bar.
@@ -392,7 +394,15 @@ form accessories, keyboards, status bar).
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514),
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213519)).
   Pointer hover uses `accent/fill-hover`, `brand/seal-hover`, `hover/quiet-fill`
-  and `status/destructive-hover-bg` / `status/destructive-pressed-bg`.
+  and `status/destructive-hover-bg` / `status/destructive-pressed-bg`, easing
+  in over 100ms and out over 120ms (`0ms` instant press; instant or opacity-only
+  under Reduce Motion). Keyboard focus draws a 2pt `accent/ink` ring on Mac
+  custom controls (3pt on Dark native/Profile Switcher controls; 2pt inner
+  `accent/on-fill` ring on selected rows) and keeps the system focus indicator
+  on iPhone and iPad, with `accent/focus-ring` around the focused iPad Command
+  Palette query field
+  ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514),
+  [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213516)).
 - **Message Row:** Mail.app-style hierarchy: sender and time, subject, then the
   preview. The preview is one line by default; density and preview length follow
   the person's saved preferences. Essential attachment, Pin, Category and source-connection status
@@ -417,9 +427,12 @@ form accessories, keyboards, status bar).
   [list requirements](docs/product/organization.md#prototype-mail-views-and-interface-behavior).
 - **Sidebar Item / Sidebar Section Header:** 28pt items with tinted SF Symbols
   and counts. A selected item uses the subtle selection fill and an emphasized
-  label, so selection does not rely on the low-contrast fill alone. Section
-  headers collapse with a trailing disclosure chevron; the Settings sidebar
-  turns that off.
+  label, so selection does not rely on the low-contrast fill alone. Pointer
+  hover tints an unselected item with `fill/quiet` and a selected item with
+  `hover/selection-subtle`
+  ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
+  Section headers collapse with a trailing disclosure chevron whose pointer
+  hover uses `hover/subtle`; the Settings sidebar turns that off.
 - **Profile Switcher / Profile Menu:** monogram, Mail Profile name and chevron.
   The menu lists Mail Profiles with their Mailbox Connections, unread counts and
   a checkmark, then New Profile… and Manage Profiles…, which opens
@@ -533,9 +546,14 @@ form accessories, keyboards, status bar).
   its text fading out behind a 140pt scroll edge fade (clear, then 85% and 97%
   of the surface). A regular-width iPhone keeps the window bar's fade instead.
   On Mac and iPad it holds Archive, Delete, Move, Reply, Reply All, Forward, Pin,
-  Snooze and More; on iPhone Archive, Move and Reply. On the Mac, pointer hover
-  uses `hover/subtle` and opens a 500ms shortcut discovery tooltip 6pt below the
-  control ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
+  Snooze and More; on iPhone Archive, Move and Reply. On iPad, reader toolbar
+  buttons use `40×36pt` visual targets inside `44pt` Liquid Glass capsules at a
+  `52pt` center-to-center pitch (`12pt` intra-group visual gap giving an `8pt`
+  dead zone between `44×44pt` touch frames, and `12pt` between glass capsules;
+  [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213516)).
+  On the Mac, pointer hover uses `hover/subtle` (100ms enter, 120ms exit) and
+  opens a 500ms shortcut discovery tooltip 6pt below the control
+  ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
   More holds Mark as Unread,
   Mute Thread and Move to Spam, and the multi-select Category control sits in
   the reader header;
@@ -604,9 +622,14 @@ form accessories, keyboards, status bar).
   image affordances follow [Files and images](docs/drafts.md#files-and-images):
   iPhone/iPad offer Attach File, Attach Photo, Insert Image and Paste Image; Mac
   offers Attach Files… and Insert Image… plus paste/drop. Attachment Chips show
-  name, size, Remove, import progress/Cancel and failure state; Inline Images retain
-  their authored position, with explicit conversion actions between images and
-  attachments. Keep reasons for blocked Send visible. No client shows save status;
+  name, size, Remove, import progress/Cancel and failure state; on pointer
+  hover, the chip body takes `hover/quiet-fill` to signal Quick Look while
+  hovering the trailing `×` Remove control suppresses the chip-body Quick Look
+  hover cue, shows a calm neutral hover circle and switches to
+  `status/destructive-pressed-bg` on press
+  ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
+  Inline Images retain their authored position, with explicit conversion actions
+  between images and attachments. Keep reasons for blocked Send visible. No client shows save status;
   saving follows [Draft saving and asset availability](docs/drafts.md#saving).
 - **Compose recipients and sender:** Recipient Suggestions appear beneath the
   active To/Cc/Bcc field; recipients are removable tokens. A selected token
@@ -837,5 +860,14 @@ app follows under the issue named:
   from Thread actions.
 - **iPad top search match:** the frames put the best match directly under Top
   Results, above the date sections, which waits for #2372.
+- **Mac sidebar selected hover (Light):** the approved
+  [2026-12-01 Mac hover frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)
+  draws a 16% Light wash on a hovered selected sidebar item, while the exported
+  `hover/selection-subtle` variable uses 18% (`rgba(58, 61, 68, 0.18)`) so Light
+  steps +6% above `accent/selection-subtle` like Dark.
+- **Trusted Devices `Current Device` label:** Mac Trusted Devices currently
+  renders `Current Device` in `labelSecondary` until it adopts `text/secondary`
+  per the approved
+  [2026-11-30 Mac Settings frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3598).
 - **German strings:** no check lays the screens out at German lengths until
   #2096.

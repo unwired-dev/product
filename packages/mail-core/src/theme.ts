@@ -73,7 +73,7 @@ export const palette = {
     textDisabled: '#60626A',
     // A grouped row's second line, as the iPhone and iPad Settings Row draws it.
     textDetail: 'rgba(0, 0, 0, 0.6)',
-    // The Mac's secondary label, such as a Trusted Device's Current Device.
+    // Mac Apple Labels/Secondary (50% black Light / 55% white Dark), outside the Unwired collection.
     labelSecondary: 'rgba(0, 0, 0, 0.5)',
     // A row's disclosure chevron, such as a Trusted Device's.
     labelTertiary: 'rgba(0, 0, 0, 0.25)',

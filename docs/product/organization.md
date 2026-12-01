@@ -39,8 +39,8 @@ Interruption and protection terms are defined in the [privacy and sync glossary]
 - The Important **Mail View** matches the union of user-selected **System Categories** and **Custom Categories**; it is neither a separate message classification nor a substitute for **Pins**
 - Important initially includes People, Invites, Orders, and Flights and excludes Newsletters & Promotions
 - Each configurable **Mail View** matches exactly one **System Category** or **Custom Category**
-- Every supported Apple layout exposes at most five **Mail Views**: Important, the **All Messages Mail View**, and up to three configurable Category views; additional Categories do not enter an overflow view
-- Important and the **All Messages Mail View** remain in the first and second **Mail View** positions; users may reorder only the three configurable Category views
+- Every supported Apple layout exposes at most five **Mail Views**: the **All Messages Mail View**, Important, and up to three configurable Category views; additional Categories do not enter an overflow view
+- The **All Messages Mail View** and Important remain in the first and second **Mail View** positions; users may reorder only the three configurable Category views
 - Settings exposes Mail View configuration: users choose the Categories included by Important, assign one eligible Category to each empty configurable slot, replace an assigned Category, and reorder configurable slots
 - New users start with Orders, Newsletters & Promotions, and Flights in the three configurable **Mail View** positions
 - Configurable **Mail Views** cannot duplicate a Category; deleting a Custom Category or disabling any Category removes it from Important and its configurable slot without substitution, allowing fewer than five visible views until the user fills the empty slot

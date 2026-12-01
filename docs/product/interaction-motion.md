@@ -241,13 +241,21 @@ replacements under #1057/#1058 keep system feedback and motion.
   control. On iPhone and iPad, focusable custom controls show only the system
   keyboard focus indicator, with no ring of their own; the owner chose this on
   31 October 2026 ([#1238](https://github.com/unwired-dev/product/issues/1238)).
-  Disabled filled, quiet and toolbar buttons dim to 40%; disabled text actions
-  use `text/secondary`, as shown in the Figma boards.
+  Disabled filled, quiet and toolbar buttons swap to explicit AA tokens
+  (`fill/disabled` + `text/disabled`, or `brand/disabled-fill` +
+  `brand/disabled-ink` on `brand/deep`) instead of dimming to 40% opacity, per
+  the approved 2026-12-01 Figma frames; disabled text actions use
+  `text/disabled`.
 - Controls inside interactive Liquid Glass keep only the native glass press,
   with no added fill. Glass circles such as Back, Close and Open Inbox become
   interactive glass.
-- Pointer hover adds nothing to custom controls; native controls keep their
-  system hover.
+- Native controls keep their system hover; custom controls on pointer devices
+  use the restrained hover tokens in [DESIGN.md](../../DESIGN.md#colors)
+  (`hover/row`, `hover/subtle`, `hover/quiet-fill`, `fill/quiet`,
+  `hover/selection-subtle`, `accent/fill-hover`, `brand/seal-hover`,
+  `status/destructive-hover-bg`) with 100 ms enter and 120 ms exit easing
+  (instant or opacity-only under Reduce Motion), and zero hover action buttons
+  on message rows.
 
 **Removal and Undo** (#1091):
 
