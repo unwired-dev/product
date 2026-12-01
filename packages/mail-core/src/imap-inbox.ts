@@ -1843,8 +1843,8 @@ export function createImapInbox(
       ),
     );
   // The downloaded rows of Sent, or of a folder whose history has recipients, as `revised`: each
-  // segment that holds one, saved under a new name. A segment that cannot be read must not hold up
-  // the commit.
+  // segment that holds one, saved under a new name. A missing or damaged segment must not hold up
+  // the commit; a locked store does.
   const revisedSegments = Effect.fnUntraced(function* (
     scope: Scope,
     { folder, uidValidity }: Pick<ImapMessage, 'folder' | 'uidValidity'>,
@@ -1866,7 +1866,7 @@ export function createImapInbox(
       }
       const messages = yield* readSegment(scope, replaced).pipe(
         Effect.catchIf(
-          ({ kind }) => kind === 'failed',
+          ({ kind }) => kind === 'failed' || kind === 'retry',
           () => Effect.succeed<readonly ImapMessage[]>([]),
         ),
       );

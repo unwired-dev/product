@@ -127,6 +127,23 @@ const guarded = (imap: Imap): Native => ({
           Object.assign(new Error('Refused'), { code: 'mailbox-invalidated' }),
         ),
 });
+// Refuses segment reads with `code` while it is set, as native code does for a damaged one
+// (`unavailable`) or while the store is locked.
+const refusing = (native: Native) => {
+  const refusal = { code: undefined as string | undefined };
+  return {
+    refusal,
+    native: {
+      ...native,
+      openMailboxSegment: (owner, name) =>
+        refusal.code === undefined
+          ? native.openMailboxSegment(owner, name)
+          : Promise.reject(
+              Object.assign(new Error('Refused'), { code: refusal.code }),
+            ),
+    } satisfies Native,
+  };
+};
 // Runs `before` ahead of the first segment read once armed.
 const interrupting = (native: Native) => {
   let before: (() => Promise<void>) | undefined = undefined;
@@ -522,6 +539,47 @@ describe('the latest saved IMAP Sent message to an address', () => {
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
       found(me, sentOn(1)),
     );
+  });
+
+  it('reads a folder that lost mail though its history is damaged', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    const gone = filed(imap, day(1));
+    const { native, refusal } = refusing(imap.native);
+    const inbox = await synchronized(native, 'Sent');
+    imap.expunge('Sent', gone);
+    refusal.code = 'unavailable';
+    await inbox.openFolder('Sent');
+    expect(listed(inbox, 'Sent')).toStrictEqual([]);
+  });
+
+  it('moves a message though the history it is in is damaged', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    filed(imap, day(1));
+    const { native, refusal } = refusing(imap.native);
+    const inbox = await synchronized(native, 'Sent');
+    refusal.code = 'unavailable';
+    await archived(inbox, 1);
+    expect(listed(inbox, 'Sent')).toStrictEqual([]);
+    expect(imap.cache.document).not.toContain('"pending":[{');
+  });
+
+  it('keeps what a read found for the next one while the store is locked', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    const gone = filed(imap, day(1));
+    const { native, refusal } = refusing(imap.native);
+    const inbox = await synchronized(native, 'Sent');
+    imap.expunge('Sent', gone);
+    imap.server.historyFailure = 'offline';
+    refusal.code = 'locked';
+    await inbox.openFolder('Sent');
+    refusal.code = undefined;
+    await inbox.load();
+    await inbox.openFolder('Sent');
+    evictSent(imap);
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
   });
 
   it('answers nothing before the Inbox opens or once it is forgotten', async () => {
