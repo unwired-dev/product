@@ -779,11 +779,15 @@ function GmailMessageActions({
   // A label or folder the provider removed falls back to the Inbox, as the list does.
   const view = gmailViewName(state, opened, provider);
   const message = viewMessage(state, id, view);
-  // Mail outside the view, such as an archived message opened from search, can only be zoomed.
+  // Mail outside the view, such as an archived message opened from search, can only be zoomed and,
+  // as an online result, pinned.
   if (message === undefined) {
+    const result = state.found?.find((item) => item.id === id);
     return (
       <Toolbar
+        ref={anchor}
         actions={[]}
+        pin={result === undefined ? undefined : pinFor(result)}
         more={[]}>
         {children}
       </Toolbar>
