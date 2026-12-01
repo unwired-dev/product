@@ -316,6 +316,28 @@ describe('the latest saved IMAP Sent message to an address', () => {
     expect(answers).toStrictEqual([none, found(me, sentOn(1))]);
   });
 
+  it('takes no downloaded row that was gone or flagged Draft for one with unknown recipients', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    const [gone, draft] = [filed(imap, day(1)), filed(imap, day(2))];
+    const first = await synchronized(imap.native, 'Sent');
+    first.forget();
+    ageCache(imap, recipients, sentAt, /,"addressed":true/gu);
+    ageSegments(imap, recipients, sentAt);
+    const inbox = await opened(imap.native);
+    const answers = [await inbox.latestSentTo(maya)];
+    imap.expunge('Sent', gone);
+    imap.setFlags('Sent', draft, [String.raw`\Draft`]);
+    imap.server.historyFailure = 'offline';
+    await inbox.openFolder('Sent');
+    evictSent(imap);
+    answers.push(await inbox.latestSentTo(maya));
+    expect(answers).toStrictEqual([
+      { kind: 'read', unknownSince: sentOn(2) },
+      none,
+    ]);
+  });
+
   it('counts no message its history flags Draft, though the cached folder is yet to read that', async () => {
     expect.hasAssertions();
     const imap = createServer();

@@ -1842,8 +1842,9 @@ export function createImapInbox(
         }),
       ),
     );
-  // The downloaded rows of a folder whose history has recipients, as `revised`: each segment that
-  // holds one, saved under a new name. A segment that cannot be read must not hold up the commit.
+  // The downloaded rows of Sent, or of a folder whose history has recipients, as `revised`: each
+  // segment that holds one, saved under a new name. A segment that cannot be read must not hold up
+  // the commit.
   const revisedSegments = Effect.fnUntraced(function* (
     scope: Scope,
     { folder, uidValidity }: Pick<ImapMessage, 'folder' | 'uidValidity'>,
@@ -1851,9 +1852,10 @@ export function createImapInbox(
   ) {
     const names = new Map<string, string>();
     const segments: Record<string, string> = {};
+    const sent = imapOwnFolder(document?.folders ?? [], 'sent') === folder;
     const history = document?.history?.find(
       (saved) =>
-        saved.addressed === true &&
+        (sent || saved.addressed === true) &&
         saved.folder === folder &&
         saved.uidValidity === uidValidity,
     );

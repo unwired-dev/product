@@ -236,8 +236,9 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   folder, answers nothing. When the cached folder and the history name different
   UIDVALIDITYs, only the rows of the higher one count. A read of the folder that finds a
   cached row gone, or its `\Draft` flag changed, also updates the row in Sent's
-  downloaded history, as a move does. A message no row of which is cached counts as it
-  was downloaded until the folder's next expunge check.
+  downloaded history, as a move does. A history segment that cannot be read then is left
+  as it was. A message in one, or no row of which was cached, counts as it was
+  downloaded until the folder's next expunge check.
 - The folder list is read on each synchronization, with the special-use roles the
   server declares. The unified Sent, Archive, Spam and Trash mailboxes under
   Favorites list the one selectable folder declaring `\Sent`, `\Archive`, `\Junk` or
