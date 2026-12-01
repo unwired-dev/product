@@ -177,7 +177,8 @@ the newest 200 and the older ones scrolling has revealed from
   searches, and asks the mail servers about, every Inbox of the Profile.
 - **Results.** On iPhone and iPad, results are listed in that order under **Top Results**, whose spoken
   label also gives the number of saved and online results and where they were found.
-  Saved results retain day dividers on iPad; iPhone lists them without dividers.
+  On iPad the first saved result sits directly under that heading and the others keep their day dividers
+  beneath it ([#2372](https://github.com/unwired-dev/product/issues/2372)); iPhone lists them without dividers.
   The words of the query are bold in each result's sender and subject, against
   regular text even in unread results, which retain their unread dot.
   On Mac, the Search heading's

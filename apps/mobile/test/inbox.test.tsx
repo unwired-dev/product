@@ -329,7 +329,7 @@ describe('preview Inbox', () => {
         'No saved mail in Preview mailbox matches “no matching mail”. Check the spelling or search for fewer words.',
     },
   ])(
-    'shows search day dividers only on iPad and one empty notice (isPad=$isPad)',
+    'shows a single search match without a day divider and one empty notice (isPad=$isPad)',
     async ({ isPad, empty }) => {
       expect.hasAssertions();
       const platform = jest.replaceProperty(
@@ -354,9 +354,7 @@ describe('preview Inbox', () => {
           }),
         ).resolves.toBeVisible();
         expect(screen.getAllByText('Top Results')).toHaveLength(1);
-        expect(screen.queryByRole('header', { name: 'Today' }) !== null).toBe(
-          isPad,
-        );
+        expect(screen.queryByRole('header', { name: 'Today' })).toBeNull();
         expect(
           screen.getByRole('button', {
             name: 'Unread. Maya Chen. A little more room to think. Saved on this device',
@@ -1376,6 +1374,45 @@ describe('connected Gmail Inbox', () => {
       platform.restore();
     }
   });
+
+  it.each([
+    { isPad: false, listed: ['Top Results', 'Lisbon', 'Lisbon', 'Lisbon'] },
+    {
+      isPad: true,
+      listed: ['Top Results', 'Lisbon', 'September', 'Lisbon', 'Lisbon'],
+    },
+  ])(
+    'lists the top match directly under Top Results, with day dividers only beneath it on iPad (isPad=$isPad)',
+    async ({ isPad, listed }) => {
+      expect.hasAssertions();
+      const platform = jest.replaceProperty(
+        jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+        'ipad',
+        isPad,
+      );
+      try {
+        const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+        gmail.deliver({ subject: 'Lisbon first' });
+        gmail.deliver({ subject: 'Lisbon second' });
+        gmail.deliver({ subject: 'Lisbon third' });
+        await renderConnected(gmail.native);
+        await screen.findByRole('button', { name: /Lisbon third/u });
+        const field = screen.getByLabelText('Search senders and subjects');
+        await fireEvent(field, 'focus');
+        await fireEvent.changeText(field, 'lisbon');
+        await screen.findByRole('header', { name: /Top Results\. 3 results/u });
+        const order = screen.getAllByText(
+          /^(?:Top Results|September.*|Lisbon)$/u,
+        );
+        expect(order).toHaveLength(listed.length);
+        for (const [index, text] of listed.entries()) {
+          expect(order[index]).toHaveTextContent(text, { exact: false });
+        }
+      } finally {
+        platform.restore();
+      }
+    },
+  );
 
   it('searches the iPad unified Sent list', async () => {
     expect.hasAssertions();

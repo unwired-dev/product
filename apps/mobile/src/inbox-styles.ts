@@ -68,8 +68,8 @@ export const styles = StyleSheet.create({
     ...(ipad ? typography.ipadList.subheadline : textStyles.footnote),
     fontWeight: '600',
     paddingTop: spacing.s,
-    paddingBottom: spacing.xs,
-    paddingHorizontal: spacing.xs,
+    paddingBottom: ipad ? 10 * scale : spacing.xs,
+    paddingHorizontal: ipad ? 8 * scale : spacing.xs,
   },
   // Rows scroll under the floating bar. The iPhone frames open the list with 20pt above its first
   // divider.

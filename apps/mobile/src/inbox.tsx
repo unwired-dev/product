@@ -1114,19 +1114,20 @@ export function Inbox({
     now,
   });
   const inboxRows = filtering.rows;
-  // Search keeps iPad's day groups beneath Top Results; iPhone lists matches without dividers.
-  const dated = useMemo(
-    () =>
-      searching
-        ? [
-            { key: 'saved', data: ipad ? [] : (results ?? []) },
-            ...(ipad && (results?.length ?? 0) > 0
-              ? messageDateSections(results ?? [], now, settings.timeZone)
-              : []),
-          ]
-        : messageDateSections(inboxRows, now, settings.timeZone),
-    [searching, results, inboxRows, now, settings.timeZone],
-  );
+  // iPad shows the first match under Top Results and the rest in their day groups; iPhone lists
+  // matches without dividers.
+  const dated = useMemo(() => {
+    if (!searching) {
+      return messageDateSections(inboxRows, now, settings.timeZone);
+    }
+    const matches = results ?? [];
+    return ipad && matches.length > 1
+      ? [
+          { key: 'saved', data: matches.slice(0, 1) },
+          ...messageDateSections(matches.slice(1), now, settings.timeZone),
+        ]
+      : [{ key: 'saved', data: matches }];
+  }, [searching, results, inboxRows, now, settings.timeZone]);
   const outboxView = useOutboxView({
     chosen: view.outbox === true,
     onEmptied: () => {

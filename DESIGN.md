@@ -753,7 +753,5 @@ app follows under the issue named:
 - **Thread view toolbar:** the Thread Long frames draw the reader toolbar over
   the Thread; the Thread view offers its actions once #846 tells message actions
   from Thread actions.
-- **iPad top search match:** the frames put the best match directly under Top
-  Results, above the date sections, which waits for #2372.
 - **German strings:** no check lays the screens out at German lengths until
   #2096.
