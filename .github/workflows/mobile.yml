@@ -98,6 +98,8 @@ jobs:
         run: pnpm test:native-runner
       - name: Verify native language matching and preferences
         run: node --test native/localization/test/native.test.mjs
+      - name: Verify text storage edits off the main thread never wait for it
+        run: node --test native/design/test/native.test.mjs
       - name: Verify native encryption and credential removal
         # Simulator boot and the probe build, which compiles SwiftMail and its NIO packages, took
         # from 14 to over 26 minutes on hosted runners in November 2026.
