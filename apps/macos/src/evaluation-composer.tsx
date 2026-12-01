@@ -591,7 +591,11 @@ function EvaluationEditor({
     run({
       type: 'replace',
       revision: reported.revision,
-      document: withText(authored.current.body, result.document),
+      document: withText(
+        authored.current.body,
+        result.document,
+        captured.selection,
+      ),
       selection: result.selection ?? captured.selection,
     });
   };

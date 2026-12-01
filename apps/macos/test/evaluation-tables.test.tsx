@@ -81,11 +81,12 @@ const storedDraft = async () => {
 const openDraft = async (
   drafts: ReturnType<typeof createDrafts>,
   outbox?: ReturnType<typeof createOutbox>,
+  rewrite = () => Promise.resolve(syntheticRewrite),
 ) => {
   const mock = createMockMailSession('open-read-relaunch');
   injectedScripts.length = 0;
   const app = await render(
-    <AssistanceContext value={mock.assistance}>
+    <AssistanceContext value={{ ...mock.assistance, rewrite }}>
       <TranslationContext value={mock.translation}>
         <App
           drafts={drafts}
@@ -211,6 +212,27 @@ describe('tables in the Tiptap evaluation composer', () => {
         page.revision(),
         [paragraph('Plan'), rota('1 Dec'), linked('the lease'), ragged],
         14,
+      ),
+    );
+  });
+
+  it('keeps a rewrite that repeats its first line on that line’s side of the table', async () => {
+    expect.hasAssertions();
+    const { drafts } = await storedDraft();
+    const rewrite = 'Plan\nConfirm supplies.';
+    const { page } = await openDraft(drafts, undefined, () =>
+      Promise.resolve(rewrite),
+    );
+    await page.report({ selection: { start: 0, end: 4 } });
+    await press('Writing tools');
+    await chooseMenuItem('Rewrite');
+    await screen.findByText(rewrite);
+    await press(/^Replace your text with this rewrite/u);
+    expect(lastCommand()).toBe(
+      replaced(
+        page.revision(),
+        [paragraph('Plan'), paragraph('Confirm supplies.'), ...body.slice(1)],
+        rewrite.length,
       ),
     );
   });

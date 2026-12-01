@@ -2856,6 +2856,34 @@ describe('tables in the Tiptap page', () => {
     });
   });
 
+  it.each([
+    [
+      'a selected table',
+      (doc) => NodeSelection.create(doc, doc.child(0).nodeSize),
+    ],
+    [
+      'a range across a table',
+      (doc) => TextSelection.create(doc, 2, doc.content.size - 2),
+    ],
+    ['Select All', (doc) => new AllSelection(doc)],
+  ] satisfies ReadonlyArray<
+    readonly [string, (doc: Editor['state']['doc']) => Selection]
+  >)('replaces %s with no Inline Image', async (_name, select) => {
+    expect.hasAssertions();
+    const page = await open(letter, [photo]);
+    const sketch: Asset = { ...photo, id: 'sketch001', name: 'Sketch.png' };
+    const { editor } = page;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(select(editor.state.doc)),
+    );
+    page.command({ type: 'convert', id: photo.id });
+    page.command({ type: 'add', images: [sketch], attachments: [] });
+    expect([bodyOf(page), attachmentsOf(page)]).toStrictEqual([
+      letter,
+      [photo, sketch],
+    ]);
+  });
+
   it('offers no Slash Command Menu line in a cell', async () => {
     expect.hasAssertions();
     const page = await open([

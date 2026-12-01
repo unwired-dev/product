@@ -735,6 +735,18 @@ const inTable = (selection: Selection) =>
         ($end) => cellAround($end) !== null,
       );
 
+// Whether the selection is in a table or takes one in, where no Inline Image goes: it would replace
+// the table or its text.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is a class; this only reads it.
+const selectsTable = ({ doc, selection: { from, to } }: Transaction) => {
+  let found = false;
+  doc.nodesBetween(from, to, ({ type }) => {
+    found ||= ['table', 'keptTable'].includes(type.name);
+    return !found;
+  });
+  return found;
+};
+
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is a class; this edits it.
 const deleteSelected = (tr: Transaction) => {
   flatDelete(tr, tr.selection.from, tr.selection.to);
@@ -1527,7 +1539,8 @@ if (draftEditor !== undefined && element !== null) {
     }
     return positions.length > 0;
   };
-  // An Inline Image becomes an Attachment; an image Attachment goes inline at the selection.
+  // An Inline Image becomes an Attachment; an image Attachment goes inline at the selection,
+  // which no table may be part of.
   const convert = (id: string) => {
     const { tr } = editor.state;
     const image = assets.get(id);
@@ -1535,7 +1548,7 @@ if (draftEditor !== undefined && element !== null) {
       return;
     }
     if (attachmentsOf(tr).includes(id)) {
-      if (!image.type.startsWith('image/')) {
+      if (!image.type.startsWith('image/') || selectsTable(tr)) {
         return;
       }
       remove(tr, id);
@@ -1560,8 +1573,8 @@ if (draftEditor !== undefined && element !== null) {
     });
     editor.view.dispatch(tr);
   };
-  // Images go inline at the selection and the rest become Attachments, as one edit. A table cell
-  // holds no Inline Image, so there every file becomes an Attachment.
+  // Images go inline at the selection and the rest become Attachments, as one edit. While the
+  // selection has a table or is in one, every file becomes an Attachment.
   const add = (command: Extract<Command, { type: 'add' }>) => {
     if (command.at !== undefined) {
       if (command.at.revision !== revision) {
@@ -1571,9 +1584,9 @@ if (draftEditor !== undefined && element !== null) {
         editorPosition(linesOfDocument(editor.state.doc), command.at.offset),
       );
     }
-    const inCell = isInTable(editor.state);
-    const images = inCell ? [] : command.images;
-    const attachments = inCell
+    const inTables = selectsTable(editor.state.tr);
+    const images = inTables ? [] : command.images;
+    const attachments = inTables
       ? [...command.images, ...command.attachments]
       : command.attachments;
     learn([...attachments, ...images]);

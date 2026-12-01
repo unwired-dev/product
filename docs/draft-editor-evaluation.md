@@ -224,7 +224,9 @@ the current composer's:
   unchanged, selectable and deletable but not editable. A cell never holds a table
   or an Inline Image: a paste keeps a pasted table's text, as anywhere else, an
   image pasted or converted into a cell is refused, and images added there become
-  Attachments. No control builds a table.
+  Attachments. While a table is selected, alone or with the text around it, an image
+  is not converted inline either and images added become Attachments, so neither
+  replaces the table. No control builds a table.
 
 ### Semantic mismatches
 
