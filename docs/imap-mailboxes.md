@@ -882,6 +882,11 @@ still apply to those they cover:
 
 Each record holds only non-secret facts: no addresses, passwords or mail content.
 
+On the Mac, read labels through the accessibility API or XCUITest, not through System
+Events' `entireContents()`: it names each button by its title, so a later
+`description()` of a second button with the same title answers for the first
+([#2621](https://github.com/unwired-dev/product/issues/2621)).
+
 On an iPhone or iPad Simulator the operator never types a credential, because the XCTest
 runner that drives the Simulator writes the text it types, also when it is read from
 standard input, to its own diagnostic log on the Mac
