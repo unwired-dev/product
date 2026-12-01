@@ -820,7 +820,7 @@ const choosingKeys = ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].map(
   (key) => ({ key, ...plainKey }),
 );
 const closingKeys = [{ key: 'Escape', ...plainKey }];
-const noIndents = { outdent: false, indent: false };
+export const noIndents = { outdent: false, indent: false };
 // In a list, Tab and Shift-Tab indent and outdent its items.
 const listTabs = [
   { key: 'Tab', ...plainKey },
@@ -3909,7 +3909,7 @@ export function BodySlashMenu({
 
 // Format › Increase Indent and Decrease Indent (Command-] and Command-[) offer what the body's
 // selected list items allow while it takes edits, and run `run` for this body.
-function useIndentMenu(
+export function useIndentMenu(
   body: string,
   allowed: Readonly<Record<IndentDirection, boolean>>,
   run: (direction: IndentDirection) => void,

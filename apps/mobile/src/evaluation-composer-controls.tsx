@@ -312,8 +312,12 @@ export function PadFormatBar({
       active={page.marks}
       kind={page.kind}
       disabled={false}
+      indents={page.indents}
       onBlock={(kind) => {
         run({ type: 'block', kind });
+      }}
+      onIndent={(direction) => {
+        run({ type: 'indent', direction });
       }}
       onMark={(mark) => {
         run({ type: 'mark', mark });

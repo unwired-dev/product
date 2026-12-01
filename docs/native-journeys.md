@@ -900,6 +900,15 @@ The captures "List Indent" and "List Indent third level" are named with the
 appearance. Indenting several selected items and sent HTML are covered by the
 mail-core tests.
 
+`testDraftEditorListIndent` and its `Dark` variant check the same in the Draft editor
+page ([#3261](https://github.com/unwired-dev/product/issues/3261)) on the
+`registration-draft-editor` `Testing` build that the
+[Draft editor evaluation](draft-editor-evaluation.md#run-the-evaluation) describes.
+**Outdent** and **Indent** are off in a paragraph, and the item's text moves in with its
+level. The captures "Draft editor page List Indent" and "Draft editor page List Indent
+third level" are named with the appearance. Several selected items, table cells and the
+Slash Command Menu's Tab are covered by the page tests.
+
 ## Mac Draft editor page journey
 
 In the `registration-draft-editor` `Testing` build, `testIndependentWindowsCloseReopenAndQuit`
@@ -1110,6 +1119,14 @@ At the third level Tab does nothing and Shift-Tab moves the item out one level. 
 iPhone's in the Format panel and iPad's on the format bar, is off there and **Outdent** on;
 Outdent moves the item out and one **Undo** nests it again. The capture "Nested list" is named with
 the appearance.
+
+`testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with
+`UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
+([#3261](https://github.com/unwired-dev/product/issues/3261)). After signing in, a New Message body
+gets a one-item bulleted list. **Indent** nests it to the third level, where it turns off; **Undo**,
+**Redo** and **Outdent** then move it one level each, until Outdent turns off at the first. The
+captures "Draft editor page List Indent" and "Draft editor page List Indent third level" are named
+with the appearance.
 
 `testSlashMenu` runs on a `registration-declined` Release build with `UNWIRED_JOURNEY=testSlashMenu`.
 It turns Mail Assistance on in Privacy & Data, then in a New Message body a `/` typed first in a block opens the Slash Command Menu's Basic Blocks

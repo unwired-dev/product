@@ -127,7 +127,7 @@ the current composer's:
   as do Backspace and Delete across a block's edge; and joining an empty block
   with the next line keeps the empty block's. Pasted text carries no alignment
   or list level, while a drag within the page moves content as it is, also into
-  an empty line. The page sets none of them.
+  an empty line. Of these, the page sets only list levels.
 
 - **Controls.** On iPad and Mac the current composer's format bar: the text style
   menu, the four marks, lists, the Link control, **Undo** and **Redo**, **Writing
@@ -146,6 +146,15 @@ the current composer's:
   selected block, and returns them to paragraphs when they all have it. The page
   reports the marks at the selection and the block kind of its first block, Select
   All included, which the toolbar shows as selected.
+- **List levels.** **Outdent** and **Indent** follow the list buttons, in the Format
+  panel on iPhone and the format bar on iPad and Mac, and Tab and Shift-Tab do the
+  same in a list, with the [current composer's rules](drafts.md#composing)
+  ([#3261](https://github.com/unwired-dev/product/issues/3261)): they move the
+  selected list items, within three levels, as one edit that one **Undo** reverts.
+  The page reports which of them the selection allows. On Mac,
+  **Format › Increase Indent** (Command-]) and **Decrease Indent** (Command-[) act on
+  the focused page too. In a table cell, Tab moves between cells, and while the Slash
+  Command Menu shows, Tab chooses in it and Shift-Tab changes no level.
 - **Markdown shortcuts.** `# `, `## `, `### `, `- `, `* `, `1. `, `> ` and three
   backticks at the start of a paragraph apply that block kind and remove the marker;
   one **Undo** restores the literal marker. Return continues a list, quote or code

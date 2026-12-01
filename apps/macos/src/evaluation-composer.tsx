@@ -53,6 +53,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -81,11 +82,13 @@ import {
   ComposerNotices,
   composerStyles,
   DraftAssets,
+  noIndents,
   Notice,
   retires,
   runSlash,
   SendingMailbox,
   slashEdit,
+  useIndentMenu,
   useRecoveryJournal,
   useSlashMenu,
 } from './composer.tsx';
@@ -191,6 +194,17 @@ function usePageSlashMenu(
   };
 }
 
+// Format › Increase Indent and Decrease Indent act on this editor's page.
+function usePageIndentMenu(
+  body: string,
+  page: PageState | undefined,
+  run: (command: Command) => void,
+) {
+  useIndentMenu(body, page?.indents ?? noIndents, (direction) => {
+    run({ type: 'indent', direction });
+  });
+}
+
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save on Close, as in Mail; Don't Save removes the Draft. Unsaved
@@ -238,6 +252,8 @@ function EvaluationEditor({
   const pageStopped = useRef(false);
   const [open, setOpen] = useState<'save'>();
   const [closing, setClosing] = useState<Closing>();
+  // The Format menu's key window identifies this editor's focused page by it.
+  const bodyID = `composer-body${useId()}`;
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
   const [sending, setSending] = useState(false);
@@ -904,6 +920,7 @@ function EvaluationEditor({
   const { quoted: _quoted, ...owned } = draft;
   // Controls appear once the page reports that it is ready for commands.
   const shown = stopped || closing === 'saving' ? undefined : pageState;
+  usePageIndentMenu(bodyID, shown, run);
   const sender = (
     <SendingMailbox
       draft={draft}
@@ -1032,7 +1049,7 @@ function EvaluationEditor({
           // scrolling area here, for the Slash Command Menu.
           <View
             style={styles.body}
-            testID="draft-page"
+            testID={bodyID}
             onLayout={({ nativeEvent }) => {
               slashMenu.placeBody(nativeEvent.layout);
             }}>

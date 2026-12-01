@@ -136,9 +136,17 @@ first, then the composers, then table editing per host
 remains until #2865 replaces it. The owner also accepted WebKit's own VoiceOver
 table phrasing (#2856).
 
-The missing evidence makes these rollout gates, to be met before the page ships
-outside evaluation builds; only gates 1, 3 and 5 may instead be recorded as a
-release limit:
+The missing evidence makes these rollout gates. The owner amended them on
+[1 December 2026](https://github.com/unwired-dev/product/issues/2865#issuecomment-7309394633):
+gates 2, 4 and 6 must be met before the page ships outside evaluation builds.
+Gates 1, 3, 5 and 7 move to public launch and no longer block the composers; the
+physical-device and Release performance checks stay required there
+([#855](https://github.com/unwired-dev/product/issues/855)), and
+[#1282](https://github.com/unwired-dev/product/issues/1282) keeps the real-provider
+check. iPhone and iPad file drops are a known release limit and need no native
+interception. The owner accepts that VoiceOver or input-method problems in the page
+on iOS may surface only after the composers switch. Unchanged: mail-core serializes
+the body from the document, and editor HTML is never sent.
 
 1. Physical iPhone and iPad runs, with hardware keyboards, IME composition,
    dictation, autocorrection and VoiceOver, including inside table cells. On the
@@ -167,8 +175,8 @@ release limit:
    cannot reach it; its downward swipe closes it as **Close** does, run natively on
    the iPhone Simulator by [#2961](https://github.com/unwired-dev/product/issues/2961).
    A compact iPad window has not run it.
-3. File drops on iPhone and iPad, and **Paste Image** and in-page paste on a
-   device. Image paste on Mac is met by
+3. **Paste Image** and in-page paste on a device. File drops on iPhone and iPad are
+   not required: they are a known release limit. Image paste on Mac is met by
    [#2929](https://github.com/unwired-dev/product/issues/2929): native code reads
    the pasteboard, and the Mac journey pastes an image that reopens in place. The
    Mac Inline Image journey passed natively in
@@ -194,8 +202,9 @@ release limit:
    [#2952](https://github.com/unwired-dev/product/issues/2952) and on Mac by
    [#3010](https://github.com/unwired-dev/product/issues/3010), whose Insert and
    Writing tools wait on the Mac composer having them
-   ([#2791](https://github.com/unwired-dev/product/issues/2791)); startup and
-   physical devices remain. Typing and formatting feedback in Mac
+   ([#2791](https://github.com/unwired-dev/product/issues/2791)). **Outdent** and
+   **Indent** are met by [#3261](https://github.com/unwired-dev/product/issues/3261);
+   startup and physical devices remain. Typing and formatting feedback in Mac
    `Testing` builds is measured by
    [#2962](https://github.com/unwired-dev/product/issues/2962): the page's p95
    to edit was 17.1 ms from key press for typing and 21.9 ms from button release

@@ -1264,6 +1264,7 @@ function EvaluationEditor({
             linkEditor={linkEditor}
             undo={retained.phone.undo}
             redo={retained.phone.redo}
+            indents={retained.phone.indents}
             disabled={false}
             onUndo={() => {
               run({ type: 'undo' });
@@ -1273,6 +1274,9 @@ function EvaluationEditor({
             }}
             onBlock={(kind) => {
               run({ type: 'block', kind });
+            }}
+            onIndent={(direction) => {
+              run({ type: 'indent', direction });
             }}
             onMark={(mark) => {
               run({ type: 'mark', mark });
