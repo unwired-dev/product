@@ -3699,8 +3699,10 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(
       window.buttons["Inbox. In robin@example.invalid"].waitForExistence(timeout: 60))
     openEmailAccounts()
+    // Each mailbox loads on its own, so wait until both rows have their button.
     XCTAssertTrue(
-      settings.buttons["Choose Folders… robin@example.invalid"].waitForExistence(timeout: 60))
+      settings.buttons.matching(NSPredicate(format: "title == %@", "Choose Folders…"))
+        .element(boundBy: 1).waitForExistence(timeout: 60))
     checkRows("after a relaunch")
   }
 
