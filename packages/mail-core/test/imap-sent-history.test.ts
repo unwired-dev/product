@@ -339,8 +339,15 @@ describe('the latest saved IMAP Sent message to an address', () => {
     expect.hasAssertions();
     const imap = createServer();
     filed(imap, day(1), { address: alias });
-    const gone = [filed(imap, day(2)), filed(imap, day(3))];
-    const inbox = await synchronized(imap.native, 'Sent');
+    const gone = [filed(imap, day(2))];
+    const first = await synchronized(imap.native);
+    first.forget();
+    gone.push(filed(imap, day(3)));
+    const inbox = await opened(imap.native, 'Sent');
+    // Each in a segment of its own.
+    await vi.waitFor(() => {
+      expect(imap.segments.size).toBe(2);
+    });
     for (const uid of gone) {
       imap.expunge('Sent', uid);
     }
