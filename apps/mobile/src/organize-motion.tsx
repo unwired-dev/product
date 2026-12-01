@@ -247,9 +247,12 @@ export function MovingRow({
   // moving row follows its animation once measured; until then, a returning row stays collapsed.
   let moving = undefined;
   if (bound) {
-    // The measured height holds the row until the animated style takes over on the UI thread.
+    // Until the animated style takes over on the UI thread, a returning row stays collapsed and any
+    // other holds its measured height.
     moving =
-      natural === undefined ? unmeasured(kind) : [{ height: natural }, shown];
+      natural === undefined
+        ? unmeasured(kind)
+        : [unmeasured(kind) ?? { height: natural }, shown];
   }
   const gone = kind === 'leaving';
   return (
