@@ -409,6 +409,12 @@ const flagsOf = (flags: readonly string[]) => {
   };
 };
 
+// A message with the flags the server gives it now.
+const withFlags = (
+  message: ImapMessage,
+  flags: readonly string[],
+): ImapMessage => ({ ...Struct.omit(message, ['draft']), ...flagsOf(flags) });
+
 // A message with a flag change shown: read state or the star.
 export const withFlag = (
   message: ImapMessage,
@@ -482,9 +488,7 @@ export function applyFolderRead(
     ? []
     : cached.messages.flatMap((message) => {
         const current = flags.get(message.uid);
-        return current === undefined
-          ? []
-          : [{ ...Struct.omit(message, ['draft']), ...flagsOf(current) }];
+        return current === undefined ? [] : [withFlags(message, current)];
       });
   const known = new Set(kept.map(({ uid }) => uid));
   const merged = Arr.sort(
@@ -497,6 +501,30 @@ export function applyFolderRead(
     messages: newestFirst(merged),
   };
 }
+
+// A message as the history of a folder it left keeps it.
+export const withoutRecipients = (message: ImapMessage): ImapMessage => ({
+  ...message,
+  recipients: [],
+});
+
+// What a read learned of the cached rows: those gone, and those whose \Draft flag changed.
+export const revisions = (
+  cached: FolderCache | undefined,
+  read: FolderRead,
+) => {
+  const flags = new Map(read.flags.map(({ uid, flags: set }) => [uid, set]));
+  const revised = new Map<number, (message: ImapMessage) => ImapMessage>();
+  for (const row of read.reset ? [] : (cached?.messages ?? [])) {
+    const current = flags.get(row.uid);
+    if (current === undefined) {
+      revised.set(row.uid, withoutRecipients);
+    } else if (withFlags(row, current).draft !== row.draft) {
+      revised.set(row.uid, (message) => withFlags(message, current));
+    }
+  }
+  return revised;
+};
 
 // The unread mail a read brought newly into the folder: UIDs from the cached UIDNEXT on, under the
 // same UIDVALIDITY, with an INTERNALDATE no earlier than the previous read began. A first listing,

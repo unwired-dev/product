@@ -1,6 +1,9 @@
+import * as Effect from 'effect/Effect';
+
 import type { ImapInboxState } from '../src/imap-inbox.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
+import { decodeDocument, encodeDocument } from '../src/imap-model.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
 type Imap = ReturnType<typeof createSyntheticImap>;
@@ -109,6 +112,16 @@ const ageSegments = (imap: Imap, ...fields: readonly RegExp[]) => {
       fields.reduce((segment, field) => without(segment, field), text),
     );
   }
+};
+// Takes a folder out of the saved cache, as opening many others does.
+const evict = (imap: Imap, folder: string) => {
+  const document = Effect.runSync(decodeDocument(String(imap.cache.document)));
+  imap.cache.document = Effect.runSync(
+    encodeDocument({
+      ...document,
+      mailboxes: document.mailboxes.filter(({ name }) => name !== folder),
+    }),
+  );
 };
 // Native code, which refuses to read a segment for an earlier generation.
 const guarded = (imap: Imap): Native => ({
@@ -290,6 +303,56 @@ describe('the latest saved IMAP Sent message to an address', () => {
     await inbox.openFolder('Sent');
     answers.push(await inbox.latestSentTo(maya));
     expect(answers).toStrictEqual([none, found(me, sentOn(1))]);
+  });
+
+  it('keeps in its history the Draft flag a read of the folder changed', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    const uid = filed(imap, day(1));
+    const inbox = await synchronized(imap.native, 'Sent');
+    const answers: unknown[] = [];
+    for (const flags of [[String.raw`\Draft`], []]) {
+      imap.setFlags('Sent', uid, flags);
+      await inbox.openFolder('Sent');
+      const { document } = imap.cache;
+      evict(imap, 'Sent');
+      answers.push(await inbox.latestSentTo(maya));
+      imap.cache.document = document;
+    }
+    expect(answers).toStrictEqual([none, found(me, sentOn(1))]);
+  });
+
+  it('counts no message its history flags Draft, though the cached folder is yet to read that', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    const uid = filed(imap, day(1));
+    imap.server.historyFailure = 'offline';
+    const first = await opened(imap.native, 'Sent');
+    first.forget();
+    imap.server.historyFailure = undefined;
+    imap.setFlags('Sent', uid, [String.raw`\Draft`]);
+    const inbox = await synchronized(imap.native);
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
+  });
+
+  it('counts no downloaded message once a read of the folder found it gone', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    filed(imap, day(1), { address: alias });
+    const gone = [filed(imap, day(2)), filed(imap, day(3))];
+    const inbox = await synchronized(imap.native, 'Sent');
+    for (const uid of gone) {
+      imap.expunge('Sent', uid);
+    }
+    imap.server.historyFailure = 'offline';
+    await inbox.openFolder('Sent');
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(alias, sentOn(1)),
+    );
+    evict(imap, 'Sent');
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(alias, sentOn(1)),
+    );
   });
 
   it('neither matches a message moved out of Sent nor takes it for one with unknown recipients', async () => {

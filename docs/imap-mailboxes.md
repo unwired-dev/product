@@ -229,13 +229,15 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   asking neither the mail server nor the product backend. Messages are ordered and dated
   here by `sentAt`, since INTERNALDATE is when the server filed the copy. A row saved
   before [#3245](https://github.com/unwired-dev/product/issues/3245) has none: it is dated
-  by INTERNALDATE, unless another saved row of the message knows more. A message flagged
-  `\Draft` never counts, nor does mail in the Outbox or any other folder; mail moved into
-  Sent does, as nothing in a listing tells it apart. A connection without exactly one
-  Sent folder, or whose Sent folder is also its `\All` folder, answers nothing. When the
-  cached folder and the history name different UIDVALIDITYs, only the rows of the higher
-  one count. A message that left Sent on another device counts until every saved row of it
-  is read again.
+  by INTERNALDATE, unless another saved row of the message knows more. A message any
+  saved row of which is flagged `\Draft` never counts, nor does mail in the Outbox or
+  any other folder; mail moved into Sent does, as nothing in a listing tells it apart. A
+  connection without exactly one Sent folder, or whose Sent folder is also its `\All`
+  folder, answers nothing. When the cached folder and the history name different
+  UIDVALIDITYs, only the rows of the higher one count. A read of the folder that finds a
+  cached row gone, or its `\Draft` flag changed, also updates the row in Sent's
+  downloaded history, as a move does. A message no row of which is cached counts as it
+  was downloaded until the folder's next expunge check.
 - The folder list is read on each synchronization, with the special-use roles the
   server declares. The unified Sent, Archive, Spam and Trash mailboxes under
   Favorites list the one selectable folder declaring `\Sent`, `\Archive`, `\Junk` or

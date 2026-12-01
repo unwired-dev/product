@@ -102,8 +102,10 @@ import {
   messageId,
   newestFirst,
   ofOtherGeneration,
+  revisions,
   window,
   withFlag,
+  withoutRecipients,
 } from './imap-model.ts';
 import {
   createBodyLoads,
@@ -1812,6 +1814,103 @@ export function createImapInbox(
       earlier,
     } satisfies FolderRead;
   });
+  const missingSegment = new ImapFailure({
+    kind: 'failed',
+    cause: 'segment',
+    diagnostic: 'history segment missing',
+  });
+  const storedSegment = Effect.fnUntraced(function* (
+    scope: Pick<Scope, 'address' | 'generation'>,
+    name: string,
+  ) {
+    const { document: text } = yield* decodeCachedBody(
+      yield* call(() => native.openMailboxSegment(scope, name)),
+    ).pipe(Effect.mapError(malformed));
+    return text === null
+      ? Option.none()
+      : Option.some(
+          yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
+        );
+  });
+  // A checkpoint's segment must be readable before an expunge check can replace it.
+  const readSegment = (scope: Scope, name: string) =>
+    storedSegment(scope, name).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(missingSegment),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+  // The downloaded rows of a folder whose history has recipients, as `revised`: each segment that
+  // holds one, saved under a new name. A segment that cannot be read must not hold up the commit.
+  const revisedSegments = Effect.fnUntraced(function* (
+    scope: Scope,
+    { folder, uidValidity }: Pick<ImapMessage, 'folder' | 'uidValidity'>,
+    revised: ReadonlyMap<number, (message: ImapMessage) => ImapMessage>,
+  ) {
+    const names = new Map<string, string>();
+    const segments: Record<string, string> = {};
+    const history = document?.history?.find(
+      (saved) =>
+        saved.addressed === true &&
+        saved.folder === folder &&
+        saved.uidValidity === uidValidity,
+    );
+    let left = revised.size;
+    for (const { name: replaced } of history?.segments ?? []) {
+      if (left === 0) {
+        break;
+      }
+      const messages = yield* readSegment(scope, replaced).pipe(
+        Effect.catchIf(
+          ({ kind }) => kind === 'failed',
+          () => Effect.succeed<readonly ImapMessage[]>([]),
+        ),
+      );
+      const held = messages.filter(({ uid }) => revised.has(uid)).length;
+      if (held > 0) {
+        left -= held;
+        const name = yield* segmentName;
+        names.set(replaced, name);
+        segments[name] = yield* encodeSegment(
+          messages.map(
+            (message) => revised.get(message.uid)?.(message) ?? message,
+          ),
+        ).pipe(Effect.mapError(malformed));
+      }
+    }
+    return { names, segments };
+  });
+  // Commits with the revised segments in place of those they replace.
+  const commitRevised = (
+    next: ImapDocument,
+    {
+      names,
+      segments,
+    }: Readonly<{
+      names: ReadonlyMap<string, string>;
+      segments: Readonly<Record<string, string>>;
+    }>,
+  ) => {
+    if (names.size === 0) {
+      return commit(next);
+    }
+    const rewritten: ImapDocument = {
+      ...next,
+      history: (next.history ?? []).map((history) => ({
+        ...history,
+        segments: history.segments.map((segment) => ({
+          ...segment,
+          name: names.get(segment.name) ?? segment.name,
+        })),
+      })),
+    };
+    return commit(rewritten, {
+      segments,
+      keep: historySegmentNames(rewritten),
+    });
+  };
   const synchronizeFolder = Effect.fnUntraced(function* (name: string) {
     const scope = opened;
     if (scope === undefined || document === undefined) {
@@ -1821,6 +1920,11 @@ export function createImapInbox(
     const started = DateTime.formatIso(yield* DateTime.now);
     const read = yield* withSession(scope, (session) =>
       readFolder(scope, { ...session, folder: name }, cached),
+    );
+    const changed = yield* revisedSegments(
+      scope,
+      { folder: name, uidValidity: read.uidValidity },
+      revisions(cached, read),
     );
     if (forgotten || document === undefined) {
       return;
@@ -1836,13 +1940,16 @@ export function createImapInbox(
         synchronizedAt: started,
       },
     };
-    yield* commit({
-      ...current,
-      mailboxes:
-        name === inboxFolder
-          ? [entry, ...rest]
-          : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
-    });
+    yield* commitRevised(
+      {
+        ...current,
+        mailboxes:
+          name === inboxFolder
+            ? [entry, ...rest]
+            : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
+      },
+      changed,
+    );
     retireRestorations(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.
@@ -2154,67 +2261,7 @@ export function createImapInbox(
     }
   };
 
-  const missingSegment = new ImapFailure({
-    kind: 'failed',
-    cause: 'segment',
-    diagnostic: 'history segment missing',
-  });
-  const storedSegment = Effect.fnUntraced(function* (
-    scope: Pick<Scope, 'address' | 'generation'>,
-    name: string,
-  ) {
-    const { document: text } = yield* decodeCachedBody(
-      yield* call(() => native.openMailboxSegment(scope, name)),
-    ).pipe(Effect.mapError(malformed));
-    return text === null
-      ? Option.none()
-      : Option.some(
-          yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
-        );
-  });
-  // A checkpoint's segment must be readable before an expunge check can replace it.
-  const readSegment = (scope: Scope, name: string) =>
-    storedSegment(scope, name).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(missingSegment),
-          onSome: Effect.succeed,
-        }),
-      ),
-    );
-  // The downloaded row of a message that left a folder whose history has recipients, with none:
-  // its segment saved under a new name. A segment that cannot be read must not hold up the move.
-  const withoutRecipients = Effect.fnUntraced(function* (
-    scope: Scope,
-    { folder, uidValidity, uid }: ImapMessage,
-  ) {
-    const history = document?.history?.find(
-      (saved) =>
-        saved.addressed === true &&
-        saved.folder === folder &&
-        saved.uidValidity === uidValidity,
-    );
-    for (const { name: replaced } of history?.segments ?? []) {
-      const messages = yield* readSegment(scope, replaced).pipe(
-        Effect.catchIf(
-          ({ kind }) => kind === 'failed',
-          () => Effect.succeed<readonly ImapMessage[]>([]),
-        ),
-      );
-      if (messages.some((message) => message.uid === uid)) {
-        const name = yield* segmentName;
-        const text = yield* encodeSegment(
-          messages.map((message) =>
-            message.uid === uid ? { ...message, recipients: [] } : message,
-          ),
-        ).pipe(Effect.mapError(malformed));
-        return { replaced, name, text };
-      }
-    }
-    return undefined;
-  });
-
-  // Commits the answer, with the segment it rewrote in place of the one it replaces.
+  // Commits the answer, the downloaded row of a message that left its folder keeping no recipients.
   const commitSettled = Effect.fnUntraced(function* (
     change: ImapPending,
     answer: Answer,
@@ -2223,7 +2270,11 @@ export function createImapInbox(
     const row =
       scope === undefined || deliveredTo(change, answer) === undefined
         ? undefined
-        : yield* withoutRecipients(scope, change.message);
+        : yield* revisedSegments(
+            scope,
+            change.message,
+            new Map([[change.message.uid, withoutRecipients]]),
+          );
     if (document === undefined) {
       return yield* new ImapFailure({
         kind: 'invalidated',
@@ -2232,24 +2283,7 @@ export function createImapInbox(
       });
     }
     const next = settle(document, change, answer);
-    if (row === undefined) {
-      return yield* commit(next);
-    }
-    const rewritten: ImapDocument = {
-      ...next,
-      history: (next.history ?? []).map((history) => ({
-        ...history,
-        segments: history.segments.map((segment) =>
-          segment.name === row.replaced
-            ? { ...segment, name: row.name }
-            : segment,
-        ),
-      })),
-    };
-    return yield* commit(rewritten, {
-      segments: { [row.name]: row.text },
-      keep: historySegmentNames(rewritten),
-    });
+    return yield* row === undefined ? commit(next) : commitRevised(next, row);
   });
 
   const acceptAnswer = Effect.fnUntraced(function* (

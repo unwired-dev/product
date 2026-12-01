@@ -181,11 +181,18 @@ export const savedImapSent = ({
       : (downloaded?.segments ?? []).map(({ name }) => name);
   return {
     names,
-    rows: (segments) => [
-      ...names.flatMap((name) => segments.get(name) ?? []),
-      ...(cachedAs < downloadedAs ? [] : (cached?.messages ?? [])),
-    ],
-    isSent: ({ draft }) => draft !== true,
+    rows: (segments) => {
+      const rows = [
+        ...names.flatMap((name) => segments.get(name) ?? []),
+        ...(cachedAs < downloadedAs ? [] : (cached?.messages ?? [])),
+      ];
+      // Either of a message's rows may be the one read since it was flagged \Draft.
+      const drafts = new Set(
+        rows.filter(({ draft }) => draft).map(({ id }) => id),
+      );
+      return rows.filter(({ id }) => !drafts.has(id));
+    },
+    isSent: () => true,
   };
 };
 
