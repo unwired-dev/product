@@ -483,65 +483,58 @@ export function useProfileOutbox() {
 
 // A toast for each send of the window's Mail Profile that is refused or whose outcome becomes
 // unknown while the window lists something else, with View in Outbox. A send first seen that way,
-// such as when the window opens, shows nothing. The newest change shows; changes that arrived with
-// it wait behind it and show once it leaves. They leave on View in Outbox, once the Outbox is
-// listed, or once their send moves on.
-export function useOutboxNotice({
-  canCompose,
+// such as when the window opens, shows nothing. Each leaves once the Outbox is listed, as View in
+// Outbox does, or once its send moves on.
+export function useOutboxNotice(
+  props: Readonly<{ canCompose: boolean; listed: boolean; onView: () => void }>,
+) {
+  const outbox = useProfileOutbox();
+  return props.canCompose
+    ? outbox.map((entry) => (
+        <SendNotice
+          key={sendOf(entry)}
+          state={entry.state}
+          {...props}
+        />
+      ))
+    : null;
+}
+
+function SendNotice({
+  state,
   listed,
   onView,
-}: Readonly<{ canCompose: boolean; listed: boolean; onView: () => void }>) {
-  const outbox = useProfileOutbox();
+}: Readonly<{
+  state: OutboxSnapshotEntry['state'];
+  listed: boolean;
+  onView: () => void;
+}>) {
   const { t } = useLocalization();
-  const seen =
-    useRef<ReadonlyMap<string, OutboxSnapshotEntry['state']>>(undefined);
-  // The first waiting notice shows; the last shown one's words outlast it so the toast can fade out.
-  const [notices, setNotices] = useState<{
-    readonly waiting: readonly Notice[];
-    readonly last: Notice | undefined;
-  }>({ waiting: [], last: undefined });
+  const seen = useRef(state);
+  // The words outlast the toast so it can fade out.
+  const [shown, setShown] = useState<'failed' | 'unknown'>();
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     const before = seen.current;
-    const now = new Map(outbox.map((entry) => [sendOf(entry), entry.state]));
-    seen.current = now;
-    const changed = outbox.flatMap((entry): Notice[] =>
-      (entry.state === 'failed' || entry.state === 'unknown') &&
-      before?.has(sendOf(entry)) === true &&
-      before.get(sendOf(entry)) !== entry.state
-        ? [{ send: sendOf(entry), state: entry.state }]
-        : [],
-    );
-    const stands = ({ send, state }: Notice) => now.get(send) === state;
-    setNotices((current) => {
-      // A newer change replaces the shown notice, which does not come back.
-      const [, ...unseen] = current.waiting;
-      const kept = (changed.length > 0 ? unseen : current.waiting).filter(
-        stands,
-      );
-      const next = listed ? [] : [...changed, ...kept];
-      return next.length === current.waiting.length && changed.length === 0
-        ? current
-        : { waiting: next, last: next[0] ?? current.last };
-    });
-  }, [outbox, listed]);
-  const { last } = notices;
-  return last === undefined || !canCompose ? null : (
+    seen.current = state;
+    if (before !== state && (state === 'failed' || state === 'unknown')) {
+      setShown(state);
+      setOpen(!listed);
+    }
+  }, [state, listed]);
+  if (open && (listed || state !== shown)) {
+    setOpen(false);
+  }
+  return shown === undefined ? null : (
     <Toast
-      // Each notice enters on its own, even with the same words as the one before.
-      key={`${last.send}:${last.state}`}
       symbol="exclamationmark.triangle.fill"
-      message={t(`outbox.notice.${last.state}`)}
-      open={notices.waiting.length > 0}
+      message={t(`outbox.notice.${shown}`)}
+      open={open}
       action={t('outbox.notice.view')}
-      onAction={() => {
-        setNotices({ waiting: [], last });
-        onView();
-      }}
+      onAction={onView}
     />
   );
 }
-
-type Notice = Readonly<{ send: string; state: 'failed' | 'unknown' }>;
 
 // The Outbox list's subtitle: how many messages wait, and how many were not sent.
 const outboxSubtitle = (

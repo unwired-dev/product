@@ -1664,7 +1664,7 @@ describe('sending a Draft', () => {
         screen.getByRole('button', { name: 'View in Outbox' }),
       ).toBeOnTheScreen();
 
-      // A newer change shows in its place, and a window of another Mail Profile shows nothing.
+      // A newer change shows its own toast, and a window of another Mail Profile shows nothing.
       await press('Send');
       await rerender(
         <>
@@ -1677,7 +1677,7 @@ describe('sending a Draft', () => {
       );
       await later(sender, 10_000);
       expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
-      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
+      expect(screen.getAllByText('Message wasn’t sent')).toHaveLength(1);
 
       // A window opened since shows nothing for sends that already needed attention.
       await rerender(
@@ -1688,10 +1688,14 @@ describe('sending a Draft', () => {
       );
       expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
 
-      // View in Outbox ends a search, which would list mail instead, and the toast leaves.
+      // View in Outbox ends a search, which would list mail instead, and the toasts leave.
       const field = screen.getAllByLabelText('Search senders and subjects')[0]!;
       await fireEvent.changeText(field, 'Refused');
-      await press('View in Outbox');
+      await act(async () => {
+        await fireEvent.press(
+          screen.getAllByRole('button', { name: 'View in Outbox' })[0]!,
+        );
+      });
       expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
       expect(
         screen.getByLabelText(
@@ -1701,13 +1705,14 @@ describe('sending a Draft', () => {
       await waitFor(() => {
         expect(screen.queryByText('Sending status unknown')).toBeNull();
       });
+      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
       expect(sender.gmail.sends).toHaveLength(0);
     } finally {
       sender.outbox.dispose();
     }
   });
 
-  it('shows a replaced notice only once, even after the newer one leaves', async () => {
+  it('shows a toast for each send that needs attention at once, until it moves on', async () => {
     expect.hasAssertions();
     const sender = device();
     try {
@@ -1721,13 +1726,13 @@ describe('sending a Draft', () => {
       );
       await compose('Refused');
       await press('Send');
-      await later(sender, 10_000);
       await compose('Unknown');
       await press('Send');
       await later(sender, 10_000);
+      expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
       expect(screen.getByText('Sending status unknown')).toBeOnTheScreen();
 
-      // The newer send moves on, as when another window edits it.
+      // A send that moves on, as when another window edits it, takes only its own toast.
       const unknown = sender.outbox
         .getSnapshot()
         .find(({ state }) => state === 'unknown');
@@ -1737,7 +1742,7 @@ describe('sending a Draft', () => {
       await waitFor(() => {
         expect(screen.queryByText('Sending status unknown')).toBeNull();
       });
-      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
+      expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
     } finally {
       sender.outbox.dispose();
     }
