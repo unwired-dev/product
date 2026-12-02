@@ -141,7 +141,18 @@ the current composer's:
   the text tools, **Translate** and, on replies, **Suggest Reply**, while
   [Mail Assistance Enablement](message-summaries.md#mail-assistance-enablement) or
   translation is available
-  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad). The controls appear once the page reports that it has
+  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad).
+  On Mac the current composer's [Mail Templates](drafts.md#composing)
+  pull-down, **Templates**, ends the format bar
+  ([#3374](https://github.com/unwired-dev/product/issues/3374)). A template's
+  body goes in after the selection the page reported, ahead of any table after
+  it, as one edit that one **Undo** reverts. Its subject fills only an empty
+  **Subject**, once the page reports that the insertion made the edit, and that
+  **Undo** leaves it. Another template chosen before that report is not
+  inserted. **Templates** is unavailable while the selection is in a table.
+  **New Template from This Message…** saves the Subject and the body the page
+  last reported, refusing images and tables as the current composer does. The
+  controls appear once the page reports that it has
   loaded, so no command or accepted result can reach a page that cannot apply it.
   Each press is one command to the page. A mark applies to the selection, or to the
   next typed text at the caret until the caret moves. A block kind applies to every
