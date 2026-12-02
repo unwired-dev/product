@@ -194,7 +194,7 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // Saved files a Draft is still copying, by file, and the discards that wait for those copies.
   const holds = new Map<string, number>();
   const waiting = new Map<string, Readonly<{ scope: S; file: string }>>();
-  // Previews and share sheets the system has not shown yet, by attachment.
+  // Previews and share sheets the system has not shown yet, by saved file.
   const presenting = new Map<string, Promise<void>>();
   const discardSaved = (
     saved: Readonly<{ scope: S; file: string }> | undefined,
@@ -488,17 +488,20 @@ export function createAttachmentDownloads<S extends Scope, E>(
       locator: string,
       action: 'open' | 'share',
     ) => {
-      const key = attachmentKey(id, locator);
-      const pending = presenting.get(key);
+      const file = downloads.get(attachmentKey(id, locator))?.saved?.file;
+      if (file === undefined) {
+        return Promise.resolve();
+      }
+      const pending = presenting.get(file);
       if (pending !== undefined) {
         return pending;
       }
       const shown = runLogged(
         present(id, locator, action).pipe(Effect.asVoid),
       ).finally(() => {
-        presenting.delete(key);
+        presenting.delete(file);
       });
-      presenting.set(key, shown);
+      presenting.set(file, shown);
       return shown;
     },
     // Saves a copy of a Downloaded Attachment where the person chooses. Resolves the saved copy,
