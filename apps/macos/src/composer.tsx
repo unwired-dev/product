@@ -844,6 +844,21 @@ const bodyKeys = (recipientKeys: typeof choosingKeys, tabs: boolean) => [
   ...recipientKeys,
   ...(tabs ? listTabs : []),
 ];
+// Tab, and Down Arrow from the body's last line at `at`, which move into the Draft's signature after
+// the body, unless the body's `keys` already take Tab for a list or a menu.
+const toSignature = (
+  keys: ReadonlyArray<{ readonly key: string }>,
+  draft: Draft,
+  at: number,
+) =>
+  draft.signature === undefined || keys.some(({ key }) => key === 'Tab')
+    ? []
+    : [
+        { key: 'Tab', ...plainKey },
+        ...(displayOf(textOf(draft.body)).text.slice(at).includes('\n')
+          ? []
+          : [{ key: 'ArrowDown', ...plainKey }]),
+      ];
 
 // Where the text view leaves the selection, without reporting it, when JavaScript replaces its
 // text (RCTTextInputComponentView's _setAttributedString on macOS): a caret stays as far from the
@@ -4919,6 +4934,8 @@ function Editor({
     slashMenu.choosing,
     blockKindAt(textOf(draft.body), selection.start),
   );
+  const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
+  const toSignatureKeys = toSignature(keys, draft, selection.end);
   const keyDown = ({ nativeEvent }: KeyEvent) => {
     deletion.current = undefined;
     if (pausedNow.current) {
@@ -4938,13 +4955,12 @@ function Editor({
       indent(nativeEvent.shiftKey ? 'outdent' : 'indent');
       return;
     }
-    // Down Arrow at the end of the body moves into the signature, as the #850 Notes ask.
+    // Tab, or Down Arrow from the body's last line, moves into the signature, as the #850 Notes
+    // ask.
     if (
-      nativeEvent.key === 'ArrowDown' &&
-      plainEvent(nativeEvent) &&
-      !recipientMenu.choosing &&
-      !slashMenu.choosing &&
-      selectionNow.current.end === displayOf(textOf(draft.body)).text.length
+      toSignatureKeys.some(
+        ({ key }) => key === nativeEvent.key && plainEvent(nativeEvent),
+      )
     ) {
       signatureInput.current?.focus();
       return;
@@ -5630,10 +5646,7 @@ function Editor({
             },
             pastedTypes: ['fileUrl', 'image', 'string'],
           } satisfies TextInputMacOSProps)}
-          keyDownEvents={bodyKeys(
-            [...recipientMenu.keys, ...slashMenu.keys],
-            tabsIndent,
-          )}
+          keyDownEvents={[...keys, ...toSignatureKeys]}
           multiline
           onBlur={() => {
             recipientMenu.close();
@@ -5724,6 +5737,9 @@ function Editor({
           }}
           onUndo={(again) => {
             travel(again ? redo : undo);
+          }}
+          onBack={() => {
+            bodyInput.current?.focus();
           }}
           input={signatureInput}
         />

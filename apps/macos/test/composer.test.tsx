@@ -1600,6 +1600,12 @@ describe('composing Drafts', () => {
       />,
     );
     const banner = 'You edited this signature, so it wasn’t replaced.';
+    const plain = {
+      shiftKey: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    };
     const changeFrom = async (from: string, to: string) => {
       await press(`Send from ${from}`);
       await chooseMenuItem(to);
@@ -1612,6 +1618,25 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.signature).toStrictEqual(
       typedBody('Alex Morgan'),
     );
+
+    // Tab, and Down Arrow from the body's last line, move into the signature; Shift-Tab returns.
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    const bodyField = screen.getByLabelText('Message body');
+    for (const key of ['Tab', 'ArrowDown']) {
+      expect(bodyField.props.keyDownEvents).toContainEqual(
+        expect.objectContaining({ key, shiftKey: false }),
+      );
+    }
+    await fireEvent(bodyField, 'keyDown', { nativeEvent: { key: 'Tab' } });
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(focus).toHaveBeenCalledTimes(1);
+    await fireEvent(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'keyDown',
+      { nativeEvent: { key: 'Tab', ...plain, shiftKey: true } },
+    );
+    expect(focus).toHaveBeenCalledTimes(2);
+    focus.mockRestore();
 
     // S2: changing From swaps an unedited signature, and one Undo restores both.
     await changeFrom('alex@example.invalid', 'other@example.invalid');
@@ -1664,7 +1689,7 @@ describe('composing Drafts', () => {
     expect(screen.queryByText(banner)).not.toBeOnTheScreen();
     // Command-Z in the signature undoes the From change.
     await fireEvent(screen.getByLabelText('Edited signature'), 'keyDown', {
-      nativeEvent: { key: 'z', metaKey: true, shiftKey: false },
+      nativeEvent: { key: 'z', ...plain, metaKey: true },
     });
     expect(
       screen.getByRole('button', { name: 'Send from alex@example.invalid' }),

@@ -58,13 +58,26 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: spacing.s },
 });
 
-// Command-Z and Shift-Command-Z, which go to the Draft's history rather than the text view's.
-const undoKeys = [
-  { key: 'z', metaKey: true },
-  { key: 'z', metaKey: true, shiftKey: true },
-  // AppKit keeps Shift in the reported key, so Shift-Command-Z arrives as an uppercase Z.
-  { key: 'Z', metaKey: true, shiftKey: true },
+// Command-Z and Shift-Command-Z, which go to the Draft's history rather than the text view's, and
+// Shift-Tab, which returns to the body.
+const signatureKeys = [
+  { key: 'Tab', shiftKey: true, altKey: false, ctrlKey: false, metaKey: false },
+  ...['z', 'Z'].flatMap((key) =>
+    [false, true].map((shiftKey) => ({
+      key,
+      shiftKey,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: true,
+    })),
+  ),
 ];
+
+// Whether `draft` would hold its identity's signature had it read: it has none, and the person
+// neither deleted one nor kept one here. A Draft saved before the record counts too.
+const awaitsSignature = (draft: Draft) =>
+  draft.signature === undefined &&
+  (draft.signatureEdit === undefined || draft.signatureEdit === 'unedited');
 
 // What the signature area shows for `draft` from `identity`: the banner choice after a From change
 // to `offered`, whether the signature could not be read, and whether anything shows at all.
@@ -78,9 +91,7 @@ const signatureArea = (
       ? signatureChoice(draft, identity)
       : undefined;
   const unread =
-    identity?.signatureUnreadable === true &&
-    draft.signature === undefined &&
-    draft.signatureEdit === 'unedited';
+    identity?.signatureUnreadable === true && awaitsSignature(draft);
   return {
     choice,
     unread,
@@ -108,6 +119,7 @@ export function DraftSignature({
   onChange,
   onSettle,
   onUndo,
+  onBack,
   input,
 }: {
   readonly draft: Draft;
@@ -121,6 +133,8 @@ export function DraftSignature({
   readonly onSettle: () => void;
   // Command-Z, or with Shift Redo, through the Draft's history.
   readonly onUndo: (redo: boolean) => void;
+  // Shift-Tab in the signature, which returns to the body.
+  readonly onBack: () => void;
   readonly input: RefObject<TextInput | null>;
 }) {
   const colors = usePalette();
@@ -130,30 +144,42 @@ export function DraftSignature({
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
-  // The connection whose signature Try Again adds once it reads, if the Draft still has none.
-  const wanted = useRef<string>(undefined);
+  // The Try Again whose read adds the connection's signature, if the Draft still awaits one.
+  const wanted = useRef<{ readonly connection: string }>(undefined);
   const { choice, unread, shown } = signatureArea(draft, identity, offered);
   useEffect(() => {
     const latest = getDraft();
     if (
-      wanted.current === latest.connection &&
-      identity?.signature !== undefined &&
-      latest.connection === identity.id &&
-      latest.signature === undefined &&
-      latest.signatureEdit === 'unedited'
+      wanted.current?.connection !== latest.connection ||
+      identity?.signature === undefined ||
+      latest.connection !== identity.id ||
+      !awaitsSignature(latest)
     ) {
+      return;
+    }
+    if (editable) {
       wanted.current = undefined;
       onChange(withIdentitySignature(latest, identity));
+    } else {
+      // Read while the Draft is paused: kept, past the attempt, until the Draft can change again.
+      wanted.current = { connection: latest.connection };
     }
-  }, [identity, getDraft, onChange]);
-  // Reads the signatures again; a failed read leaves nothing waiting to be added.
+  }, [identity, editable, getDraft, onChange]);
+  // Reads the signatures again. Only this read adds one: the registration it publishes renders
+  // before the next task, so a signature changed later in Settings never reaches this Draft.
   const retry = async () => {
-    wanted.current = draft.connection;
+    const attempt = { connection: draft.connection };
+    wanted.current = attempt;
     try {
       await account?.refreshInbox(async () => undefined);
     } catch {
-      wanted.current = undefined;
+      // A failed read adds nothing; the warning stays for another Try Again.
     }
+    setTimeout(() => {
+      if (wanted.current === attempt) {
+        wanted.current = undefined;
+      }
+    }, 0);
   };
   const kept = t('drafts.signature.kept');
   useOutcomeAnnouncement(choice === undefined ? undefined : kept, true);
@@ -186,14 +212,26 @@ export function DraftSignature({
             editable={editable}
             accessibilityState={{ disabled: !editable }}
             enableFocusRing={false}
-            keyDownEvents={undoKeys}
+            keyDownEvents={signatureKeys}
             multiline
             onKeyDown={({ nativeEvent }) => {
+              const { key, shiftKey, altKey, ctrlKey, metaKey } = nativeEvent;
               if (
-                nativeEvent.metaKey &&
-                nativeEvent.key.toLowerCase() === 'z'
+                !signatureKeys.some(
+                  (handled) =>
+                    handled.key === key &&
+                    handled.shiftKey === shiftKey &&
+                    handled.altKey === altKey &&
+                    handled.ctrlKey === ctrlKey &&
+                    handled.metaKey === metaKey,
+                )
               ) {
-                onUndo(nativeEvent.shiftKey);
+                return;
+              }
+              if (key === 'Tab') {
+                onBack();
+              } else {
+                onUndo(shiftKey);
               }
             }}
             onChangeText={(text) => {

@@ -793,11 +793,19 @@ final class WindowTests: XCTestCase {
     attach("S2 From changed, signature swapped")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
-    // S3: Down Arrow at the end of the body moves into the signature; an edited signature stays
-    // through a From change, and the banner offers the identity's.
+    // Tab moves from the body into the signature and Shift-Tab returns; Down Arrow from the body's
+    // last line moves into it too.
     body.click()
-    app.typeKey(.downArrow, modifierFlags: .command)
+    app.typeKey("\t", modifierFlags: [])
+    waitForFocus(caseySignature)
+    app.typeKey("\t", modifierFlags: .shift)
+    waitForFocus(body)
+    XCTAssertEqual(body.value as? String, "Hi Maya,\nThursday at 6 pm works for me.")
+    app.typeKey(.upArrow, modifierFlags: .command)
     app.typeKey(.downArrow, modifierFlags: [])
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitForFocus(caseySignature)
+    // S3: an edited signature stays through a From change, and the banner offers the identity's.
     app.typeKey(.upArrow, modifierFlags: .command)
     app.typeKey(.rightArrow, modifierFlags: .command)
     app.typeText(" · away until 2 December")
