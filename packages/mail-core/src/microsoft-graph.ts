@@ -447,7 +447,7 @@ const graphCategoryColors = [
 export type GraphCategoryColor = (typeof graphCategoryColors)[number];
 // A category as Graph stores it: the ID a change names, its name and its colour preset.
 const GraphCategorySchema = Schema.Struct({
-  id: Schema.String,
+  id: GraphId,
   displayName: Schema.String,
   color: graphEnum(graphCategoryColors),
 });

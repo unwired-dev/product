@@ -1336,28 +1336,30 @@ export function createGraphReader(
       change: GraphCategoryChange,
       current: () => boolean,
     ) =>
-      Effect.suspend(() =>
-        !current()
-          ? Effect.succeedNone
-          : 'color' in change
-            ? providerWrite(
-                () => native.graphChangeCategory(change, scope),
-                (status) => status === ('category' in change ? 200 : 201),
-                decodeGraphCategory,
-              ).pipe(
-                Effect.map(
-                  Option.map((category): GraphCategoryChanged => ({
-                    kind: 'saved',
-                    category,
-                  })),
-                ),
-              )
-            : providerWrite(
-                () => native.graphChangeCategory(change, scope),
-                (status) => status === 204,
-                () => Effect.succeed<GraphCategoryChanged>({ kind: 'deleted' }),
-              ),
-      ),
+      Effect.suspend(() => {
+        if (!current()) {
+          return Effect.succeedNone;
+        }
+        if (!('color' in change)) {
+          return providerWrite(
+            () => native.graphChangeCategory(change, scope),
+            (status) => status === 204,
+            () => Effect.succeed<GraphCategoryChanged>({ kind: 'deleted' }),
+          );
+        }
+        return providerWrite(
+          () => native.graphChangeCategory(change, scope),
+          (status) => status === ('category' in change ? 200 : 201),
+          decodeGraphCategory,
+        ).pipe(
+          Effect.map(
+            Option.map((category): GraphCategoryChanged => ({
+              kind: 'saved',
+              category,
+            })),
+          ),
+        );
+      }),
     labels,
     readLabels,
     modify,

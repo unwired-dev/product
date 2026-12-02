@@ -172,12 +172,12 @@ describe("reading a Microsoft mailbox's Outlook category list", () => {
 // Creating, recolouring and deleting a category, when the connection holds
 // `MailboxSettings.ReadWrite` (#3292).
 describe("changing a Microsoft mailbox's Outlook category list", () => {
-  const stored = (category: unknown, status = 200) =>
+  const stored = (category: Readonly<Record<string, string>>, status = 200) =>
     answer(
       {
         '@odata.context':
           'https://graph.microsoft.com/v1.0/$metadata#users/outlook/masterCategories/$entity',
-        ...(category as object),
+        ...category,
       },
       status,
     );
