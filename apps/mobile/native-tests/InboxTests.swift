@@ -5915,7 +5915,9 @@ final class InboxTests: XCTestCase {
 
   // #3282: the Recipient Suggestions rows are system buttons. A drag that starts on a row adds
   // nobody, and in iPhone's sheet keeps the sheet; a tap adds the person and keeps To focused with
-  // the keyboard up. In the body, a tap on the @ menu's row writes the name.
+  // the keyboard up. In the body, a tap on the @ menu's row writes the name. #3311: the recipient
+  // tokens are system buttons with 44pt targets; a drag that starts on one keeps the recipient, and
+  // a tap removes it.
   func testRecipientSuggestions() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -5972,6 +5974,16 @@ final class InboxTests: XCTestCase {
     attachScreen("Body Recipient Suggestions", of: app, to: self)
     mention.tap()
     waitUntil({ !mention.exists && body.value as? String == "Hi Rowan Hale" }, timeout: 30)
+    XCTAssertGreaterThanOrEqual(added.frame.height, 44)
+    let held = settledFrame(of: composer)
+    swipeReleasedEarly(from: added.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), held)
+    XCTAssertTrue(added.exists)
+    XCTAssertFalse(app.buttons["Save Draft"].exists)
+    attachScreen("Recipient token", of: app, to: self)
+    added.tap()
+    XCTAssertTrue(added.waitForNonExistence(timeout: 10))
+    XCTAssertEqual(body.value as? String, "Hi Rowan Hale")
   }
 
   // #2656: a / first in a body block opens the Slash Command Menu's Basic Blocks; Escape closes it,

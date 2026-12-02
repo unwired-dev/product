@@ -1588,6 +1588,18 @@ describe('composing Drafts', () => {
     // Recipients become tokens; invalid text stays for correction and duplicates are refused.
     const to = screen.getByLabelText('To');
     await fireEvent.changeText(to, '"Maya Chen" <maya@example.com>, ');
+    const maya = screen.getByRole('button', {
+      name: 'To: Maya Chen <maya@example.com>',
+    });
+    expect(maya).toHaveProp('accessibilityHint', 'Removes this recipient');
+    // A tap on the token removes the recipient.
+    await fireEvent.press(maya);
+    expect(
+      screen.queryByRole('button', {
+        name: 'To: Maya Chen <maya@example.com>',
+      }),
+    ).toBeNull();
+    await fireEvent.changeText(to, '"Maya Chen" <maya@example.com>, ');
     expect(
       screen.getByRole('button', { name: 'To: Maya Chen <maya@example.com>' }),
     ).toBeOnTheScreen();
