@@ -3,7 +3,6 @@ import * as Schema from 'effect/Schema';
 
 import type { Draft } from '../src/drafts.ts';
 
-import { SignatureSchema } from '../src/draft-model.ts';
 import {
   assetsOf,
   createDrafts,
@@ -11,7 +10,12 @@ import {
   unsendableAssets,
 } from '../src/drafts.ts';
 import { createRegistration } from '../src/registration.ts';
-import { applyText, insertImage, textOf } from '../src/semantic-document.ts';
+import {
+  applyText,
+  insertImage,
+  SemanticDocumentSchema,
+  textOf,
+} from '../src/semantic-document.ts';
 import {
   createSyntheticDrafts,
   createSyntheticProductSync,
@@ -359,7 +363,9 @@ describe('synchronizing Drafts through Product Sync', () => {
       Schema.fromJsonString(
         Schema.Struct({
           draft: Schema.fromJsonString(
-            Schema.Struct({ signature: Schema.optionalKey(SignatureSchema) }),
+            Schema.Struct({
+              signature: Schema.optionalKey(SemanticDocumentSchema),
+            }),
           ),
         }),
       ),
