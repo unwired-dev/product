@@ -1,6 +1,9 @@
 import type { Translate } from '@private-email/localization';
 
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
+import * as Semaphore from 'effect/Semaphore';
 
 import type { NativePreferences } from './commands.ts';
 import type { MenuSection } from './context-menu.ts';
@@ -13,7 +16,17 @@ import type { ProfileFailure } from './registration.ts';
 
 import { savedPreference, savePreference } from './commands.ts';
 import { runLogged } from './diagnostics.ts';
-import { mailboxSidebar, profileMailboxes } from './mailbox-views.ts';
+import {
+  malformed,
+  native as stored,
+  ownerMismatch,
+  report,
+} from './draft-native.ts';
+import {
+  mailboxSidebar,
+  profileMailboxes,
+  unifiedRoles,
+} from './mailbox-views.ts';
 import { readingProfile } from './mailboxes.ts';
 import {
   defaultProfile,
@@ -317,3 +330,138 @@ export const createProfileChoices = (native: NativePreferences) => {
 };
 
 export type ProfileChoicesStore = ReturnType<typeof createProfileChoices>;
+
+// Where a Mac Inbox window was in its Mail Profile's mail: its chosen mailbox, folder, Gmail view,
+// Unified Mailbox or Outbox, and its selected message.
+const WindowPlaceSchema = Schema.Struct({
+  profile: Schema.NonEmptyString,
+  view: Schema.Struct({
+    mailbox: Schema.optional(Schema.String),
+    folder: Schema.optional(Schema.String),
+    unified: Schema.optional(Schema.Literals(unifiedRoles)),
+    outbox: Schema.optional(Schema.Boolean),
+  }),
+  selected: Schema.optional(
+    Schema.Struct({
+      mailbox: Schema.String,
+      id: Schema.String,
+      folder: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type WindowPlace = typeof WindowPlaceSchema.Type;
+// Each window's place under the token AppKit saves with the window. One that does not decode
+// reads as none.
+const SavedPlaceSchema = Schema.Struct({
+  window: Schema.NonEmptyString,
+  place: WindowPlaceSchema,
+});
+const isSavedPlace = Schema.is(SavedPlaceSchema);
+const PlacesSchema = Schema.fromJsonString(
+  Schema.Struct({ places: Schema.Array(Schema.Unknown) }),
+);
+const decodePlaces = Schema.decodeUnknownOption(PlacesSchema);
+const encodePlaces = (places: readonly unknown[]) =>
+  Schema.encodeEffect(PlacesSchema)({ places }).pipe(
+    Effect.mapError(malformed),
+  );
+const OpenedPlacesSchema = Schema.Struct({
+  owner: Schema.NonEmptyString,
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  document: Schema.NullOr(Schema.String),
+});
+const CommittedPlacesSchema = Schema.Struct({
+  owner: Schema.NonEmptyString,
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+// The places of the windows that saved one last; AppKit restores fewer windows than this.
+const keptPlaces = 32;
+
+// The signed-in Product Account's window places on this device: one document native code keeps
+// encrypted for the account that wrote it, never synchronized. Every call rejects with 'locked'
+// while the device is locked.
+export interface NativeWindowPlaces {
+  // Resolves `{ owner, revision, document }`; `document` is null when the account has none.
+  readonly openWindowPlaces: () => Promise<unknown>;
+  // Replaces the document only from `expectedRevision` and resolves `{ owner, revision }`.
+  readonly commitWindowPlaces: (
+    owner: string,
+    expectedRevision: number,
+    document: string,
+  ) => Promise<unknown>;
+}
+
+/**
+ * Each Mac Inbox window's place, which a relaunch that restores the window
+ * shows again. A store for the host.
+ *
+ * @param {NativeWindowPlaces} storage The device's encrypted window places.
+ * @returns {object} Reading and saving a window's place.
+ */
+export const createWindowPlaces = (storage: NativeWindowPlaces) => {
+  const semaphore = Semaphore.makeUnsafe(1);
+  // The places `account` saved; another account's, or a locked device's, are an error.
+  const opened = (account: string) =>
+    Effect.gen(function* () {
+      const { owner, revision, document } = yield* stored(
+        storage.openWindowPlaces,
+        OpenedPlacesSchema,
+      );
+      if (owner !== account) {
+        return yield* ownerMismatch();
+      }
+      const places = Option.match(decodePlaces(document ?? ''), {
+        onNone: () => [],
+        onSome: (decoded) => decoded.places.filter(isSavedPlace),
+      });
+      return { owner, revision, places };
+    });
+  return {
+    // The place `account` saved for the window AppKit restored with `token`; an unreadable one
+    // reads as none.
+    read: (account: string, token: string) =>
+      runLogged(
+        opened(account).pipe(
+          Effect.map(
+            ({ places }) =>
+              places.find(({ window }) => window === token)?.place,
+          ),
+          semaphore.withPermit,
+          // oxlint-disable-next-line promise/prefer-await-to-callbacks -- Effect's typed error channel.
+          Effect.catchTag('DraftStorageFailure', (error) =>
+            report(error).pipe(Effect.as(undefined)),
+          ),
+        ),
+      ),
+    // Saves the window's place for `account`, replacing the window's earlier one; an unchanged place
+    // writes nothing.
+    save: (account: string, token: string, place: WindowPlace) =>
+      runLogged(
+        Effect.gen(function* () {
+          const { owner, revision, places } = yield* opened(account);
+          const saved = { window: token, place };
+          const earlier = places.find(({ window }) => window === token);
+          if (
+            earlier !== undefined &&
+            (yield* encodePlaces([earlier])) === (yield* encodePlaces([saved]))
+          ) {
+            return;
+          }
+          const document = yield* encodePlaces(
+            [...places.filter(({ window }) => window !== token), saved].slice(
+              -keptPlaces,
+            ),
+          );
+          yield* stored(
+            () => storage.commitWindowPlaces(owner, revision, document),
+            CommittedPlacesSchema,
+          );
+        }).pipe(
+          semaphore.withPermit,
+          Effect.catchTag('DraftStorageFailure', report),
+        ),
+      ),
+  };
+};
+
+export type WindowPlacesStore = ReturnType<typeof createWindowPlaces>;

@@ -67,7 +67,7 @@ import { BlockedSendersContext } from '../src/blocked-senders.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { InboxPreferencesContext } from '../src/preview-lines.tsx';
-import { profileChoices } from '../src/profile-choices.ts';
+import { profileChoices, windowPlaces } from '../src/profile-choices.ts';
 import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import {
   ComposerWindow,
@@ -4433,6 +4433,126 @@ describe('mac windows of different Mail Profiles', () => {
       });
     }
   });
+
+  /* oxlint-disable vitest/max-expects -- Three restored windows cover each way a saved place applies. */
+  it('restores each window’s view and message for the Profile it was saved for (#3369)', async () => {
+    expect.hasAssertions();
+    const account = 'synthetic-product-account';
+    // The window places this device keeps encrypted for the signed-in Product Account.
+    const stored = { revision: 0, document: null as string | null };
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      openWindowPlaces: () => Promise.resolve({ owner: account, ...stored }),
+      commitWindowPlaces: (owner: string, expected: number, next: string) => {
+        Object.assign(stored, { revision: expected + 1, document: next });
+        return Promise.resolve({ owner, revision: stored.revision });
+      },
+    });
+    const imap = createSyntheticImap();
+    imap.addFolder('Receipts');
+    imap.deliver('Receipts', {
+      subject: 'Filed invoice',
+      body: 'Your receipt is attached.',
+    });
+    imap.deliver('INBOX', { subject: 'Garden plan' });
+    try {
+      showMailboxes(singleMailbox(createImapInbox(imap.native), alex));
+      const before = await render(
+        <WithWork>
+          <InboxWindow
+            windowId="before"
+            place="first"
+          />
+        </WithWork>,
+      );
+      await fireEvent.press(
+        await before.findByRole('button', { name: /^Receipts\. In/u }),
+      );
+      await fireEvent.press(
+        await before.findByRole('button', { name: /Filed invoice/u }),
+      );
+      await expect(
+        before.findByText('Your receipt is attached.'),
+      ).resolves.toBeVisible();
+      await before.unmount();
+      await expect(windowPlaces.read(account, 'first')).resolves.toMatchObject({
+        profile: defaultProfile,
+        view: { mailbox: alex, folder: 'Receipts' },
+        selected: { mailbox: alex, folder: 'Receipts' },
+      });
+      // A place whose message has gone, and one saved for a Profile no longer listed.
+      await windowPlaces.save(account, 'gone', {
+        profile: defaultProfile,
+        view: {},
+        selected: { mailbox: alex, id: 'INBOX:1:999' },
+      });
+      const retired = { profile: 'retired', view: { mailbox: alex } };
+      await windowPlaces.save(account, 'retired', retired);
+      // A relaunch's provider requests never answer here.
+      // oxlint-disable-next-line promise/avoid-new -- Holds every IMAP session the relaunch opens.
+      const unanswered = new Promise(() => {
+        // Never settles.
+      });
+      jest.spyOn(imap.native, 'imapOpen').mockReturnValue(unanswered);
+      showMailboxes(singleMailbox(createImapInbox(imap.native), alex));
+      const app = await render(
+        <WithWork>
+          <View>
+            <InboxWindow
+              windowId="restored"
+              profile={defaultProfile}
+              place="first"
+            />
+            <InboxWindow
+              windowId="missing"
+              profile={defaultProfile}
+              place="gone"
+            />
+            <InboxWindow
+              windowId="other"
+              profile="retired"
+              place="retired"
+            />
+          </View>
+        </WithWork>,
+      );
+      // The saved folder and message show from the mail this device holds.
+      const restored = within(app.getByTestId('inbox-window-restored'));
+      await expect(
+        restored.findByText('Your receipt is attached.'),
+      ).resolves.toBeVisible();
+      expect(restored.getByRole('header', { name: 'Receipts' })).toBeVisible();
+      // A message that has gone leaves nothing selected.
+      const missing = within(app.getByTestId('inbox-window-missing'));
+      await expect(
+        missing.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      await expect(
+        missing.findByText('No Thread Selected'),
+      ).resolves.toBeVisible();
+      await expect(windowPlaces.read(account, 'gone')).resolves.toStrictEqual({
+        profile: defaultProfile,
+        view: {},
+      });
+      // The retired Profile's window shows the Default Profile's All Inboxes and keeps its place.
+      const other = within(app.getByTestId('inbox-window-other'));
+      await expect(
+        other.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      await expect(
+        windowPlaces.read(account, 'retired'),
+      ).resolves.toStrictEqual(retired);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
+    }
+  });
+  /* oxlint-enable vitest/max-expects */
 
   it('keeps the window’s chosen Profile and retires its open menu when registration locks', async () => {
     expect.hasAssertions();
