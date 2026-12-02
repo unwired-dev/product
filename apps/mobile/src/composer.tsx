@@ -668,7 +668,8 @@ export const layoutStyles = {
   compact: StyleSheet.create({
     content: { flexGrow: 1 },
     body: { flexGrow: 1 },
-    quoted: {},
+    // The toggle's 44pt target already leaves the frame's 15pt above the quote (#3258).
+    quoted: { gap: 0 },
     quotedToggle: {},
     assets: {},
     fields: {},
