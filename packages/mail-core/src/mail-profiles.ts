@@ -906,6 +906,9 @@ export function createMailProfileProgram<E>(
     records: readonly Stored[],
   ) {
     const opened = yield* openAll(records);
+    const { next: read, replayed } = merged(state, opened, records);
+    // Saved before attributing signature records that do not open, which needs Product Sync.
+    yield* save(state, read);
     const failed = yield* signedRecords(
       records.filter(
         ({ payloadIdentifier }, index) =>
@@ -913,9 +916,8 @@ export function createMailProfileProgram<E>(
           payloadIdentifier.startsWith('mailbox-signature.'),
       ),
     );
-    const { next: read, replayed } = merged(state, opened, records);
     const next = withSignatureUnreadable(read, failed, []);
-    yield* save(state, next);
+    yield* save(read, next);
     if (replayed) {
       return yield* failWith('unavailable');
     }
