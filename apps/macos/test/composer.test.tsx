@@ -329,6 +329,8 @@ function scrollOf(
 }
 
 const ignore = () => undefined;
+// Reads the Inbox at once, as a test's refresh does.
+const refreshAtOnce = (load: () => Promise<void>) => load();
 
 // Only the window host boundary is substituted, answering as the native module does.
 const windowHostWith = (host: TurboModule) => {
@@ -392,6 +394,7 @@ function App({
   mailTemplates,
   sendReminders,
   pending,
+  refreshInbox = refreshAtOnce,
 }: {
   readonly mailboxes?: MailboxList;
   readonly registration: ReturnType<typeof account>;
@@ -404,6 +407,7 @@ function App({
   readonly profile?: string;
   // A menu item chosen as AppKit opened the window.
   readonly pending?: 'newMessage';
+  readonly refreshInbox?: (load: () => Promise<void>) => Promise<void>;
 }) {
   const { snapshot } = useSyncExternalStore(
     registration.subscribe,
@@ -437,7 +441,7 @@ function App({
           mailboxes: mailboxesOf(snapshot),
           openAccount,
           authorizeMailbox: () => Promise.resolve(),
-          refreshInbox: (load) => load(),
+          refreshInbox,
           account: 'synthetic-product-account',
           profiles: [],
           createProfile: () => Promise.resolve(undefined),
@@ -1666,6 +1670,8 @@ describe('composing Drafts', () => {
     expect(screen.queryByText(banner)).not.toBeOnTheScreen();
     await changeFrom('alex@example.invalid', 'other@example.invalid');
     expect(screen.getByText(banner)).toBeOnTheScreen();
+    // The banner stays through a body edit, and Undo past the answer brings it back.
+    await fireEvent.changeText(screen.getByLabelText('Message body'), 'Hi');
     await press('Replace Signature');
     expect(screen.queryByText(banner)).not.toBeOnTheScreen();
     expect(
@@ -1707,6 +1713,8 @@ describe('composing Drafts', () => {
 
   it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
     expect.hasAssertions();
+    // Try Again's read finishes once `reading` does.
+    let reading = Promise.resolve();
     const registration = account({
       ...connected([]),
       mailboxes: JSON.stringify([
@@ -1731,6 +1739,10 @@ describe('composing Drafts', () => {
       <App
         drafts={drafts}
         registration={registration}
+        refreshInbox={async (load) => {
+          await reading;
+          await load();
+        }}
       />,
     );
     await press('New Message');
@@ -1748,25 +1760,60 @@ describe('composing Drafts', () => {
     ).not.toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
     await press('Undo');
-    await press('Try Again to add your signature');
-    await act(async () => {
-      registration.change({
-        ...connected([]),
-        mailboxes: JSON.stringify([
-          {
-            id: alex,
-            address: 'alex@example.invalid',
-            state: 'connected',
-            signature: typedBody('Alex Morgan'),
-          },
-          { id: other, address: 'other@example.invalid', state: 'connected' },
-        ]),
+    // Try Again's read publishes the identity's signature before it finishes.
+    const publish = async (alexSignature: object) => {
+      await act(async () => {
+        registration.change({
+          ...connected([]),
+          mailboxes: JSON.stringify([
+            {
+              id: alex,
+              address: 'alex@example.invalid',
+              state: 'connected',
+              ...alexSignature,
+            },
+            { id: other, address: 'other@example.invalid', state: 'connected' },
+          ]),
+        });
+        await Promise.resolve();
       });
-      await Promise.resolve();
-    });
+    };
+    let finish: () => void = ignore;
+    const holdRead = () => {
+      // oxlint-disable-next-line promise/avoid-new -- Holds Try Again's read until the test finishes it.
+      reading = new Promise((resolve) => {
+        finish = resolve;
+      });
+    };
+    holdRead();
+    await press('Try Again to add your signature');
+    await publish({ signature: typedBody('Alex Morgan') });
     expect(
       screen.getByLabelText('Signature for alex@example.invalid'),
     ).toBeOnTheScreen();
+    // A read that lands while a failing Save pauses the Draft adds its signature once the Draft
+    // can change again, even after Settings cleared it.
+    await publish({ signatureUnreadable: true });
+    await press('Undo');
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Signed');
+    holdRead();
+    await press('Try Again to add your signature');
+    storage.hold();
+    storage.setLocked(true);
+    await saveAndClose();
+    await publish({ signature: typedBody('Alex Morgan') });
+    await act(async () => {
+      finish();
+      await reading;
+    });
+    await publish({});
+    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
+    await act(async () => {
+      storage.release();
+    });
+    await expect(
+      screen.findByLabelText('Signature for alex@example.invalid'),
+    ).resolves.toBeOnTheScreen();
   });
 
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {

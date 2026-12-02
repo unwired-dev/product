@@ -785,12 +785,13 @@ final class WindowTests: XCTestCase {
       item.click()
       waitUntil { from.label == "Send from \(address)" }
     }
-    // The New Message window does not expose the signature's labelled wrapper; its text names it.
+    // The signature by its text; VoiceOver reads its label on the text view itself.
     func signature(_ text: String) -> XCUIElement {
       composer.textViews.matching(NSPredicate(format: "value BEGINSWITH %@", text)).firstMatch
     }
     let caseySignature = signature("Casey Lee")
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 15))
+    XCTAssertEqual(caseySignature.label, "Signature for \(casey)")
     attach("S1 Signature inserted")
     // S4: an identity without a signature shows none; one Undo restores From and the signature.
     send(from: other)
@@ -824,6 +825,7 @@ final class WindowTests: XCTestCase {
     app.typeText(" · away until 2 December")
     let edited = signature("Casey Lee · away until 2 December")
     XCTAssertTrue(edited.waitForExistence(timeout: 10))
+    waitUntil { edited.label == "Edited signature" }
     send(from: other)
     let replace = composer.buttons["Replace Signature"]
     XCTAssertTrue(replace.waitForExistence(timeout: 10))

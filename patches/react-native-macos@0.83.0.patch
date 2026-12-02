@@ -12,6 +12,20 @@ index d716f199955e3b63f7e43dbc70e72f67223309a3..9d9dfb7e3f205ae75b7e8195128b852c
      _scrollView.contentView.postsBoundsChangedNotifications = YES;
      
      // Enable the focus ring by default
+@@ -218,4 +221,13 @@
+   }
+ }
+ 
++#pragma mark - Accessibility
++
++// The text view takes focus, so VoiceOver reads its label rather than this wrapper's.
++- (void)setAccessibilityLabel:(NSString *)accessibilityLabel
++{
++  [super setAccessibilityLabel:accessibilityLabel];
++  [_forwardingTextView setAccessibilityLabel:accessibilityLabel];
++}
++
+ @end
 diff --git a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 index 6f332dc..cc43162 100644
 --- a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm

@@ -246,7 +246,10 @@ It also places a multiline `TextInput`'s text view at the top of its clip view.
 The text view sizes itself to one line of the default font before the clip view
 takes it as a flipped document, which left every multiline input's text 14pt
 above its top, cutting off the composer signature's first line (#3366). Remove
-this hunk once React Native macOS does the same. A multiline `TextInput` also
+this hunk once React Native macOS does the same. The same file's hunk gives the
+text view the input's `accessibilityLabel`, which React Native sets on the
+wrapper around it, so VoiceOver names the field it focuses, as for the composer
+signature (#3366). A multiline `TextInput` also
 insets its text by the smaller of its top and bottom padding, on both sides.
 
 Edit › Undo (Command-Z) does what the key Inbox window's Undo toast does after

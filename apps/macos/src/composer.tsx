@@ -282,9 +282,9 @@ const styles = StyleSheet.create({
     paddingTop: spacing.m,
     paddingBottom: spacing.l,
   },
-  // The signature follows the body's text 14pt below it, as the #850 frames draw it. A Mac text
-  // view insets its text by the smaller of its top and bottom padding, so the bottom keeps 14.
-  signedBody: { flexGrow: 0, minHeight: 0, paddingBottom: 14 },
+  // The signature's caption ink starts 19pt below the body's, as the #850 frames draw it. A Mac
+  // text view insets its text by the smaller of its top and bottom padding, so the bottom keeps 17.
+  signedBody: { flexGrow: 0, minHeight: 0, paddingBottom: 17 },
   // Why Send waits for a file still importing, above the body as R2 of #2092 draws it.
   sendReason: {
     ...textStyles.subheadline,
@@ -4023,12 +4023,26 @@ function Editor({
   };
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
+  // The connection whose signature banner each Draft in history shows, as `offered` below.
+  const offers = useRef(
+    new WeakMap<Draft, string | undefined>([[opening, undefined]]),
+  );
+  // `to`, remade from `from`, shows the same banner.
+  const carryOffer = useCallback((from: Draft, to: Draft) => {
+    if (!offers.current.has(to) && offers.current.has(from)) {
+      offers.current.set(to, offers.current.get(from));
+    }
+    return to;
+  }, []);
   const commitHistory = useCallback(
     (step: (current: typeof history) => typeof history) => {
+      const previous = historyNow.current.present;
       historyNow.current = step(historyNow.current);
+      // An edit's Draft keeps the banner of the one it followed.
+      carryOffer(previous, historyNow.current.present);
       setHistory(historyNow.current);
     },
-    [],
+    [carryOffer],
   );
   // Native events can arrive before React commits a rebind or an earlier edit.
   const authored = useRef(opening);
@@ -4037,22 +4051,22 @@ function Editor({
   const stored = useRef(initial);
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
   const unsaved = useRef(false);
-  const keepIdentity = useCallback((next: typeof history) => {
-    if (next.present.id === authored.current.id) {
-      return next;
-    }
-    const bound = (each: Draft): Draft => ({
-      ...each,
-      id: authored.current.id,
-      conflict: true,
-    });
-    return {
-      ...next,
-      past: next.past.map(bound),
-      present: bound(next.present),
-      future: next.future.map(bound),
-    };
-  }, []);
+  const keepIdentity = useCallback(
+    (next: typeof history) => {
+      if (next.present.id === authored.current.id) {
+        return next;
+      }
+      const bound = (each: Draft): Draft =>
+        carryOffer(each, { ...each, id: authored.current.id, conflict: true });
+      return {
+        ...next,
+        past: next.past.map(bound),
+        present: bound(next.present),
+        future: next.future.map(bound),
+      };
+    },
+    [carryOffer],
+  );
   // Keeps editing, discarding and closing this editor's own version as its conflicting copy.
   const lifetime = useRef({ mounted: true, finishing: 0 });
   const onRebindNow = useRef(onRebind);
@@ -4062,7 +4076,8 @@ function Editor({
   // One callback for this editor's lifetime, released when the editor and its operations finish.
   const rebind = useCallback(
     (id: string) => {
-      const bound = (each: Draft): Draft => ({ ...each, id, conflict: true });
+      const bound = (each: Draft): Draft =>
+        carryOffer(each, { ...each, id, conflict: true });
       const previous = authored.current;
       authored.current = bound(previous);
       stored.current =
@@ -4077,7 +4092,7 @@ function Editor({
         onRebindNow.current(id);
       }
     },
-    [commitHistory],
+    [carryOffer, commitHistory],
   );
   useLayoutEffect(() => {
     const { current } = lifetime;
@@ -4098,11 +4113,9 @@ function Editor({
     }
   }, [rebind, store]);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
-  // The connection a From change kept an edited signature for, whose banner offers its own, and
-  // the same for each Draft in history a From change or an answer to the banner made, so Undo and
-  // Redo bring the banner back with them.
+  // The connection a From change kept an edited signature for, whose banner offers its own; Undo
+  // and Redo bring back each Draft's from `offers`.
   const [offered, setOffered] = useState<string>();
-  const offers = useRef(new WeakMap<Draft, string | undefined>());
   // Body text captured for an explicitly requested translation, rewrite or reply suggestion, until
   // its result is applied or the original kept.
   const profile = use(MailAssistanceProfileContext);
@@ -4339,7 +4352,7 @@ function Editor({
           const patched = withAsset(each, id, next);
           const body = bodies.get(each.body) ?? patched.body;
           bodies.set(each.body, body);
-          return { ...patched, body };
+          return carryOffer(each, { ...patched, body });
         };
         const previous = authored.current;
         authored.current = patch(previous);
@@ -4356,7 +4369,7 @@ function Editor({
         const { past, present, future } = historyNow.current;
         return [...past, present, ...future];
       }),
-    [commitHistory, store],
+    [carryOffer, commitHistory, store],
   );
   // Files become attachments; images placed inline go at the caret or at `at`, replacing any
   // selection.

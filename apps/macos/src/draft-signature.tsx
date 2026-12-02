@@ -42,8 +42,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 32,
     paddingBottom: 16,
   },
-  signature: { gap: spacing.xs },
-  caption: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  // The frames' 4pt from caption to signature text, less the 3pt the text view sets above its
+  // first line.
+  signature: { gap: 1 },
+  // The symbol's 15pt slot starts at the signature text's 4pt inset, so its ink lines up with the
+  // text, and the caption 5pt after it, as the frames draw them.
+  caption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingLeft: 4,
+  },
+  symbol: { width: 15, alignItems: 'center' },
   text: textStyles.reading.body,
   banner: {
     gap: spacing.xs,
@@ -159,15 +169,16 @@ export function DraftSignature({
   const { choice, unread, shown } = signatureArea(draft, identity, offered);
   useEffect(() => {
     const latest = getDraft();
+    // What a read kept while the Draft was paused stays its result, whatever Settings did since.
+    const signature = wanted.current?.signature ?? identity?.signature;
     if (
       wanted.current?.connection !== latest.connection ||
-      identity?.signature === undefined ||
-      latest.connection !== identity.id ||
+      signature === undefined ||
+      latest.connection !== identity?.id ||
       !awaitsSignature(latest)
     ) {
       return;
     }
-    const signature = wanted.current.signature ?? identity.signature;
     if (editable) {
       wanted.current = undefined;
       onChange(withIdentitySignature(latest, { signature }));
@@ -207,11 +218,13 @@ export function DraftSignature({
       {draft.signature === undefined ? null : (
         <View style={styles.signature}>
           <View style={styles.caption}>
-            <SFSymbol
-              name="signature"
-              color={colors.textSecondary}
-              size={11}
-            />
+            <View style={styles.symbol}>
+              <SFSymbol
+                name="signature"
+                color={colors.textSecondary}
+                size={9}
+              />
+            </View>
             <Text
               style={[textStyles.subheadline, { color: colors.textSecondary }]}>
               {label}

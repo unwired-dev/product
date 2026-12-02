@@ -10,4 +10,5 @@ for an edited one, and an unreadable signature shows a warning with Try Again
 (#3366).
 
 A multiline text input on the Mac, such as the composer body and the Settings
-signature editor, no longer draws its text 14pt above its top.
+signature editor, no longer draws its text 14pt above its top, and VoiceOver
+reads its label on the text it focuses.
