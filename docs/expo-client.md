@@ -461,7 +461,8 @@ past the left edge included, to the view's width and moves it into view, or is
 removed, in the same navigation. The height reported is the shrunk body's bottom,
 since the root never measures shorter than the view. A refit or a zoom change to a new scale rewraps
 the text, so the measurement first finds the character at the top of the reader's
-visible area, the first text across that row outside an image placeholder: a document taller than its view keeps that character in place in
+visible area, the first text across that row outside an image placeholder, or, in a row without
+text, the same point in the element there: a document taller than its view keeps that character in place in
 WebKit's own scroll, one that grows past the reader's 20,000-point height cap scrolls
 WebKit by the excess, one that shrinks below the cap returns WebKit's scroll to its top, and the reader
 moves its offset by as far as the measurement reports the character moved. The reader's WebView uses WebKit's mobile content

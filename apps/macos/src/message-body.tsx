@@ -482,6 +482,8 @@ function RichDocument({
   const container = useRef<View>(null);
   const viewport = use(ReaderViewportContext);
   const [layout, setLayout] = useState(0);
+  // The shown view's `layout`, advanced as soon as it is replaced so its late events are ignored.
+  const live = useRef(0);
   const [height, setHeight] = useState<number>();
   const [contentWidth, setContentWidth] = useState(0);
   const [positions, setPositions] = useState<
@@ -579,7 +581,8 @@ function RichDocument({
         if (width !== undefined && width !== next) {
           inner.current = 0;
           setHeight(undefined);
-          setLayout((count) => count + 1);
+          live.current += 1;
+          setLayout(live.current);
         }
         setWidth(next);
       }}>
@@ -603,7 +606,7 @@ function RichDocument({
           onContentProcessDidTerminate={onFailure}
           onContentSizeChange={(event: WebViewEvent): void => {
             const measured = decodeMessageContentSize(event.nativeEvent);
-            if (measured === undefined) {
+            if (measured === undefined || layout !== live.current) {
               return;
             }
             const apply = () => {
@@ -624,6 +627,9 @@ function RichDocument({
             }
             // A refit or a zoom change to a new scale keeps the text at the top of the reader in place.
             container.current?.measureLayout(content, (_left, top) => {
+              if (layout !== live.current) {
+                return;
+              }
               const read = viewport.get().offset - top;
               if (read >= 0 && read < Math.min(height, heightCap)) {
                 const next =
