@@ -1528,6 +1528,15 @@ describe('mail profiles', () => {
       [a, 'unreadable'],
       [b, 'unreadable'],
     ]);
+    // Saved Profile state that does not decode reads the same, without failing the registration.
+    Reflect.set(device.record!, 'profiles', {
+      profiles: [],
+      owners: 'damaged',
+    });
+    expect(signatures(await relaunch().restore())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
     device.record!.profiles = confirmed;
     const held = device.productSync.vault;
     device.productSync.vault = undefined;

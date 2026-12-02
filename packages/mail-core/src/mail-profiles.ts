@@ -45,6 +45,7 @@ const Sealed = Schema.Struct({
   payloadIdentifier: Schema.NonEmptyString,
   encryptedPayload: EncryptedPayload,
 });
+const Identifiers = Schema.Array(Schema.NonEmptyString);
 const emptyState: ProfileState = { profiles: [], owners: [] };
 const isColor = Schema.is(ProfileColorSchema);
 const isIcon = Schema.is(ProfileIconSchema);
@@ -877,38 +878,25 @@ export function createMailProfileProgram<E>(
   });
 
   // This device's connections' descriptor records whose signature records carry these opaque
-  // identifiers, from the device's own bindings so an unreadable descriptor does not hide them:
-  // native code derives each identifier by sealing a record that is never stored.
+  // identifiers, from the device's own bindings so an unreadable descriptor does not hide them.
+  // Native code derives each identifier without a sealing key.
   const signedRecords = Effect.fnUntraced(function* (
     failed: readonly Stored[],
   ) {
     if (failed.length === 0) {
       return [];
     }
-    const { vault: bindings } = yield* sync;
-    const probed = yield* Effect.forEach(
-      bindings?.mailboxes ?? [],
-      ({ record }) =>
-        native(
-          () =>
-            vault.sealProfileRecord({
-              kind: 'signature',
-              record,
-              epoch: 'probe',
-              address: 'probe@example.invalid',
-              version: 1,
-            }),
-          Sealed,
-        ).pipe(
-          Effect.map(({ payloadIdentifier }) =>
-            failed
-              .filter((row) => row.payloadIdentifier === payloadIdentifier)
-              .map(({ updatedAt }) => ({ record, updatedAt })),
-          ),
-        ),
-      { concurrency: 1 },
+    const records =
+      (yield* sync).vault?.mailboxes.map(({ record }) => record) ?? [];
+    const identifiers = yield* native(
+      () => vault.signatureIdentifiers(records),
+      Identifiers,
     );
-    return probed.flat();
+    return records.flatMap((record, index) =>
+      failed
+        .filter((row) => row.payloadIdentifier === identifiers[index])
+        .map(({ updatedAt }) => ({ record, updatedAt })),
+    );
   });
 
   // Learns what Convex stores. Records older than one already confirmed are refused, after the
