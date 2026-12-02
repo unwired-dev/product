@@ -766,7 +766,7 @@ These frame sizes differ from the device on purpose. Here the system wins:
   ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
-  Try Again and Close on a Writing tools card, slightly darker than the frames'
+  Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
   `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
   #46312D in Dark), as the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
