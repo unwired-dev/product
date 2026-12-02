@@ -239,11 +239,28 @@ struct SwiftMailImap: ImapProvider {
     FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
   }
 
-  // Envelope reads also fetch the References field, whose literal each message may send within the
-  // MIME header budget.
-  static let threading = ["References"]
-  static func envelopeLimits(_ messages: Int) -> FetchReceiveLimits {
-    limits(messages, bytes: UInt64(messages * RegistrationStore.imapHeaderLimit))
+  // Reads the envelopes `fetch` names with each message's References field, whose literal each
+  // message may send within the MIME header budget. Past it, SwiftMail drops the read and its
+  // connection and logs in again for the next command: the examined folder is examined again and
+  // its envelopes read without References, so one message's field cannot stall its folder.
+  static func envelopes(
+    _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
+    _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
+      -> [MessageInfo]
+  ) async throws -> [ImapEnvelope] {
+    let infos: [MessageInfo]
+    do {
+      infos = try await fetch(["References"]) {
+        limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
+      }
+    } catch where failure(error) as? ImapFailure == .tooLarge {
+      guard let examined else { throw error }
+      guard try await examine(server, folder: examined.folder).uidValidity.value
+        == examined.uidValidity
+      else { throw ImapFailure.changed }
+      infos = try await fetch(nil) { limits($0) }
+    }
+    return infos.compactMap(envelope)
   }
 
   func verify(_ account: ImapAccount, password: String) async throws {
@@ -312,10 +329,13 @@ struct SwiftMailImap: ImapProvider {
       let messages =
         kept.isEmpty
         ? []
-        : try await server.fetchMessageInfosBulk(
-          using: UIDSet(kept.map(UID.init)), options: .slim, headerFields: Self.threading,
-          limits: Self.envelopeLimits(kept.count)
-        ).compactMap(Self.envelope)
+        : try await Self.envelopes(
+          server, examined: (request.folder, selection.uidValidity.value)
+        ) { fields, limits in
+          try await server.fetchMessageInfosBulk(
+            using: UIDSet(kept.map(UID.init)), options: .slim, headerFields: fields,
+            limits: limits(kept.count))
+        }
       return ImapHistoryPage(
         uidValidity: selection.uidValidity.value,
         uidNext: max(next, (found.max() ?? 0) &+ 1), total: selection.messageCount,

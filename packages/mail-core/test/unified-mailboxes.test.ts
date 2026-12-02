@@ -615,7 +615,8 @@ describe('unified mailboxes across connections', () => {
       flags: [String.raw`\Seen`],
       received: minute(6),
     });
-    // A malformed first reference is passed over for the message it replies to.
+    // A malformed first reference, its local part starting with a dot, is passed over for the
+    // message it replies to.
     imap.deliver('INBOX', {
       subject: 'Budget',
       messageId: '<budget.1@example.invalid>',
@@ -624,7 +625,7 @@ describe('unified mailboxes across connections', () => {
     });
     imap.deliver('INBOX', {
       subject: 'Re: Budget',
-      firstReference: 'budget.1@example.invalid',
+      firstReference: '<.budget@example.invalid>',
       inReplyTo: '<budget.1@example.invalid>',
       flags: [String.raw`\Seen`],
       received: minute(7),

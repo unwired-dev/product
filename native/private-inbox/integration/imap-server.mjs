@@ -76,9 +76,17 @@ const uidNexts = { Large: 512, Sparse: 402 };
 const uidNextOf = (command) =>
   Object.entries(uidNexts).find(([folder]) => command.includes(folder))?.[1] ??
   12;
-// The controlled message's References field, folded over two lines.
+// The controlled message's References field, folded over two lines. UID 15's is declared past the
+// MIME header budget, which must refuse the read before its bytes.
 const references =
   'References: <root@example.invalid>\r\n <parent@example.invalid>\r\n\r\n';
+const referencesOf = (uid) => {
+  if (uid !== 15) {
+    return `BODY[HEADER.FIELDS (References)] {${references.length}}\r\n${references}`;
+  }
+  operations.add('oversized-references');
+  return `BODY[HEADER.FIELDS (References)] {${256 * 1024 + 1}}\r\n`;
+};
 // The metadata a FETCH asks for, for the message it names.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const metadataFields = (command, uid) => [
@@ -93,10 +101,9 @@ const metadataFields = (command, uid) => [
         'ENVELOPE ("11 Oct 2026 09:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")) NIL NIL (("Chen, Maya" NIL "maya" "example.invalid")(NIL NIL "Friends" NIL)(NIL NIL "ben" "example.invalid")(NIL NIL NIL NIL)) ((NIL NIL "MAYA" "example.invalid")) ((NIL NIL "secret" "example.invalid")) "<parent@example.invalid>" "<controlled@example.invalid>")',
       ]
     : []),
-  ...(/BODY\.PEEK\[HEADER\.FIELDS \(REFERENCES\)\]/iu.test(command)
-    ? [
-        `BODY[HEADER.FIELDS (References)] {${references.length}}\r\n${references}`,
-      ]
+  // SwiftMail quotes the field name.
+  ...(/BODY\.PEEK\[HEADER\.FIELDS \("?REFERENCES"?\)\]/iu.test(command)
+    ? [referencesOf(uid)]
     : []),
 ];
 // A resumed folder lists envelopes only for what arrived since its checkpoint.
@@ -501,8 +508,9 @@ const answerFetch = (socket, session, { tag, command }) => {
   } else {
     assertResumed(command, session);
     operations.add(command.includes('ENVELOPE') ? 'metadata' : 'flags-or-size');
-    const named = command.startsWith('UID FETCH 12 ') ? 12 : 11;
-    const fields = metadataFields(command, session.large ? 511 : named);
+    const named =
+      /^UID FETCH (?<uid>1[25]) /u.exec(command)?.groups?.uid ?? '11';
+    const fields = metadataFields(command, session.large ? 511 : Number(named));
     socket.write(
       `* ${session.large ? 500 : 1} FETCH (${fields.join(' ')})\r\n${tag} OK Completed\r\n`,
     );
@@ -700,6 +708,7 @@ process.on('SIGTERM', () => {
       'namespace-shift',
       'oversized',
       'oversized-headers',
+      'oversized-references',
       'refused',
       'search',
       'select',

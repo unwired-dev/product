@@ -181,8 +181,11 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   ([#3326](https://github.com/unwired-dev/product/issues/3326), part of
   [#846](https://github.com/unwired-dev/product/issues/846)): the first References
   id, else the In-Reply-To, else its own Message-ID, so a reply filed in Sent joins
-  the Thread of the Inbox message it answers. An id that is not one `<local@domain>`
-  is passed over, and a message naming none, or listed before Threads were kept,
+  the Thread of the Inbox message it answers. A References field past the MIME
+  header budget ends that read and its connection; the folder is examined again and
+  the envelopes read without References, so one message cannot stall its folder.
+  An id that is not one RFC 5322 msg-id is passed over, and a message naming none,
+  or listed before Threads were kept,
   stays a Thread of its own until it is listed again. A Thread never spans
   connections, and a subject never groups messages. Only the
   [Thread rows](gmail-inbox.md#gmail-mailboxes) use it; Pins stay on their message, and the

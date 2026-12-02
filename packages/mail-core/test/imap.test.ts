@@ -9,6 +9,7 @@ import type {
 } from '../src/imap-inbox.ts';
 
 import { applyFolderRead, createImapInbox } from '../src/imap-inbox.ts';
+import { threadRows } from '../src/mailbox-views.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, mailboxesOf } from '../src/registration.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
@@ -666,6 +667,31 @@ describe('connecting IMAP mailboxes', () => {
     imap.deliver('INBOX', { subject: 'New mail', received: at(13) });
     await inbox.load();
     expect(arrivals).toStrictEqual([['New mail']]);
+  });
+
+  it('keeps messages cached before their Thread identity as rows of their own until listed again', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const root = '<plans@example.invalid>';
+    imap.deliver('INBOX', { subject: 'Plans', messageId: root });
+    imap.deliver('INBOX', { subject: 'Re: Plans', inReplyTo: root });
+    await createImapInbox(imap.native).load();
+    assert.ok(imap.cache.document !== null);
+    expect(imap.cache.document).toContain('"thread"');
+    imap.cache.document = imap.cache.document.replaceAll(
+      /,"thread":"[^"]+"/gu,
+      '',
+    );
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const rows = () =>
+      threadRows(
+        ready(inbox.getSnapshot()).messages.map((message) => ({
+          mailbox: { id: 'imap' },
+          message,
+        })),
+      ).map(({ count }) => count);
+    expect(rows()).toStrictEqual([1, 1]);
   });
 
   it('refuses an unidentified folder before caching messages and retries with established UIDVALIDITY', async () => {

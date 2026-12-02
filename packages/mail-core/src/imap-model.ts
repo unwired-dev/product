@@ -36,6 +36,17 @@ const FolderSchema = Schema.Struct({
 });
 export type ImapFolder = typeof FolderSchema.Type;
 
+// An RFC 5322 msg-id (§3.6.4): `<`, a dot-atom, `@`, a dot-atom or a domain literal, `>`, within a
+// header line's 998 characters.
+const atom = "[\\w!#$%&'*+/=?^`{|}~-]+";
+const dotAtom = `${atom}(?:\\.${atom})*`;
+const MessageIdSchema = Schema.String.check(
+  Schema.isMaxLength(998),
+  Schema.isPattern(
+    new RegExp(`^<${dotAtom}@(?:${dotAtom}|\\[[!-Z^-~]*\\])>$`, 'u'),
+  ),
+);
+const isMessageId = Schema.is(MessageIdSchema);
 const ImapMessageSchema = Schema.Struct({
   // The folder, UIDVALIDITY and UID together identify a message; none is reused within them.
   id: Schema.NonEmptyString,
@@ -62,7 +73,7 @@ const ImapMessageSchema = Schema.Struct({
   draft: Schema.optionalKey(Schema.Literal(true)),
   // The Thread it belongs to, as an RFC Message-ID (`threadOf`); absent where its envelope names
   // none and from rows saved before it was kept, which stay Threads of their own.
-  thread: Schema.optionalKey(Schema.NonEmptyString),
+  thread: Schema.optionalKey(MessageIdSchema),
 });
 export type ImapMessage = typeof ImapMessageSchema.Type;
 
@@ -439,15 +450,13 @@ const sentAt = ({ sent, received }: Envelope) =>
     sent !== undefined && sent >= 0 && sent <= lastSent ? sent : received,
   ).toISOString();
 
-// One `<local@domain>` Message-ID within a header line's 998 characters.
-const isMessageId = (id: string | undefined): id is string =>
-  id !== undefined && id.length <= 998 && /^<[^\s<>]+@[^\s<>]+>$/u.test(id);
-
 // The Thread a message belongs to, named by the Message-ID of the message that began it: the first
 // id of its References, else the one it replies to, else its own. A malformed id is passed over; a
 // message naming no id has no Thread. A subject never groups messages.
 const threadOf = ({ firstReference, inReplyTo, messageId: own }: Envelope) => {
-  const thread = [firstReference, inReplyTo, own].find(isMessageId);
+  const thread = [firstReference, inReplyTo, own].find(
+    (id) => id !== undefined && isMessageId(id),
+  );
   return thread === undefined ? {} : { thread };
 };
 
