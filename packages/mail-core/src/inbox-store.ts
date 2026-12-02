@@ -54,6 +54,7 @@ import type {
   ProviderPayload,
   ProviderReader,
   ReaderViews,
+  ThreadRead,
   ViewEntry,
 } from './provider-reader.ts';
 import type { MailGrantProvider } from './registration-snapshot.ts';
@@ -435,6 +436,29 @@ const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
 
 // Where a Thread read from its provider leaves messages out.
 const hiddenLabels = new Set(['SPAM', 'TRASH']);
+
+// Holds a provider's read of a Thread among the found messages. A Thread never spans another
+// Thread identity, whatever the provider answers, and leaves out Spam and Trash, as search does,
+// also for a message held from before. A complete read also drops a held message the provider no
+// longer has.
+const holdThread = (
+  found: Map<string, GmailMessage>,
+  threadId: string,
+  { messages, complete }: ThreadRead,
+) => {
+  const answered = messages.filter((message) => message.threadId === threadId);
+  const read = new Set(answered.map(({ id }) => id));
+  for (const held of found.values()) {
+    if (held.threadId === threadId && (complete || read.has(held.id))) {
+      found.delete(held.id);
+    }
+  }
+  for (const message of answered) {
+    if (!message.labels?.some((label) => hiddenLabels.has(label))) {
+      found.set(message.id, message);
+    }
+  }
+};
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
 const bodiesInMemory = 20;
@@ -4556,27 +4580,7 @@ export function createInboxStore(
               ) {
                 return undefined;
               }
-              // A Thread never spans another Thread identity, whatever the provider answers, and
-              // leaves out Spam and Trash, as search does, also for a message held from before. A
-              // complete Thread also drops a held message the provider no longer has.
-              if (read.value.complete) {
-                for (const message of found.values()) {
-                  if (message.threadId === threadId) {
-                    found.delete(message.id);
-                  }
-                }
-              }
-              for (const message of read.value.messages) {
-                if (message.threadId === threadId) {
-                  if (
-                    message.labels?.some((label) => hiddenLabels.has(label))
-                  ) {
-                    found.delete(message.id);
-                  } else {
-                    found.set(message.id, message);
-                  }
-                }
-              }
+              holdThread(found, threadId, read.value);
               publish(render());
               return read.value.complete ? 'complete' : 'incomplete';
             }),
