@@ -351,8 +351,12 @@ function EvaluationEditor({
     forget();
     setStopped(true);
   };
+  // Whether a replacement waits for the page's next body report, which names only its base
+  // revision.
+  const replacing = useRef(false);
   const run = useCallback((command: Command) => {
     if (mounted.current && !pageStopped.current) {
+      replacing.current ||= command.type === 'replace';
       view.current?.injectJavaScript(commandScript(command));
     }
   }, []);
@@ -661,8 +665,8 @@ function EvaluationEditor({
       reported === undefined ||
       reported.table === true ||
       reported.revision !== bodyRevision.current ||
-      // Another insertion waits for the page's report, which names only its base revision.
-      templateSubject.current !== undefined
+      // The page's report could not tell this insertion from another replacement.
+      replacing.current
     ) {
       return;
     }
@@ -1172,6 +1176,7 @@ function EvaluationEditor({
                   return;
                 }
                 bodyRevision.current = next.revision;
+                replacing.current = false;
                 // Editing again retires captured text, as in the current composer.
                 forget();
                 const previous = authored.current;

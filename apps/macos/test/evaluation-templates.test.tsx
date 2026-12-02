@@ -35,10 +35,14 @@ const lease = {
     { kind: 'paragraph', spans: [{ text: 'Thursday works', marks: ['bold'] }] },
   ],
 } as const;
-const greeting = paragraph('Hi Tomáš, ');
+const greeting = paragraph('Hi Tomáš, see you');
 const inserted = {
   kind: 'paragraph',
-  spans: [{ text: 'Hi Tomáš, ' }, { text: 'Thursday works', marks: ['bold'] }],
+  spans: [
+    { text: 'Hi Tomáš, ' },
+    { text: 'Thursday works', marks: ['bold'] },
+    { text: 'see you' },
+  ],
 } as const;
 const rota: Table = {
   kind: 'table',
@@ -165,6 +169,34 @@ describe('the Tiptap evaluation composer’s Templates', () => {
     expect(replacements().at(-1)).toContain(`"revision":${revision()}`);
     await report({ document: [paragraph('Hi!')], replaced: revision() });
     expect(subject()).toHaveProp('value', 'Lease signing on Thursday');
+  });
+
+  it('waits for another replacement’s report, which the page could not tell from the insertion’s', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const { report, revision } = await compose();
+    const linked = [
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'lease', link: 'https://docs.example.invalid' }],
+      },
+    ] as const;
+    await report({ document: linked, selection: { start: 2, end: 2 } });
+    await press('Edit Link');
+    await press('Remove Link');
+    // The page would refuse an insertion made from the revision the link edit replaces.
+    await press('Templates');
+    await chooseMenuItem('Lease confirmation');
+    expect(replacements()).toHaveLength(1);
+    await report({
+      document: [paragraph('lease')],
+      selection: { start: 2, end: 2 },
+      replaced: revision(),
+    });
+    expect(subject()).toHaveProp('value', '');
+    await press('Templates');
+    await chooseMenuItem('Lease confirmation');
+    expect(replacements()).toHaveLength(2);
   });
 
   it('is unavailable while the selection is in a table', async () => {

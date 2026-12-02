@@ -148,8 +148,8 @@ the current composer's:
   body goes in after the selection the page reported, ahead of any table after
   it, as one edit that one **Undo** reverts. Its subject fills only an empty
   **Subject**, once the page reports that the insertion made the edit, and that
-  **Undo** leaves it. Another template chosen before that report is not
-  inserted. **Templates** is unavailable while the selection is in a table.
+  **Undo** leaves it. A template chosen while that report, or the report of
+  another replacement such as a link edit, is still awaited is not inserted. **Templates** is unavailable while the selection is in a table.
   **New Template from This Message…** saves the Subject and the body the page
   last reported, refusing images and tables as the current composer does. The
   controls appear once the page reports that it has
