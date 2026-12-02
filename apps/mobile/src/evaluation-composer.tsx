@@ -5,7 +5,6 @@ import type {
 import type {
   CapturedDraftText,
   DraftTextPurpose,
-  SlashTool,
 } from '@private-email/mail-core/assistance';
 import type {
   Draft,
@@ -31,6 +30,7 @@ import { editorPage } from '@private-email/draft-editor/page';
 import {
   canSuggestReply,
   captureDraftText,
+  capturePrompt,
   draftReplacement,
   isTextTool,
   sameDraftAssistanceSource,
@@ -75,7 +75,11 @@ import { WebView } from 'react-native-webview';
 import type { Closing, Recovered } from './composer.tsx';
 import type { Open, PageState } from './evaluation-composer-controls.tsx';
 
-import { FormatPanel, useLinkEditor } from './composer-controls.tsx';
+import {
+  FormatPanel,
+  useGeneratePrompt,
+  useLinkEditor,
+} from './composer-controls.tsx';
 import {
   CapturedAssistance,
   CloseQuestion,
@@ -160,9 +164,29 @@ const phoneInsets =
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];
 
-// The menu's Writing tools the page runs: each but Generate a Draft…, which has no prompt here.
-const isPageTool = (tool: SlashTool): tool is Exclude<SlashTool, 'generate'> =>
-  tool !== 'generate';
+// Generate a Draft's prompt, kept above the layouts so an open one outlives a resize between them,
+// as in the current composer. On iPhone its sheet opens from the pill the Format panel replaces.
+function usePagePrompt({
+  assisted,
+  profile,
+  size,
+  open,
+  linking,
+  hide,
+}: Readonly<{
+  assisted: boolean;
+  profile: string;
+  size: 'compact' | 'regular';
+  open: Open | undefined;
+  linking: boolean;
+  hide: () => void;
+}>) {
+  const prompt = useGeneratePrompt(assisted ? profile : undefined);
+  if (prompt.shown && size === 'compact' && open === 'format' && !linking) {
+    hide();
+  }
+  return prompt;
+}
 
 // The Slash Command Menu, as in the current composer: its rows follow the body and selection the
 // page reports, with the Writing tools the page runs, and the page hands it its keys while it
@@ -192,7 +216,7 @@ function usePageSlashMenu(
         assistance: assistance !== undefined,
         translation: translation !== undefined,
         reply: canSuggestReply(draft),
-      }).filter(isPageTool),
+      }),
   });
   const ready = page !== undefined;
   const shown = menu.shown !== undefined;
@@ -483,6 +507,14 @@ function EvaluationEditor({
   const assistanceEnabled = useMailAssistanceLifetime(forget);
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
+  const generatePrompt = usePagePrompt({
+    assisted: assistance !== undefined,
+    profile,
+    size: layout.size,
+    open,
+    linking: linkEditor.shown,
+    hide,
+  });
   if (
     captured !== undefined &&
     retires(captured, draft, { assistance, translation, profile })
@@ -610,7 +642,11 @@ function EvaluationEditor({
       });
     }
   }, [ready, run]);
-  const capture = (purpose: DraftTextPurpose, at?: Selection) => {
+  // Captures the text a Writing tool acts on, or Generate a Draft's prompt for the caret.
+  const capture = (
+    request: DraftTextPurpose | Readonly<{ prompt: string }>,
+    at?: Selection,
+  ) => {
     setOpen(undefined);
     const reported = pageNow.current;
     if (
@@ -626,7 +662,9 @@ function EvaluationEditor({
     }
     captureGeneration.current += 1;
     const next = {
-      ...captureDraftText(purpose, authored.current, at ?? reported.selection),
+      ...(typeof request === 'string'
+        ? captureDraftText(request, authored.current, at ?? reported.selection)
+        : capturePrompt(authored.current, reported.selection, request.prompt)),
       whole: at !== undefined,
       id: captureGeneration.current,
       profile,
@@ -634,7 +672,7 @@ function EvaluationEditor({
     captureNow.current = next;
     setCaptured(next);
     // On iPad a text tool's review takes the whole window, as Expand does.
-    if (isTextTool(purpose) && !expanded) {
+    if (isTextTool(next.purpose) && !expanded) {
       onExpand?.();
     }
     // The software keyboard would cover the review panel; the page keeps its selection.
@@ -716,7 +754,10 @@ function EvaluationEditor({
         void add(...slashPickers[kind]);
       };
     }
-    if (isSlashTool(kind) && isPageTool(kind)) {
+    if (kind === 'generate') {
+      return generatePrompt.open;
+    }
+    if (isSlashTool(kind)) {
       return () => {
         capture(
           kind,
@@ -990,7 +1031,11 @@ function EvaluationEditor({
     onAdd: (from: PickSource, inline: boolean) => {
       void add(from, inline);
     },
+    prompt: generatePrompt,
     onCapture: capture,
+    onGenerate: (prompt: string) => {
+      capture({ prompt });
+    },
     onLink: editLink,
   };
   // Controls appear once the page reports that it is ready for commands.

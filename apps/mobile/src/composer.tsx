@@ -2946,13 +2946,13 @@ export function ComposerNotices({
 // The format bar's Writing tools: one system menu of Generate a Draft, the text tools and Translate
 // where they are available, plus Suggest Reply on replies. Hidden when neither is available.
 // Generate a Draft first asks for a prompt, which is never kept.
-function WritingTools({
+export function WritingTools({
   assistance,
   translation,
   reply,
   body,
   selection,
-  sending,
+  disabled,
   popover,
   prompt,
   onGenerate,
@@ -2965,7 +2965,7 @@ function WritingTools({
   readonly reply: boolean;
   readonly body: Draft['body'];
   readonly selection: Selection;
-  readonly sending: boolean;
+  readonly disabled: boolean;
   readonly popover: boolean;
   readonly prompt: GeneratePromptState;
   readonly onGenerate: (prompt: string) => void;
@@ -3020,7 +3020,7 @@ function WritingTools({
     <MenuButton
       accessibilityLabel={t('drafts.writingTools')}
       alignMenuToRowEnd={iphone && !popover}
-      disabled={sending}
+      disabled={disabled}
       sections={[
         [
           ...(assistance ? [generate] : []),
@@ -3044,7 +3044,7 @@ function WritingTools({
     <GeneratePrompt
       state={prompt}
       popover={popover}
-      disabled={sending}
+      disabled={disabled}
       // On iPhone the menu floats in its own glass beside the pill.
       trigger={
         popover ? (
@@ -5972,7 +5972,7 @@ function Editor({
       reply={canSuggestReply(draft)}
       body={draft.body}
       selection={selection}
-      sending={sending}
+      disabled={sending}
       popover={regular}
       prompt={generatePrompt}
       onGenerate={(prompt) => {
