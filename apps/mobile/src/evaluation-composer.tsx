@@ -127,6 +127,7 @@ const styles = StyleSheet.create({
   // Over the fields below, for the Slash Command Menu.
   body: { flex: 1, minHeight: 160, zIndex: 1 },
   page: { flex: 1, backgroundColor: 'transparent' },
+  review: { paddingHorizontal: spacing.l, paddingTop: spacing.m },
   // The Slash Command Menu floats over the body, from the caret's line.
   slashLine: {
     position: 'absolute',
@@ -1097,7 +1098,7 @@ function EvaluationEditor({
                 </Text>
               ) : null}
               {captured === undefined ? null : (
-                <View style={s.review}>
+                <View style={styles.review}>
                   <CapturedAssistance
                     key={captured.id}
                     captured={captured}

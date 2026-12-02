@@ -432,6 +432,8 @@ const styles = StyleSheet.create({
   // A docked reply's text starts 13.8pt beneath its format bar and its fields meet its footer.
   dockedContent: { paddingBottom: 0 },
   dockedBody: { paddingTop: spacing.m * ipadListScale },
+  // Its Writing tools card still sits 23pt beneath the format bar, 16.1pt above its text.
+  dockedReview: { marginBottom: (14 - spacing.m) * ipadListScale },
   dockedFormatBar: { height: 36 * ipadListScale },
   bar: {
     flexDirection: 'row',
@@ -442,7 +444,6 @@ const styles = StyleSheet.create({
   notice: { ...textStyles.subheadline },
   // Why Send waits for a file still importing, above the body.
   waiting: { ...textStyles.footnote },
-  review: { paddingHorizontal: fieldInset, paddingTop: spacing.m },
   body: {
     ...textStyles.body,
     minHeight: 160,
@@ -711,10 +712,19 @@ export const layoutStyles = {
     // inset, 8pt below From.
     assetProgress: { width: 144, marginTop: 2 },
     waiting: { marginHorizontal: inset - fieldInset, marginTop: 4 },
+    // A Writing tools card at the body's inset, 12pt beneath From with the notices' 8pt.
+    review: { paddingHorizontal: inset, paddingTop: spacing.xs },
   }),
   // The New Message card's text starts 23pt down and its fields end 6.9pt above its edge.
   regular: StyleSheet.create({
     content: { flexGrow: 1, paddingBottom: 6 * ipadListScale },
+    // A Writing tools card where the text starts, with the text 16.1pt beneath it, as the frames
+    // place the Mac's card at 1.15×.
+    review: {
+      paddingHorizontal: padInset,
+      paddingTop: 20 * ipadListScale,
+      marginBottom: (14 - 20) * ipadListScale,
+    },
     body: {
       flexGrow: 1,
       paddingTop: 20 * ipadListScale,
@@ -3209,8 +3219,13 @@ const titleStyles = {
   card: styles.regularTitle,
   docked: [styles.regularTitle, styles.leadingTitle],
 } as const;
-// A docked reply's tighter body, fields and format bar.
-const sharedParts = { content: null, body: null, formatBar: null } as const;
+// A docked reply's tighter body, fields, format bar and Writing tools card.
+const sharedParts = {
+  content: null,
+  body: null,
+  formatBar: null,
+  review: null,
+} as const;
 const partStyles = {
   compact: sharedParts,
   card: sharedParts,
@@ -3218,6 +3233,7 @@ const partStyles = {
     content: styles.dockedContent,
     body: styles.dockedBody,
     formatBar: styles.dockedFormatBar,
+    review: styles.dockedReview,
   },
 } as const;
 
@@ -6276,7 +6292,7 @@ function Editor({
               }}
             />
             {captured === undefined ? null : (
-              <View style={styles.review}>
+              <View style={[sized.review, parts.review]}>
                 <CapturedAssistance
                   key={captured.id}
                   captured={captured}
@@ -6291,7 +6307,7 @@ function Editor({
               </View>
             )}
             {dropped === undefined ? null : (
-              <View style={styles.review}>
+              <View style={[sized.review, parts.review]}>
                 <DroppedAssistance
                   purpose={dropped}
                   rewritable={canRewrite(draft.body, selection)}
