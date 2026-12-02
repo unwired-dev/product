@@ -156,11 +156,11 @@ export interface ProviderReader {
     Readonly<{ messages: readonly GmailMessage[]; next?: string | undefined }>,
     ReadFailure
   >;
-  // A Thread's messages by its provider identity, and whether those are all of them; none when the
-  // provider has no such Thread.
+  // The Thread's messages of a message, by its provider identity, and whether those are all of
+  // them; none when the provider has no such Thread.
   readonly thread: (
     scope: MailboxScope,
-    threadId: string,
+    message: Readonly<{ id: string; threadId: string }>,
   ) => Effect.Effect<Option.Option<ThreadRead>, SyncFailure | GmailInvalidPage>;
   // Evidence that a message whose handoff had no answer was sent.
   readonly sentCopy: (

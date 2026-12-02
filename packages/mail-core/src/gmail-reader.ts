@@ -928,7 +928,10 @@ export function createGmailReader(
 
   // A Thread's messages, each kept as a search result is; none when Gmail has no such Thread.
   // Gmail answers with the whole Thread.
-  const gmailThread = (scope: MailboxScope, threadId: string) =>
+  const gmailThread = (
+    scope: MailboxScope,
+    { threadId }: Readonly<{ threadId: string }>,
+  ) =>
     isGmailId(threadId)
       ? gmail(scope)(`threads/${threadId}`, metadataQuery, decodeThread).pipe(
           Effect.map(({ messages = [] }) =>

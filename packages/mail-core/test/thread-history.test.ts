@@ -170,6 +170,64 @@ describe('reading the rest of a Thread from its provider', () => {
     await expect(inbox.findThread(opened)).resolves.toBeUndefined();
   });
 
+  it('reads no Microsoft conversation Graph named none for, and holds nothing when the read is gone or continues empty', async () => {
+    expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const unnamed = graph.deliver({ conversation: 'AAQk-n=' });
+    const gone = graph.deliver({ conversation: 'AAQk-g=' });
+    const continued = graph.deliver({ conversation: 'AAQk-c=' });
+    const inbox = createInboxStore(
+      {
+        ...graph.native,
+        graphRequest: async (url, owner) => {
+          const answer = await graph.native.graphRequest(url, owner);
+          const conversation = /conversationId eq '(?<id>[^']+)'/u.exec(
+            decodeURIComponent(url),
+          )?.groups?.id;
+          const answers: Record<string, typeof answer> = {
+            'AAQk-g=': { status: 410, body: '{}' },
+            'AAQk-c=': {
+              status: 200,
+              body: JSON.stringify({
+                value: [],
+                '@odata.nextLink':
+                  'https://graph.microsoft.com/v1.0/me/messages?$skiptoken=1',
+              }),
+            },
+          };
+          // A listing that names no conversation for one message.
+          return (
+            // oxlint-disable-next-line vitest/no-conditional-in-test -- Two conversations answer otherwise.
+            answers[conversation ?? ''] ?? {
+              ...answer,
+              body: answer.body.replaceAll(
+                /"conversationId":"AAQk-n=",?/gu,
+                '',
+              ),
+            }
+          );
+        },
+      },
+      { provider: 'microsoft-graph' },
+    );
+    await inbox.load();
+    const conversationReads = () =>
+      graph.requests.filter((url) =>
+        url.searchParams.get('$filter')?.startsWith('conversationId'),
+      );
+
+    const results = [
+      await inbox.findThread(unnamed),
+      await inbox.findThread(gone),
+      await inbox.findThread(continued),
+    ];
+
+    expect(results).toStrictEqual([undefined, undefined, 'incomplete']);
+    expect(conversationReads()).toHaveLength(2);
+    expect(threadOf(inbox, continued)).toStrictEqual([continued]);
+  });
+
   it('holds a Microsoft conversation’s messages from every folder', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 50 });

@@ -105,9 +105,13 @@ extension RegistrationStore {
     return opened
   }
 
-  // Only reads of the connected mailbox's own resources reach the credential.
+  // Only reads of the connected mailbox's own resources reach the credential. A Thread is read only
+  // as metadata, so no read returns the bodies of a whole Thread at once.
   static func gmailURL(path: String, query: [URLQueryItem]) throws -> URL {
     guard
+      !path.hasPrefix("threads/")
+        || (query.filter { $0.name == "format" }.map(\.value) == ["metadata"]
+          && query.allSatisfy { ["format", "metadataHeaders"].contains($0.name) }),
       path.range(
         of: "^(profile|history|labels|settings/vacation|"
           + "messages(/[0-9A-Za-z]+(/attachments/[0-9A-Za-z_-]+)?)?|threads/[0-9A-Za-z]+)$",

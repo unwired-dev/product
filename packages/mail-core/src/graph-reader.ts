@@ -859,27 +859,29 @@ export function createGraphReader(
     };
   });
 
-  // A Thread's messages in every folder, labeled as search results are; none when Graph finds no
-  // such conversation. Graph orders no filtered read of a conversation, so a Thread longer than one
-  // read is incomplete.
+  // A Thread's messages in every folder, labeled as search results are; none when Graph names no
+  // conversation for the message or finds none. Graph orders no filtered read of a conversation, so
+  // a Thread longer than one read is incomplete.
   const thread = Effect.fnUntraced(function* (
     scope: MailboxScope,
-    threadId: string,
+    { id, threadId }: Readonly<{ id: string; threadId: string }>,
   ) {
-    if (!isGraphId(threadId)) {
+    // A message Graph named no conversation for is its own Thread.
+    if (threadId === id || !isGraphId(threadId)) {
       return Option.none<ThreadRead>();
     }
-    const page = yield* graphGet(scope)(
+    const page = yield* graphRead(scope)(
       graphThread(threadId, threadLimit),
       decodeGraphSearch,
     );
-    if (page.value.length === 0) {
+    const next = page['@odata.nextLink'];
+    if (page.value.length === 0 && next === undefined) {
       return Option.none<ThreadRead>();
     }
     const roles = yield* folderRoles(scope);
     return Option.some<ThreadRead>({
       messages: page.value.map((message) => placedMessage(message, roles)),
-      complete: page['@odata.nextLink'] === undefined,
+      complete: next === undefined,
     });
   });
 
@@ -1409,8 +1411,11 @@ export function createGraphReader(
       action.kind !== 'archive' || read.includes('ARCHIVE'),
     unavailableActions,
     search,
-    thread: (scope: MailboxScope, threadId: string) =>
-      thread(scope, threadId).pipe(
+    thread: (
+      scope: MailboxScope,
+      message: Readonly<{ id: string; threadId: string }>,
+    ) =>
+      thread(scope, message).pipe(
         Effect.catchTag('GmailNotFound', () => Effect.succeedNone),
       ),
     sentCopy: (
