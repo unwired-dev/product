@@ -20,9 +20,8 @@ not planned. [#2516](https://github.com/unwired-dev/product/issues/2516) removed
 code: the page and its routing on Mac, iPhone and iPad, the `categorization-spike`
 Mock Mail Session and its session in mail-core, the Swift Core ML runner, the mobile
 config plugin, the Mac model export tooling and the bundle checks that existed only
-for it. No build contains any of them. A checkout that built the spike earlier keeps
-its generated iOS project and build outputs: regenerate the iOS project with
-`native:generate --clean`, rebuild it with `pnpm ios --no-build-cache`, and delete
+for it. No build contains any of them. A checkout last generated for the spike drops
+its runner and copied resources at the next `native:generate`; on the Mac, delete
 `artifacts/macos-inbox/DerivedData` once.
 
 The reports above and the [research note](research/deberta-v3-email-classification.md)

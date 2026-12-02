@@ -11,6 +11,33 @@ const {
 const privateInboxSource = (projectRoot) =>
   path.resolve(projectRoot, '../../native/private-inbox');
 
+// A project last generated for the removed categorization spike (#2516) still compiles its runner,
+// and Xcode keeps the resources its phase copied.
+function retireCategorizationSpike(project, target, root) {
+  for (const reference of Object.values(project.pbxFileReferenceSection())) {
+    const file = reference?.path?.replaceAll('"', '');
+    if (file?.startsWith('CategorizationSpike/')) {
+      project.removeSourceFile(
+        file,
+        { target },
+        project.getFirstProject().firstProject.mainGroup,
+      );
+    }
+  }
+  fs.rmSync(path.join(root, 'CategorizationSpike'), {
+    recursive: true,
+    force: true,
+  });
+  const spikePhase = Object.values(
+    project.hash.project.objects.PBXShellScriptBuildPhase ?? {},
+  ).find((phase) => phase?.name === '"Bundle categorization spike"');
+  if (spikePhase !== undefined) {
+    spikePhase.shellScript = JSON.stringify(
+      'rm -rf "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/CategorizationSpike"',
+    );
+  }
+}
+
 // Links the Swift packages Private Inbox's manifest pins by revision to the app target.
 function addSwiftPackages(project, target, manifest) {
   const { objects } = project.hash.project;
@@ -282,6 +309,7 @@ module.exports = function privateInbox(config) {
     remove('SyntheticCredential.swift');
     // The synthetic registration backend now lives in TypeScript.
     remove('SyntheticRegistration.swift');
+    retireCategorizationSpike(project, target, root);
     const source = privateInboxSource(result.modRequest.projectRoot);
     addSwiftPackages(
       project,

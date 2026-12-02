@@ -117,10 +117,20 @@ test('incremental Expo generation removes retired synthetic sources', async () =
       'PrivateInbox/SyntheticRegistration.swift',
     ];
     const unrelated = 'PrivateInbox/HostOwned.swift';
-    for (const file of [...retired, unrelated]) {
+    // A project last generated for the removed categorization spike.
+    const spike = 'CategorizationSpike/Candidate.swift';
+    mkdirSync(path.join(ios, 'CategorizationSpike'));
+    for (const file of [...retired, unrelated, spike]) {
       project.addSourceFile(file, { target: 'TARGET' }, 'GROUP');
       writeFileSync(path.join(ios, file), '// Previous generated source\n');
     }
+    project.addBuildPhase(
+      [],
+      'PBXShellScriptBuildPhase',
+      'Bundle categorization spike',
+      'TARGET',
+      { shellPath: '/bin/sh', shellScript: 'cp golden-v1.json "$spike/"' },
+    );
     const config = privateInbox({ name: 'Test', slug: 'test' });
     // An earlier generated project has the same package URL at an obsolete revision,
     // but no product linked to this app target.
@@ -143,6 +153,10 @@ test('incremental Expo generation removes retired synthetic sources', async () =
       assert.equal(existsSync(path.join(ios, file)), false, file);
       assert.ok(!project.writeSync().includes(path.basename(file)), file);
     }
+    assert.equal(existsSync(path.join(ios, 'CategorizationSpike')), false);
+    assert.ok(!project.writeSync().includes('Candidate.swift'));
+    assert.doesNotMatch(project.writeSync(), /golden-v1/u);
+    assert.match(project.writeSync(), /rm -rf .*CategorizationSpike/u);
     assert.equal(existsSync(path.join(ios, unrelated)), true);
     assert.ok(project.hasFile(unrelated));
     assert.match(project.writeSync(), /PrivateInboxStore\.swift in Sources/u);
