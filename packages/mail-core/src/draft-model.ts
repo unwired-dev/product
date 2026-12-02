@@ -1,4 +1,5 @@
 import * as Schema from 'effect/Schema';
+import * as SchemaTransformation from 'effect/SchemaTransformation';
 
 import type { Asset } from './semantic-document.ts';
 
@@ -45,10 +46,7 @@ const ResponseSchema = Schema.Union([
 ]);
 export type Response = typeof ResponseSchema.Type;
 
-// An unsent outgoing message kept on this device until it is discarded. It names the Mailbox
-// Connection it sends from and that connection's address when chosen, so a later removal never
-// silently substitutes another sender.
-export const DraftSchema = Schema.Struct({
+const DraftFields = {
   id: Schema.NonEmptyString,
   connection: Schema.NonEmptyString,
   from: Schema.NonEmptyString,
@@ -74,15 +72,72 @@ export const DraftSchema = Schema.Struct({
   response: Schema.optionalKey(ResponseSchema),
   // The answered correspondence, kept apart from the authored body and never edited with it.
   quoted: Schema.optionalKey(SemanticDocumentSchema),
+  // Milliseconds since 1970 of the last edit.
+  updatedAt: Schema.Finite,
+};
+const SignatureEditSchema = Schema.Literals(['edited', 'kept']);
+// A signature the person edited or kept is stored with that choice, a shape a client predating it
+// cannot decode, so such a client leaves the Draft read-only instead of dropping the choice.
+const EditedSignatureSchema = Schema.Struct({
+  document: Schema.optionalKey(SignatureSchema),
+  edit: SignatureEditSchema,
+});
+const StoredDraftSchema = Schema.Struct({
+  ...DraftFields,
+  signature: Schema.optionalKey(
+    Schema.Union([SignatureSchema, EditedSignatureSchema]),
+  ),
+});
+const DraftValueSchema = Schema.Struct({
+  ...DraftFields,
   // The sender's signature, kept apart from the authored body and sent between it and the quoted
   // correspondence. It holds no inline image.
   signature: Schema.optionalKey(SignatureSchema),
   // 'edited' once the person changed or deleted the signature in this Draft, so a From change asks
   // before replacing it; 'kept' once they chose to keep it, so later From changes keep it.
-  signatureEdit: Schema.optionalKey(Schema.Literals(['edited', 'kept'])),
-  // Milliseconds since 1970 of the last edit.
-  updatedAt: Schema.Finite,
+  signatureEdit: Schema.optionalKey(SignatureEditSchema),
 });
+
+// An unsent outgoing message kept on this device until it is discarded. It names the Mailbox
+// Connection it sends from and that connection's address when chosen, so a later removal never
+// silently substitutes another sender.
+export const DraftSchema = StoredDraftSchema.pipe(
+  Schema.decodeTo(
+    DraftValueSchema,
+    SchemaTransformation.transform({
+      decode: ({
+        signature,
+        ...draft
+      }: typeof StoredDraftSchema.Type): typeof DraftValueSchema.Encoded => {
+        if (signature === undefined || !('edit' in signature)) {
+          return signature === undefined ? draft : { ...draft, signature };
+        }
+        const { document, edit } = signature;
+        return {
+          ...draft,
+          ...(document === undefined ? {} : { signature: document }),
+          signatureEdit: edit,
+        };
+      },
+      encode: ({
+        signature,
+        signatureEdit,
+        ...draft
+      }: typeof DraftValueSchema.Encoded): typeof StoredDraftSchema.Type => {
+        if (signatureEdit === undefined) {
+          return signature === undefined ? draft : { ...draft, signature };
+        }
+        return {
+          ...draft,
+          signature: {
+            ...(signature === undefined ? {} : { document: signature }),
+            edit: signatureEdit,
+          },
+        };
+      },
+    }),
+  ),
+);
 export type Draft = typeof DraftSchema.Type;
 const equivalentDraft = Schema.toEquivalence(DraftSchema);
 export const sameContent = (

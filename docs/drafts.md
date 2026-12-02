@@ -505,7 +505,10 @@ mail-core keeps the rules for the From identity's signature in a Draft
 ([#3307](https://github.com/unwired-dev/product/issues/3307)); the composers do
 not use them yet ([#850](https://github.com/unwired-dev/product/issues/850)). A
 Draft records whether its signature was edited in it, and whether the person
-chose Keep Edited Signature; storage and Product Sync keep both. Editing the
+chose Keep Edited Signature; storage and Product Sync keep both. A Draft with
+either stores its signature together with that choice, in a shape clients
+predating it cannot decode, so they leave that Draft read-only instead of
+dropping the choice; an unedited signature keeps the earlier format. Editing the
 signature marks it edited, and deleting all its text removes it, which is an
 edit too. An edit a signature cannot hold, such as an Inline Image, is refused. Changing From to another sender swaps an unedited signature for the
 new identity's, or removes it when that identity has none, without asking. An edited signature
