@@ -361,7 +361,7 @@ function Status({
       header
       caption
       label={t('common.onDeviceMarker', {
-        kind: t(`assistance.${purpose}Title`),
+        kind: t(`assistance.${purpose}Marker`),
       })}
     />
   );
@@ -610,7 +610,7 @@ export function DroppedAssistance({
         compact
         caption
         label={t('common.onDeviceMarker', {
-          kind: t(`assistance.${purpose}Title`),
+          kind: t(`assistance.${purpose}Marker`),
         })}
       />
       <Text

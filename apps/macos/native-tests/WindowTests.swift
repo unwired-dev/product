@@ -436,7 +436,7 @@ final class WindowTests: XCTestCase {
     attach("Slash Command Menu Writing tools filtered")
     // Return removes the query and runs the tool as the format bar does.
     app.typeKey(.return, modifierFlags: [])
-    XCTAssertTrue(self.text("Shorten Text · On device", in: window).waitForExistence(timeout: 30))
+    XCTAssertTrue(self.text("Rewrite · Shorter · On device", in: window).waitForExistence(timeout: 30))
     XCTAssertTrue(rewriteResult(in: window).waitForExistence(timeout: 30))
     // The panel's text views come before the body.
     let kept = NSPredicate(format: "value == %@", "Hi\n/he\n")

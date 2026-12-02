@@ -1,3 +1,5 @@
+import type { StyleProp, TextStyle } from 'react-native';
+
 import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import {
   buttonStyle,
@@ -37,6 +39,7 @@ export function Action({
   destructive = false,
   expanded,
   variant = 'reader',
+  textStyle,
 }: {
   readonly label: string;
   readonly accessibilityLabel?: string;
@@ -45,6 +48,8 @@ export function Action({
   readonly destructive?: boolean;
   readonly expanded?: boolean;
   readonly variant?: 'reader' | 'composer';
+  // Replaces the label's type, such as the composer's Show Quoted Text.
+  readonly textStyle?: StyleProp<TextStyle>;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -55,7 +60,11 @@ export function Action({
   const composer = variant === 'composer';
   const text = (
     <Text
-      style={[composer ? textStyles.body : textStyles.subheadline, { color }]}>
+      style={[
+        composer ? textStyles.body : textStyles.subheadline,
+        textStyle,
+        { color },
+      ]}>
       {label}
     </Text>
   );

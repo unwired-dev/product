@@ -457,8 +457,11 @@ form accessories, keyboards, status bar).
 - **On Device Marker / Summary Card:** the cinnabar `cpu` symbol with "On device" marks
   Mail Assistance output while it is a summary, an incoming translation, or a
   preview or suggestion awaiting acceptance. On a result it heads the card as
-  "<Kind> · On device" (Summary · On device, Shorten Text · On device), never a
-  sentence; what that means (made on this device, may be inaccurate, not saved)
+  "<Kind> · On device" (Summary · On device, Rewrite · Shorter · On device), never a
+  sentence; Shorten Text, Expand Text, Make More Friendly and Make More Neutral
+  read Rewrite · Shorter, Rewrite · Longer, Rewrite · Friendlier and Rewrite · More
+  Neutral, as the #806 frames draw the first (owner, 2026-12-02,
+  [#3258](https://github.com/unwired-dev/product/issues/3258)); what that means (made on this device, may be inaccurate, not saved)
   follows the result as secondary text. Accepted rewrites, Draft
   translations and subjects become ordinary Draft content without the marker.
   The Summary card sits at the top of a Thread with a trailing `xmark` dismiss
@@ -648,7 +651,13 @@ form accessories, keyboards, status bar).
   padding, 10pt between its parts (14pt above a clarification's Try Again and
   Close) and 18pt corners, without a rim, its message Body 17/22; on iPad it is
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
-  and its message 17/25. Draft Translate keeps its rimmed panel. The
+  and its message 17/25. Draft Translate keeps its rimmed panel. With an
+  expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
+  sits in the composer chrome the
+  [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)
+  draw ([iPhone](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-540)).
+  A reply's or forward's Show and Hide Quoted Text control above the quote is
+  Footnote Emphasized in `accent/ink` (iPad 13/16). The
   [Response Assistance](docs/domain/assistance.md) chooser's options and previews
   follow the
   [assistance requirements](docs/product/assistance.md#assistance-inputs-previews-and-acceptance).
