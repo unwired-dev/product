@@ -1560,6 +1560,11 @@
     "notReturnedShort": "Couldn’t return the message to Drafts.",
     "tryAgain": "Try Again",
     "inSent": "{{subject}} is in Sent.",
+    "notice": {
+      "failed": "Message wasn’t sent",
+      "unknown": "Sending status unknown",
+      "view": "View in Outbox"
+    },
     "invitation": {
       "response": "Invitation response · {{choice}}",
       "waiting": "Undo available. Waiting to send.",

@@ -757,6 +757,10 @@ export function Toast({
   const colors = usePalette();
   const dark = useColorScheme() === 'dark';
   const [focused, setFocused] = useState(false);
+  // A closed toast's action leaves, taking its keyboard focus; a reopened one starts without it.
+  if (!open && focused) {
+    setFocused(false);
+  }
   const ink = { color: colors.textPrimary };
   return (
     <MenuPresence
