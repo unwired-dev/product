@@ -1559,16 +1559,17 @@ const contentIdReference = (source: string) => {
 };
 
 // An HTTPS image source that may become Remote Message Content: printable ASCII without
-// credentials. Native code validates the destination again before any request.
+// credentials, whose authority no backslash ends early, as WebKit would. Native code validates
+// the destination again before any request.
 const remoteReference = (source: string) => {
   const reference = source.trim();
   if (
-    !/^https:\/\/[^/?#@]+(?:[/?#][\u0021-\u007E]*)?$/iu.test(reference) ||
+    !/^https:\/\/[^/\\?#@]+(?:[/?#][\u0021-\u007E]*)?$/iu.test(reference) ||
     !/^[\u0021-\u007E]+$/u.test(reference)
   ) {
     return undefined;
   }
-  const matched = /^https:\/\/(?<authority>[^/?#@]+)(?<path>[^#]*)/iu.exec(
+  const matched = /^https:\/\/(?<authority>[^/\\?#@]+)(?<path>[^#]*)/iu.exec(
     reference,
   );
   if (matched === null) {

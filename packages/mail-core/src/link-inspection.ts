@@ -3,15 +3,14 @@
 
 const schemes = /^(?:https?:\/\/|mailto:|tel:)[^\s\p{Cc}]+$/iu;
 
-// A destination the person may open: web, mail and telephone addresses only.
-export const vettedHref = (raw: string) => {
-  const href = raw.trim();
-  return schemes.test(href) ? href : undefined;
-};
+// A web address whose authority ends where both URL parsers end it: WebKit also ends it at a
+// backslash and skips extra slashes, which Foundation reads as part of the authority or path.
+const unambiguousWeb = /^https?:\/\/[^/\\?#]+(?:[/?#]|$)/iu;
 
-// Scheme, user information and host of a web address; React Native has no complete URL parser.
+// Scheme, user information and host of a web address, with the authority boundary WebKit uses;
+// React Native has no complete URL parser.
 const webAddress =
-  /^(?<scheme>https?):\/\/(?<authority>[^/?#]*)(?<path>[^?#]*)(?<query>\?[^#]*)?/iu;
+  /^(?<scheme>https?):[/\\]*(?<authority>[^/\\?#]*)(?<path>[^?#]*)(?<query>\?[^#]*)?/iu;
 
 interface ParsedAddress {
   readonly scheme: string;
@@ -29,14 +28,34 @@ const parse = (address: string): ParsedAddress | undefined => {
   }
   const at = authority.lastIndexOf('@');
   const hostPort = authority.slice(at + 1);
-  const host = (
-    hostPort.startsWith('[')
-      ? hostPort.slice(0, hostPort.indexOf(']') + 1)
-      : hostPort.replace(/:\d*$/u, '')
-  )
+  // A bracket opens an IPv6 host that must close before an optional port.
+  const bracketed = /^(?<host>\[[^\]]*\])(?::\d*)?$/u.exec(hostPort);
+  if (hostPort.startsWith('[') && bracketed === null) {
+    return undefined;
+  }
+  const host = (bracketed?.[1] ?? hostPort.replace(/:\d*$/u, ''))
     .toLowerCase()
     .replace(/\.$/u, '');
-  return { scheme: scheme.toLowerCase(), credentials: at !== -1, host, query };
+  return host === ''
+    ? undefined
+    : { scheme: scheme.toLowerCase(), credentials: at !== -1, host, query };
+};
+
+// A web, mail or telephone address, as stored Drafts accepted before the authority check below.
+export const linkDestination = (raw: string) => {
+  const href = raw.trim();
+  return schemes.test(href) ? href : undefined;
+};
+
+// A destination the person may open: web, mail and telephone addresses only, and web addresses
+// only with a host every URL parser agrees on.
+export const vettedHref = (raw: string) => {
+  const href = linkDestination(raw);
+  return href !== undefined &&
+    (!/^https?:/iu.test(href) ||
+      (unambiguousWeb.test(href) && parse(href) !== undefined))
+    ? href
+    : undefined;
 };
 
 const site = (host: string) => host.replace(/^www\./u, '');
@@ -144,20 +163,23 @@ const comparisonHost = (host: string) => {
   return ip === undefined ? site(normalized) : `ip:${ip}`;
 };
 
+// Another host than the expected one, or a web address that parsers could read as another host.
+const elsewhere = (address: string, expected: string) => {
+  const target = parse(address);
+  return (
+    target !== undefined &&
+    (!unambiguousWeb.test(address.trim()) ||
+      comparisonHost(target.host) !== comparisonHost(expected))
+  );
+};
+
 // Another site named in the query string, as redirect links do.
 const forwardsElsewhere = (address: ParsedAddress) =>
   address.query
     .slice(1)
     .split('&')
     .map((pair) => decoded(pair.slice(pair.indexOf('=') + 1), true))
-    .some((value) => {
-      const target = parse(value);
-      return (
-        target !== undefined &&
-        target.host !== '' &&
-        comparisonHost(target.host) !== comparisonHost(address.host)
-      );
-    });
+    .some((value) => elsewhere(value, address.host));
 
 // Each kind of caution, which the hosts describe in the person's language.
 export const linkWarnings = {
@@ -184,13 +206,12 @@ export function inspectLink(
   if (address === undefined) {
     return reasons;
   }
-  const shown = looksLikeAddress.test(text)
-    ? parse(/^\s*https?:\/\//iu.test(text) ? text : `https://${text.trim()}`)
-    : undefined;
   if (
-    shown !== undefined &&
-    shown.host !== '' &&
-    comparisonHost(shown.host) !== comparisonHost(address.host)
+    looksLikeAddress.test(text) &&
+    elsewhere(
+      /^\s*https?:\/\//iu.test(text) ? text : `https://${text.trim()}`,
+      address.host,
+    )
   ) {
     reasons.push(linkWarnings.text);
   }

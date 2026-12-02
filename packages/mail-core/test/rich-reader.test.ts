@@ -13,7 +13,12 @@ import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
 
 import { createInboxStore } from '../src/inbox-store.ts';
 import { inspectImage } from '../src/inline-images.ts';
-import { inspectLink, linkWarnings } from '../src/link-inspection.ts';
+import {
+  inspectLink,
+  linkWarnings,
+  vettedHref,
+} from '../src/link-inspection.ts';
+import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 const parseJson = Schema.decodeSync(
@@ -2105,8 +2110,79 @@ describe('link inspection', () => {
     ],
     ['https://phish.invalid/', 'bank.xn--', []],
     ['https://phish.invalid/', '2026.10.06', []],
+    [
+      'https://phish.invalid/',
+      String.raw`https://bank.invalid\@phish.invalid`,
+      [linkWarnings.text],
+    ],
+    [
+      'https://phish.invalid/',
+      String.raw`https://phish.invalid\@bank.invalid`,
+      [linkWarnings.text],
+    ],
+    [
+      'https://tracker.invalid/r?u=https%3A%2F%2F192.0.2.7%5C%40tracker.invalid%2F',
+      'Read more',
+      [linkWarnings.forwards],
+    ],
+    [
+      'https://tracker.invalid/r?u=https%3A%2F%2Ftracker.invalid%5C%40other.invalid%2F',
+      'Read more',
+      [linkWarnings.forwards],
+    ],
+    [
+      'https://tracker.invalid/r?u=https%3A%5C%5Cother.invalid%2F',
+      'Read more',
+      [linkWarnings.forwards],
+    ],
+    [
+      'https://tracker.invalid/r?u=https%3A%2F%2F%5B2001%3Adb8%3A%3A1',
+      'Read more',
+      [],
+    ],
   ] as const)('inspects %s shown as %s', (href, text, reasons) => {
     expect.hasAssertions();
     expect(inspectLink(href, text)).toStrictEqual(reasons);
+  });
+
+  it.each([
+    String.raw`https://192.0.2.7\@bank.invalid/`,
+    String.raw`https://phish.invalid\bank.invalid/`,
+    String.raw`https://bank.invalid:443\@phish.invalid/`,
+    String.raw`https://\phish.invalid/`,
+    'https:///phish.invalid/',
+    'https://[2001:db8::1/',
+    'https://[2001:db8::1',
+    'https://[2001:db8::1]phish.invalid/',
+    'https://bank.invalid@/',
+  ])('does not vet the web link %s', (href) => {
+    expect.hasAssertions();
+    expect(vettedHref(href)).toBeUndefined();
+  });
+
+  it.each([
+    String.raw`https://bank.invalid/a\b?next=c\d`,
+    'https://[2001:db8::1]:8443/',
+    'mailto:person@example.invalid',
+  ])('vets %s', (href) => {
+    expect.hasAssertions();
+    expect(vettedHref(href)).toBe(href);
+  });
+
+  it('keeps decoding a Draft saved with a link vetting now refuses', () => {
+    expect.hasAssertions();
+    expect(
+      Schema.is(SemanticDocumentSchema)([
+        {
+          kind: 'paragraph',
+          spans: [
+            {
+              text: 'Bank',
+              link: String.raw`https://192.0.2.7\@bank.invalid/`,
+            },
+          ],
+        },
+      ]),
+    ).toBe(true);
   });
 });
