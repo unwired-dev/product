@@ -741,7 +741,10 @@ function EvaluationEditor({
     });
   };
   // Inserts a template after the selection the page reported, in that body revision, as one
-  // undoable edit in the page; its subject fills only an empty one.
+  // undoable edit in the page. Its subject fills only an empty one, once the page reports that the
+  // insertion made the edit, so a page that refused it as stale changes neither.
+  const templateSubject =
+    useRef<Readonly<{ revision: number; subject: string }>>(undefined);
   const templates = useTemplateItems({
     connection: draft.connection,
     getDraft,
@@ -762,15 +765,34 @@ function EvaluationEditor({
         reported.selection,
         template,
       );
-      change({ ...latest, subject: applied.subject });
+      const at = reported.selection.end;
+      templateSubject.current = {
+        revision: reported.revision,
+        subject: applied.subject,
+      };
       run({
         type: 'replace',
         revision: reported.revision,
-        document: withText(latest.body, applied.edit.document),
+        // Tables after the insertion point stay after the inserted text.
+        document: withText(latest.body, applied.edit.document, {
+          start: at,
+          end: at,
+        }),
         selection: applied.edit.selection ?? reported.selection,
       });
     },
   });
+  const afterTemplate = (replaced: number | undefined) => {
+    const filled = templateSubject.current;
+    templateSubject.current = undefined;
+    if (
+      filled !== undefined &&
+      filled.revision === replaced &&
+      authored.current.subject.trim() === ''
+    ) {
+      change({ ...authored.current, subject: filled.subject });
+    }
+  };
   const slashMenu = usePageSlashMenu(draft, pageState, {
     closing,
     sending,
@@ -1269,6 +1291,7 @@ function EvaluationEditor({
                         { ...next, body: textOf(body) },
                       );
                       afterSlash(next.replaced);
+                      afterTemplate(next.replaced);
                       if (frozen) {
                         paused.current?.(true);
                       }

@@ -1231,6 +1231,15 @@ describe('the Tiptap evaluation composer', () => {
       injectedScripts.length = 0;
       const templates = templateStore();
       await templates.save(defaultProfile, lease);
+      await templates.save(defaultProfile, {
+        id: 'steps',
+        name: 'Steps',
+        subject: '',
+        body: [
+          { kind: 'paragraph', spans: [{ text: 'One' }] },
+          { kind: 'paragraph', spans: [{ text: 'Two' }] },
+        ],
+      });
       await templates.save('work', { ...lease, id: 'work', name: 'Work' });
       const storage = createSyntheticDrafts(() => 'synthetic-product-account');
       await render(
@@ -1254,6 +1263,7 @@ describe('the Tiptap evaluation composer', () => {
           [
             ...heading,
             ['Lease confirmation', 'Subject: Lease signing on Thursday', false],
+            ['Steps', 'No subject · body only', false],
           ],
           [['New Template from This Message…', undefined, undefined]],
         ]);
@@ -1275,15 +1285,54 @@ describe('the Tiptap evaluation composer', () => {
           selection: { start: 24, end: 24 },
         }),
       );
+      // A page that refused the insertion as stale reports its own edit; the Subject stays empty.
+      const inserted = revision();
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, and' }] }],
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+      // The Subject fills once the page reports that the insertion made the edit.
+      await chooseTemplateItem('Lease confirmation');
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+        ],
+        replaced: inserted + 1,
+      });
       expect(screen.getByLabelText('Subject')).toHaveProp(
         'value',
         'Lease signing on Thursday',
       );
+      // A table after the selection stays after the inserted text.
+      const table = {
+        kind: 'table',
+        rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Due' }] }] }]],
+      } as const;
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi' }] }, table],
+        selection: { start: 2, end: 2 },
+      });
+      await chooseTemplateItem('Steps');
+      expect(lastSent()).toMatchObject({ type: 'replace' });
+      expect(lastCommand()).toContain(
+        JSON.stringify([
+          { kind: 'paragraph', spans: [{ text: 'Hi' }] },
+          { kind: 'paragraph', spans: [{ text: 'One' }] },
+          { kind: 'paragraph', spans: [{ text: 'Two' }] },
+          table,
+        ]),
+      );
       // Templates are unavailable while the selection is in a table.
       await report({ table: true });
       expect(templateGroups()?.[0]?.at(-1)).toStrictEqual([
-        'Lease confirmation',
-        'Subject: Lease signing on Thursday',
+        'Steps',
+        'No subject · body only',
         true,
       ]);
     },

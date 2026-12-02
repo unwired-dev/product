@@ -147,8 +147,9 @@ the current composer's:
   ([#3370](https://github.com/unwired-dev/product/issues/3370)): **Templates** in
   the iPad format bar, or its **More** menu when narrow, and **Insert Template…**
   in the iPhone **Add files** menu. A template's body goes in after the selection
-  the page reported, as one edit that one **Undo** reverts, and its subject fills
-  only an empty **Subject**, which that **Undo** leaves. The templates are
+  the page reported, ahead of any table after it, as one edit that one **Undo**
+  reverts. Its subject fills only an empty **Subject**, once the page reports that
+  the insertion made the edit, and that **Undo** leaves it. The templates are
   unavailable while the selection is in a table. **New Template from This
   Message…** saves the Subject and the body the page last reported, refusing
   images and tables as the current composer does. The Mac page has no Templates
