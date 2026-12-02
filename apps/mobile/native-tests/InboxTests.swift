@@ -5821,6 +5821,15 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(row(name).exists, name)
     }
     attachScreen("Slash Command Menu", of: app, to: self)
+    // #3286: the rows are system buttons. A drag that starts on one and is released early chooses
+    // nothing, and in iPhone's sheet keeps the sheet.
+    let composer = app.otherElements["composer-overlay"]
+    let rest = settledFrame(of: composer)
+    swipeReleasedEarly(
+      from: row("Heading 1").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), rest)
+    XCTAssertTrue(menu.exists)
+    XCTAssertEqual(body.value as? String, "Hi\n/")
     // Command-period reaches key commands as Escape on the simulator (#1396); it closes the menu
     // and keeps the /, and a / first on the next line opens it again. A synthesized Delete does not
     // edit the body, so deleting the / is left to Jest.
@@ -5833,8 +5842,12 @@ final class InboxTests: XCTestCase {
     attachScreen("Slash Command Menu filtered", of: app, to: self)
     app.typeKey(.downArrow, modifierFlags: [])
     waitUntil({ row("Heading 2").isSelected }, timeout: 60)
-    press("\n", in: app)
+    // A tap takes the row and leaves the body focused, with the keyboard as it was (#3286).
+    let keyboardUp = app.keyboards.firstMatch.exists
+    row("Heading 2").tap()
     waitUntil({ !menu.exists && body.value as? String == "Hi\n/\n" }, timeout: 60)
+    XCTAssertTrue(hasFocus(body))
+    XCTAssertEqual(app.keyboards.firstMatch.exists, keyboardUp)
     attachScreen("Heading 2 from the Slash Command Menu", of: app, to: self)
     formatControl("Undo", in: app).tap()
     waitUntil({ body.value as? String == "Hi\n/\n/he" }, timeout: 60)

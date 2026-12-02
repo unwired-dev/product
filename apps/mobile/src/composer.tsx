@@ -50,6 +50,12 @@ import type {
   ViewStyle,
 } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  accessibilityAddTraits,
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   canRewrite,
   canSuggestReply,
@@ -162,6 +168,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -4370,6 +4377,9 @@ export function SlashMenuPanel({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
+  // A text size changed while the menu shows keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   const list = useRef<ScrollViewInstance>(null);
   const rowEnds = useRef(new Map<SlashCommand, number>());
   // Scrolls as far as the highlighted row needs to show, as the highlight moves or its row lays out.
@@ -4466,61 +4476,82 @@ export function SlashMenuPanel({
                       : colors.accentFill,
                   };
                 }
+                // The system button, with the row as its label (#3286). SwiftUI runs the press,
+                // outside React Native's responder system; claiming the touch keeps the body
+                // focused in the composer's scroll view, as the shared Button does.
                 return (
-                  <Pressable
+                  <View
                     key={kind}
-                    accessibilityLabel={titleOf(kind)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: chosen }}
+                    onStartShouldSetResponder={() => true}
                     onLayout={({ nativeEvent: { layout } }) => {
                       const end = layout.y + layout.height;
                       rowEnds.current.set(kind, end);
                       if (kind === shown.active) {
                         reveal(end);
                       }
-                    }}
-                    onPress={() => {
-                      onChoose(kind);
-                    }}
-                    style={({ pressed }) => [
-                      styles.suggestion,
-                      styles.slashRow,
-                      pressed
-                        ? {
-                            backgroundColor: colors.accentSelectionSubtle,
-                          }
-                        : null,
-                      highlight,
-                    ]}>
-                    <View
-                      style={[
-                        styles.slashIcon,
-                        kind === 'translate' ? styles.slashTranslateIcon : null,
-                      ]}>
-                      {glyph ? (
-                        <Text style={[styles.slashGlyph, { color: ink }]}>
-                          {icon}
-                        </Text>
-                      ) : null}
-                      {glyph || icon === '' ? null : (
-                        <SFSymbol
-                          name={icon}
-                          color={ink}
-                          // The translate symbol is wide: this draws it as wide as the frames' symbols.
-                          size={kind === 'translate' ? 9.5 : 15}
-                        />
-                      )}
-                    </View>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.suggestionName,
-                        sized.suggestionName,
-                        { flex: 1, color: ink },
-                      ]}>
-                      {titleOf(kind)}
-                    </Text>
-                  </Pressable>
+                    }}>
+                    <Host
+                      key={fontScale}
+                      // The host's own safe area inset would narrow the button inside the row.
+                      ignoreSafeArea="all"
+                      matchContents={{ vertical: true }}>
+                      <SwiftUIButton
+                        onPress={() => {
+                          onChoose(kind);
+                        }}
+                        modifiers={[
+                          buttonStyle('plain'),
+                          spokenLabel(titleOf(kind)),
+                          ...(chosen
+                            ? [accessibilityAddTraits(['isSelected'])]
+                            : []),
+                        ]}>
+                        <RNHostView
+                          boundedByHost
+                          matchContents={{ vertical: true }}>
+                          <View
+                            accessibilityElementsHidden
+                            style={[
+                              styles.suggestion,
+                              styles.slashRow,
+                              highlight,
+                            ]}>
+                            <View
+                              style={[
+                                styles.slashIcon,
+                                kind === 'translate'
+                                  ? styles.slashTranslateIcon
+                                  : null,
+                              ]}>
+                              {glyph ? (
+                                <Text
+                                  style={[styles.slashGlyph, { color: ink }]}>
+                                  {icon}
+                                </Text>
+                              ) : null}
+                              {glyph || icon === '' ? null : (
+                                <SFSymbol
+                                  name={icon}
+                                  color={ink}
+                                  // The translate symbol is wide: this draws it as wide as the frames' symbols.
+                                  size={kind === 'translate' ? 9.5 : 15}
+                                />
+                              )}
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.suggestionName,
+                                sized.suggestionName,
+                                { flex: 1, color: ink },
+                              ]}>
+                              {titleOf(kind)}
+                            </Text>
+                          </View>
+                        </RNHostView>
+                      </SwiftUIButton>
+                    </Host>
+                  </View>
                 );
               })}
             </Fragment>
