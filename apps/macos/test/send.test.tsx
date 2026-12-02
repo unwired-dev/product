@@ -1656,14 +1656,15 @@ describe('sending a Draft', () => {
       );
       await compose('Refused');
       await press('Send');
+      // The toast shows while another message is being written.
+      await compose('Unknown');
       await later(sender, 10_000);
       expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
       expect(
         screen.getByRole('button', { name: 'View in Outbox' }),
       ).toBeOnTheScreen();
 
-      // A window of another Mail Profile shows nothing of it.
-      await compose('Unknown');
+      // A newer change shows in its place, and a window of another Mail Profile shows nothing.
       await press('Send');
       await rerender(
         <>
@@ -1688,7 +1689,7 @@ describe('sending a Draft', () => {
       expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
 
       // View in Outbox ends a search, which would list mail instead, and the toast leaves.
-      const [field] = screen.getAllByLabelText('Search senders and subjects');
+      const field = screen.getAllByLabelText('Search senders and subjects')[0]!;
       await fireEvent.changeText(field, 'Refused');
       await press('View in Outbox');
       expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();

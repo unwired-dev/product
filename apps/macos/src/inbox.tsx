@@ -1137,6 +1137,7 @@ export function Inbox({
     searching: results !== undefined,
   });
   const outboxNotice = useOutboxNotice({
+    canCompose: onCompose !== undefined,
     listed: outboxView !== undefined,
     // View in Outbox ends a search, which would list mail instead.
     onView: () => {
@@ -1596,17 +1597,21 @@ export function Inbox({
               sidebarShown={sidebarShown}
             />
             {outboxActions.toast}
-            {onCompose === undefined ? null : outboxNotice}
             {readerToast}
           </>
         }
-        moved={shown.map(({ id }) => (
-          <MailboxScope
-            key={id}
-            id={id}>
-            <OrganizeToast />
-          </MailboxScope>
-        ))}
+        moved={
+          <>
+            {shown.map(({ id }) => (
+              <MailboxScope
+                key={id}
+                id={id}>
+                <OrganizeToast />
+              </MailboxScope>
+            ))}
+            {outboxNotice}
+          </>
+        }
       />
     </View>
   );
