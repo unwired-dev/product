@@ -272,7 +272,30 @@ function profileIdentifier(
   return identifier;
 }
 
+// The identifier each connection's signature record is stored under, as the account's keys derive it.
+export function signatureIdentifiers(
+  sync: SyntheticProductSync,
+  account: string,
+  records: readonly string[],
+) {
+  const ring = sync.accounts.get(account)?.ring;
+  if (ring === undefined) {
+    throw new Error('Synthetic account without keys');
+  }
+  return records.map((record) =>
+    profileIdentifier(sync, ring.id, {
+      kind: 'signature',
+      record,
+      epoch: 'any',
+      address: 'any@example.invalid',
+      version: 1,
+    }),
+  );
+}
+
 // Seals a Profile definition or ownership as the account's keys would, under its identifier.
+let sealedProfileCount = 0;
+
 export function sealProfile(
   sync: SyntheticProductSync,
   account: string,
@@ -283,7 +306,9 @@ export function sealProfile(
     throw new Error('Synthetic account without keys');
   }
   const identifier = profileIdentifier(sync, ring.id, record);
-  const ciphertext = `profile-sealed-${sync.sealedProfiles.size + 1}`;
+  // Never the name of a ciphertext forgotten while Convex still stores it.
+  sealedProfileCount += 1;
+  const ciphertext = `profile-sealed-${sealedProfileCount}`;
   sync.sealedProfiles.set(ciphertext, {
     ring: ring.id,
     account,

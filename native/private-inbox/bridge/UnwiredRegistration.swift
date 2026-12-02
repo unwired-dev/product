@@ -665,6 +665,15 @@ final class UnwiredRegistration: RCTEventEmitter {
   ) {
     perform("sealProfileRecord", resolve, reject: reject) { try $0.sealProfileRecord(record) }
   }
+  @objc(signatureIdentifiers:resolver:rejecter:)
+  func signatureIdentifiers(
+    _ records: [String], resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    perform("signatureIdentifiers", resolve, reject: reject) {
+      try $0.signatureIdentifiers(records)
+    }
+  }
   @objc(openProfileRecords:resolver:rejecter:)
   func openProfileRecords(
     _ records: [Any], resolve: @escaping RCTPromiseResolveBlock,

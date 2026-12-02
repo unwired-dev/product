@@ -28,6 +28,7 @@ import {
   proofOf,
   configuredBackend,
   sealProfile,
+  signatureIdentifiers,
   verifierOf,
 } from './registration-product-sync-state.ts';
 import { attempt, unavailable } from './registration-vault-state.ts';
@@ -355,6 +356,7 @@ export function createSyntheticSyncVault(
     | 'removeQueuedPushRoutes'
     | 'recordMailboxReadback'
     | 'sealProfileRecord'
+    | 'signatureIdentifiers'
     | 'openProfileRecords'
     | 'recordProfiles'
   > = {
@@ -833,6 +835,11 @@ export function createSyntheticSyncVault(
       attempt(() => {
         const { account } = publishedVault();
         return sealProfile(syncBackend(), account, record);
+      }),
+    signatureIdentifiers: (records) =>
+      attempt(() => {
+        const { account } = publishedVault();
+        return signatureIdentifiers(syncBackend(), account, records);
       }),
     openProfileRecords: (records) =>
       attempt(() =>

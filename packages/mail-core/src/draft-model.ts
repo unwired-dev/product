@@ -77,6 +77,13 @@ export const DraftSchema = Schema.Struct({
   // The sender's signature, kept apart from the authored body and sent between it and the quoted
   // correspondence. It holds no inline image.
   signature: Schema.optionalKey(SignatureSchema),
+  // 'unedited' while the signature is the one its identity put in, so a From change swaps it;
+  // 'edited' once the person changed or deleted it, so a From change asks before replacing it;
+  // 'kept' once they chose to keep it, so later From changes keep it. Absent, as in a Draft saved
+  // by a client predating it, which drops the field, counts as edited: nothing is lost unasked.
+  signatureEdit: Schema.optionalKey(
+    Schema.Literals(['unedited', 'edited', 'kept']),
+  ),
   // Milliseconds since 1970 of the last edit.
   updatedAt: Schema.Finite,
 });

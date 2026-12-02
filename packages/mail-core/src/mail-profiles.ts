@@ -37,11 +37,15 @@ type Profile = ProfileState['profiles'][number];
 type Owner = ProfileState['owners'][number];
 type Stored = typeof StoredPayload.Type;
 
-const Opened = Schema.Array(Schema.NullOr(ProfileRecordSchema));
+const Opened = Schema.Array(Schema.Unknown);
+const decodeOpened = Schema.decodeUnknownOption(
+  Schema.NullOr(ProfileRecordSchema),
+);
 const Sealed = Schema.Struct({
   payloadIdentifier: Schema.NonEmptyString,
   encryptedPayload: EncryptedPayload,
 });
+const Identifiers = Schema.Array(Schema.NonEmptyString);
 const emptyState: ProfileState = { profiles: [], owners: [] };
 const isColor = Schema.is(ProfileColorSchema);
 const isIcon = Schema.is(ProfileIconSchema);
@@ -298,19 +302,55 @@ export const sendingDefaults = (value: RegistrationRecord) => {
 };
 
 // The synchronized signature of each of this device's connections whose record names its current
-// incarnation and primary address. Unreadable Profile state or keys give none.
-export const identitySignatures = (value: RegistrationRecord) =>
-  new Map(
-    currentEntries(value, ({ signatures }) => signatures).flatMap(
-      ([{ id, address }, entry]) => {
-        const signature =
-          entry.address === address && entry.signature !== undefined
-            ? decodeSignature(entry.signature)
-            : Option.none();
-        return Option.isSome(signature) ? [[id, signature.value] as const] : [];
-      },
-    ),
+// incarnation and primary address, or 'unreadable' where this device cannot tell: its Profile
+// state or Product Sync keys are unreadable or missing, or its signature record does not open or
+// decode here. A connection without a signature is left out.
+export const identitySignatures = (value: RegistrationRecord) => {
+  const state = value.profiles;
+  const vault = stateOf(value);
+  if (
+    state === 'unreadable' ||
+    (value.productSync !== undefined && vault === undefined)
+  ) {
+    return new Map(
+      value.mailboxes.map(({ id }) => [id, 'unreadable' as const]),
+    );
+  }
+  if (state === undefined || vault === undefined) {
+    return new Map<string, SemanticDocument | 'unreadable'>();
+  }
+  return new Map(
+    value.mailboxes.flatMap(({ id, epoch, address }) => {
+      const record = vault.mailboxes.find((item) => item.id === id)?.record;
+      const known = state.signatures?.find((item) => item.record === record);
+      const entry =
+        known?.epoch === epoch && known?.address === address
+          ? known
+          : undefined;
+      const failed = state.unreadableSignatures?.find(
+        (row) => row.record === record,
+      );
+      // A revision this device confirmed before keeps its incarnation and address, so one for
+      // another incarnation or address gives none even when it no longer opens.
+      if (
+        failed !== undefined &&
+        (entry !== undefined || known?.updatedAt !== failed.updatedAt)
+      ) {
+        return [[id, 'unreadable' as const] as const];
+      }
+      if (entry?.signature === undefined) {
+        return [];
+      }
+      const signature = decodeSignature(entry.signature);
+      return [
+        [
+          id,
+          Option.isSome(signature) ? signature.value : ('unreadable' as const),
+        ] as const,
+      ];
+    }),
   );
+};
 
 // The Mail Profiles besides the Default Profile, as JSON text, or undefined without any: each one's
 // identifier, name and style this client knows, and whether that name is not yet synchronized.
@@ -388,6 +428,26 @@ type Read = Readonly<{
   payloadIdentifier?: string | undefined;
 }>;
 
+// The state with these connections' signature records, by descriptor record, marked as not opening
+// here, and those just read cleared.
+const withSignatureUnreadable = (
+  state: ProfileState,
+  failed: ReadonlyArray<Readonly<{ record: string; updatedAt: number }>>,
+  read: readonly string[],
+): ProfileState => {
+  const { unreadableSignatures, ...rest } = state;
+  const unreadable = [
+    ...(unreadableSignatures ?? []).filter(
+      ({ record }) =>
+        !read.includes(record) && !failed.some((row) => row.record === record),
+    ),
+    ...failed,
+  ];
+  return unreadable.length === 0
+    ? rest
+    : { ...rest, unreadableSignatures: unreadable };
+};
+
 // The state with a record bound to one connection replaced by the one just read.
 const withConnectionRecord = (
   state: ProfileState,
@@ -411,7 +471,7 @@ const withConnectionRecord = (
   if (record.kind === 'signature') {
     const { kind: _, ...signature } = record;
     return {
-      ...state,
+      ...withSignatureUnreadable(state, [], [record.record]),
       signatures: replacing(state.signatures, { ...signature, updatedAt }),
     };
   }
@@ -774,7 +834,7 @@ export function createMailProfileProgram<E>(
     freshId: Effect.Effect<string>;
   }>,
 ) {
-  const { native, step, saved } = nativeSteps(vault);
+  const { native, step, saved, sync } = nativeSteps(vault);
   // Unreadable Profile state is never replaced by what this device could rebuild from records.
   const known = saved.pipe(
     Effect.flatMap(({ profiles }) =>
@@ -799,7 +859,44 @@ export function createMailProfileProgram<E>(
     if (opened.length !== records.length) {
       return yield* failWith('unavailable');
     }
-    return opened;
+    // A signature record that opens but does not decode reads as one that does not open.
+    const decoded: Array<ProfileRecord | null> = [];
+    for (const [index, value] of opened.entries()) {
+      const record = decodeOpened(value);
+      if (Option.isSome(record)) {
+        decoded.push(record.value);
+      } else if (
+        records[index]?.payloadIdentifier.startsWith('mailbox-signature.') ===
+        true
+      ) {
+        decoded.push(null);
+      } else {
+        return yield* failWith('unavailable');
+      }
+    }
+    return decoded;
+  });
+
+  // This device's connections' descriptor records whose signature records carry these opaque
+  // identifiers, from the device's own bindings so an unreadable descriptor does not hide them.
+  // Native code derives each identifier without a sealing key.
+  const signedRecords = Effect.fnUntraced(function* (
+    failed: readonly Stored[],
+  ) {
+    if (failed.length === 0) {
+      return [];
+    }
+    const records =
+      (yield* sync).vault?.mailboxes.map(({ record }) => record) ?? [];
+    const identifiers = yield* native(
+      () => vault.signatureIdentifiers(records),
+      Identifiers,
+    );
+    return records.flatMap((record, index) =>
+      failed
+        .filter((row) => row.payloadIdentifier === identifiers[index])
+        .map(({ updatedAt }) => ({ record, updatedAt })),
+    );
   });
 
   // Learns what Convex stores. Records older than one already confirmed are refused, after the
@@ -809,8 +906,18 @@ export function createMailProfileProgram<E>(
     records: readonly Stored[],
   ) {
     const opened = yield* openAll(records);
-    const { next, replayed } = merged(state, opened, records);
-    yield* save(state, next);
+    const { next: read, replayed } = merged(state, opened, records);
+    // Saved before attributing signature records that do not open, which needs Product Sync.
+    yield* save(state, read);
+    const failed = yield* signedRecords(
+      records.filter(
+        ({ payloadIdentifier }, index) =>
+          opened[index] === null &&
+          payloadIdentifier.startsWith('mailbox-signature.'),
+      ),
+    );
+    const next = withSignatureUnreadable(read, failed, []);
+    yield* save(read, next);
     if (replayed) {
       return yield* failWith('unavailable');
     }

@@ -34,6 +34,7 @@ RCT_EXTERN_METHOD(purgeMailbox:(NSString *)connection resolver:(RCTPromiseResolv
 RCT_EXTERN_METHOD(removeQueuedPushRoutes:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(recordMailboxReadback:(NSArray *)addresses confirmed:(NSDictionary *)confirmed epochs:(NSDictionary *)epochs resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(sealProfileRecord:(NSDictionary *)record resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(signatureIdentifiers:(NSArray *)records resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(openProfileRecords:(NSArray *)records resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(recordProfiles:(NSDictionary *)state resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(forgetMailboxAccess:(NSArray *)keeping resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)

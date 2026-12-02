@@ -698,6 +698,10 @@ extension PrivateInboxTests {
     let open = try #require(opened[0] as? [String: Any])
     #expect(open["kind"] as? String == "notifications" && open["enabled"] as? Bool == true)
     #expect(open["epoch"] as? String == "epoch-1")
+    // A signature record's identifier is derived from its connection without sealing anything.
+    #expect(
+      try store.signatureIdentifiers([mailbox])
+        == [try ring.identifier("mailbox-signature", mailbox)])
     #expect(opened.dropFirst().allSatisfy { $0 is NSNull })
     for malformed: [String: Any] in [
       ["kind": "notifications", "record": mailbox, "epoch": "epoch-1", "version": 1.0],

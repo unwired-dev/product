@@ -35,6 +35,7 @@ import {
   createDrafts,
   draftSummary,
   isEmptyDraft,
+  keepSignature,
   leftOutQuestion,
   prepareFiles,
   recipientSuggestions,
@@ -49,9 +50,13 @@ import {
   profileOf,
   sendingMailboxes,
   sendingStateOf,
+  signatureChoice,
   unsendableAssets,
   withAsset,
+  withEditedSignature,
+  withIdentitySignature,
   withSender,
+  withSignedSender,
 } from '../src/drafts.ts';
 import { defaultProfile, mailboxesOf } from '../src/registration.ts';
 import {
@@ -1817,6 +1822,160 @@ describe('entering Draft recipients', () => {
     expect(
       isEmptyDraft({ ...draft, signature: typed(emptyDocument, 'Alex') }),
     ).toBe(true);
+  });
+
+  it("follows the From identity's signature until the person edits it", () => {
+    expect.hasAssertions();
+    const home = {
+      id: 'home',
+      address: 'alex@example.invalid',
+      signature: typed(emptyDocument, 'Alex'),
+    };
+    const work = {
+      id: 'work',
+      address: 'alex@work.invalid',
+      signature: typed(emptyDocument, 'Alex, Example Ltd'),
+    };
+    const unsigned = { id: 'bare', address: 'bare@example.invalid' };
+    const unreadable = {
+      id: 'locked',
+      address: 'locked@example.invalid',
+      signatureUnreadable: true as const,
+    };
+    const started = withIdentitySignature(draft, home);
+    expect(started.signature).toStrictEqual(home.signature);
+
+    // An unedited signature follows From without asking, and goes for an identity without one.
+    // Choosing the current sender again changes nothing, even after Settings changed its signature.
+    const again = {
+      id: draft.connection,
+      address: draft.from,
+      signature: typed(emptyDocument, 'Alex N.'),
+    };
+    expect(withSignedSender(started, again)).toBe(started);
+    // Changing the sender alone leaves the signature to withSignedSender.
+    expect(withSender(started, work).signature).toStrictEqual(home.signature);
+    const swapped = withSignedSender(started, work);
+    expect(swapped).toMatchObject({
+      from: work.address,
+      signature: work.signature,
+    });
+    expect(swapped.signatureEdit).toBe('unedited');
+    expect(signatureChoice(started, work)).toBeUndefined();
+    expect(withSignedSender(started, unsigned)).not.toHaveProperty('signature');
+    expect(withSignedSender(started, unreadable)).not.toHaveProperty(
+      'signature',
+    );
+
+    // An edited signature stays, and the change offers replacing or removing it.
+    const edited = withEditedSignature(started, typed(emptyDocument, 'Al'))!;
+    expect(edited.signatureEdit).toBe('edited');
+    expect(withSignedSender(edited, work)).toMatchObject({
+      from: work.address,
+      signature: edited.signature,
+      signatureEdit: 'edited',
+    });
+    expect(signatureChoice(edited, work)).toBe('replace');
+    expect(signatureChoice(edited, {})).toBe('remove');
+    // Nothing is offered when the identity's signature cannot be read or is the edited one.
+    expect(signatureChoice(edited, unreadable)).toBeUndefined();
+    expect(
+      signatureChoice(edited, { signature: typed(emptyDocument, 'Al') }),
+    ).toBeUndefined();
+    // Nor when the identity's signature differs only in how its text is split into spans, or in
+    // indentation that only a list item keeps.
+    expect(
+      signatureChoice(edited, {
+        signature: [
+          {
+            kind: 'paragraph',
+            indent: 1,
+            spans: [{ text: 'A' }, { text: 'l' }],
+          },
+        ],
+      }),
+    ).toBeUndefined();
+    // Or in the order of the same marks.
+    const bold = withEditedSignature(started, [
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'Al', marks: ['bold', 'italic'] }],
+      },
+    ])!;
+    expect(
+      signatureChoice(bold, {
+        signature: [
+          {
+            kind: 'paragraph',
+            spans: [{ text: 'Al', marks: ['italic', 'bold'] }],
+          },
+        ],
+      }),
+    ).toBeUndefined();
+    // Replace Signature puts in the identity's signature, unedited again.
+    const replaced = withIdentitySignature(
+      withSignedSender(edited, work),
+      work,
+    );
+    expect(replaced.signature).toStrictEqual(work.signature);
+    expect(replaced.signatureEdit).toBe('unedited');
+
+    // A Draft without its edit state, as a client predating it saves one, counts as edited: From
+    // changes keep its signature and offer the identity's.
+    const { signatureEdit: _, ...unknown } = swapped;
+    expect(withSignedSender(unknown, home)).toMatchObject({
+      from: home.address,
+      signature: work.signature,
+    });
+    expect(signatureChoice(unknown, home)).toBe('replace');
+
+    // Deleting all its text removes the signature and counts as an edit.
+    const deleted = withEditedSignature(started, [
+      { kind: 'paragraph', spans: [{ text: ' ' }] },
+      { kind: 'paragraph', spans: [] },
+    ])!;
+    expect(deleted).not.toHaveProperty('signature');
+    expect(deleted.signatureEdit).toBe('edited');
+    expect(signatureChoice(deleted, work)).toBe('replace');
+    expect(signatureChoice(deleted, {})).toBeUndefined();
+
+    // Keep Edited Signature: later From changes keep it without asking, even after more edits.
+    const kept = withEditedSignature(
+      keepSignature(edited),
+      typed(emptyDocument, 'A'),
+    )!;
+    // An edit a signature cannot hold is refused and changes nothing.
+    expect(
+      withEditedSignature(edited, [
+        { kind: 'paragraph', spans: [{ text: ' \n' }] },
+      ]),
+    ).toBeUndefined();
+    // A signature cannot hold an Inline Image: that edit is refused.
+    expect(
+      withEditedSignature(edited, [
+        {
+          kind: 'paragraph',
+          spans: [
+            {
+              text: '\uFFFC',
+              image: {
+                id: 'logo0001',
+                name: 'logo.png',
+                type: 'image/png',
+                state: 'importing',
+              },
+            },
+          ],
+        },
+      ]),
+    ).toBeUndefined();
+    expect(kept.signatureEdit).toBe('kept');
+    expect(withSignedSender(kept, unsigned).signature).toStrictEqual(
+      kept.signature,
+    );
+    expect(signatureChoice(kept, {})).toBeUndefined();
+    // Keeping applies only to an edited signature.
+    expect(keepSignature(started)).toBe(started);
   });
 
   it('parses named recipients when regular expression results carry no named groups, as on Hermes', () => {

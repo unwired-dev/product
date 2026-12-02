@@ -101,6 +101,17 @@ const forgetPolicyIdentifiers = (
     ),
   };
 };
+// Profile state from before this device read any signature record.
+const forgetSignatures = (device: ReturnType<typeof setup>['device']) => {
+  const saved = device.record;
+  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
+    throw new Error('No Profile state');
+  }
+  saved.profiles = Struct.omit(saved.profiles, [
+    'signatures',
+    'unreadableSignatures',
+  ]);
+};
 // The only notification policy stored for the account.
 const policyOf = (sync: ReturnType<typeof setup>['sync']) => {
   const policy = storedProfiles(sync, account).find(
@@ -165,10 +176,14 @@ const sendingOf = (sync: ReturnType<typeof setup>['sync'], profile: string) => {
 };
 // Each listed connection's address and signature text.
 const signatures = (snapshot: unknown) =>
-  mailboxesOf(decode(snapshot)).map(({ address, signature }) => [
-    address,
-    signature?.map(({ spans }) => spans.map(({ text }) => text).join('')),
-  ]);
+  mailboxesOf(decode(snapshot)).map(
+    ({ address, signature, signatureUnreadable }) => [
+      address,
+      signatureUnreadable === true
+        ? 'unreadable'
+        : signature?.map(({ spans }) => spans.map(({ text }) => text).join('')),
+    ],
+  );
 // The stored signature record of one connection.
 const signatureOf = (
   sync: ReturnType<typeof setup>['sync'],
@@ -1319,7 +1334,7 @@ describe('mail profiles', () => {
 
   it('gives each Sending Identity its signature only through Product Sync, for one incarnation', async () => {
     expect.hasAssertions();
-    const { flow, relaunch, sync, records, google } = await connected();
+    const { flow, relaunch, sync, records, google, device } = await connected();
     const [first] = mailboxesOf(decode(await flow.restore()));
     const a = first!.address;
     const b = 'b@example.invalid';
@@ -1407,15 +1422,46 @@ describe('mail profiles', () => {
       code: 'unavailable',
     });
     expect(records()).toStrictEqual(unreadable);
+    // Records that no longer open read as unreadable, whether or not this device read them before.
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    const cached = device.record!.profiles;
+    forgetSignatures(device);
+    expect(signatures(await relaunch().refreshPrivateSync())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    device.record!.profiles = cached;
     for (const [ciphertext, sealedRecord] of sealed) {
       sync.sealedProfiles.set(ciphertext, sealedRecord);
     }
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, ['Bea B.']],
+    ]);
 
     // Removed and connected again, the connection has no signature.
     await flow.removeMailbox(ids.b);
     google.subject = `synthetic-${b}`;
     await flow.addMailbox('gmail', false);
     expect(signatures(await flow.restore())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, undefined],
+    ]);
+    // The old incarnation's signature, confirmed here before, gives none even once it no longer
+    // opens; the current one's reads as unreadable.
+    const confirmedRows = new Map(sync.sealedProfiles);
+    forgetKeys(sync, 'signature');
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, undefined],
+    ]);
+    for (const [ciphertext, sealedRecord] of confirmedRows) {
+      sync.sealedProfiles.set(ciphertext, sealedRecord);
+    }
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
       [a, ['Alex', 'Example Ltd']],
       [b, undefined],
     ]);
@@ -1434,6 +1480,83 @@ describe('mail profiles', () => {
     ]);
     // Convex holds only opaque identifiers and ciphertext.
     expect(JSON.stringify([...records().values()])).not.toMatch(/Bea|Alex/u);
+
+    // A stored signature that does not decode, or unreadable Profile state or keys, read as
+    // unreadable, never as no signature.
+    storeProfile(sync, account, {
+      ...current,
+      version: current.version + 2,
+      signature: '"damaged"',
+    });
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    // A record that opens but is not a signature record reads the same, and marks only its own
+    // connection, whether or not this device read it before.
+    storeProfile(sync, account, {
+      ...current,
+      version: current.version + 3,
+      signature: '',
+    });
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    const known = device.record!.profiles;
+    forgetSignatures(device);
+    expect(signatures(await relaunch().refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    // An unreadable mailbox descriptor does not hide which connection the record signs.
+    device.record!.profiles = known;
+    forgetSignatures(device);
+    const descriptors = new Map(sync.sealed);
+    sync.sealed.clear();
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    for (const [ciphertext, descriptor] of descriptors) {
+      sync.sealed.set(ciphertext, descriptor);
+    }
+    device.record!.profiles = known;
+    const confirmed = device.record!.profiles;
+    device.record!.profiles = 'unreadable';
+    expect(signatures(await relaunch().restore())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    // Saved Profile state that does not decode reads the same, without failing the registration.
+    Reflect.set(device.record!, 'profiles', {
+      profiles: [],
+      owners: 'damaged',
+    });
+    expect(signatures(await relaunch().restore())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    device.record!.profiles = confirmed;
+    const held = device.productSync.vault;
+    device.productSync.vault = undefined;
+    expect(signatures(await relaunch().restore())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    // Keys lost before this device saved any Profile state.
+    delete device.record!.profiles;
+    expect(signatures(await relaunch().restore())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    device.record!.profiles = confirmed;
+    device.productSync.vault = held;
+    storeProfile(sync, account, {
+      ...current,
+      version: current.version + 4,
+      address: 'alias@example.invalid',
+    });
 
     // Cleared, the connection has no signature after relaunch either.
     await flow.chooseSignature(ids.a, undefined);

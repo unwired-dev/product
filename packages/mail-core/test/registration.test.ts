@@ -31,6 +31,7 @@ import {
 const connectedTo = (
   address: keyof typeof syntheticMailboxes,
   epoch = 'synthetic-epoch-1',
+  marks: object = {},
 ) =>
   JSON.stringify([
     {
@@ -39,6 +40,7 @@ const connectedTo = (
       epoch,
       id: syntheticMailboxes[address],
       state: 'connected',
+      ...marks,
     },
   ]);
 
@@ -312,10 +314,13 @@ describe('product registration', () => {
       signInProvider: 'google',
       privateSync: 'unavailable',
     } as const;
+    // Without its keys, this device cannot tell the mailbox's signature.
     const connected = {
       ...account,
       kind: 'connected',
-      mailboxes: connectedTo('alex@example.invalid'),
+      mailboxes: connectedTo('alex@example.invalid', undefined, {
+        signatureUnreadable: true,
+      }),
     } as const;
     const store = createRegistration(synthetic.vault);
     await store.register('google');

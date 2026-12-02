@@ -164,6 +164,8 @@ const MailboxesSchema = Schema.fromJsonString(
       sendingDefault: Schema.optionalKey(Schema.Literal(true)),
       // Its primary address's signature in Product Sync.
       signature: Schema.optionalKey(SignatureSchema),
+      // This device cannot read whether its primary address has a signature in Product Sync.
+      signatureUnreadable: Schema.optionalKey(Schema.Literal(true)),
     }).check(Schema.makeFilter(endpointMatchesProvider)),
   ).check(
     Schema.makeFilter(
