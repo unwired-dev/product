@@ -787,9 +787,13 @@ function ThreadMessages({
     [viewport],
   );
   const ids = messages.map(({ id }) => id).join('\n');
-  // Requested in that order before each body's own reader asks, which then shares the read.
+  // Requested in that order before each body's own reader asks, which then shares the read. A
+  // lone message's body its reader requests as any other, leaving other readers' rankings be.
   useLayoutEffect(() => {
     const order = ids.split('\n');
+    if (order.length < 2) {
+      return undefined;
+    }
     const ranked = order
       .flatMap((_, distance) => [
         order[index - distance],
