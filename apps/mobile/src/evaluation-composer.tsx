@@ -768,10 +768,11 @@ function EvaluationEditor({
         template,
       );
       const at = reported.selection.end;
-      templateSubject.current =
-        latest.subject.trim() === ''
-          ? { revision: reported.revision, subject: applied.subject }
-          : undefined;
+      // Waits for the page's report; a Draft with a Subject keeps it, even one cleared meanwhile.
+      templateSubject.current = {
+        revision: reported.revision,
+        subject: latest.subject.trim() === '' ? applied.subject : '',
+      };
       run({
         type: 'replace',
         revision: reported.revision,
@@ -790,6 +791,7 @@ function EvaluationEditor({
     if (
       filled !== undefined &&
       filled.revision === replaced &&
+      filled.subject !== '' &&
       authored.current.subject.trim() === ''
     ) {
       change({ ...authored.current, subject: filled.subject });

@@ -1313,10 +1313,14 @@ describe('the Tiptap evaluation composer', () => {
         'value',
         'Lease signing on Thursday',
       );
-      // A Subject cleared while an insertion into a Draft with one waits stays empty.
+      // A Subject cleared while an insertion into a Draft with one waits stays empty, and no
+      // other template is inserted meanwhile.
       const filled = revision();
       await chooseTemplateItem('Steps');
       await fireEvent.changeText(screen.getByLabelText('Subject'), '');
+      const steps = lastCommand();
+      await chooseTemplateItem('Lease confirmation');
+      expect(lastCommand()).toBe(steps);
       await report({
         document: [
           {
