@@ -483,9 +483,9 @@ export function useProfileOutbox() {
 
 // A toast for each send of the window's Mail Profile that is refused or whose outcome becomes
 // unknown while the window lists something else, with View in Outbox. A send first seen that way,
-// such as when the window opens, shows nothing. The newest change shows; earlier ones wait behind it
-// and show once it leaves. They leave on View in Outbox, once the Outbox is listed, or once their
-// send moves on.
+// such as when the window opens, shows nothing. The newest change shows; changes that arrived with
+// it wait behind it and show once it leaves. They leave on View in Outbox, once the Outbox is
+// listed, or once their send moves on.
 export function useOutboxNotice({
   canCompose,
   listed,
@@ -511,15 +511,14 @@ export function useOutboxNotice({
         ? [{ send: sendOf(entry), state: entry.state }]
         : [],
     );
+    const stands = ({ send, state }: Notice) => now.get(send) === state;
     setNotices((current) => {
-      const next = listed
-        ? []
-        : [
-            ...changed,
-            ...current.waiting.filter(
-              ({ send, state }) => now.get(send) === state,
-            ),
-          ];
+      // A newer change replaces the shown notice, which does not come back.
+      const [, ...unseen] = current.waiting;
+      const kept = (changed.length > 0 ? unseen : current.waiting).filter(
+        stands,
+      );
+      const next = listed ? [] : [...changed, ...kept];
       return next.length === current.waiting.length && changed.length === 0
         ? current
         : { waiting: next, last: next[0] ?? current.last };
@@ -528,6 +527,8 @@ export function useOutboxNotice({
   const { last } = notices;
   return last === undefined || !canCompose ? null : (
     <Toast
+      // Each notice enters on its own, even with the same words as the one before.
+      key={`${last.send}:${last.state}`}
       symbol="exclamationmark.triangle.fill"
       message={t(`outbox.notice.${last.state}`)}
       open={notices.waiting.length > 0}

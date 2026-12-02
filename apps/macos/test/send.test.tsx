@@ -1707,6 +1707,42 @@ describe('sending a Draft', () => {
     }
   });
 
+  it('shows a replaced notice only once, even after the newer one leaves', async () => {
+    expect.hasAssertions();
+    const sender = device();
+    try {
+      await act(async () => {
+        await sender.mailboxes.load();
+      });
+      await render(<App sender={sender} />);
+      sender.gmail.failSend(
+        { status: 400, body: '{}' },
+        { status: 503, body: '{}' },
+      );
+      await compose('Refused');
+      await press('Send');
+      await later(sender, 10_000);
+      await compose('Unknown');
+      await press('Send');
+      await later(sender, 10_000);
+      expect(screen.getByText('Sending status unknown')).toBeOnTheScreen();
+
+      // The newer send moves on, as when another window edits it.
+      const unknown = sender.outbox
+        .getSnapshot()
+        .find(({ state }) => state === 'unknown');
+      await act(async () => {
+        await sender.outbox.undo(unknown!.id);
+      });
+      await waitFor(() => {
+        expect(screen.queryByText('Sending status unknown')).toBeNull();
+      });
+      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
   it('names no provider for an unknown message whose mailbox is no longer listed', async () => {
     expect.hasAssertions();
     const sender = device();

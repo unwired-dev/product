@@ -182,10 +182,10 @@ it.
   ([#2600](https://github.com/unwired-dev/product/issues/2600)). Each window of
   that Profile shows it once; a send that already needed attention when the
   window opened shows none. It stays while a message is being written. The
-  newest change shows; an earlier one still waiting shows again once the newer
-  one leaves. A notice leaves on View in Outbox, once the Outbox is listed, or
-  once its send moves on. iPhone and iPad toasts and the system notification
-  are not built yet.
+  newest change shows; one that arrived with it shows once it leaves, and one it
+  replaced does not come back. A notice leaves on View in Outbox, once the Outbox
+  is listed, or once its send moves on. iPhone and iPad toasts and the system
+  notification are not built yet.
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show
   it. It hears them whichever list the window shows. In the composer, a refused Send, a Draft that could not be saved on Close or Discard, and the
