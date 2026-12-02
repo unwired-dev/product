@@ -537,7 +537,7 @@ describe('unified mailboxes across connections', () => {
     imap.deliver('INBOX', { subject: 'Plans', received: minute(5) });
     imap.deliver('INBOX', {
       subject: 'Plans',
-      flags: ['\\Seen'],
+      flags: [String.raw`\Seen`],
       received: minute(7),
     });
     for (const { inbox } of stores) {
@@ -560,6 +560,10 @@ describe('unified mailboxes across connections', () => {
       ['graph', 'Plans', 1, false],
       ['gmail', 'Plans', 1, false],
     ]);
+    // A message listed twice, as under two labels, counts once.
+    expect(
+      threadRows([...list.entries, ...list.entries]).map(({ count }) => count),
+    ).toStrictEqual([1, 1, 3, 1, 1, 1]);
     expect(threadRows([])).toStrictEqual([]);
   });
 });
