@@ -819,7 +819,7 @@ final class InboxTests: XCTestCase {
         .completed)
       app.buttons["Reply"].tap()
       let actions = app.scrollViews.containing(.button, identifier: "Reply All").firstMatch
-      let move = actions.buttons["Folders"]
+      let move = actions.buttons["Move to…"]
       XCTAssertTrue(move.waitForExistence(timeout: 10))
       move.tap()
       XCTAssertTrue(
