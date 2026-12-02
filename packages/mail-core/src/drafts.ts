@@ -724,13 +724,23 @@ export const sendingStateOf = (
     : 'renamed';
 };
 
-// The Draft sending from `mailbox` instead, as the person chose. An unedited signature becomes the
-// new identity's, or goes when it has none; one the person edited stays.
+// The Draft sending from `mailbox` instead, as the person chose.
 export const withSender = (
+  draft: Draft,
+  mailbox: Pick<MailboxConnection, 'id' | 'address'>,
+): Draft => ({ ...draft, connection: mailbox.id, from: mailbox.address });
+
+// The Draft sending from `mailbox` instead, with its signature following From: an unedited one
+// becomes the new identity's, or goes when it has none; one the person edited stays. Choosing the
+// current sender again changes nothing.
+export const withSignedSender = (
   draft: Draft,
   mailbox: Pick<MailboxConnection, 'id' | 'address' | 'signature'>,
 ): Draft => {
-  const sending = { ...draft, connection: mailbox.id, from: mailbox.address };
+  if (draft.connection === mailbox.id && draft.from === mailbox.address) {
+    return draft;
+  }
+  const sending = withSender(draft, mailbox);
   return draft.signatureEdit === undefined
     ? withIdentitySignature(sending, mailbox)
     : sending;

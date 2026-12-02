@@ -299,13 +299,12 @@ export const sendingDefaults = (value: RegistrationRecord) => {
 
 // The synchronized signature of each of this device's connections whose record names its current
 // incarnation and primary address, or 'unreadable' where this device cannot tell: its Profile
-// state or keys are unreadable, or the stored signature does not decode. A connection without one
-// is left out.
+// state or Product Sync keys are unreadable or missing, or the stored signature does not decode. A
+// connection without one is left out.
 export const identitySignatures = (value: RegistrationRecord) => {
-  const state = value.profiles;
   if (
-    state === 'unreadable' ||
-    (state !== undefined && stateOf(value) === undefined)
+    value.profiles === 'unreadable' ||
+    (value.productSync !== undefined && stateOf(value) === undefined)
   ) {
     return new Map(
       value.mailboxes.map(({ id }) => [id, 'unreadable' as const]),

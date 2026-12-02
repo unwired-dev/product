@@ -1463,6 +1463,13 @@ describe('mail profiles', () => {
       [a, 'unreadable'],
       [b, 'unreadable'],
     ]);
+    // Keys lost before this device saved any Profile state.
+    delete device.record!.profiles;
+    expect(signatures(await relaunch().restore())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    device.record!.profiles = confirmed;
     device.productSync.vault = held;
     storeProfile(sync, account, {
       ...current,
