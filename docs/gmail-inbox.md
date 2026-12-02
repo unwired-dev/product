@@ -1189,7 +1189,8 @@ the exact destination remains unchanged. Displayed addresses and redirect-query
 targets end their authority at a backslash, as WebKit does, and a target whose
 authority holds a backslash counts as another site, as does a displayed address
 written with backslashes for its scheme's slashes. Ordinary version, time and date labels
-and displayed addresses without a host do not produce an address-mismatch caution.
+and displayed addresses without a host do not produce an address-mismatch caution,
+unless a backslash could give them one.
 An admitted image's description labels its link only when the link paints no text,
 so it cannot mask a painted address; placeholder descriptions are painted and
 count as link text. The readable fallback keeps every description.
