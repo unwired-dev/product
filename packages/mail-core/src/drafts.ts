@@ -738,15 +738,19 @@ export const withIdentitySignature = (
   draft: Draft,
   identity: Pick<MailboxConnection, 'signature'>,
 ): Draft => {
-  const { signature: _, signatureEdit: _edit, ...unsigned } = draft;
-  return identity.signature === undefined
-    ? unsigned
-    : { ...unsigned, signature: identity.signature };
+  const { signature: _, ...unsigned } = draft;
+  return {
+    ...unsigned,
+    ...(identity.signature === undefined
+      ? {}
+      : { signature: identity.signature }),
+    signatureEdit: 'unedited',
+  };
 };
 
 // The Draft sending from `mailbox` instead, with its signature following From: an unedited one
-// becomes the new identity's, or goes when it has none; one the person edited stays. Choosing the
-// current sender again changes nothing.
+// becomes the new identity's, or goes when it has none; one the person edited, or one not known to
+// be unedited, stays. Choosing the current sender again changes nothing.
 export const withSignedSender = (
   draft: Draft,
   mailbox: Pick<MailboxConnection, 'id' | 'address' | 'signature'>,
@@ -755,7 +759,7 @@ export const withSignedSender = (
     return draft;
   }
   const sending = withSender(draft, mailbox);
-  return draft.signatureEdit === undefined
+  return draft.signatureEdit === 'unedited'
     ? withIdentitySignature(sending, mailbox)
     : sending;
 };
@@ -769,8 +773,9 @@ const sameSignature = (
     ? left === right
     : equivalentDocument(canonicalDocument(left), canonicalDocument(right));
 
-// What changing From to `identity` offers for a signature the person edited in `draft`: putting in
-// the identity's signature, or removing the edited one when the identity has none. Nothing once
+// What changing From to `identity` offers for a signature the person edited in `draft`, or one not
+// known to be unedited: putting in the identity's signature, or removing the Draft's when the
+// identity has none. Nothing once
 // they kept it, for an unedited signature, which the change swaps, when the identity's signature
 // cannot be read, or when nothing would change.
 export const signatureChoice = (
@@ -778,7 +783,8 @@ export const signatureChoice = (
   identity: Pick<MailboxConnection, 'signature' | 'signatureUnreadable'>,
 ): 'replace' | 'remove' | undefined => {
   if (
-    draft.signatureEdit !== 'edited' ||
+    draft.signatureEdit === 'unedited' ||
+    draft.signatureEdit === 'kept' ||
     identity.signatureUnreadable === true ||
     sameSignature(draft.signature, identity.signature)
   ) {
@@ -803,15 +809,15 @@ export const withEditedSignature = (
   return {
     ...unsigned,
     ...(kept ? { signature } : {}),
-    signatureEdit: draft.signatureEdit ?? 'edited',
+    signatureEdit: draft.signatureEdit === 'kept' ? 'kept' : 'edited',
   };
 };
 
 // Keep Edited Signature: later From changes keep the edited signature without asking.
 export const keepSignature = (draft: Draft): Draft =>
-  draft.signatureEdit === 'edited'
-    ? { ...draft, signatureEdit: 'kept' }
-    : draft;
+  draft.signatureEdit === 'unedited'
+    ? draft
+    : { ...draft, signatureEdit: 'kept' };
 
 // The provider thread a reply joins: only while it sends from the mailbox that received the
 // message, as a thread belongs to that mailbox. From any other sender, or for IMAP, which has no
@@ -3646,6 +3652,7 @@ export function createDrafts(
               bcc: [],
               subject: '',
               body: emptyDocument,
+              signatureEdit: 'unedited',
               updatedAt: now,
             },
           ];

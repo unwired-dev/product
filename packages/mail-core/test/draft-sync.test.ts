@@ -7,7 +7,9 @@ import {
   assetsOf,
   createDrafts,
   draftOf,
+  signatureChoice,
   unsendableAssets,
+  withSignedSender,
 } from '../src/drafts.ts';
 import { createRegistration } from '../src/registration.ts';
 import {
@@ -342,23 +344,12 @@ describe('synchronizing Drafts through Product Sync', () => {
     expect(mac.draft(id)).toStrictEqual(kept);
   });
 
-  it('leaves a Draft with a kept signature read-only on a client predating that choice, and reads its records as unedited', async () => {
+  it('lets a client predating the signature edit state read a Draft with a kept signature, and asks before replacing it after that client saves the Draft', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
     const phone = await device(server);
-    const signature = [
-      { kind: 'paragraph', spans: [{ text: 'Alex' }] },
-    ] as const;
-    const recordOf = (id: string) =>
-      present(
-        server.open(
-          present(server.get('account-a', `draft.${id}`), 'a record').sealed,
-          'account-a',
-          `draft.${id}`,
-        ),
-        'an opened record',
-      );
-    // How a client predating the choice read a record: other unknown fields were ignored.
+    const identifier = (id: string) => `draft.${id}`;
+    // How a client predating the edit state reads a record: it ignores fields it does not know.
     const readByOlder = Schema.decodeUnknownOption(
       Schema.fromJsonString(
         Schema.Struct({
@@ -370,44 +361,51 @@ describe('synchronizing Drafts through Product Sync', () => {
         }),
       ),
     );
-
-    const keptId = present(await phone.drafts.create(alex), 'a new Draft');
+    const id = present(await phone.drafts.create(alex), 'a new Draft');
     const kept = {
-      ...phone.draft(keptId),
-      signature,
+      ...phone.draft(id),
+      signature: [{ kind: 'paragraph', spans: [{ text: 'Alex' }] }],
       signatureEdit: 'kept',
     } satisfies Draft;
-    await phone.drafts.update(kept, phone.draft(keptId));
+    await phone.drafts.update(kept, phone.draft(id));
     await phone.drafts.sync();
-    expect(Option.isNone(readByOlder(recordOf(keptId)))).toBe(true);
+    const record = present(
+      server.open(
+        present(server.get('account-a', identifier(id)), 'a record').sealed,
+        'account-a',
+        identifier(id),
+      ),
+      'an opened record',
+    );
+    expect(
+      Option.getOrUndefined(readByOlder(record))?.draft.signature,
+    ).toStrictEqual(kept.signature);
 
-    // An unedited signature keeps the format older clients read and write.
-    const olderId = present(await phone.drafts.create(alex), 'a new Draft');
-    const unedited = { ...phone.draft(olderId), signature } satisfies Draft;
-    await phone.drafts.update(unedited, phone.draft(olderId));
-    await phone.drafts.sync();
-    expect(Option.isSome(readByOlder(recordOf(olderId)))).toBe(true);
+    // That client saves the Draft without the field.
+    const { signatureEdit: _, ...older } = {
+      ...kept,
+      subject: 'From an older client',
+    };
     server.replace(
       'account-a',
-      `draft.${olderId}`,
+      identifier(id),
       server.seal(
         'account-a',
-        `draft.${olderId}`,
-        JSON.stringify({
-          id: olderId,
-          version: 100,
-          draft: JSON.stringify({
-            ...unedited,
-            subject: 'From an older client',
-          }),
-        }),
+        identifier(id),
+        JSON.stringify({ id, version: 100, draft: JSON.stringify(older) }),
       ),
     );
     await phone.drafts.sync();
-    expect(phone.draft(olderId)).toStrictEqual({
-      ...unedited,
-      subject: 'From an older client',
-    });
+    expect(phone.draft(id)).toStrictEqual(older);
+    const sam = {
+      id: 'connection-sam',
+      address: 'sam@example.invalid',
+      signature: [{ kind: 'paragraph', spans: [{ text: 'Sam' }] }] as const,
+    };
+    expect(withSignedSender(phone.draft(id), sam).signature).toStrictEqual(
+      kept.signature,
+    );
+    expect(signatureChoice(phone.draft(id), sam)).toBe('replace');
   });
 
   it('preserves edits made on two devices as separate Drafts, and the editor follows its own copy', async () => {

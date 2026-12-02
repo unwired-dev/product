@@ -1860,7 +1860,7 @@ describe('entering Draft recipients', () => {
       from: work.address,
       signature: work.signature,
     });
-    expect(swapped).not.toHaveProperty('signatureEdit');
+    expect(swapped.signatureEdit).toBe('unedited');
     expect(signatureChoice(started, work)).toBeUndefined();
     expect(withSignedSender(started, unsigned)).not.toHaveProperty('signature');
     expect(withSignedSender(started, unreadable)).not.toHaveProperty(
@@ -1918,7 +1918,16 @@ describe('entering Draft recipients', () => {
       work,
     );
     expect(replaced.signature).toStrictEqual(work.signature);
-    expect(replaced).not.toHaveProperty('signatureEdit');
+    expect(replaced.signatureEdit).toBe('unedited');
+
+    // A Draft without its edit state, as a client predating it saves one, counts as edited: From
+    // changes keep its signature and offer the identity's.
+    const { signatureEdit: _, ...unknown } = swapped;
+    expect(withSignedSender(unknown, home)).toMatchObject({
+      from: home.address,
+      signature: work.signature,
+    });
+    expect(signatureChoice(unknown, home)).toBe('replace');
 
     // Deleting all its text removes the signature and counts as an edit.
     const deleted = withEditedSignature(started, [
