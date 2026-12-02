@@ -39,6 +39,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.cardMac,
     borderCurve: 'continuous',
   },
+  // Progress, a refusal or a failure keeps its quiet fill's rim.
+  quietPanel: { borderWidth: StyleSheet.hairlineWidth },
+  checks: { gap: spacing.s },
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -214,7 +217,7 @@ function Checks({ check }: { readonly check: DetailCheck }) {
           text: label,
         });
   return (
-    <>
+    <View style={styles.checks}>
       {check.changes.length > 0 ? (
         <>
           <View style={styles.note}>
@@ -301,7 +304,7 @@ function Checks({ check }: { readonly check: DetailCheck }) {
         </Note>
       ) : null}
       <Note icon="info.circle">{t('assistance.detailsOnly')}</Note>
-    </>
+    </View>
   );
 }
 
@@ -529,12 +532,15 @@ export function DraftAssistance({
       accessibilityLabel={t(`assistance.${purpose}Region`)}
       style={[
         styles.panel,
-        {
-          backgroundColor:
-            state.kind === 'ready' || clarification
-              ? colors.onDeviceSurface
-              : colors.fillQuiet,
-        },
+        state.kind === 'ready' || clarification
+          ? { backgroundColor: colors.onDeviceSurface }
+          : [
+              styles.quietPanel,
+              {
+                borderColor: colors.separator,
+                backgroundColor: colors.fillQuiet,
+              },
+            ],
       ]}>
       {input === undefined ? (
         <Refusal

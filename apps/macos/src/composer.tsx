@@ -269,8 +269,9 @@ const styles = StyleSheet.create({
   },
   notice: { ...textStyles.body },
   review: { paddingHorizontal: fieldInset, paddingTop: spacing.m },
-  // A Writing tools card sits at the body inset, 20pt below the format bar, as in the #806 frames.
-  assistanceReview: { paddingHorizontal: bodyInset, paddingTop: spacing.xl },
+  // A Writing tools card sits at the body inset, 20pt below the format bar as in the #806 frames:
+  // 12pt here after the notices' 8pt.
+  assistanceReview: { paddingHorizontal: bodyInset, paddingTop: spacing.m },
   body: {
     ...textStyles.reading.body,
     flexGrow: 1,
