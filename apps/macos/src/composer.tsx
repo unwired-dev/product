@@ -2616,8 +2616,8 @@ const templateId = () => {
 };
 
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
-// read when it opens and after it saves one, and saving the Draft as `getDraft` gives it, when
-// chosen, as a new template under the name asked for. The Draft itself does not change.
+// read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
+// it, when chosen, as a new template under the name asked for. The Draft itself does not change.
 function DraftTemplates({
   connection,
   disabled,
@@ -2632,10 +2632,10 @@ function DraftTemplates({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
-  const [templates, setTemplates] = useState<{
-    readonly profile: string;
-    readonly list: readonly StoredMailTemplate[];
-  }>();
+  // Each Profile's last list read, or undefined when its reads have all failed.
+  const [templates, setTemplates] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
   const anchor = useRef<View>(null);
@@ -2652,8 +2652,13 @@ function DraftTemplates({
       reads.current += 1;
       const at = reads.current;
       const list = await store.templates(owner).catch(() => undefined);
-      if (at === reads.current && list !== undefined) {
-        setTemplates({ profile: owner, list });
+      if (at === reads.current) {
+        // A failed read keeps the Profile's last list.
+        setTemplates((last) =>
+          list === undefined && last.get(owner) !== undefined
+            ? last
+            : new Map(last).set(owner, list),
+        );
       }
     },
     [store],
@@ -2720,8 +2725,11 @@ function DraftTemplates({
       collapsable={false}>
       <TemplatesMenu
         disabled={disabled}
-        templates={templates?.profile === profile ? templates.list : []}
+        templates={templates.has(profile) ? templates.get(profile) : []}
         onInsert={onInsert}
+        onTryAgain={() => {
+          void read(profile);
+        }}
         onSave={() => {
           void save();
         }}

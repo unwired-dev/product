@@ -559,7 +559,11 @@ it by the rules above. New Template from This Message… asks for a name in a sh
 and saves the Draft's subject and body, without recipients or files, as a new
 template of the Draft's Profile; the Draft does not change. A blank name, a body
 with an Inline Image or a table, or a write storage refuses saves nothing, and a sheet says
-why. The composer reads the templates when it opens and after it saves one.
+why. The composer reads the templates when it opens and after it saves one. A read
+that fails keeps the Profile's last list; when there is none, as while storage is
+locked, the menu's heading says Templates unavailable and Try Again reads them again
+([#2048](https://github.com/unwired-dev/product/issues/2048)), so the Profile never
+looks as if it had no templates.
 
 On iPhone the Add files menu ends with Insert Template…, and on iPad the format
 bar ends with the Templates button

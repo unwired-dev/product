@@ -1042,9 +1042,11 @@ static NSImage *UnwiredMonogram(NSDictionary *monogram)
 }
 
 // An item sends `select:` to `target` with its `id`; `symbol`, its `symbolColor`, a `monogram` in
-// its place, `checked` and `disabled` are optional.
+// its place, `checked` and `disabled` are optional. A `header` is the menu's nonselectable section
+// header.
 static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destructiveColor)
 {
+  if ([item[@"header"] boolValue]) return [NSMenuItem sectionHeaderWithTitle:item[@"title"]];
   NSMenuItem *menuItem = [[NSMenuItem alloc] initWithTitle:item[@"title"] action:nil keyEquivalent:@""];
   if (item[@"accessibilityLabel"] != nil) menuItem.accessibilityLabel = item[@"accessibilityLabel"];
   NSString *symbol = item[@"symbol"];
