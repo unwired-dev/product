@@ -522,17 +522,21 @@ blocks it. Its two choices are system buttons
 ([#3155](https://github.com/unwired-dev/product/issues/3155)): the chosen one is
 selected, a downward swipe released early from **example.invalid only** leaves the
 choice, and a tap on it changes the rule to `Blocks @example.invalid only` before
-the journey chooses the subdomains again. Relaunched at the largest accessibility
-text size ([#3301](https://github.com/unwired-dev/product/issues/3301)), and on
-iPad in portrait and landscape, the sheet keeps its title, **Cancel** and **Block**
-in the window and scrolls its footer above **Cancel**, which closes it; Settings ›
-Blocked Senders keeps the domain, its choices and the address in the window, and
-the journey relaunches at the default size. Settings › Blocked Senders lists the domain, **With subdomains**,
+the journey chooses the subdomains again. Settings › Blocked Senders lists the domain, **With subdomains**,
 above the address; **Edit** switches to **Done** and back, and a swipe's
 **Delete** on each leaves **No Blocked Senders**. Closing Settings returns to
 the open message on iPad; iPhone reopens it from the Inbox. iPad opens Settings
 through the Command Palette, as it does again after the relaunch
-([#989](https://github.com/unwired-dev/product/issues/989)). The tap that
+([#989](https://github.com/unwired-dev/product/issues/989)). Relaunched at the
+largest accessibility text size
+([#3301](https://github.com/unwired-dev/product/issues/3301)), and on iPad in
+portrait and landscape, the sheet keeps its title, **Cancel** and **Block** in the
+window and scrolls the sender, both choices, the rule and the footer into view
+above **Cancel**; **Cancel** closes it, and **Block** in the last orientation
+blocks the domain. After **Block Sender…** blocks the address again, Settings ›
+Blocked Senders keeps the domain, its choices and the address in the window, a
+swipe's **Delete** unblocks each in the last orientation, and the journey
+relaunches at the default size. The tap that
 closes an open menu goes to the link in the rendered body on iPad, and on iPhone
 to the dimmed top half above the Labels sheet
 ([#2781](https://github.com/unwired-dev/product/issues/2781)). The
