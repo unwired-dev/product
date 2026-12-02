@@ -21,8 +21,8 @@ code: the page and its routing on Mac, iPhone and iPad, the `categorization-spik
 Mock Mail Session and its session in mail-core, the Swift Core ML runner, the mobile
 config plugin, the Mac model export tooling and the bundle checks that existed only
 for it. No build contains any of them. A checkout last generated for the spike drops
-its runner and copied resources at the next `native:generate`; on the Mac, delete
-`artifacts/macos-inbox/DerivedData` once.
+its runner at the next `native:generate` and its copied resources at the next iOS
+build; on the Mac, delete `artifacts/macos-inbox/DerivedData` once.
 
 The reports above and the [research note](research/deberta-v3-email-classification.md)
 remain the record. The code's last revision is
