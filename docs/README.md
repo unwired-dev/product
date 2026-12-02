@@ -32,7 +32,7 @@ completion status. Publication of a plan does not prove implementation or releas
 - [On-device assistance qualification on physical hardware](assistance-qualification.md)
 - [Drafts, the composer and provider-hosted launch work](drafts.md)
 - [Tiptap Draft editor evaluation on iPhone, iPad and Mac](draft-editor-evaluation.md)
-- [DeBERTa categorization spike on Mac, iPhone and iPad](categorization-spike.md)
+- [DeBERTa categorization spike on Mac, iPhone and iPad: concluded, code removed](categorization-spike.md)
 - [System Category model benchmark for English and Czech (spike #828)](../tools/system-category-benchmark/README.md)
 - [Custom Category model benchmark for English and Czech (spike #829)](../tools/system-category-benchmark/CUSTOM.md)
 - [Gmail delegation spike: no supported path for the native grant](gmail-delegation-spike.md)
