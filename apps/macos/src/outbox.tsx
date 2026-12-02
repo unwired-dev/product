@@ -481,6 +481,59 @@ export function useProfileOutbox() {
   return profileDrafts({ drafts: [], outbox, account, profile }).outbox;
 }
 
+// A toast for each send of the window's Mail Profile that is refused or whose outcome becomes
+// unknown while the window lists something else, with View in Outbox. A send first seen that way,
+// such as when the window opens, shows nothing. It leaves on View in Outbox, once the Outbox is
+// listed, or once the send moves on.
+export function useOutboxNotice({
+  listed,
+  onView,
+}: Readonly<{ listed: boolean; onView: () => void }>) {
+  const outbox = useProfileOutbox();
+  const { t } = useLocalization();
+  const seen =
+    useRef<ReadonlyMap<string, OutboxSnapshotEntry['state']>>(undefined);
+  // The words outlast the toast so it can fade out.
+  const [notice, setNotice] = useState<{
+    readonly send: string;
+    readonly state: 'failed' | 'unknown';
+    readonly open: boolean;
+  }>();
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = new Map(outbox.map((entry) => [sendOf(entry), entry.state]));
+    const changed = outbox.findLast(
+      (entry) =>
+        (entry.state === 'failed' || entry.state === 'unknown') &&
+        before?.has(sendOf(entry)) === true &&
+        before.get(sendOf(entry)) !== entry.state,
+    );
+    if (changed !== undefined && !listed) {
+      setNotice({
+        send: sendOf(changed),
+        state: changed.state === 'failed' ? 'failed' : 'unknown',
+        open: true,
+      });
+    }
+  }, [outbox, listed]);
+  const current = outbox.find((entry) => sendOf(entry) === notice?.send);
+  if (notice?.open === true && (listed || current?.state !== notice.state)) {
+    setNotice({ ...notice, open: false });
+  }
+  return notice === undefined ? null : (
+    <Toast
+      symbol="exclamationmark.triangle.fill"
+      message={t(`outbox.notice.${notice.state}`)}
+      open={notice.open}
+      action={t('outbox.notice.view')}
+      onAction={() => {
+        setNotice({ ...notice, open: false });
+        onView();
+      }}
+    />
+  );
+}
+
 // The Outbox list's subtitle: how many messages wait, and how many were not sent.
 const outboxSubtitle = (
   t: Translate,

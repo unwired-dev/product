@@ -35,7 +35,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 import { CommandBar, CommandPaletteProvider } from '../src/command-palette.tsx';
 import { Composer } from '../src/composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
-import { InboxProvider } from '../src/mailbox.tsx';
+import { InboxProvider, ProfileScope } from '../src/mailbox.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
@@ -93,12 +93,15 @@ function device() {
 }
 
 // `listed` is the account's Mailbox Connections, as after one is removed.
+// `profile` is the window's Mail Profile, when it is not the default one.
 function App({
   sender,
   listed = mailboxesOf(snapshot),
+  profile,
 }: {
   readonly sender: ReturnType<typeof device>;
   readonly listed?: ReturnType<typeof mailboxesOf>;
+  readonly profile?: string;
 }) {
   const [composing, setComposing] = useState<string>();
   const [view, setView] = useState<MailboxView>({});
@@ -121,28 +124,30 @@ function App({
           mailboxes={sender.mailboxes}
           sendReminders={sender.reminders}
           outbox={sender.outbox}>
-          <Mailboxes
-            view={view}
-            onView={setView}
-            onProfile={() => undefined}
-          />
-          <Inbox
-            composing={composing}
-            onCompose={setComposing}
-            onSelect={() => undefined}
-            selected={undefined}
-            view={view}
-            onView={setView}
-          />
-          {composing === undefined ? null : (
-            <Composer
-              id={composing}
-              onClose={() => {
-                setComposing(undefined);
-              }}
-              onRebind={setComposing}
+          <ProfileScope profile={profile}>
+            <Mailboxes
+              view={view}
+              onView={setView}
+              onProfile={() => undefined}
             />
-          )}
+            <Inbox
+              composing={composing}
+              onCompose={setComposing}
+              onSelect={() => undefined}
+              selected={undefined}
+              view={view}
+              onView={setView}
+            />
+            {composing === undefined ? null : (
+              <Composer
+                id={composing}
+                onClose={() => {
+                  setComposing(undefined);
+                }}
+                onRebind={setComposing}
+              />
+            )}
+          </ProfileScope>
         </InboxProvider>
       </AccountContext>
     </CommandPaletteProvider>
@@ -1632,6 +1637,70 @@ describe('sending a Draft', () => {
         'Twice. To sam@example.invalid. Sending…',
         refused,
       ]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('says in a toast when a send is refused or its outcome becomes unknown, and View in Outbox shows it', async () => {
+    expect.hasAssertions();
+    const sender = device();
+    try {
+      await act(async () => {
+        await sender.mailboxes.load();
+      });
+      const { rerender } = await render(<App sender={sender} />);
+      sender.gmail.failSend(
+        { status: 400, body: '{}' },
+        { status: 503, body: '{}' },
+      );
+      await compose('Refused');
+      await press('Send');
+      await later(sender, 10_000);
+      expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
+      expect(
+        screen.getByRole('button', { name: 'View in Outbox' }),
+      ).toBeOnTheScreen();
+
+      // A window of another Mail Profile shows nothing of it.
+      await compose('Unknown');
+      await press('Send');
+      await rerender(
+        <>
+          <App sender={sender} />
+          <App
+            sender={sender}
+            profile="work"
+          />
+        </>,
+      );
+      await later(sender, 10_000);
+      expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
+      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
+
+      // A window opened since shows nothing for sends that already needed attention.
+      await rerender(
+        <>
+          <App sender={sender} />
+          <App sender={sender} />
+        </>,
+      );
+      expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
+
+      // View in Outbox ends a search, which would list mail instead, and the toast leaves.
+      const [field] = screen.getAllByLabelText('Search senders and subjects');
+      await fireEvent.changeText(field, 'Refused');
+      await press('View in Outbox');
+      expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
+      expect(
+        screen.getByLabelText(
+          'Unknown. To sam@example.invalid. Delivery unknown. Check Sent in Gmail before sending it again.',
+        ),
+      ).toBeOnTheScreen();
+      await waitFor(() => {
+        expect(screen.queryByText('Sending status unknown')).toBeNull();
+      });
+      expect(sender.gmail.sends).toHaveLength(0);
     } finally {
       sender.outbox.dispose();
     }
