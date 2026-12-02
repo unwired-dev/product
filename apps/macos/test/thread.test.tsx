@@ -228,17 +228,21 @@ describe('mac thread reader', () => {
         });
       });
     };
-    const scroll = async (y: number, height = 700) => {
+    // The content's height, which each scroll report carries as it was when AppKit scrolled.
+    let extent = 0;
+    const scroll = async (y: number, height = 700, size = extent) => {
       await act(async () => {
         await fireEvent(reader, 'scroll', {
           nativeEvent: {
             contentOffset: { y },
             layoutMeasurement: { height },
+            contentSize: { height: size },
           },
         });
       });
     };
     const grow = async (height: number) => {
+      extent = height;
       await act(async () => {
         await fireEvent(reader, 'contentSizeChange', 600, height);
       });
@@ -260,10 +264,13 @@ describe('mac thread reader', () => {
     await scroll(1100, 800);
     await scroll(1150, 800);
     await layOut(2500);
-    await scroll(2200, 800);
-    // The content grows below and the person scrolls to its new end; later layout leaves the
-    // reader where they put it.
+    // Nor is a clamp reported after the content grew beneath it.
     await grow(3050);
+    await scroll(2200, 800, 3000);
+    // A request AppKit never reports does not make the person's scroll to the content's new end,
+    // a second later, the reader's own; later layout leaves the reader where they put it.
+    await layOut(2550);
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
     await scroll(2250, 800);
     await layOut(2600);
     expect(scrollTo.mock.calls).toStrictEqual([
@@ -273,6 +280,7 @@ describe('mac thread reader', () => {
       [{ y: 1100, animated: false }],
       [{ y: 1150, animated: false }],
       [{ y: 2500, animated: false }],
+      [{ y: 2550, animated: false }],
     ]);
     jest.restoreAllMocks();
   });

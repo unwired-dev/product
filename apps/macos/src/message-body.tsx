@@ -375,11 +375,13 @@ function ReadableText({
 // What the reader's scroll view shows, so Remote Message Content loads only near it.
 interface ReaderViewport {
   readonly subscribe: (listener: () => void) => () => void;
-  // `extent` is the content's height.
+  // `extent` is the content's height. `reported` is AppKit's last scroll report, with the
+  // content and viewport heights it carried, while `offset` already holds a requested scroll.
   readonly get: () => Readonly<{
     offset: number;
     height: number;
     extent: number;
+    reported?: Readonly<{ offset: number; height: number; extent: number }>;
   }>;
   readonly content: () =>
     | ReturnType<ScrollView['getNativeScrollRef']>
@@ -424,7 +426,11 @@ export function ReaderScrollView({
   // oxlint-disable-next-line react/hook-use-state -- The viewport store is created once and updates its listeners.
   const [viewport] = useState(() => {
     const listeners = new Set<() => void>();
-    let visible = { offset: 0, height: 0, extent: 0 };
+    let visible: ReturnType<ReaderViewport['get']> = {
+      offset: 0,
+      height: 0,
+      extent: 0,
+    };
     const update = (next: Partial<typeof visible>) => {
       visible = { ...visible, ...next };
       for (const listener of listeners) {
@@ -463,9 +469,15 @@ export function ReaderScrollView({
           viewport.update({ height: nativeEvent.layout.height });
         }}
         onScroll={({ nativeEvent }) => {
-          viewport.update({
+          const reported = {
             offset: nativeEvent.contentOffset.y,
             height: nativeEvent.layoutMeasurement.height,
+            extent: nativeEvent.contentSize.height,
+          };
+          viewport.update({
+            offset: reported.offset,
+            height: reported.height,
+            reported,
           });
         }}>
         {children}

@@ -742,7 +742,7 @@ function ThreadMessages({
   // The offset the reader last scrolled the opened message to; false once the person scrolls.
   const pinned = useRef<number | false | undefined>(undefined);
   // The offsets the reader scrolled it to whose reports have yet to arrive, oldest first.
-  const requested = useRef<number[]>([]);
+  const requested = useRef<Array<{ offset: number; time: number }>>([]);
   // Notices beneath the opened message's header bring it back into view.
   const top = useCallback(() => {
     measureIn(viewport, section.current, (at) => {
@@ -770,30 +770,37 @@ function ThreadMessages({
     if (viewport === undefined) {
       return undefined;
     }
-    let last = viewport.get().offset;
+    let last = viewport.get().reported;
     return viewport.subscribe(() => {
       const at = pinned.current;
-      const { offset, height, extent } = viewport.get();
-      // Only a scroll moves the reader; a layout leaves it where it is.
-      if (offset === last) {
+      const { reported } = viewport.get();
+      // Only AppKit's report of a scroll moves the reader; a layout leaves it where it is.
+      if (reported === undefined || reported.offset === last?.offset) {
         return;
       }
-      const previous = last;
-      last = offset;
-      if (at === undefined || at === false || Math.abs(offset - at) <= 1) {
+      const previous = last?.offset ?? 0;
+      last = reported;
+      if (at === undefined || at === false) {
         return;
       }
-      // Each of the reader's own scrolls reports, possibly after its next request, where AppKit
-      // stopped it: at the content's end when the request lies past it. A taller window or
-      // shorter content also moves the reader back to the content's new end. Any other scroll is
-      // the person's.
-      const end = Math.max(0, extent - height);
-      const own = requested.current.findIndex(
-        (asked) => Math.abs(offset - Math.min(asked, end)) <= 1,
+      // AppKit reports each of the reader's own scrolls, possibly after its next request, where
+      // it stopped it: at the end of the content the report carries when the request lies past
+      // it. A request AppKit never reports, the reader being there already, lapses after a second.
+      // A taller window or shorter content also moves the reader back to the content's new end.
+      // Any other scroll is the person's.
+      const { offset } = reported;
+      const end = Math.max(0, reported.extent - reported.height);
+      const now = Date.now();
+      const pending = requested.current.filter(({ time }) => now - time < 1000);
+      const own = pending.findIndex(
+        (asked) => Math.abs(offset - Math.min(asked.offset, end)) <= 1,
       );
-      if (own !== -1) {
-        requested.current.splice(0, own + 1);
-      } else if (Math.abs(offset - end) > 1 || previous <= end + 1) {
+      requested.current = pending.slice(own + 1);
+      if (
+        own === -1 &&
+        Math.abs(offset - at) > 1 &&
+        (Math.abs(offset - end) > 1 || previous <= end + 1)
+      ) {
         pinned.current = false;
       }
     });
@@ -813,7 +820,7 @@ function ThreadMessages({
                 measureIn(viewport, section.current, (at) => {
                   if (pinned.current !== false) {
                     pinned.current = at;
-                    requested.current.push(at);
+                    requested.current.push({ offset: at, time: Date.now() });
                     viewport?.scrollTo(at);
                   }
                 });
