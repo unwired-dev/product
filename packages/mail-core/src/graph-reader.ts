@@ -36,6 +36,7 @@ import type {
   ProviderPayload,
   ProviderReader,
   ReaderViews,
+  ThreadRead,
   ViewEntry,
 } from './provider-reader.ts';
 
@@ -61,6 +62,7 @@ import {
   sameGraphViews,
   sameMailbox,
 } from './mailbox-document.ts';
+import { GraphId } from './mailbox-message.ts';
 import {
   decodedProgress,
   GmailNotFound,
@@ -110,6 +112,7 @@ import {
   graphPlacement,
   graphSearch,
   graphSentCopies,
+  graphThread,
   graphUnavailableActions,
   graphAutomaticReplies,
   graphMasterCategories,
@@ -162,6 +165,20 @@ const addressedMessage = (message: Listed, labels: readonly string[]) => {
       : {}),
   };
 };
+
+// A search result or Thread message, labeled with where it is now.
+const placedMessage = (
+  message: Listed & Readonly<{ parentFolderId?: string }>,
+  roles: Parameters<typeof graphLabels>[2],
+) =>
+  addressedMessage(message, [
+    ...graphLabels(message.parentFolderId, message.isRead, roles),
+    ...categoryLabels(message.categories),
+  ]);
+
+// The most messages of one Thread read at once.
+const threadLimit = 100;
+const isGraphId = Schema.is(GraphId);
 
 const folderMessage = (message: Listed, view: string) =>
   addressedMessage(message, [
@@ -837,14 +854,29 @@ export function createGraphReader(
     );
     const roles = yield* folderRoles(scope);
     return {
-      messages: page.value.map((message) =>
-        addressedMessage(message, [
-          ...graphLabels(message.parentFolderId, message.isRead, roles),
-          ...categoryLabels(message.categories),
-        ]),
-      ),
+      messages: page.value.map((message) => placedMessage(message, roles)),
       next: page['@odata.nextLink'],
     };
+  });
+
+  // A Thread's messages in every folder, labeled as search results are. Graph orders no filtered
+  // read of a conversation, so a Thread longer than one read is incomplete.
+  const thread = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    threadId: string,
+  ) {
+    if (!isGraphId(threadId)) {
+      return Option.none<ThreadRead>();
+    }
+    const page = yield* graphGet(scope)(
+      graphThread(threadId, threadLimit),
+      decodeGraphSearch,
+    );
+    const roles = yield* folderRoles(scope);
+    return Option.some<ThreadRead>({
+      messages: page.value.map((message) => placedMessage(message, roles)),
+      complete: page['@odata.nextLink'] === undefined,
+    });
   });
 
   // The next step of a Microsoft folder's own round. A folder Graph cannot read now, such as a
@@ -1373,6 +1405,10 @@ export function createGraphReader(
       action.kind !== 'archive' || read.includes('ARCHIVE'),
     unavailableActions,
     search,
+    thread: (scope: MailboxScope, threadId: string) =>
+      thread(scope, threadId).pipe(
+        Effect.catchTag('GmailNotFound', () => Effect.succeedNone),
+      ),
     sentCopy: (
       scope: MailboxScope,
       { messageId }: Readonly<{ messageId: string | undefined }>,

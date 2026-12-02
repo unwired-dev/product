@@ -29,6 +29,7 @@ import type {
   ProviderPayload,
   ProviderReader,
   ReaderViews,
+  ThreadRead,
   ViewEntry,
 } from './provider-reader.ts';
 
@@ -99,24 +100,28 @@ const decodeList = json(
   }),
 );
 
-const decodeMetadata = json(
-  Schema.Struct({
-    id: GmailId,
-    threadId: Schema.String,
-    labelIds: Schema.optionalKey(Schema.Array(Schema.String)),
-    snippet: Schema.optionalKey(Schema.String),
-    internalDate: Schema.String.check(Schema.isPattern(/^\d{1,15}$/u)),
-    payload: Schema.optionalKey(
-      Schema.Struct({
-        headers: Schema.optionalKey(
-          Schema.Array(
-            Schema.Struct({ name: Schema.String, value: Schema.String }),
-          ),
+const MetadataSchema = Schema.Struct({
+  id: GmailId,
+  threadId: Schema.String,
+  labelIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  snippet: Schema.optionalKey(Schema.String),
+  internalDate: Schema.String.check(Schema.isPattern(/^\d{1,15}$/u)),
+  payload: Schema.optionalKey(
+    Schema.Struct({
+      headers: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ name: Schema.String, value: Schema.String }),
         ),
-      }),
-    ),
-  }),
+      ),
+    }),
+  ),
+});
+const decodeMetadata = json(MetadataSchema);
+// A Thread's messages, each as a message's metadata reads.
+const decodeThread = json(
+  Schema.Struct({ messages: Schema.optionalKey(Schema.Array(MetadataSchema)) }),
 );
+const isGmailId = Schema.is(GmailId);
 
 const HistoryMessages = Schema.optionalKey(
   Schema.Array(Schema.Struct({ message: Schema.Struct({ id: GmailId }) })),
@@ -260,6 +265,44 @@ const nextHistoryId = (
 const boundaryParameter = (contentType: string | undefined) =>
   /;\s*boundary="?(?<boundary>[^";]+)"?/iu.exec(contentType ?? '')?.[1];
 
+const metadataQuery = [
+  ['format', 'metadata'],
+  ['metadataHeaders', 'From'],
+  ['metadataHeaders', 'Subject'],
+  ['metadataHeaders', 'To'],
+  ['metadataHeaders', 'Cc'],
+  ['metadataHeaders', 'Bcc'],
+] as const;
+
+// A message as the Inbox lists it; one kept `anywhere` in Gmail, as a search result is, need not be
+// in the Inbox.
+const listedMetadata = (
+  message: typeof MetadataSchema.Type,
+  anywhere: boolean,
+) => {
+  const labels = message.labelIds ?? [];
+  const headers = message.payload?.headers ?? [];
+  const header = (name: string) =>
+    headers.find((candidate) => candidate.name.toLowerCase() === name)?.value;
+  const received =
+    anywhere || inInbox(labels)
+      ? DateTime.make(Number(message.internalDate))
+      : Option.none();
+  return received.pipe(
+    Option.map((date): GmailMessage => ({
+      id: message.id,
+      threadId: message.threadId,
+      ...sender(header('from') ?? ''),
+      subject: header('subject') ?? '',
+      preview: unescapeHtml(message.snippet ?? ''),
+      receivedAt: DateTime.formatIso(date),
+      unread: labels.includes('UNREAD'),
+      labels,
+      ...(labels.includes('SENT') ? { recipients: addressedTo(headers) } : {}),
+    })),
+  );
+};
+
 // Gmail's reads and writes for the Inbox store: listings, history, bodies, labels, search and
 // sending. The store keeps what it reads.
 export function createGmailReader(
@@ -291,44 +334,8 @@ export function createGmailReader(
 
   // Search results keep a message `anywhere` in Gmail; the Inbox keeps only its own.
   const metadata = (scope: MailboxScope, id: string, anywhere = false) =>
-    gmail(scope)(
-      `messages/${id}`,
-      [
-        ['format', 'metadata'],
-        ['metadataHeaders', 'From'],
-        ['metadataHeaders', 'Subject'],
-        ['metadataHeaders', 'To'],
-        ['metadataHeaders', 'Cc'],
-        ['metadataHeaders', 'Bcc'],
-      ],
-      decodeMetadata,
-    ).pipe(
-      Effect.map((message) => {
-        const labels = message.labelIds ?? [];
-        const headers = message.payload?.headers ?? [];
-        const header = (name: string) =>
-          headers.find((candidate) => candidate.name.toLowerCase() === name)
-            ?.value;
-        const received =
-          anywhere || inInbox(labels)
-            ? DateTime.make(Number(message.internalDate))
-            : Option.none();
-        return received.pipe(
-          Option.map((date): GmailMessage => ({
-            id: message.id,
-            threadId: message.threadId,
-            ...sender(header('from') ?? ''),
-            subject: header('subject') ?? '',
-            preview: unescapeHtml(message.snippet ?? ''),
-            receivedAt: DateTime.formatIso(date),
-            unread: labels.includes('UNREAD'),
-            labels,
-            ...(labels.includes('SENT')
-              ? { recipients: addressedTo(headers) }
-              : {}),
-          })),
-        );
-      }),
+    gmail(scope)(`messages/${id}`, metadataQuery, decodeMetadata).pipe(
+      Effect.map((message) => listedMetadata(message, anywhere)),
       // A message that left the Inbox or Gmail is removed from the cache.
       Effect.catchTag('GmailNotFound', () => Effect.succeedNone),
       Effect.map((message) => [id, Option.getOrUndefined(message)] as const),
@@ -919,6 +926,23 @@ export function createGmailReader(
       })),
     );
 
+  // A Thread's messages, each kept as a search result is; none when Gmail has no such Thread.
+  // Gmail answers with the whole Thread.
+  const gmailThread = (scope: MailboxScope, threadId: string) =>
+    isGmailId(threadId)
+      ? gmail(scope)(`threads/${threadId}`, metadataQuery, decodeThread).pipe(
+          Effect.map(({ messages = [] }) =>
+            Option.some<ThreadRead>({
+              messages: messages.flatMap((message) =>
+                Option.toArray(listedMetadata(message, true)),
+              ),
+              complete: true,
+            }),
+          ),
+          Effect.catchTag('GmailNotFound', () => Effect.succeedNone),
+        )
+      : Effect.succeedNone;
+
   // One page of Gmail's own search of this mailbox, newest first as Gmail orders it.
   const gmailSearch = Effect.fnUntraced(function* (
     scope: MailboxScope,
@@ -1046,6 +1070,7 @@ export function createGmailReader(
     applied: () => true,
     unavailableActions: () => undefined,
     search: gmailSearch,
+    thread: gmailThread,
     sentCopy: (
       scope: MailboxScope,
       { boundary }: Readonly<{ boundary: string }>,

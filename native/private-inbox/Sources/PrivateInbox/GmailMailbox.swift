@@ -110,7 +110,7 @@ extension RegistrationStore {
     guard
       path.range(
         of: "^(profile|history|labels|settings/vacation|"
-          + "messages(/[0-9A-Za-z]+(/attachments/[0-9A-Za-z_-]+)?)?)$",
+          + "messages(/[0-9A-Za-z]+(/attachments/[0-9A-Za-z_-]+)?)?|threads/[0-9A-Za-z]+)$",
         options: .regularExpression) != nil,
       var components = URLComponents(
         string: "https://gmail.googleapis.com/gmail/v1/users/me/" + path)

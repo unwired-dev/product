@@ -433,6 +433,9 @@ const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
   return { kind: 'unavailable', reason };
 };
 
+// Where a Thread read from its provider leaves messages out.
+const hiddenLabels = new Set(['SPAM', 'TRASH']);
+
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
 const bodiesInMemory = 20;
 
@@ -4523,6 +4526,51 @@ export function createInboxStore(
             SyncFailure: (failure) =>
               searchFailed(failure, reading).pipe(Effect.as(undefined)),
             GmailInvalidPage: () => Effect.void,
+          }),
+        ),
+      );
+    },
+    // Holds the rest of a message's Thread from its provider for the reader, as search results are
+    // held, so `threadMessages` lists the whole Thread. Resolves whether the provider's Thread was
+    // read `complete` or `incomplete`, or undefined when it was not read: the message is not held
+    // here or has no Thread identity, the provider has no such Thread, or the mailbox closed or
+    // changed meanwhile. It waits for a synchronization, as `findMessage` does.
+    findThread: (id: string) => {
+      const scope = opened;
+      const reading = owner;
+      const threadId = threadMessages(state, id).find(
+        (message) => message.id === id,
+      )?.threadId;
+      if (scope === undefined || forgotten || !threadId) {
+        return Promise.resolve(undefined);
+      }
+      return runLogged(
+        foreground.withPermit(providerReader.thread(scope, threadId)).pipe(
+          Effect.map((read) => {
+            if (
+              Option.isNone(read) ||
+              owner !== reading ||
+              state.kind !== 'ready'
+            ) {
+              return undefined;
+            }
+            // A Thread never spans another Thread identity, whatever the provider answers, and
+            // leaves out Spam and Trash, as search does.
+            for (const message of read.value.messages) {
+              if (
+                message.threadId === threadId &&
+                !message.labels?.some((label) => hiddenLabels.has(label))
+              ) {
+                found.set(message.id, message);
+              }
+            }
+            publish(render());
+            return read.value.complete ? 'complete' : 'incomplete';
+          }),
+          Effect.catchTags({
+            SyncFailure: (failure) =>
+              searchFailed(failure, reading).pipe(Effect.as(undefined)),
+            GmailInvalidPage: () => Effect.undefined,
           }),
         ),
       );

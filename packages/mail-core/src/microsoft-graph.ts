@@ -78,6 +78,11 @@ export const graphChildFolders = (id: string) =>
 export const graphSearch = (query: string, limit: number) =>
   `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${query.replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${addressed},parentFolderId&$top=${limit}`;
 
+// A Thread's messages in every folder, by its conversation ID, with what search results carry; a
+// quote inside the identifier is doubled, as OData requires.
+export const graphThread = (conversationId: string, limit: number) =>
+  `${graphRoot}/me/messages?$filter=${encodeURIComponent(`conversationId eq '${conversationId.replaceAll("'", "''")}'`)}&$select=${addressed},parentFolderId&$top=${limit}`;
+
 // Sent Items' copies of a message this device sent, by the Message-ID it wrote; a quote inside the
 // identifier is doubled, as OData requires.
 export const graphSentCopies = (messageId: string) =>

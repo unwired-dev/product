@@ -1149,6 +1149,18 @@ extension PrivateInboxTests {
     }
   }
 
+  // Of Gmail's Threads, reads reach only one Thread by its ID (#3323).
+  @Test @MainActor func gmailReadsReachOnlyOneThread() throws {
+    #expect(
+      try RegistrationStore.gmailURL(path: "threads/18c2f0a1b2", query: []).absoluteString
+        == "https://gmail.googleapis.com/gmail/v1/users/me/threads/18c2f0a1b2")
+    for path in ["threads", "threads/", "threads/18c2/modify", "threads/18c2/trash", "threads/a-b"] {
+      #expect(throws: RegistrationError.unavailable) {
+        _ = try RegistrationStore.gmailURL(path: path, query: [])
+      }
+    }
+  }
+
   // A usage limit on the grant's profile probe keeps the saved Inbox open, as a 429 does; only a
   // refusal asks for Gmail again (#2502).
   @Test @MainActor func profileProbeTreatsUsageLimitsAsTransient() throws {
