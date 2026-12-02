@@ -1724,6 +1724,7 @@ describe('sending a Draft', () => {
         { status: 400, body: '{}' },
         { status: 400, body: '{}' },
         { status: 503, body: '{}' },
+        { status: 400, body: '{}' },
       );
       for (const subject of ['One', 'Two', 'Three']) {
         await compose(subject);
@@ -1744,6 +1745,14 @@ describe('sending a Draft', () => {
         expect(screen.queryByText('Sending status unknown')).toBeNull();
       });
       expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
+
+      // A further refusal leaves the open toast in place, so focus on View in Outbox stays.
+      const view = screen.getByRole('button', { name: 'View in Outbox' });
+      await compose('Four');
+      await press('Send');
+      await later(sender, 10_000);
+      expect(view).toBeOnTheScreen();
+      expect(screen.getAllByText('Message wasn’t sent')).toHaveLength(1);
     } finally {
       sender.outbox.dispose();
     }

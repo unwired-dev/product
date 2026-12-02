@@ -486,8 +486,9 @@ type Outcome = (typeof outcomes)[number];
 
 // A toast for each outcome, refused or unknown, that a send of the window's Mail Profile reaches
 // while the window lists something else, with View in Outbox. A send first seen that way, such as
-// when the window opens, shows nothing. Each new change enters again. A toast stays while a send it
-// told of still stands there, until the Outbox is listed, as View in Outbox does.
+// when the window opens, shows nothing. A toast stays while a send it told of still stands there,
+// until the Outbox is listed, as View in Outbox does. A further send reaching an open toast's
+// outcome leaves it in place, so keyboard focus on View in Outbox stays.
 export function useOutboxNotice({
   canCompose,
   listed,
@@ -497,37 +498,26 @@ export function useOutboxNotice({
   const { t } = useLocalization();
   const seen =
     useRef<ReadonlyMap<string, OutboxSnapshotEntry['state']>>(undefined);
-  // `entered` keys the toast by its newest change, and outlasts the sends so it can fade out.
   const [notices, setNotices] = useState<
-    Readonly<
-      Record<Outcome, { sends: readonly string[]; entered: string | undefined }>
-    >
-  >({
-    failed: { sends: [], entered: undefined },
-    unknown: { sends: [], entered: undefined },
-  });
+    Readonly<Record<Outcome, readonly string[]>>
+  >({ failed: [], unknown: [] });
   useEffect(() => {
     const before = seen.current;
     const now = new Map(outbox.map((entry) => [sendOf(entry), entry.state]));
     seen.current = now;
-    const changed = outbox.filter(
-      (entry) =>
-        before?.has(sendOf(entry)) === true &&
-        before.get(sendOf(entry)) !== entry.state,
-    );
-    const next = (outcome: Outcome, current: (typeof notices)[Outcome]) => {
-      const fresh = changed
-        .filter(({ state }) => state === outcome)
+    const next = (outcome: Outcome, sends: readonly string[]) => {
+      const fresh = outbox
+        .filter(
+          (entry) =>
+            entry.state === outcome &&
+            before?.has(sendOf(entry)) === true &&
+            before.get(sendOf(entry)) !== outcome,
+        )
         .map(sendOf);
-      const sends = listed
+      const kept = listed
         ? []
-        : [
-            ...fresh,
-            ...current.sends.filter((send) => now.get(send) === outcome),
-          ];
-      return fresh.length === 0 && sends.length === current.sends.length
-        ? current
-        : { sends, entered: fresh[0] ?? current.entered };
+        : [...fresh, ...sends.filter((send) => now.get(send) === outcome)];
+      return fresh.length === 0 && kept.length === sends.length ? sends : kept;
     };
     setNotices((current) => {
       const failed = next('failed', current.failed);
@@ -538,19 +528,16 @@ export function useOutboxNotice({
     });
   }, [outbox, listed]);
   return canCompose
-    ? outcomes.map((outcome) => {
-        const { sends, entered } = notices[outcome];
-        return entered === undefined ? null : (
-          <Toast
-            key={`${outcome}:${entered}`}
-            symbol="exclamationmark.triangle.fill"
-            message={t(`outbox.notice.${outcome}`)}
-            open={sends.length > 0}
-            action={t('outbox.notice.view')}
-            onAction={onView}
-          />
-        );
-      })
+    ? outcomes.map((outcome) => (
+        <Toast
+          key={outcome}
+          symbol="exclamationmark.triangle.fill"
+          message={t(`outbox.notice.${outcome}`)}
+          open={notices[outcome].length > 0}
+          action={t('outbox.notice.view')}
+          onAction={onView}
+        />
+      ))
     : null;
 }
 
