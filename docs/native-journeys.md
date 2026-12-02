@@ -522,7 +522,12 @@ blocks it. Its two choices are system buttons
 ([#3155](https://github.com/unwired-dev/product/issues/3155)): the chosen one is
 selected, a downward swipe released early from **example.invalid only** leaves the
 choice, and a tap on it changes the rule to `Blocks @example.invalid only` before
-the journey chooses the subdomains again. Settings › Blocked Senders lists the domain, **With subdomains**,
+the journey chooses the subdomains again. Relaunched at the largest accessibility
+text size ([#3301](https://github.com/unwired-dev/product/issues/3301)), and on
+iPad in portrait and landscape, the sheet keeps its title, **Cancel** and **Block**
+in the window and scrolls its footer above **Cancel**, which closes it; Settings ›
+Blocked Senders keeps the domain, its choices and the address in the window, and
+the journey relaunches at the default size. Settings › Blocked Senders lists the domain, **With subdomains**,
 above the address; **Edit** switches to **Done** and back, and a swipe's
 **Delete** on each leaves **No Blocked Senders**. Closing Settings returns to
 the open message on iPad; iPhone reopens it from the Inbox. iPad opens Settings

@@ -65,7 +65,8 @@ const styles = StyleSheet.create({
   // The fitted form sheet adds 10pt above and below its content.
   panel: { width: 400, gap: 10, paddingHorizontal: 20, paddingVertical: 10 },
   content: { gap: 10 },
-  scroll: { flexShrink: 1 },
+  // The iPad panel takes the form's height up to its limit; the iPhone form fills the sheet.
+  scroll: compact ? { flexShrink: 1 } : { flexGrow: 0, flexShrink: 1 },
   title: { ...textStyles.headline },
   from: { ...textStyles.subheadline },
   group: {
@@ -233,22 +234,24 @@ function BlockDomainForm({
   ];
   return (
     <>
-      <Text
-        accessibilityRole="header"
-        style={[styles.title, primary]}>
-        {t('blockedSenders.blockDomainTitle', { domain })}
-      </Text>
-      <Text style={[styles.from, secondary]}>
-        {sender.sender === '' || sender.sender === sender.address
-          ? t('blockedSenders.fromAddress', { address: sender.address })
-          : t('blockedSenders.from', {
-              sender: sender.sender,
-              address: sender.address,
-            })}
-      </Text>
+      {/* The title and sender scroll with the form, so at the largest text sizes Cancel and Block
+          stay in the sheet. */}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}>
+        <Text
+          accessibilityRole="header"
+          style={[styles.title, primary]}>
+          {t('blockedSenders.blockDomainTitle', { domain })}
+        </Text>
+        <Text style={[styles.from, secondary]}>
+          {sender.sender === '' || sender.sender === sender.address
+            ? t('blockedSenders.fromAddress', { address: sender.address })
+            : t('blockedSenders.from', {
+                sender: sender.sender,
+                address: sender.address,
+              })}
+        </Text>
         <View style={[styles.group, quiet]}>
           {choices.map(({ value, label }, index) => (
             <Host
@@ -432,6 +435,9 @@ export function BlockDomainSheet({
   const colors = usePalette();
   const appearance = useAppearance();
   const { height } = useWindowDimensions();
+  // The frame's sheet starts 707pt above the screen's foot. The floating sheet ends 8pt above it
+  // and draws 6pt beyond its detent.
+  const detent = Math.min(707, height - 70) - 14;
   const [opening, setOpening] = useState(0);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -455,11 +461,7 @@ export function BlockDomainSheet({
         <Group
           modifiers={[
             compact
-              ? // The frame's sheet starts 707pt above the screen's foot. The floating sheet ends
-                // 8pt above it and draws 6pt beyond its detent.
-                presentationDetents([
-                  { height: Math.min(707, height - 70) - 14 },
-                ])
+              ? presentationDetents([{ height: detent }])
               : presentationSizing('fitted'),
             // The iPhone panel's 14pt bottom padding is its whole bottom inset, as the frames draw it.
             ...(compact
@@ -474,7 +476,15 @@ export function BlockDomainSheet({
           <RNHostView matchContents={!compact}>
             <View
               testID="block-domain"
-              style={compact ? styles.sheet : styles.panel}>
+              // At the largest text sizes the form scrolls inside the sheet. The hosted form is
+              // laid out at its own height there, so it is held to the height the iPhone sheet's
+              // host has at the default size, measured as 34pt more than the detent, and to the
+              // iPad form sheet, which stays 39pt inside the window's top and bottom.
+              style={
+                compact
+                  ? [styles.sheet, { maxHeight: detent + 34 }]
+                  : [styles.panel, { maxHeight: height - 78 }]
+              }>
               <BlockDomainForm
                 key={opening}
                 sender={sender}
