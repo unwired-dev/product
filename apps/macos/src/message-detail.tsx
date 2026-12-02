@@ -137,8 +137,9 @@ const styles = StyleSheet.create({
   // other message puts its body 12pt under its compact header.
   threadOpened: { gap: spacing.l },
   threadMessage: { gap: spacing.m },
-  // Every message after the newest starts 16pt under a separator.
+  // Every message after the newest starts 16pt under a separator 12pt below the message above.
   threadNext: {
+    marginTop: spacing.m,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: spacing.l,
   },
