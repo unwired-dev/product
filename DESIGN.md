@@ -765,6 +765,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   composite, which draws the laptop's right edge and base behind the phone
   ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 
+- **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
+  Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
+  `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
+  #46312D in Dark), as the
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps it ([#3278](https://github.com/unwired-dev/product/issues/3278)).
 - **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30

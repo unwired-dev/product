@@ -92,6 +92,7 @@ const codeOnly = new Set([
   'labelTertiary',
   'radiusMenu',
   'radiusAlertMac',
+  'radiusCardMac',
   'radiusAlertTouch',
   'radiusTouchMenu',
   'radiusTouchMenuItem',
