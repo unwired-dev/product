@@ -1494,6 +1494,17 @@ describe('mail profiles', () => {
       [a, ['Alex', 'Example Ltd']],
       [b, 'unreadable'],
     ]);
+    // An unreadable mailbox descriptor does not hide which connection the record signs.
+    device.record!.profiles = known;
+    const descriptors = new Map(sync.sealed);
+    sync.sealed.clear();
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    for (const [ciphertext, descriptor] of descriptors) {
+      sync.sealed.set(ciphertext, descriptor);
+    }
     device.record!.profiles = known;
     const confirmed = device.record!.profiles;
     device.record!.profiles = 'unreadable';

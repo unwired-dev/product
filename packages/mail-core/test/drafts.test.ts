@@ -1882,6 +1882,14 @@ describe('entering Draft recipients', () => {
     expect(
       signatureChoice(edited, { signature: typed(emptyDocument, 'Al') }),
     ).toBeUndefined();
+    // Nor when the identity's signature differs only in how its text is split into spans.
+    expect(
+      signatureChoice(edited, {
+        signature: [
+          { kind: 'paragraph', spans: [{ text: 'A' }, { text: 'l' }] },
+        ],
+      }),
+    ).toBeUndefined();
     // Replace Signature puts in the identity's signature, unedited again.
     const replaced = withIdentitySignature(
       withSignedSender(edited, work),
@@ -1892,7 +1900,8 @@ describe('entering Draft recipients', () => {
 
     // Deleting all its text removes the signature and counts as an edit.
     const deleted = withEditedSignature(started, [
-      { kind: 'paragraph', spans: [{ text: ' \n' }] },
+      { kind: 'paragraph', spans: [{ text: ' ' }] },
+      { kind: 'paragraph', spans: [] },
     ])!;
     expect(deleted).not.toHaveProperty('signature');
     expect(deleted.signatureEdit).toBe('edited');
@@ -1904,6 +1913,12 @@ describe('entering Draft recipients', () => {
       keepSignature(edited),
       typed(emptyDocument, 'A'),
     )!;
+    // An edit a signature cannot hold is refused and changes nothing.
+    expect(
+      withEditedSignature(edited, [
+        { kind: 'paragraph', spans: [{ text: ' \n' }] },
+      ]),
+    ).toBeUndefined();
     // A signature cannot hold an Inline Image: that edit is refused.
     expect(
       withEditedSignature(edited, [

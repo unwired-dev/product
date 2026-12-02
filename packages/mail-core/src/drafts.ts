@@ -82,6 +82,7 @@ import {
   displayOf,
   insertImage,
   marksAt,
+  joinedSpans,
   plainText,
   replaceSelection,
   SemanticDocumentSchema,
@@ -759,9 +760,14 @@ export const withSignedSender = (
     : sending;
 };
 
-const sameSignature = Schema.toEquivalence(
-  Schema.UndefinedOr(SemanticDocumentSchema),
-);
+const equivalentDocument = Schema.toEquivalence(SemanticDocumentSchema);
+const sameSignature = (
+  left: SemanticDocument | undefined,
+  right: SemanticDocument | undefined,
+) =>
+  left === undefined || right === undefined
+    ? left === right
+    : equivalentDocument(joinedSpans(left), joinedSpans(right));
 
 // What changing From to `identity` offers for a signature the person edited in `draft`: putting in
 // the identity's signature, or removing the edited one when the identity has none. Nothing once
@@ -789,10 +795,10 @@ export const withEditedSignature = (
   draft: Draft,
   signature: SemanticDocument,
 ): Draft | undefined => {
-  const kept = /\S/u.test(plainText(signature));
-  if (kept && !isSignature(signature)) {
+  if (!isSignature(signature)) {
     return undefined;
   }
+  const kept = /\S/u.test(plainText(signature));
   const { signature: _, ...unsigned } = draft;
   return {
     ...unsigned,

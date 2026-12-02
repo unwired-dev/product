@@ -825,7 +825,7 @@ export function createMailProfileProgram<E>(
     freshId: Effect.Effect<string>;
   }>,
 ) {
-  const { native, step, saved } = nativeSteps(vault);
+  const { native, step, saved, sync } = nativeSteps(vault);
   // Unreadable Profile state is never replaced by what this device could rebuild from records.
   const known = saved.pipe(
     Effect.flatMap(({ profiles }) =>
@@ -868,21 +868,19 @@ export function createMailProfileProgram<E>(
     return decoded;
   });
 
-  // The descriptor records whose signature records carry these opaque identifiers: native code
-  // derives each descriptor's identifier by sealing a record that is never stored.
+  // This device's connections' descriptor records whose signature records carry these opaque
+  // identifiers, from the device's own bindings so an unreadable descriptor does not hide them:
+  // native code derives each identifier by sealing a record that is never stored.
   const signedRecords = Effect.fnUntraced(function* (
     identifiers: readonly string[],
   ) {
     if (identifiers.length === 0) {
       return [];
     }
-    // Without readable descriptors no failed record can be placed: the read fails as unavailable.
-    const { epochs } = yield* descriptorEpochs.pipe(
-      Effect.catch(() => failWith('unavailable')),
-    );
+    const { vault: bindings } = yield* sync;
     const probed = yield* Effect.forEach(
-      [...epochs.keys()],
-      (record) =>
+      bindings?.mailboxes ?? [],
+      ({ record }) =>
         native(
           () =>
             vault.sealProfileRecord({

@@ -196,7 +196,7 @@ registration store already offers these operations:
   cannot read the Profile state, its keys or a stored signature, the snapshot
   marks the connection `signatureUnreadable` instead. A signature record that does not
   open or decode marks only its own connection, which native code finds by deriving
-  each descriptor's opaque identifier, until a readable record replaces it. An edit naming a
+  the opaque identifier of each connection this device holds, until a readable record replaces it. An edit naming a
   connection another device has since removed or added again is refused as
   `profile-changed`. An edit commits through compare-and-set, and one that does not
   commit changes nothing: the store reports it as `signatureFailure` with the

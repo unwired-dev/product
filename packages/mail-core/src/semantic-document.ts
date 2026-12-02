@@ -389,6 +389,20 @@ const joinSpans = (...parts: ReadonlyArray<readonly Span[]>) => {
   return spans;
 };
 
+// The document with adjacent spans of the same formatting merged: two documents that read and send
+// the same compare equal.
+const joinedBlock = (block: Block): Block => ({
+  ...block,
+  spans: joinSpans(block.spans),
+});
+export const joinedSpans = ([
+  first,
+  ...rest
+]: SemanticDocument): SemanticDocument => [
+  joinedBlock(first),
+  ...rest.map((block) => joinedBlock(block)),
+];
+
 // Lists nest three levels deep.
 export const listLevels = 3;
 
