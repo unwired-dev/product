@@ -4604,9 +4604,6 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 30))
   }
 
-  // #2808: More › Message Zoom… is dimmed for plain text and names the formatted message's zoom,
-  // which View › Zoom In, Zoom Out and Actual Size change; its panel opens below More. The
-  // captures are the More menu, the panel and the View menu of #2804's M1–M3 frames.
   // #3322: the reader shows the opened message's whole Thread, newest first, and keeps an older
   // opened message in view.
   func testThreadReader() throws {
@@ -4675,6 +4672,13 @@ final class WindowTests: XCTestCase {
     XCTAssertLessThan(header(6).frame.minY, header(5).frame.minY)
     XCTAssertLessThan(header(5).frame.minY, header(4).frame.minY)
     attach("Thread opened at its newest message")
+    // The separator and Crew 5's compact header, scrolled to the reader's upper half.
+    for _ in 0..<60 where header(5).frame.minY > window.frame.midY {
+      window.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+        .scroll(byDeltaX: 0, deltaY: -100)
+    }
+    XCTAssertLessThan(header(5).frame.minY, window.frame.midY)
+    attach("Thread scrolled to an older message")
     // An older message opens in view, below the newer ones, and stays there while Crew 4's body,
     // which the synthetic relay holds until this notification, loads above it.
     row(3).click()
@@ -4693,6 +4697,9 @@ final class WindowTests: XCTestCase {
     attach("Thread opened at an older message")
   }
 
+  // #2808: More › Message Zoom… is dimmed for plain text and names the formatted message's zoom,
+  // which View › Zoom In, Zoom Out and Actual Size change; its panel opens below More. The
+  // captures are the More menu, the panel and the View menu of #2804's M1–M3 frames.
   func testMessageZoom() throws {
     try messageZoom(appearance: "Light")
   }

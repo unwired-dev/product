@@ -515,11 +515,10 @@ It sets Light; `testMessageZoomDark` runs it in Dark.
 ([#3322](https://github.com/unwired-dev/product/issues/3322)). It connects the
 synthetic Google mailbox and sizes the window to the frames' 1280×800. Opening
 Crew 6 shows the Thread newest first; the capture shows its mailbox line
-counting six messages.
+counting six messages, and a second capture scrolls to Crew 5's compact header.
 Opening Crew 3 shows its header in view below Crew 4's, and it stays in place
-when the journey releases Crew 4's held body above it. Both readers are kept as
-attachments. It sets Light;
-`testThreadReaderDark` runs it in Dark.
+when the journey releases Crew 4's held body above it. All three readers are
+kept as attachments. It sets Light; `testThreadReaderDark` runs it in Dark.
 
 On iPhone and iPad, the default Gmail registration journey
 ([#2166](https://github.com/unwired-dev/product/issues/2166)) long-presses the
