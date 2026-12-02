@@ -57,6 +57,8 @@
     "cancel": "Cancel",
     "ok": "OK",
     "done": "Done",
+    "expanded": "Expanded",
+    "collapsed": "Collapsed",
     "allowAccess": "Allow {{provider}} Access",
     "onDeviceMarker": "{{kind}} · On device"
   },

@@ -5580,6 +5580,10 @@ final class InboxTests: XCTestCase {
     // The fields stay clear of the keyboard inside the sheet.
     XCTAssertLessThanOrEqual(subject.frame.maxY, keyboard.frame.minY)
     attachScreen("Composer sheet with keyboard", of: app, to: self)
+    // #3269: the system text action keeps the keyboard up.
+    app.buttons["Show Cc and Bcc"].tap()
+    XCTAssertTrue(app.textFields["Cc"].waitForExistence(timeout: 10))
+    XCTAssertTrue(keyboard.exists)
     app.buttons["Send"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
     // Send admitted the message: the Outbox offers its Undo inside the Undo Send Window.
@@ -6198,7 +6202,14 @@ final class InboxTests: XCTestCase {
     }
     // A summary runs only when asked, through the packaged assistance bridge, whose synthetic
     // model answers in this build.
-    app.buttons["Summarize this message"].tap()
+    // #3269: Summarize is a system button; a swipe released early from it runs nothing.
+    let summarize = app.buttons["Summarize this message"]
+    swipeReleasedEarly(
+      from: summarize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertFalse(
+      app.staticTexts["Synthetic summary of local mail."].waitForExistence(timeout: 3),
+      "Summarize fired at a swipe released early")
+    summarize.tap()
     XCTAssertTrue(app.staticTexts["Synthetic summary of local mail."].waitForExistence(timeout: 10))
     app.buttons["Dismiss summary"].tap()
     XCTAssertTrue(app.buttons["Summarize this message"].waitForExistence(timeout: 10))

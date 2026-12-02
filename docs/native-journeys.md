@@ -1190,7 +1190,8 @@ text typed in it, Subject starts below the keyboard
 ([#2119](https://github.com/unwired-dev/product/issues/2119)). **Send** with no recipient focuses
 To and brings it, with **Add a recipient to send.**, into view above the keyboard; that Draft is
 then deleted. In a fourth, scrolling past the body brings the fields into view; addressed to
-`maya@example.invalid` with a Subject, the message keeps its fields above the keyboard and sends,
+`maya@example.invalid` with a Subject, the message keeps its fields above the keyboard, **Show Cc and Bcc** keeps the keyboard up
+([#3269](https://github.com/unwired-dev/product/issues/3269)) and it sends,
 and the Outbox then offers its **Undo**. The editor's bottom, not the keyboard element, marks the
 fold: the keyboard's typing predictions sit above that element. The captures "Composer sheet", "Composer sheet asks before
 closing", "Composer body fills the sheet", "Composer Send asks for a recipient" and "Composer sheet
