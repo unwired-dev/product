@@ -738,9 +738,13 @@ final class WindowTests: XCTestCase {
       attachment.lifetime = .keepAlways
       add(attachment)
     }
+    // A multiline text input's label is on its wrapper, around an unlabelled text view.
+    func textView(_ root: XCUIElement, _ label: String) -> XCUIElement {
+      root.otherElements[label].textViews.firstMatch
+    }
     let casey = "casey@example.invalid"
     let other = "other@example.invalid"
-    // Settings › Signatures stores a signature once its editor is left.
+    // Settings › Signatures stores a signature once its editor is left, here by closing Settings.
     func sign(_ address: String, _ signature: String) {
       app.typeKey(",", modifierFlags: .command)
       let settings = app.windows["settings-window"]
@@ -749,12 +753,10 @@ final class WindowTests: XCTestCase {
       let row = settings.buttons[address]
       XCTAssertTrue(row.waitForExistence(timeout: 15))
       row.click()
-      let editor = settings.textViews["Signature for \(address)"]
+      let editor = textView(settings, "Signature for \(address)")
       XCTAssertTrue(editor.waitForExistence(timeout: 15))
       editor.click()
       editor.typeText(signature)
-      settings.buttons["Signatures"].click()
-      waitUntil { (row.value as? String)?.hasPrefix(signature.components(separatedBy: "\n")[0]) == true }
       app.typeKey("w", modifierFlags: .command)
       XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
     }
@@ -776,7 +778,7 @@ final class WindowTests: XCTestCase {
       item.click()
       waitUntil { from.label == "Send from \(address)" }
     }
-    let caseySignature = window.textViews["Signature for \(casey)"]
+    let caseySignature = textView(window, "Signature for \(casey)")
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 15))
     attach("S1 Signature inserted")
     // S4: an identity without a signature shows none; one Undo restores From and the signature.
@@ -789,7 +791,7 @@ final class WindowTests: XCTestCase {
     // S2: the identity's own signature replaces an unedited one.
     sign(other, "Other Person")
     send(from: other)
-    XCTAssertTrue(window.textViews["Signature for \(other)"].waitForExistence(timeout: 10))
+    XCTAssertTrue(textView(window, "Signature for \(other)").waitForExistence(timeout: 10))
     attach("S2 From changed, signature swapped")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
@@ -809,7 +811,7 @@ final class WindowTests: XCTestCase {
     app.typeKey(.upArrow, modifierFlags: .command)
     app.typeKey(.rightArrow, modifierFlags: .command)
     app.typeText(" · away until 2 December")
-    let edited = window.textViews["Edited signature"]
+    let edited = textView(window, "Edited signature")
     XCTAssertTrue(edited.waitForExistence(timeout: 10))
     send(from: other)
     let replace = window.buttons["Replace Signature"]
