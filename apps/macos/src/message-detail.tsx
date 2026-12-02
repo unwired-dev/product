@@ -741,8 +741,8 @@ function ThreadMessages({
   const section = useRef<View>(null);
   // The offset the reader last scrolled the opened message to; false once the person scrolls.
   const pinned = useRef<number | false | undefined>(undefined);
-  // Whether the reader's last scroll to it has yet to report where AppKit stopped it.
-  const requested = useRef(false);
+  // The offsets the reader scrolled it to whose reports have yet to arrive, oldest first.
+  const requested = useRef<number[]>([]);
   // Notices beneath the opened message's header bring it back into view.
   const top = useCallback(() => {
     measureIn(viewport, section.current, (at) => {
@@ -783,16 +783,17 @@ function ThreadMessages({
       if (at === undefined || at === false || Math.abs(offset - at) <= 1) {
         return;
       }
-      // The reader's own scroll reports its request, then where AppKit stopped it: at the
-      // content's end when the request lies past it. A taller window or shorter content also
-      // moves the reader back to the content's new end. Any other scroll is the person's.
-      const clamp = requested.current;
-      requested.current = false;
+      // Each of the reader's own scrolls reports, possibly after its next request, where AppKit
+      // stopped it: at the content's end when the request lies past it. A taller window or
+      // shorter content also moves the reader back to the content's new end. Any other scroll is
+      // the person's.
       const end = Math.max(0, extent - height);
-      if (Math.abs(offset - end) <= 1 && previous > end + 1) {
-        return;
-      }
-      if (!clamp || Math.abs(offset - Math.min(at, end)) > 1) {
+      const own = requested.current.findIndex(
+        (asked) => Math.abs(offset - Math.min(asked, end)) <= 1,
+      );
+      if (own !== -1) {
+        requested.current.splice(0, own + 1);
+      } else if (Math.abs(offset - end) > 1 || previous <= end + 1) {
         pinned.current = false;
       }
     });
@@ -812,7 +813,7 @@ function ThreadMessages({
                 measureIn(viewport, section.current, (at) => {
                   if (pinned.current !== false) {
                     pinned.current = at;
-                    requested.current = true;
+                    requested.current.push(at);
                     viewport?.scrollTo(at);
                   }
                 });

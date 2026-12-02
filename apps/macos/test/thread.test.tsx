@@ -254,7 +254,11 @@ describe('mac thread reader', () => {
     await layOut(950);
     await scroll(700, 800);
     await grow(3000);
+    // Nor are the reports of its own scrolls arriving after its next request.
     await layOut(1100);
+    await layOut(1150);
+    await scroll(1100, 800);
+    await scroll(1150, 800);
     await layOut(2500);
     await scroll(2200, 800);
     // The content grows below and the person scrolls to its new end; later layout leaves the
@@ -267,6 +271,7 @@ describe('mac thread reader', () => {
       [{ y: 900, animated: false }],
       [{ y: 950, animated: false }],
       [{ y: 1100, animated: false }],
+      [{ y: 1150, animated: false }],
       [{ y: 2500, animated: false }],
     ]);
     jest.restoreAllMocks();
