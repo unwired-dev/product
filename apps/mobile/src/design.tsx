@@ -39,7 +39,14 @@ import {
   typography,
 } from '@private-email/mail-core/theme';
 import { GlassView } from 'expo-glass-effect';
-import { createContext, use, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -213,11 +220,18 @@ export function useReducedMotion() {
 export function useMenuMotion(
   open: boolean,
   kind: 'menu' | 'drop',
-  from = 0.95,
+  {
+    from = 0.95,
+    onOpened,
+  }: {
+    readonly from?: number | undefined;
+    readonly onOpened?: (() => void) | undefined;
+  } = {},
 ) {
   const [shown, setShown] = useState(open);
   const progress = useMemo(() => new Animated.Value(0), []);
   const reduced = useReducedMotion();
+  const reportOpened = useEffectEvent(() => onOpened?.());
   if (open && !shown) {
     setShown(true);
   }
@@ -229,7 +243,9 @@ export function useMenuMotion(
       useNativeDriver: true,
     });
     animation.start(({ finished }) => {
-      if (finished && !open) {
+      if (finished && open) {
+        reportOpened();
+      } else if (finished) {
         setShown(false);
       }
     });
@@ -700,6 +716,7 @@ export function GlassPanel({
   cornerRadius = radius.menu,
   origin = iphone ? 'bottom' : 'top right',
   from,
+  onOpened,
   style,
 }: {
   readonly open: boolean;
@@ -710,9 +727,11 @@ export function GlassPanel({
   readonly origin?: string;
   // The scale it grows from.
   readonly from?: number;
+  // Runs once the panel has finished growing.
+  readonly onOpened?: () => void;
 }) {
   const colors = usePalette();
-  const motion = useMenuMotion(open, 'menu', from);
+  const motion = useMenuMotion(open, 'menu', { from, onOpened });
   const [frame, setFrame] = useState<LayoutRectangle>();
   if (!motion.shown) {
     return null;

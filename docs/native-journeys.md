@@ -1179,7 +1179,8 @@ arrows, Tab and Attach File… are covered by Jest and the page tests.
 New Message as the system page sheet over the Inbox, whose rows are out of reach while it is up
 ([#2610](https://github.com/unwired-dev/product/issues/2610)). The sheet turns to landscape and
 back with the device. Swiping the untouched sheet down closes it. With a Subject typed, the same swipe asks **Save Draft** over **Close** while the sheet and its text
-stay, and no Command Palette opens; **Keep Editing**, outside the question, keeps the text, and
+stay, and no Command Palette opens; a swipe released early from **Save Draft** presses nothing
+([#3270](https://github.com/unwired-dev/product/issues/3270)); **Keep Editing**, outside the question, keeps the text, and
 on the next swipe **Save Draft** closes it. In a third New Message the body fills the sheet: with
 text typed in it, Subject starts below the keyboard
 ([#2119](https://github.com/unwired-dev/product/issues/2119)). **Send** with no recipient focuses
