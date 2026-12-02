@@ -228,12 +228,12 @@ describe('mac thread reader', () => {
         });
       });
     };
-    const scroll = async (y: number) => {
+    const scroll = async (y: number, height = 700) => {
       await act(async () => {
         await fireEvent(reader, 'scroll', {
           nativeEvent: {
             contentOffset: { y },
-            layoutMeasurement: { height: 700 },
+            layoutMeasurement: { height },
           },
         });
       });
@@ -249,18 +249,23 @@ describe('mac thread reader', () => {
     // content growing beneath it.
     await layOut(900);
     await scroll(800);
+    // Nor is a taller window moving it to the content's new end.
+    await scroll(700, 800);
+    await layOut(950);
+    await scroll(700, 800);
     await grow(3000);
     await layOut(1100);
     await layOut(2500);
-    await scroll(2300);
+    await scroll(2200, 800);
     // The content grows below and the person scrolls to its new end; later layout leaves the
     // reader where they put it.
     await grow(3050);
-    await scroll(2350);
+    await scroll(2250, 800);
     await layOut(2600);
     expect(scrollTo.mock.calls).toStrictEqual([
       [{ y: 480, animated: false }],
       [{ y: 900, animated: false }],
+      [{ y: 950, animated: false }],
       [{ y: 1100, animated: false }],
       [{ y: 2500, animated: false }],
     ]);

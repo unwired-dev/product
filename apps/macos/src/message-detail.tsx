@@ -777,18 +777,21 @@ function ThreadMessages({
       if (offset === last) {
         return;
       }
+      const previous = last;
       last = offset;
       if (at === undefined || at === false || Math.abs(offset - at) <= 1) {
         return;
       }
       // The reader's own scroll reports its request, then where AppKit stopped it: at the
-      // content's end when the request lies past it. Any other scroll is the person's.
+      // content's end when the request lies past it. A taller window or shorter content also
+      // moves the reader back to the content's new end. Any other scroll is the person's.
       const clamp = requested.current;
       requested.current = false;
-      if (
-        !clamp ||
-        Math.abs(offset - Math.min(at, Math.max(0, extent - height))) > 1
-      ) {
+      const end = Math.max(0, extent - height);
+      if (Math.abs(offset - end) <= 1 && previous > end + 1) {
+        return;
+      }
+      if (!clamp || Math.abs(offset - Math.min(at, end)) > 1) {
         pinned.current = false;
       }
     });
