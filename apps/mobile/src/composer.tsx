@@ -451,7 +451,8 @@ const styles = StyleSheet.create({
     paddingTop: spacing.m,
     paddingBottom: spacing.m,
   },
-  quoted: { marginHorizontal: inset, marginBottom: spacing.m, gap: spacing.xs },
+  // The toggle's 44pt target already leaves the frames' gap above the quote (#3258).
+  quoted: { marginHorizontal: inset, marginBottom: spacing.m },
   // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
   quotedToggle: { ...textStyles.footnote, fontWeight: '600' },
   quotedText: {
@@ -668,8 +669,7 @@ export const layoutStyles = {
   compact: StyleSheet.create({
     content: { flexGrow: 1 },
     body: { flexGrow: 1 },
-    // The toggle's 44pt target already leaves the frame's 15pt above the quote (#3258).
-    quoted: { gap: 0 },
+    quoted: {},
     quotedToggle: {},
     assets: {},
     fields: {},
