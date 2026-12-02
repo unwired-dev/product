@@ -50,9 +50,16 @@ const rota: Table = {
 };
 
 // A New Message in the page composer, beside Mail Template storage holding `lease` and a body-only
-// template for the default Profile, and one for another Profile.
-async function compose() {
+// template for the default Profile, one for another Profile, and any `more` for the default Profile.
+async function compose(
+  more: ReadonlyArray<
+    Parameters<ReturnType<typeof templateStorage>['store']['save']>[1]
+  > = [],
+) {
   const templates = templateStorage(registration);
+  for (const each of more) {
+    await templates.store.save(defaultProfile, each);
+  }
   await templates.store.save(defaultProfile, lease);
   await templates.store.save(defaultProfile, {
     ...lease,
@@ -199,6 +206,28 @@ describe('the Tiptap evaluation composer’s Templates', () => {
     await press('Templates');
     await chooseMenuItem('Lease confirmation');
     expect(replacements()).toHaveLength(2);
+  });
+
+  it('does not open the Slash Command Menu for a template that inserts a /', async () => {
+    expect.hasAssertions();
+    const { report, revision } = await compose([
+      {
+        ...lease,
+        id: 'slash',
+        name: 'Slash',
+        subject: '',
+        body: [paragraph('/')],
+      },
+    ]);
+    await press('Templates');
+    await chooseMenuItem('Slash');
+    await report({
+      document: [paragraph('/')],
+      selection: { start: 1, end: 1 },
+      caret: { top: 30, bottom: 52, left: 16 },
+      replaced: revision(),
+    });
+    expect(screen.queryByLabelText('Slash commands')).toBeNull();
   });
 
   it('is unavailable while the selection is in a table', async () => {

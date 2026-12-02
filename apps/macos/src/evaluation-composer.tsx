@@ -692,6 +692,19 @@ function EvaluationEditor({
       selection: applied.edit.selection ?? reported.selection,
     });
   };
+  // The Slash Command Menu reads the page's edit report as typing; a template's insertion is not,
+  // even when it inserts a /.
+  const reportedEdit = (
+    replaced: number | undefined,
+    ...[previous, next]: Parameters<typeof slashMenu.reported>
+  ) => {
+    const pending = templateSubject.current;
+    if (pending !== undefined && pending.revision === replaced) {
+      slashMenu.close();
+    } else {
+      slashMenu.reported(previous, next);
+    }
+  };
   const afterTemplate = (replaced: number | undefined) => {
     const filled = templateSubject.current;
     templateSubject.current = undefined;
@@ -1192,7 +1205,8 @@ function EvaluationEditor({
                     ? {}
                     : { attachments }),
                 });
-                slashMenu.reported(
+                reportedEdit(
+                  next.replaced,
                   { body: textOf(previous.body), selection: was },
                   { ...next, body: textOf(body) },
                 );

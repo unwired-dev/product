@@ -146,7 +146,8 @@ the current composer's:
   pull-down, **Templates**, ends the format bar
   ([#3374](https://github.com/unwired-dev/product/issues/3374)). A template's
   body goes in after the selection the page reported, ahead of any table after
-  it, as one edit that one **Undo** reverts. Its subject fills only an empty
+  it, as one edit that one **Undo** reverts; a / it inserts does not open the
+  Slash Command Menu. Its subject fills only an empty
   **Subject**, once the page reports that the insertion made the edit, and that
   **Undo** leaves it. A template chosen while that report, or the report of
   another replacement such as a link edit, is still awaited is not inserted. **Templates** is unavailable while the selection is in a table.
