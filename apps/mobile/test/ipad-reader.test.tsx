@@ -433,14 +433,10 @@ describe('iPad reader', () => {
         </CommandPaletteProvider>
       </InboxProvider>
     );
-    // The zoom the reader adds to the shown document, in percent.
+    // The zoom the reader applies to the shown document, in percent.
     const zoom = async () => {
       const webview = await screen.findByTestId('message-webview');
-      const html: string = webview.props.source.html;
-      const { scale = '1' } = {
-        .../<style>body\{zoom:(?<scale>[\d.]+)\}/u.exec(html)?.groups,
-      };
-      return Math.round(Number(scale) * 100);
+      return Math.round(webview.props.nativeConfig.props.messageZoom * 100);
     };
     const press = async (name: string) => {
       await fireEvent.press(screen.getByRole('button', { name }));

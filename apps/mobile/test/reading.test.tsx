@@ -53,11 +53,10 @@ const openReader = async () => {
   );
 };
 
-// The zoom style the reader added to the shown document, if any.
+// The zoom the reader applies to the shown document in place.
 const shownZoom = async () => {
   const webview = await screen.findByTestId('message-webview');
-  const html: string = webview.props.source.html;
-  return /<style>body\{zoom:[\d.]+\}<\/style>/u.exec(html)?.[0];
+  return webview.props.nativeConfig.props.messageZoom;
 };
 
 describe('settings › Reading', () => {
@@ -79,23 +78,26 @@ describe('settings › Reading', () => {
     const zoomed = await shownZoom();
     const webview = await screen.findByTestId('message-webview');
     const message: string = webview.props.source.html;
+    const unstyled = !message.includes('zoom');
 
     expect({
       initial,
       zoomed,
       label: screen.getByLabelText(/^Message Zoom: /u).props.accessibilityLabel,
       message: message.includes('48 000 CZK'),
+      unstyled,
       kept: Settings.get('UnwiredMessageZoom'),
     }).toStrictEqual({
       initial: {
         textSize: true,
         zoom: 'Message Zoom: 125%',
         footer: true,
-        document: '<style>body{zoom:1.25}</style>',
+        document: 1.25,
       },
-      zoomed: '<style>body{zoom:1.5}</style>',
+      zoomed: 1.5,
       label: 'Message Zoom: 150%',
       message: true,
+      unstyled: true,
       kept: 150,
     });
   });
