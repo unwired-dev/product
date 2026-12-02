@@ -3955,7 +3955,12 @@ describe('composing Drafts', () => {
     expect(menuSections()).toStrictEqual([
       {
         items: [
-          { id: 'heading', title: 'Insert Template', disabled: true },
+          {
+            id: 'heading',
+            title: 'Insert Template',
+            disabled: true,
+            header: true,
+          },
           {
             id: 'template-lease',
             title: 'Lease confirmation',
@@ -4007,7 +4012,12 @@ describe('composing Drafts', () => {
     const unavailable = [
       {
         items: [
-          { id: 'heading', title: 'Templates unavailable', disabled: true },
+          {
+            id: 'heading',
+            title: 'Templates unavailable',
+            disabled: true,
+            header: true,
+          },
           { id: 'tryAgain', title: 'Try Again' },
         ],
       },
@@ -4028,7 +4038,12 @@ describe('composing Drafts', () => {
       expect(menuSections()).toStrictEqual([
         {
           items: [
-            { id: 'heading', title: 'Insert Template', disabled: true },
+            {
+              id: 'heading',
+              title: 'Insert Template',
+              disabled: true,
+              header: true,
+            },
             {
               id: 'template-lease',
               title: 'Lease confirmation',

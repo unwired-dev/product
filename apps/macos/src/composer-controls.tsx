@@ -201,6 +201,8 @@ export type PopUpItem = Readonly<{
   symbolColor?: ColorValue;
   checked?: boolean;
   disabled?: boolean;
+  // A disabled heading AppKit draws as the menu's section header.
+  header?: boolean;
   destructive?: boolean;
   run?: () => void;
   items?: readonly PopUpItem[];
@@ -591,6 +593,7 @@ export function TemplatesMenu({
                   : 'drafts.templates.insert',
               ),
               disabled: true,
+              header: true,
             },
             ...(templates === undefined
               ? [
