@@ -1,7 +1,7 @@
 import type { GmailInboxState, GmailView } from '../src/inbox-store.ts';
 
 import { allMail, gmailAction } from '../src/gmail-actions.ts';
-import { createInboxStore } from '../src/inbox-store.ts';
+import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 // The views a mailbox keeps besides its Inbox.
@@ -240,6 +240,28 @@ describe('the recipients Gmail mail keeps on the device', () => {
 });
 
 describe('browsing Gmail views other than the Inbox', () => {
+  it('lists a Thread’s Spam and Trash messages only in a Thread opened from there', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const first = gmail.deliver({ subject: 'Plan', thread: 'a1' });
+    const trashed = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    const spam = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    const latest = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    gmail.setLabel(trashed, 'INBOX', false);
+    gmail.setLabel(trashed, 'TRASH', true);
+    gmail.setLabel(spam, 'INBOX', false);
+    gmail.setLabel(spam, 'SPAM', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView('TRASH');
+    await inbox.openView('SPAM');
+    const thread = (id: string) => ids(threadMessages(inbox.getSnapshot(), id));
+
+    expect(thread(latest)).toStrictEqual([latest, first]);
+    expect(thread(trashed)).toStrictEqual([trashed]);
+    expect(thread(spam)).toStrictEqual([spam]);
+  });
+
   /* oxlint-disable vitest/max-expects -- Each journey proves one view's path end to end. */
   it('lists labels, All Mail, Spam and Trash and keeps them current through history and relaunch', async () => {
     expect.hasAssertions();
