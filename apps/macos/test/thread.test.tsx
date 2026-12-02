@@ -11,7 +11,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { ScrollView, TurboModuleRegistry, View } from 'react-native';
+import { ScrollView, TurboModuleRegistry } from 'react-native';
 
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
@@ -208,19 +208,8 @@ describe('mac thread reader', () => {
     const scrollTo = jest
       .spyOn(ScrollView.prototype, 'scrollTo')
       .mockReturnValue(undefined);
-    // The opened message's offset in the reader's content, below the subject.
-    let placed = 0;
-    /* oxlint-disable typescript/no-unsafe-type-assertion -- Untyped Jest native method stubs. */
-    jest
-      .spyOn(ScrollView.prototype as never, 'getNativeScrollRef')
-      .mockReturnValue({} as never);
-    jest.spyOn(View.prototype as never, 'measureLayout').mockImplementation(((
-      _relative: unknown,
-      success: (...values: number[]) => void,
-    ) => {
-      success(0, placed, 600, 300);
-    }) as never);
-    /* oxlint-enable typescript/no-unsafe-type-assertion */
+    // React Native's Jest ScrollView keeps one scrollTo mock across tests.
+    scrollTo.mockClear();
     const { ids, started, answerAll, open } = await threadMailbox();
     await open(2);
     await waitFor(async () => {
@@ -233,28 +222,38 @@ describe('mac thread reader', () => {
 
     const { reader, section } = openedIn('Sender 2');
     const layOut = async (y: number) => {
-      placed = y;
       await act(async () => {
         await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 300 } },
+          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
         });
       });
     };
+    const fit = async (height: number, extent: number) => {
+      await act(async () => {
+        await fireEvent(reader, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height } },
+        });
+        await fireEvent(reader, 'contentSizeChange', 600, extent);
+      });
+    };
+    // The content reaches a viewport beyond the opened message before the reader scrolls to it,
+    // however short the messages from it on are.
     await layOut(480);
+    await fit(700, 900);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(reader).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ minHeight: 1180 }]),
+    );
+    await fit(700, 1180);
     // The messages above it laying out later leave the scrolling to AppKit, which keeps what the
     // reader shows in place.
     await layOut(900);
     expect(scrollTo.mock.calls).toStrictEqual([[{ y: 480, animated: false }]]);
-    expect(reader.props.maintainVisibleContentPosition).toStrictEqual({
-      minIndexForVisible: 0,
-    });
-    // However short the opened message, the reader can scroll it to its top.
-    await act(async () => {
-      await fireEvent(reader, 'layout', {
-        nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
-      });
-    });
-    expect(section).toHaveStyle({ minHeight: 700 });
+    expect(reader).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ minHeight: 1600 }]),
+    );
     jest.restoreAllMocks();
   });
 
@@ -263,25 +262,29 @@ describe('mac thread reader', () => {
     const scrollTo = jest
       .spyOn(ScrollView.prototype, 'scrollTo')
       .mockReturnValue(undefined);
-    // React Native's Jest ScrollView keeps one scrollTo mock across tests.
     scrollTo.mockClear();
     const { answerAll, open, arrive } = await threadMailbox();
     await open(0);
     await answerAll();
-    const layOut = async () => {
+    const layOut = async (y: number) => {
+      const { reader, section } = openedIn('Sender 0');
       await act(async () => {
-        await fireEvent(openedIn('Sender 0').section, 'layout', {
-          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 300 } },
+        await fireEvent(reader, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+        });
+        await fireEvent(reader, 'contentSizeChange', 600, 5000);
+        await fireEvent(section, 'layout', {
+          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
         });
       });
     };
-    await layOut();
+    await layOut(80);
     await arrive();
     await waitFor(async () => {
       await answerAll();
       expect(screen.getByText('Body 9')).toBeOnTheScreen();
     });
-    await layOut();
+    await layOut(400);
     expect(scrollTo.mock.calls).toStrictEqual([]);
     expect(
       openedIn('Sender 0').reader.props.maintainVisibleContentPosition,

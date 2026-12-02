@@ -390,13 +390,21 @@ function ReadableText({
 // What the reader's scroll view shows, so Remote Message Content loads only near it.
 interface ReaderViewport {
   readonly subscribe: (listener: () => void) => () => void;
-  readonly get: () => Readonly<{ offset: number; height: number }>;
+  // `extent` is the content's height; `floor` an offset the content reaches at least a viewport
+  // beyond, so the reader can scroll it to the top.
+  readonly get: () => Readonly<{
+    offset: number;
+    height: number;
+    extent: number;
+    floor?: number | undefined;
+  }>;
   readonly content: () =>
     | ReturnType<ScrollView['getNativeScrollRef']>
     | undefined;
   // Scrolls back to the header, where the reader's notices show.
   readonly top: () => void;
   readonly scrollTo: (offset: number) => void;
+  readonly reserve: (floor: number | undefined) => void;
 }
 
 const ReaderViewportContext = createContext<ReaderViewport | undefined>(
@@ -442,7 +450,11 @@ export function ReaderScrollView({
   // oxlint-disable-next-line react/hook-use-state -- The viewport store is created once and updates its listeners.
   const [viewport] = useState(() => {
     const listeners = new Set<() => void>();
-    let visible = { offset: 0, height: 0 };
+    let visible: ReturnType<ReaderViewport['get']> = {
+      offset: 0,
+      height: 0,
+      extent: 0,
+    };
     const update = (next: Partial<typeof visible>) => {
       visible = { ...visible, ...next };
       for (const listener of listeners) {
@@ -465,18 +477,32 @@ export function ReaderScrollView({
         scroll.current?.scrollTo({ y: offset, animated: false });
         update({ offset });
       },
+      reserve: (floor: number | undefined) => {
+        update({ floor });
+      },
       update,
     };
+  });
+  const minHeight = useSyncExternalStore(viewport.subscribe, () => {
+    const { floor, height } = viewport.get();
+    return floor === undefined ? undefined : floor + height;
   });
   return (
     <ReaderViewportContext value={viewport}>
       <ScrollView
         ref={scroll}
-        contentContainerStyle={contentContainerStyle}
+        contentContainerStyle={
+          minHeight === undefined
+            ? contentContainerStyle
+            : [contentContainerStyle, { minHeight }]
+        }
         maintainVisibleContentPosition={
           keepsPosition ? keptPosition : undefined
         }
         scrollEventThrottle={100}
+        onContentSizeChange={(_width, extent) => {
+          viewport.update({ extent });
+        }}
         onLayout={({ nativeEvent }) => {
           viewport.update({ height: nativeEvent.layout.height });
         }}
