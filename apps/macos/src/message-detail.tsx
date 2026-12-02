@@ -763,9 +763,25 @@ function ThreadMessages({
       viewport.scrollTo(offset);
     }
   }, [index, opened, viewport]);
-  useEffect(() => viewport?.subscribe(place), [place, viewport]);
+  // AppKit reports one layout's sizes one by one, the content's before the opened section's:
+  // the reader weighs them once all have arrived.
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const settle = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(place, 0);
+  }, [place]);
+  useEffect(
+    () =>
+      viewport?.subscribe(() => {
+        if (placed.current !== opened) {
+          settle();
+        }
+      }),
+    [opened, settle, viewport],
+  );
   useEffect(
     () => () => {
+      clearTimeout(timer.current);
       viewport?.reserve(undefined);
     },
     [viewport],
@@ -798,7 +814,7 @@ function ThreadMessages({
             collapsable={false}
             onLayout={({ nativeEvent }) => {
               at.current = nativeEvent.layout.y;
-              place();
+              settle();
             }}
             style={[
               styles.threadOpened,
@@ -893,6 +909,9 @@ function MailboxMessage({
         : [],
     [state, id],
   );
+  // A message of a Gmail or Microsoft mailbox shows its Thread: alone until another message
+  // joins it, its section staying in place as one does.
+  const threaded = thread.length > 0 && 'rankBodies' in actions;
   const connection = mailbox?.id;
   const saving = useSaveOutcome(id, readable(state, message));
   const downloads = useRememberedDownloads(use(AccountContext), useProfile());
@@ -1030,7 +1049,7 @@ function MailboxMessage({
             </View>
             <ReaderScrollView
               contentContainerStyle={styles.content}
-              keepsPosition={thread.length > 1}>
+              keepsPosition={threaded}>
               <Text
                 accessibilityRole="header"
                 selectable
@@ -1039,7 +1058,7 @@ function MailboxMessage({
               </Text>
               <SaveOutcomeContext value={saving.start}>
                 <DownloadsContext value={downloads}>
-                  {thread.length > 1 && 'rankBodies' in actions ? (
+                  {threaded ? (
                     <ThreadMessages
                       inbox={actions}
                       messages={thread}

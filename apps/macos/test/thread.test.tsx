@@ -105,13 +105,13 @@ async function threadMailbox() {
         />
       </InboxProvider>,
     );
-  // Delivers a newer message to the Thread, and syncs it.
+  // Delivers a reply to the unrelated message, and syncs it.
   const arrive = async () => {
     gmail.deliver({
       from: 'Sender 9 <sender9@example.invalid>',
-      subject: 'Lisbon weekend',
+      subject: 'Elsewhere',
       content: { text: 'Body 9' },
-      thread: ids[5] ?? '',
+      thread: lone,
     });
     await act(async () => {
       await store.load();
@@ -220,54 +220,70 @@ describe('mac thread reader', () => {
       2, 1, 3, 0, 4, 5,
     ]);
 
+    // AppKit's reports of one layout, in its order: the reader's height, its content's, then
+    // where the opened section lies in it.
     const { reader, section } = openedIn('Sender 2');
-    const layOut = async (y: number) => {
-      await act(async () => {
-        await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-        });
+    const height = async (value: number) =>
+      fireEvent(reader, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 600, height: value } },
       });
-    };
-    const fit = async (height: number, extent: number) => {
+    const extent = async (value: number) =>
+      fireEvent(reader, 'contentSizeChange', 600, value);
+    const at = async (y: number) =>
+      fireEvent(section, 'layout', {
+        nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+      });
+    const report = async (
+      ...reports: ReadonlyArray<() => Promise<unknown>>
+    ) => {
       await act(async () => {
-        await fireEvent(reader, 'layout', {
-          nativeEvent: { layout: { x: 0, y: 0, width: 600, height } },
+        for (const each of reports) {
+          await each();
+        }
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
         });
-        await fireEvent(reader, 'contentSizeChange', 600, extent);
       });
     };
     // The content reaches a viewport beyond the opened message before the reader scrolls to it,
-    // however short the messages from it on are.
-    await layOut(480);
-    await fit(700, 900);
-    expect(scrollTo).not.toHaveBeenCalled();
-    expect(reader).toHaveProp(
-      'contentContainerStyle',
-      expect.arrayContaining([{ minHeight: 1180 }]),
+    // however short the messages from it on are, and wherever a body above it moves it first.
+    await report(
+      async () => height(700),
+      async () => extent(900),
+      async () => at(480),
     );
-    await fit(700, 1180);
+    await report(
+      async () => extent(1820),
+      async () => at(1400),
+    );
+    expect(scrollTo).not.toHaveBeenCalled();
+    await report(async () => extent(2100));
     // The messages above it laying out later leave the scrolling to AppKit, which keeps what the
     // reader shows in place.
-    await layOut(900);
-    expect(scrollTo.mock.calls).toStrictEqual([[{ y: 480, animated: false }]]);
+    await report(
+      async () => extent(2300),
+      async () => at(1600),
+    );
+    expect(scrollTo.mock.calls).toStrictEqual([[{ y: 1400, animated: false }]]);
     expect(reader).toHaveProp(
       'contentContainerStyle',
-      expect.arrayContaining([{ minHeight: 1600 }]),
+      expect.arrayContaining([{ minHeight: 2300 }]),
     );
     jest.restoreAllMocks();
   });
 
-  it('leaves the reader where the person read when a newer message arrives', async () => {
+  it('leaves the reader where the person read when a reply arrives', async () => {
     expect.hasAssertions();
     const scrollTo = jest
       .spyOn(ScrollView.prototype, 'scrollTo')
       .mockReturnValue(undefined);
     scrollTo.mockClear();
     const { answerAll, open, arrive } = await threadMailbox();
-    await open(0);
+    await open('lone');
     await answerAll();
     const layOut = async (y: number) => {
-      const { reader, section } = openedIn('Sender 0');
+      const { reader, section } = openedIn('Pat Doe');
       await act(async () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
@@ -275,6 +291,10 @@ describe('mac thread reader', () => {
         await fireEvent(reader, 'contentSizeChange', 600, 5000);
         await fireEvent(section, 'layout', {
           nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+        });
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
         });
       });
     };
@@ -287,7 +307,7 @@ describe('mac thread reader', () => {
     await layOut(400);
     expect(scrollTo.mock.calls).toStrictEqual([]);
     expect(
-      openedIn('Sender 0').reader.props.maintainVisibleContentPosition,
+      openedIn('Pat Doe').reader.props.maintainVisibleContentPosition,
     ).toStrictEqual({ minIndexForVisible: 0 });
     jest.restoreAllMocks();
   });
