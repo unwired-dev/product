@@ -205,6 +205,12 @@ function BlockDomainForm({
         ? t('blockedSenders.ruleKeeps')
         : t('blockedSenders.ruleKeepsParent', { parent });
   }
+  // A domain longer than 24 characters could fill the pinned Block button at the largest text
+  // sizes, so the scrolling title alone names it then, as on Mac.
+  const action =
+    domain.length > 24
+      ? t('blockedSenders.blockDomainAction', { context: 'short' })
+      : t('blockedSenders.blockDomainAction', { domain });
   const block = async () => {
     setSaving(true);
     const stored = await store.blockDomain(sender.profile, domain, {
@@ -384,7 +390,7 @@ function BlockDomainForm({
           onPress={onClose}
         />
         <SheetButton
-          label={t('blockedSenders.blockDomainAction', { domain })}
+          label={action}
           color={colors.statusDestructive}
           disabled={saving || !read.settled}
           onPress={() => {
@@ -405,7 +411,7 @@ function BlockDomainForm({
                 },
                 { text: t('common.cancel'), style: 'cancel' },
                 {
-                  text: t('blockedSenders.blockDomainAction', { domain }),
+                  text: action,
                   style: 'destructive',
                   onPress: () => {
                     void block();

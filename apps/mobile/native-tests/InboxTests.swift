@@ -685,10 +685,11 @@ final class InboxTests: XCTestCase {
       inWindow(title, "The title")
       inWindow(cancel, "Cancel")
       inWindow(block, "Block")
+      XCTAssertTrue(cancel.isHittable, "Cancel cannot be tapped")
       XCTAssertTrue(block.isHittable, "Block cannot be tapped")
-      // Each part's foot scrolls into view above the buttons; the footer alone is taller than the
-      // view. A held drag of a third of the form moves it without momentum, so every line between
-      // the feet passes through the view.
+      // Each part's foot scrolls into the form's view, which ends above the buttons; the footer
+      // alone is taller than the view. A held drag of a third of the form moves it without
+      // momentum, so every line between the feet passes through the view.
       let form = app.scrollViews.containing(
         NSPredicate(format: "label CONTAINS %@", "Nothing is reported as spam.")
       ).firstMatch
@@ -701,7 +702,8 @@ final class InboxTests: XCTestCase {
       ]
       for (part, label) in parts {
         func shown() -> Bool {
-          part.frame.maxY >= form.frame.minY && part.frame.maxY <= cancel.frame.minY + 0.5
+          part.frame.maxY >= form.frame.minY
+            && part.frame.maxY <= min(form.frame.maxY, cancel.frame.minY) + 0.5
         }
         for _ in 0..<20 where !shown() {
           form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
