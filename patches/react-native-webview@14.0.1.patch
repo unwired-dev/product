@@ -72,7 +72,7 @@ index 1f637c1..9293688 100644
  
  
 diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
-index 3890426..f0e8bc9 100644
+index 3890426..f9476dc 100644
 --- a/apple/RNCWebViewImpl.m
 +++ b/apple/RNCWebViewImpl.m
 @@ -13,6 +13,7 @@
@@ -266,7 +266,7 @@ index 3890426..f0e8bc9 100644
  /**
   * Called when the navigation is complete.
   * @see https://fburl.com/rtys6jlb
-@@ -1589,6 +1674,94 @@ - (void)webView:(WKWebView *)webView
+@@ -1589,6 +1674,102 @@ - (void)webView:(WKWebView *)webView
    if (_onLoadingFinish) {
      _onLoadingFinish([self baseEvent]);
    }
@@ -303,6 +303,13 @@ index 3890426..f0e8bc9 100644
 +      break;
 +    }
 +  }
++#else
++  NSClipView *clip = self.enclosingScrollView.contentView;
++  if (clip != nil) {
++    NSRect visible = clip.bounds;
++    reading = [clip convertPoint:NSMakePoint(NSMinX(visible), clip.isFlipped ? NSMinY(visible) : NSMaxY(visible))
++                          toView:_webView].y;
++  }
 +#endif
 +  __weak RNCWebViewImpl *weakSelf = self;
 +  // Only app-sanitized image nodes change; the document, text, typography and scroll stay.
@@ -310,11 +317,12 @@ index 3890426..f0e8bc9 100644
 +  // the content at the top of its own scroll, and measures to its shrunk bottom, as the root never
 +  // measures shorter than the view. Only content that overflows, on either side, widens the body
 +  // to its widest content first, and content past the left edge moves into view with the rest; text
-+  // that wraps within the view keeps its normal layout. A refit to a new scale rewraps the text, so
-+  // the character at the reader's top is found first: a document taller than the view keeps it in
-+  // its own scroll, one that grows past the reader's 20,000pt cap scrolls by the excess, and the
-+  // measurement reports how far it moved for the reader.
-+  [_webView callAsyncJavaScript:@"globalThis.__unwiredRemoteRevision = revision;\nconst root = document.documentElement, body = document.body;\nif (zoom > 0 && body) body.style.setProperty('zoom', String(zoom));\nconst fitted = Boolean(body) && getComputedStyle(root).getPropertyValue('--unwired-fit').trim() === '1';\nconst before = globalThis.__unwiredFitScale ?? 1;\nlet mark = null;\nfor (let x = 1; fitted && !mark && x < window.innerWidth; x += 1) {\n  const range = document.caretRangeFromPoint(x, Math.min(Math.max(reading, 0), Math.max(window.innerHeight - 1, 0))), node = range && range.startContainer;\n  if (node && node.nodeType === Node.TEXT_NODE && range.startOffset < node.length && !node.parentElement.closest('[data-remote]')) {\n    range.setEnd(node, range.startOffset + 1);\n    mark = range;\n  }\n}\nconst from = mark ? mark.getBoundingClientRect().top : 0, capped = root.scrollHeight > window.innerHeight + 1;\nconst pending = [];\nfor (const element of document.querySelectorAll('[data-remote]')) {\n  const index = Number(element.dataset.remote), html = nodes[index];\n  if (typeof html !== 'string') continue;\n  const template = document.createElement('template');\n  template.innerHTML = html;\n  const next = template.content.firstElementChild;\n  if (template.content.childNodes.length !== 1 || !next || !['IMG', 'SPAN'].includes(next.tagName) || Number(next.dataset.remote) !== index) throw new Error('Invalid remote node');\n  if (next.tagName === 'IMG' && !next.getAttribute('src').startsWith('data:image/')) throw new Error('Nonlocal remote image');\n  if (element.outerHTML === next.outerHTML) {\n    if (element.tagName === 'IMG') pending.push(element.decode().catch(() => undefined));\n    continue;\n  }\n  element.replaceWith(next);\n  if (next.tagName === 'IMG') pending.push(next.decode().catch(() => undefined));\n}\nawait Promise.all(pending);\nif (globalThis.__unwiredRemoteRevision !== revision) return null;\nlet height = zoom > 0 ? Math.max(1, Math.ceil(Math.max(root.getBoundingClientRect().bottom, ...Array.from(root.getElementsByTagName('*'), (element) => element.getBoundingClientRect().bottom)) + window.scrollY)) : root.scrollHeight, shift = 0;\nif (fitted) {\n  for (const property of ['transform', 'width', 'min-width']) body.style.removeProperty(property);\n  const view = root.clientWidth;\n  const leftmost = () => Math.min(0, ...Array.from(body.getElementsByTagName('*'), (element) => element.getBoundingClientRect().left));\n  let left = leftmost();\n  if (root.scrollWidth > view || left < -0.5) {\n    body.style.setProperty('width', 'fit-content');\n    body.style.setProperty('min-width', '100%');\n    left = leftmost();\n  }\n  const offset = left < -0.5 ? -left : 0, wide = root.scrollWidth + offset;\n  const scale = wide > view ? Math.floor((view * 10000) / wide) / 10000 || view / wide : 1;\n  const zoom = parseFloat(getComputedStyle(body).zoom) || 1;\n  if (scale !== 1 || offset) body.style.setProperty('transform', 'translateX(' + (offset * scale) / zoom + 'px) scale(' + scale + ')');\n  globalThis.__unwiredFitScale = scale;\n  height = Math.max(1, Math.ceil(body.getBoundingClientRect().bottom + window.scrollY));\n  if (scale !== before) {\n    if (capped && height > window.innerHeight) window.scrollTo(window.scrollX, mark ? window.scrollY + mark.getBoundingClientRect().top - from : (window.scrollY * scale) / before);\n    else window.scrollTo(window.scrollX, mark && reading > 0 && reading < window.innerHeight ? Math.max(0, Math.min(window.scrollY + mark.getBoundingClientRect().top - from, height - cap)) : 0);\n    shift = mark ? mark.getBoundingClientRect().top - from : 0;\n  }\n}\nreturn [root.scrollWidth, height, Array.from(document.querySelectorAll('[data-remote]'), (element) => { const box = element.getBoundingClientRect(); return [Number(element.dataset.remote), box.top + window.scrollY, box.bottom + window.scrollY]; }), shift];"
++  // that wraps within the view keeps its normal layout. A refit or a zoom change to a new scale
++  // rewraps the text, so the character at the reader's top is found first: a document taller than the
++  // view keeps it in its own scroll, one that grows past the reader's 20,000pt cap scrolls by the
++  // excess, one that shrinks below the cap returns to its top, and the measurement reports how far it
++  // moved for the reader. A row without text keeps its point in the element there.
++  [_webView callAsyncJavaScript:@"globalThis.__unwiredRemoteRevision = revision;\nconst root = document.documentElement, body = document.body;\nconst fitted = Boolean(body) && getComputedStyle(root).getPropertyValue('--unwired-fit').trim() === '1';\nconst before = globalThis.__unwiredFitScale ?? 1, previous = (body && parseFloat(body.style.getPropertyValue('zoom'))) || 0;\nconst rezoomed = zoom > 0 && previous > 0 && previous !== zoom;\nlet mark = null;\nfor (let x = 1; (fitted || rezoomed) && !mark && x < window.innerWidth; x += 1) {\n  const range = document.caretRangeFromPoint(x, Math.min(Math.max(reading, 0), Math.max(window.innerHeight - 1, 0))), node = range && range.startContainer;\n  if (node && node.nodeType === Node.TEXT_NODE && range.startOffset < node.length && !node.parentElement.closest('[data-remote]')) {\n    range.setEnd(node, range.startOffset + 1);\n    mark = range;\n  }\n}\nconst row = Math.min(Math.max(reading, 0), Math.max(window.innerHeight - 1, 0));\nlet box = null;\nfor (let x = 1; (fitted || rezoomed) && !mark && !box && x < window.innerWidth; x += 1) {\n  const hit = document.elementFromPoint(x, row);\n  if (hit && hit !== root && hit !== body) box = hit.closest('[data-remote]') ?? hit;\n}\nconst part = box ? (row - box.getBoundingClientRect().top) / (box.getBoundingClientRect().height || 1) : 0, at = mark ? () => mark.getBoundingClientRect().top : box ? () => box.getBoundingClientRect().top + part * box.getBoundingClientRect().height : null;\nconst from = at ? at() : 0, capped = root.scrollHeight > window.innerHeight + 1;\nif (zoom > 0 && body) body.style.setProperty('zoom', String(zoom));\nconst pending = [];\nfor (const element of document.querySelectorAll('[data-remote]')) {\n  const index = Number(element.dataset.remote), html = nodes[index];\n  if (typeof html !== 'string') continue;\n  const template = document.createElement('template');\n  template.innerHTML = html;\n  const next = template.content.firstElementChild;\n  if (template.content.childNodes.length !== 1 || !next || !['IMG', 'SPAN'].includes(next.tagName) || Number(next.dataset.remote) !== index) throw new Error('Invalid remote node');\n  if (next.tagName === 'IMG' && !next.getAttribute('src').startsWith('data:image/')) throw new Error('Nonlocal remote image');\n  if (element.outerHTML === next.outerHTML) {\n    if (element.tagName === 'IMG') pending.push(element.decode().catch(() => undefined));\n    continue;\n  }\n  element.replaceWith(next);\n  if (box === element) box = next;\n  if (next.tagName === 'IMG') pending.push(next.decode().catch(() => undefined));\n}\nawait Promise.all(pending);\nif (globalThis.__unwiredRemoteRevision !== revision) return null;\nlet height = zoom > 0 ? Math.max(1, Math.ceil(Math.max(root.getBoundingClientRect().bottom, ...Array.from(root.getElementsByTagName('*'), (element) => element.getBoundingClientRect().bottom)) + window.scrollY)) : root.scrollHeight, shift = 0, rescaled = rezoomed, factor = rezoomed ? zoom / previous : 1;\nif (fitted) {\n  for (const property of ['transform', 'width', 'min-width']) body.style.removeProperty(property);\n  const view = root.clientWidth;\n  const leftmost = () => Math.min(0, ...Array.from(body.getElementsByTagName('*'), (element) => element.getBoundingClientRect().left));\n  let left = leftmost();\n  if (root.scrollWidth > view || left < -0.5) {\n    body.style.setProperty('width', 'fit-content');\n    body.style.setProperty('min-width', '100%');\n    left = leftmost();\n  }\n  const offset = left < -0.5 ? -left : 0, wide = root.scrollWidth + offset;\n  const scale = wide > view ? Math.floor((view * 10000) / wide) / 10000 || view / wide : 1;\n  const zoom = parseFloat(getComputedStyle(body).zoom) || 1;\n  if (scale !== 1 || offset) body.style.setProperty('transform', 'translateX(' + (offset * scale) / zoom + 'px) scale(' + scale + ')');\n  globalThis.__unwiredFitScale = scale;\n  height = Math.max(1, Math.ceil(body.getBoundingClientRect().bottom + window.scrollY));\n  rescaled ||= scale !== before;\n  factor *= scale / before;\n}\nif (rescaled) {\n  if (capped && height > window.innerHeight) window.scrollTo(window.scrollX, at ? window.scrollY + at() - from : window.scrollY * factor);\n  else window.scrollTo(window.scrollX, at && reading > 0 && reading < window.innerHeight ? Math.max(0, Math.min(window.scrollY + at() - from, height - cap)) : 0);\n  shift = at ? at() - from : 0;\n}\nreturn [root.scrollWidth, height, Array.from(document.querySelectorAll('[data-remote]'), (element) => { const box = element.getBoundingClientRect(); return [Number(element.dataset.remote), box.top + window.scrollY, box.bottom + window.scrollY]; }), shift];"
 +                      arguments:@{@"nodes": nodes, @"revision": @(revision), @"reading": @(reading), @"cap": @20000, @"zoom": @(_messageZoom)}
 +                        inFrame:nil
 +                 inContentWorld:WKContentWorld.defaultClientWorld
@@ -361,7 +369,7 @@ index 3890426..f0e8bc9 100644
  }
  
  - (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)cookieStore
-@@ -1844,6 +2017,13 @@ - (void)syncCookiesToWebView:(void (^)(void))completion {
+@@ -1844,6 +2025,13 @@ - (void)syncCookiesToWebView:(void (^)(void))completion {
  
  - (void)resetupScripts:(WKWebViewConfiguration *)wkWebViewConfig {
    [wkWebViewConfig.userContentController removeAllUserScripts];
@@ -390,7 +398,7 @@ index a510ffd..8bf7caf 100644
  RCT_EXPORT_VIEW_PROPERTY(injectedJavaScript, NSString)
  RCT_EXPORT_VIEW_PROPERTY(injectedJavaScriptBeforeContentLoaded, NSString)
 diff --git a/src/RNCWebViewNativeComponent.ts b/src/RNCWebViewNativeComponent.ts
-index ca3af15..fdd62f6 100644
+index ca3af15..e112390 100644
 --- a/src/RNCWebViewNativeComponent.ts
 +++ b/src/RNCWebViewNativeComponent.ts
 @@ -16,6 +16,14 @@ export type WebViewNativeEvent = Readonly<{
@@ -398,8 +406,8 @@ index ca3af15..fdd62f6 100644
    lockIdentifier: Double;
  }>;
 +// Product patch: the document size measured without page JavaScript, on Apple platforms too,
-+// with each blocked remote image placeholder's document offsets and how far a refit to a new
-+// scale moved the text at the reader's top within the view.
++// with each blocked remote image placeholder's document offsets and how far a refit or a zoom
++// change to a new scale moved the text at the reader's top within the view.
 +export type WebViewContentSizeEvent = Readonly<{
 +  contentSize: Readonly<{ width: Double; height: Double }>;
 +  remoteImages: { index: Int32; top: Double; bottom: Double }[];

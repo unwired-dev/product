@@ -94,7 +94,6 @@ import {
   useFitWideMessages,
   useMessageZoom,
   useShowsFormatted,
-  zoomedDocument,
 } from './reading.ts';
 import { useRemoteImages } from './remote-content.tsx';
 import { usePalette } from './theme.ts';
@@ -501,8 +500,9 @@ export function ReaderScrollView({
 // The sanitized document in an isolated WebKit view: no page JavaScript, non-persistent data,
 // no link previews, and every navigation cancelled. A chosen link goes to the confirmation.
 // The view stays hidden behind a placeholder until its first layout is measured. Blocked remote
-// images within one viewport of the visible range are reported as they come near. The document
-// takes the reader's Message Zoom and, with `fit`, shrinks a wider document to the view's width.
+// images within one viewport of the visible range are reported as they come near. The mounted
+// document takes the reader's Message Zoom in place, keeping the text being read where it is, and,
+// with `fit`, shrinks a wider document to the view's width.
 function RichDocument({
   rich,
   zoom,
@@ -524,12 +524,9 @@ function RichDocument({
   const [width, setWidth] = useState<number>();
   // oxlint-disable-next-line react/hook-use-state -- This mounted navigation keeps its original source.
   const [source] = useState(() => {
-    const html = zoomedDocument(
-      labelImagePlaceholders(
-        rich.initialDocument,
-        t('messageBody.imageNotLoaded'),
-      ),
-      zoom,
+    const html = labelImagePlaceholders(
+      rich.initialDocument,
+      t('messageBody.imageNotLoaded'),
     );
     return { html: fit ? fittedDocument(html) : html };
   });
@@ -543,7 +540,7 @@ function RichDocument({
   >([]);
   // How far the view has scrolled inside its document and its pinch zoom, and the check it reruns.
   const inner = useRef({ offset: 0, scale: 1 });
-  // The reader offset to restore once a refit's new height lays out.
+  // The reader offset to restore once a refit's or a zoom change's new height lays out.
   const anchor = useRef<number>(undefined);
   useLayoutEffect(() => {
     if (anchor.current !== undefined) {
@@ -554,7 +551,7 @@ function RichDocument({
   const near = useRef<() => void>(undefined);
   // The shown view's `layout`, advanced as soon as it is replaced so its late events are ignored.
   const live = useRef(0);
-  // An outgoing document, such as one replaced by a Message Zoom change, withdraws its images.
+  // An outgoing document, such as one replaced by a Fit Wide Messages change, withdraws its images.
   const withdraw = useRef(onNear);
   useEffect(() => {
     withdraw.current = onNear;
@@ -686,13 +683,13 @@ function RichDocument({
               apply();
               return;
             }
-            // A refit to a new scale keeps the text at the top of the reader in place.
+            // A refit or a zoom change to a new scale keeps the text at the top of the reader in place.
             container.current?.measureLayout(content, (_left, top) => {
               if (layout !== live.current) {
                 return;
               }
               const read = viewport.get().offset - top;
-              if (read > 0 && read < Math.min(height, heightCap)) {
+              if (read >= 0 && read < Math.min(height, heightCap)) {
                 const next =
                   top +
                   Math.max(
@@ -729,7 +726,12 @@ function RichDocument({
           scrollEnabled={height !== undefined && (height > heightCap || wide)}
           setSupportMultipleWindows={false}
           source={source}
-          nativeConfig={{ props: { remoteImageUpdates: rich.remote.updates } }}
+          nativeConfig={{
+            props: {
+              remoteImageUpdates: rich.remote.updates,
+              messageZoom: zoom,
+            },
+          }}
           style={[
             styles.rich,
             {
@@ -818,7 +820,7 @@ export function Presentation({
       ) : (
         <>
           <RichDocument
-            key={`${richKey}:${zoom}:${fit}`}
+            key={`${richKey}:${fit}`}
             rich={rich}
             zoom={zoom / 100}
             fit={fit}
