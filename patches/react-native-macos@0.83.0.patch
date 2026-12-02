@@ -1,3 +1,17 @@
+diff --git a/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m b/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
+index d716f199955e3b63f7e43dbc70e72f67223309a3..9d9dfb7e3f205ae75b7e8195128b852cd2c88bfd 100644
+--- a/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
++++ b/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
+@@ -54,6 +54,9 @@ - (instancetype)initWithFrame:(CGRect)frame
+     }
+     
+     _scrollView.documentView = _forwardingTextView;
++    // The text view sized itself to one line of the default font before the clip view took it as
++    // a flipped document, which left it that line (14pt) above the clip's top, clipping its text.
++    [_forwardingTextView setFrameOrigin:NSZeroPoint];
+     _scrollView.contentView.postsBoundsChangedNotifications = YES;
+     
+     // Enable the focus ring by default
 diff --git a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 index 6f332dc..cc43162 100644
 --- a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm

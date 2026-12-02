@@ -721,6 +721,8 @@ final class WindowTests: XCTestCase {
 
   private func composerSignature(appearance: String) throws {
     continueAfterFailure = false
+    // Typing into two text views and visiting Settings twice outlasts the 2-minute default under load.
+    executionTimeAllowance = 600
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
     let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
@@ -732,8 +734,10 @@ final class WindowTests: XCTestCase {
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
     performanceSetup(app, window: window)
+    // The #850 frames draw the New Message window, so the captures come from it.
+    var composer = window
     func attach(_ name: String) {
-      let attachment = XCTAttachment(screenshot: window.screenshot())
+      let attachment = XCTAttachment(screenshot: composer.screenshot())
       attachment.name = "\(name) (\(appearance))"
       attachment.lifetime = .keepAlways
       add(attachment)
@@ -762,14 +766,17 @@ final class WindowTests: XCTestCase {
     }
     sign(casey, "Casey Lee\n+420 601 234 567")
     window.buttons["New Message"].click()
-    let body = window.textViews.firstMatch
-    XCTAssertTrue(body.waitForExistence(timeout: 15))
     XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    window.buttons["Expand"].click()
+    composer = app.windows["composer-window-1"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15))
+    let body = composer.textViews.firstMatch
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
     body.click()
     body.typeText("Hi Maya,")
     app.typeKey(.return, modifierFlags: [])
     app.typeText("Thursday at 6 pm works for me.")
-    let from = window.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
+    let from = composer.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
       .firstMatch
     func send(from address: String) {
       from.click()
@@ -778,7 +785,11 @@ final class WindowTests: XCTestCase {
       item.click()
       waitUntil { from.label == "Send from \(address)" }
     }
-    let caseySignature = textView(window, "Signature for \(casey)")
+    // The New Message window does not expose the signature's labelled wrapper; its text names it.
+    func signature(_ text: String) -> XCUIElement {
+      composer.textViews.matching(NSPredicate(format: "value BEGINSWITH %@", text)).firstMatch
+    }
+    let caseySignature = signature("Casey Lee")
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 15))
     attach("S1 Signature inserted")
     // S4: an identity without a signature shows none; one Undo restores From and the signature.
@@ -791,7 +802,7 @@ final class WindowTests: XCTestCase {
     // S2: the identity's own signature replaces an unedited one.
     sign(other, "Other Person")
     send(from: other)
-    XCTAssertTrue(textView(window, "Signature for \(other)").waitForExistence(timeout: 10))
+    XCTAssertTrue(signature("Other Person").waitForExistence(timeout: 10))
     attach("S2 From changed, signature swapped")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
@@ -811,14 +822,14 @@ final class WindowTests: XCTestCase {
     app.typeKey(.upArrow, modifierFlags: .command)
     app.typeKey(.rightArrow, modifierFlags: .command)
     app.typeText(" · away until 2 December")
-    let edited = textView(window, "Edited signature")
+    let edited = signature("Casey Lee · away until 2 December")
     XCTAssertTrue(edited.waitForExistence(timeout: 10))
     send(from: other)
-    let replace = window.buttons["Replace Signature"]
+    let replace = composer.buttons["Replace Signature"]
     XCTAssertTrue(replace.waitForExistence(timeout: 10))
-    XCTAssertTrue(window.buttons["Keep Edited Signature"].exists)
+    XCTAssertTrue(composer.buttons["Keep Edited Signature"].exists)
     attach("S3 Edited signature kept")
-    window.buttons["Keep Edited Signature"].click()
+    composer.buttons["Keep Edited Signature"].click()
     XCTAssertTrue(replace.waitForNonExistence(timeout: 10))
     XCTAssertTrue(edited.exists)
   }

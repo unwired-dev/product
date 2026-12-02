@@ -242,6 +242,13 @@ never reports typed text, so the IMAP form's password never reaches JavaScript
 microsoft/react-native-macos#3141. The Mac IMAP Spam and Trash folder journey
 types into the password field.
 
+It also places a multiline `TextInput`'s text view at the top of its clip view.
+The text view sizes itself to one line of the default font before the clip view
+takes it as a flipped document, which left every multiline input's text 14pt
+above its top, cutting off the composer signature's first line (#3366). Remove
+this hunk once React Native macOS does the same. A multiline `TextInput` also
+insets its text by the smaller of its top and bottom padding, on both sides.
+
 Edit › Undo (Command-Z) does what the key Inbox window's Undo toast does after
 Archive, Trash, Move to Spam, Not Spam or Move ([#2188](https://github.com/unwired-dev/product/issues/2188)),
 and does nothing while the window offers no Undo. It is unavailable in Settings

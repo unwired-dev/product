@@ -932,7 +932,9 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 Settings › Signatures gives the Microsoft mailbox a two-line signature, which a New
-Message starts with under "Signature for casey@example.invalid". Changing From to
+Message starts with under "Signature for casey@example.invalid". The journey expands
+the Draft into its New Message window, which the #850 frames draw, and finds each
+signature by its text, since that window does not expose the labelled wrapper. Changing From to
 the Gmail mailbox, which has none, removes it, and one Command-Z restores From and
 the signature. Once the Gmail mailbox has a signature too, changing From swaps it
 in. Tab, or Down Arrow from the body's last line, moves from the body into the

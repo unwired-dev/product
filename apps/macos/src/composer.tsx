@@ -282,8 +282,9 @@ const styles = StyleSheet.create({
     paddingTop: spacing.m,
     paddingBottom: spacing.l,
   },
-  // The signature follows the body's text 14pt below it, as the #850 frames draw it.
-  signedBody: { flexGrow: 0, minHeight: 0, paddingBottom: 0 },
+  // The signature follows the body's text 14pt below it, as the #850 frames draw it. A Mac text
+  // view insets its text by the smaller of its top and bottom padding, so the bottom keeps 14.
+  signedBody: { flexGrow: 0, minHeight: 0, paddingBottom: 14 },
   // Why Send waits for a file still importing, above the body as R2 of #2092 draws it.
   sendReason: {
     ...textStyles.subheadline,
