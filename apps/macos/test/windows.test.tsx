@@ -4461,21 +4461,35 @@ describe('mac windows of different Mail Profiles', () => {
       showMailboxes(singleMailbox(createImapInbox(imap.native), alex));
       const before = await render(
         <WithWork>
-          <InboxWindow
-            windowId="before"
-            place="first"
-          />
+          <View>
+            <InboxWindow
+              windowId="before"
+              place="first"
+            />
+            <InboxWindow
+              windowId="beside"
+              place="second"
+            />
+          </View>
         </WithWork>,
       );
+      const first = within(before.getByTestId('inbox-window-before'));
       await fireEvent.press(
-        await before.findByRole('button', { name: /^Receipts\. In/u }),
+        await first.findByRole('button', { name: /^Receipts\. In/u }),
       );
       await fireEvent.press(
-        await before.findByRole('button', { name: /Filed invoice/u }),
+        await first.findByRole('button', { name: /Filed invoice/u }),
       );
       await expect(
-        before.findByText('Your receipt is attached.'),
+        first.findByText('Your receipt is attached.'),
       ).resolves.toBeVisible();
+      const second = within(before.getByTestId('inbox-window-beside'));
+      await fireEvent.press(
+        await second.findByRole('button', { name: /Garden plan/u }),
+      );
+      await expect(windowPlaces.read(account, 'second')).resolves.toMatchObject(
+        { selected: { mailbox: alex } },
+      );
       await before.unmount();
       await expect(windowPlaces.read(account, 'first')).resolves.toMatchObject({
         profile: defaultProfile,
@@ -4506,6 +4520,11 @@ describe('mac windows of different Mail Profiles', () => {
               place="first"
             />
             <InboxWindow
+              windowId="second"
+              profile={defaultProfile}
+              place="second"
+            />
+            <InboxWindow
               windowId="missing"
               profile={defaultProfile}
               place="gone"
@@ -4524,6 +4543,11 @@ describe('mac windows of different Mail Profiles', () => {
         restored.findByText('Your receipt is attached.'),
       ).resolves.toBeVisible();
       expect(restored.getByRole('header', { name: 'Receipts' })).toBeVisible();
+      // The second window shows its own message in All Inboxes.
+      const restoredSecond = within(app.getByTestId('inbox-window-second'));
+      await expect(
+        restoredSecond.findByRole('header', { name: 'Garden plan' }),
+      ).resolves.toBeVisible();
       // A message that has gone leaves nothing selected.
       const missing = within(app.getByTestId('inbox-window-missing'));
       await expect(
