@@ -269,6 +269,8 @@ const styles = StyleSheet.create({
   },
   notice: { ...textStyles.body },
   review: { paddingHorizontal: fieldInset, paddingTop: spacing.m },
+  // A Writing tools card sits at the body inset, 20pt below the format bar, as in the #806 frames.
+  assistanceReview: { paddingHorizontal: bodyInset, paddingTop: spacing.xl },
   body: {
     ...textStyles.reading.body,
     flexGrow: 1,
@@ -2465,6 +2467,10 @@ export const retires = (
   captured.profile !== profile ||
   !sameDraftAssistanceSource(captured.draft, draft, captured.purpose) ||
   (captured.purpose === 'translate' ? translation : assistance) === undefined;
+
+// A Draft translation keeps the field inset; a Writing tools card takes its frames' place.
+const reviewStyle = (purpose: CapturedDraftText['purpose']) =>
+  purpose === 'translate' ? styles.review : styles.assistanceReview;
 
 // The review panel for captured Draft text, while its framework is enabled.
 export function CapturedAssistance({
@@ -5519,7 +5525,7 @@ function Editor({
           }}
         />
         {captured === undefined ? null : (
-          <View style={styles.review}>
+          <View style={reviewStyle(captured.purpose)}>
             <CapturedAssistance
               key={captured.id}
               captured={captured}
@@ -5537,7 +5543,7 @@ function Editor({
           </View>
         )}
         {dropped === undefined ? null : (
-          <View style={styles.review}>
+          <View style={styles.assistanceReview}>
             <DroppedAssistance
               purpose={dropped}
               rewritable={canRewrite(draft.body, selection)}

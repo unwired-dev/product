@@ -31,11 +31,13 @@ import { useMailAssistanceLifetime } from './mail-assistance-lifetime.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
+  // The Rewrite Review card of the #806 frames: a fill without a rim.
   panel: {
-    gap: spacing.s,
-    padding: spacing.l,
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: spacing.m,
+    borderRadius: radius.cardMac,
+    borderCurve: 'continuous',
   },
   row: {
     flexDirection: 'row',
@@ -354,6 +356,7 @@ function Status({
     <OnDeviceMarker
       compact
       header
+      caption
       label={t('common.onDeviceMarker', {
         kind: t(`assistance.${purpose}Title`),
       })}
@@ -527,7 +530,6 @@ export function DraftAssistance({
       style={[
         styles.panel,
         {
-          borderColor: colors.separator,
           backgroundColor:
             state.kind === 'ready' || clarification
               ? colors.onDeviceSurface
@@ -597,15 +599,10 @@ export function DroppedAssistance({
   return (
     <View
       accessibilityLabel={t(`assistance.${purpose}Title`)}
-      style={[
-        styles.panel,
-        {
-          borderColor: colors.separator,
-          backgroundColor: colors.onDeviceSurface,
-        },
-      ]}>
+      style={[styles.panel, { backgroundColor: colors.onDeviceSurface }]}>
       <OnDeviceMarker
         compact
+        caption
         label={t('common.onDeviceMarker', {
           kind: t(`assistance.${purpose}Title`),
         })}

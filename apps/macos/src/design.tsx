@@ -182,6 +182,7 @@ const styles = StyleSheet.create({
   marker: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
   compactMarker: { alignItems: 'center' },
   markerText: { ...textStyles.subheadline, flex: 1 },
+  captionMarker: { ...textStyles.caption1Emphasized },
   notice: {
     gap: spacing.s,
     paddingHorizontal: spacing.m,
@@ -1056,17 +1057,23 @@ export function BackButton({
 
 // The existing disclosure stays beside unaccepted assistance output and disappears with it. A
 // Settings section header and a result card's header take the compact one, its lock sized to the
-// 11/14 text.
+// 11/14 text; a Writing tools card's header takes the frames' Caption 1 Emphasized instead.
 export function OnDeviceMarker({
   label,
   compact = false,
   header = false,
+  caption = false,
 }: {
   readonly label: string;
   readonly compact?: boolean;
   readonly header?: boolean;
+  readonly caption?: boolean;
 }) {
   const colors = usePalette();
+  let symbol = compact ? 9 : 16;
+  if (caption) {
+    symbol = 11;
+  }
   return (
     <View
       accessible
@@ -1076,11 +1083,15 @@ export function OnDeviceMarker({
       <SFSymbol
         name="cpu"
         color={colors.onDeviceInk}
-        size={compact ? 9 : 16}
+        size={symbol}
       />
       <Text
         selectable
-        style={[styles.markerText, { color: colors.onDeviceInk }]}>
+        style={[
+          styles.markerText,
+          caption && styles.captionMarker,
+          { color: colors.onDeviceInk },
+        ]}>
         {label}
       </Text>
     </View>
