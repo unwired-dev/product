@@ -220,8 +220,13 @@ export function useReducedMotion() {
 export function useMenuMotion(
   open: boolean,
   kind: 'menu' | 'drop',
-  from = 0.95,
-  onOpened?: () => void,
+  {
+    from = 0.95,
+    onOpened,
+  }: {
+    readonly from?: number | undefined;
+    readonly onOpened?: (() => void) | undefined;
+  } = {},
 ) {
   const [shown, setShown] = useState(open);
   const progress = useMemo(() => new Animated.Value(0), []);
@@ -726,7 +731,7 @@ export function GlassPanel({
   readonly onOpened?: () => void;
 }) {
   const colors = usePalette();
-  const motion = useMenuMotion(open, 'menu', from, onOpened);
+  const motion = useMenuMotion(open, 'menu', { from, onOpened });
   const [frame, setFrame] = useState<LayoutRectangle>();
   if (!motion.shown) {
     return null;

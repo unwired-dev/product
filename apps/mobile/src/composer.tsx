@@ -2649,6 +2649,7 @@ export function CloseQuestion({
 }) {
   const { t } = useLocalization();
   const layer = useRef<ViewInstance>(null);
+  const settled = useRef(false);
   const [at, setAt] = useState<Readonly<{ left: number; top: number }>>();
   const [opened, setOpened] = useState(false);
   if (opened && !open) {
@@ -2657,6 +2658,7 @@ export function CloseQuestion({
   // Measured as it opens, so the panel covers Close wherever its header placed it.
   useLayoutEffect(() => {
     if (open) {
+      settled.current = false;
       anchor.current?.measureInWindow((x, y) => {
         layer.current?.measureInWindow((left, top) => {
           setAt({ left: x - left, top: y - top });
@@ -2664,9 +2666,11 @@ export function CloseQuestion({
       });
     }
   }, [anchor, open]);
-  // A press the system delivers once the question starts to close does nothing.
-  const answer = (run: () => void) => () => {
-    if (open) {
+  // The first answer settles the question at once: a press delivered with it, or as it closes,
+  // does nothing.
+  const answer = (run: () => void) => {
+    if (open && !settled.current) {
+      settled.current = true;
       run();
     }
   };
@@ -2674,7 +2678,9 @@ export function CloseQuestion({
     <View
       ref={layer}
       accessibilityViewIsModal={open}
-      onAccessibilityEscape={onCancel}
+      onAccessibilityEscape={() => {
+        answer(onCancel);
+      }}
       pointerEvents={open ? 'auto' : 'none'}
       style={styles.closeQuestion}>
       {open ? (
@@ -2682,7 +2688,9 @@ export function CloseQuestion({
         <Pressable
           accessibilityLabel={t('drafts.keepEditing')}
           accessibilityRole="button"
-          onPress={onCancel}
+          onPress={() => {
+            answer(onCancel);
+          }}
           style={StyleSheet.absoluteFill}
         />
       ) : null}
@@ -2706,11 +2714,15 @@ export function CloseQuestion({
           <CloseChoice
             destructive
             label={t('drafts.deleteDraft')}
-            onPress={answer(onDelete)}
+            onPress={() => {
+              answer(onDelete);
+            }}
           />
           <CloseChoice
             label={t('drafts.saveDraft')}
-            onPress={answer(onSave)}
+            onPress={() => {
+              answer(onSave);
+            }}
           />
         </GlassPanel>
       </View>

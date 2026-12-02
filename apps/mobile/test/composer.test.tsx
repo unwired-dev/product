@@ -77,7 +77,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 
 import { redirectSystemPath } from '../app/+native-intent.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
-import { ComposerLayoutContext } from '../src/composer.tsx';
+import { CloseQuestion, ComposerLayoutContext } from '../src/composer.tsx';
 import { DraftComposer } from '../src/evaluation-composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
 import {
@@ -3030,6 +3030,35 @@ describe('composing Drafts', () => {
     await press('Close');
     expect(screen.queryByLabelText('Subject')).toBeNull();
     expect(subjects()).toStrictEqual([]);
+  });
+
+  it('answers the Close question once when Keep Editing and an answer arrive together', async () => {
+    expect.hasAssertions();
+    const remove = jest.fn();
+    function Question() {
+      const [open, setOpen] = useState(true);
+      return (
+        <CloseQuestion
+          open={open}
+          anchor={{ current: null }}
+          onCancel={() => {
+            setOpen(false);
+          }}
+          onDelete={remove}
+          onSave={remove}
+        />
+      );
+    }
+    await render(<Question />);
+    const keepEditing = screen.getByRole('button', { name: 'Keep Editing' });
+    const deleteDraft = screen.getByRole('button', { name: 'Delete Draft' });
+    // One touch batch delivers both presses before React renders the closed question.
+    await act(() => {
+      keepEditing.props.onClick({ nativeEvent: {} });
+      deleteDraft.props.onClick({ nativeEvent: {} });
+    });
+    expect(screen.queryByRole('button', { name: 'Keep Editing' })).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   // The password repair opens Settings on Email Accounts; both name the window's Mail Profile.
