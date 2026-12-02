@@ -642,11 +642,13 @@ form accessories, keyboards, status bar).
 - **Draft assistance panels:** Rewrite, Translate and Suggest Reply show progress,
   Cancel, Keep Original and Replace Text, Replace Selection or Use Reply, per
   [Draft assistance](docs/draft-assistance.md#behavior) and
-  [Draft translation](docs/message-translation.md#behavior). On iPhone a panel
-  is an `on-device/surface` card at the body's inset, 14pt padding, 10pt between
-  its parts (14pt above a clarification's Try Again and Close) and 18pt corners, without a rim, its message Body 17/22; on iPad it is
+  [Draft translation](docs/message-translation.md#behavior). All sit at the
+  body's inset above the text. On iPhone a Writing tools card (Rewrite Review,
+  clarification, dropped result) is an `on-device/surface` card with 14pt
+  padding, 10pt between its parts (14pt above a clarification's Try Again and
+  Close) and 18pt corners, without a rim, its message Body 17/22; on iPad it is
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
-  and its message 17/25. The
+  and its message 17/25. Draft Translate keeps its rimmed panel. The
   [Response Assistance](docs/domain/assistance.md) chooser's options and previews
   follow the
   [assistance requirements](docs/product/assistance.md#assistance-inputs-previews-and-acceptance).
