@@ -859,8 +859,9 @@ export function createGraphReader(
     };
   });
 
-  // A Thread's messages in every folder, labeled as search results are. Graph orders no filtered
-  // read of a conversation, so a Thread longer than one read is incomplete.
+  // A Thread's messages in every folder, labeled as search results are; none when Graph finds no
+  // such conversation. Graph orders no filtered read of a conversation, so a Thread longer than one
+  // read is incomplete.
   const thread = Effect.fnUntraced(function* (
     scope: MailboxScope,
     threadId: string,
@@ -872,6 +873,9 @@ export function createGraphReader(
       graphThread(threadId, threadLimit),
       decodeGraphSearch,
     );
+    if (page.value.length === 0) {
+      return Option.none<ThreadRead>();
+    }
     const roles = yield* folderRoles(scope);
     return Option.some<ThreadRead>({
       messages: page.value.map((message) => placedMessage(message, roles)),

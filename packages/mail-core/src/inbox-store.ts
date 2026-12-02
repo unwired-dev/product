@@ -4555,13 +4555,14 @@ export function createInboxStore(
               return undefined;
             }
             // A Thread never spans another Thread identity, whatever the provider answers, and
-            // leaves out Spam and Trash, as search does.
+            // leaves out Spam and Trash, as search does, also for a message held from before.
             for (const message of read.value.messages) {
-              if (
-                message.threadId === threadId &&
-                !message.labels?.some((label) => hiddenLabels.has(label))
-              ) {
-                found.set(message.id, message);
+              if (message.threadId === threadId) {
+                if (message.labels?.some((label) => hiddenLabels.has(label))) {
+                  found.delete(message.id);
+                } else {
+                  found.set(message.id, message);
+                }
               }
             }
             publish(render());

@@ -109,6 +109,67 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
 
+  it('drops a held message of the Thread that moved to Trash', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const earlier = gmail.deliver({ thread: 'f6' });
+    const opened = gmail.deliver({ thread: 'f6' });
+    gmail.archive(earlier);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier]);
+
+    gmail.setLabel(earlier, 'TRASH', true);
+    await inbox.findThread(opened);
+
+    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+  });
+
+  it('holds nothing from a Thread read that answers after the Inbox closed', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const earlier = gmail.deliver({ thread: 'g7' });
+    const opened = gmail.deliver({ thread: 'g7' });
+    gmail.archive(earlier);
+    const { promise: released, resolve: release } =
+      Promise.withResolvers<undefined>();
+    const inbox = createInboxStore({
+      ...gmail.native,
+      gmailRequest: async (path, query, request) => {
+        const answer = await gmail.native.gmailRequest(path, query, request);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Thread read waits.
+        if (path === 'threads/g7') {
+          await released;
+        }
+        return answer;
+      },
+    });
+    await inbox.load();
+
+    const reading = inbox.findThread(opened);
+    await vi.waitFor(() => {
+      expect(gmail.requests.map(({ path }) => path)).toContain('threads/g7');
+    });
+    inbox.forget();
+    release(undefined);
+
+    await expect(reading).resolves.toBeUndefined();
+  });
+
+  it('reads nothing of a Microsoft conversation Graph no longer has', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const opened = graph.deliver({ conversation: 'AAQk-z=' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    graph.purge(opened);
+
+    await expect(inbox.findThread(opened)).resolves.toBeUndefined();
+  });
+
   it('holds a Microsoft conversation’s messages from every folder', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 50 });
