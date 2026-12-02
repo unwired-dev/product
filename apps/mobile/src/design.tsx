@@ -342,11 +342,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   monogramText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
-  marker: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
-  // iPhone's On Device Marker is Caption 1 Emphasized.
+  marker: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs * (ipad ? ipadListScale : 1),
+  },
+  // iPhone's On Device Marker is Caption 1 Emphasized; iPad's is the Mac's 10/13 medium at 1.15×,
+  // rounded to whole points.
   markerText: {
-    ...(iphone ? { ...textStyles.caption1Emphasized } : textStyles.footnote),
+    ...(ipad
+      ? { fontSize: 12, lineHeight: 15, fontWeight: '500' }
+      : textStyles.caption1Emphasized),
     flex: 1,
+  },
+  // Centres the symbol on the label's first line.
+  markerSymbol: {
+    height: ipad ? 15 : textStyles.caption1Emphasized.lineHeight,
+    justifyContent: 'center',
   },
   // A 48pt glass capsule; a message that wraps grows it to 64pt, 12pt above and below.
   toast: {
@@ -1197,6 +1209,9 @@ export function Button({
 
 // The existing disclosure stays beside unaccepted assistance output and disappears with it. A
 // result's marker heads its card.
+// The frames' 13pt `cpu` on iPhone and 12.4pt on iPad, the Mac's 10.8pt at 1.15×.
+const markerSymbolSize = ipad ? 12.5 : 13;
+
 export function OnDeviceMarker({
   label,
   header = false,
@@ -1211,10 +1226,13 @@ export function OnDeviceMarker({
       accessibilityLabel={label}
       accessibilityRole={header ? 'header' : undefined}
       style={styles.marker}>
-      <SFSymbol
-        name="cpu"
-        color={colors.onDeviceInk}
-      />
+      <View style={styles.markerSymbol}>
+        <SFSymbol
+          name="cpu"
+          size={markerSymbolSize}
+          color={colors.onDeviceInk}
+        />
+      </View>
       <Text
         selectable
         style={[styles.markerText, { color: colors.onDeviceInk }]}>
