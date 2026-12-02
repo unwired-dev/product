@@ -194,6 +194,8 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // Saved files a Draft is still copying, by file, and the discards that wait for those copies.
   const holds = new Map<string, number>();
   const waiting = new Map<string, Readonly<{ scope: S; file: string }>>();
+  // Previews and share sheets the system has not shown yet, by attachment.
+  const presenting = new Map<string, Promise<void>>();
   const discardSaved = (
     saved: Readonly<{ scope: S; file: string }> | undefined,
   ) => {
@@ -479,12 +481,26 @@ export function createAttachmentDownloads<S extends Scope, E>(
         abort?.abort();
       }
     },
-    // Opens the system Attachment Preview or share sheet for a Downloaded Attachment.
+    // Opens the system Attachment Preview or share sheet for a Downloaded Attachment. Another Open
+    // or Share before the system shows it waits for that one instead of stacking a second.
     presentAttachment: (
       id: string,
       locator: string,
       action: 'open' | 'share',
-    ) => runLogged(present(id, locator, action).pipe(Effect.asVoid)),
+    ) => {
+      const key = attachmentKey(id, locator);
+      const pending = presenting.get(key);
+      if (pending !== undefined) {
+        return pending;
+      }
+      const shown = runLogged(
+        present(id, locator, action).pipe(Effect.asVoid),
+      ).finally(() => {
+        presenting.delete(key);
+      });
+      presenting.set(key, shown);
+      return shown;
+    },
     // Saves a copy of a Downloaded Attachment where the person chooses. Resolves the saved copy,
     // 'cancelled', the chosen folder when writing there failed, or 'failed' when nothing was saved
     // for another reason.

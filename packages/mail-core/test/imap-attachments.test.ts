@@ -96,6 +96,7 @@ const setup = async () => {
   };
   return {
     imap,
+    native,
     inbox,
     idOf,
     open,
@@ -197,6 +198,45 @@ describe('imap received attachments', () => {
     expect(held).toMatchObject({ generation: 'generation-2' });
     held?.release();
     expect([...imap.files.savedFiles.keys()]).not.toContain(old);
+    release();
+  });
+
+  it('shows one preview when Open is tapped again before the first preview appears', async () => {
+    expect.hasAssertions();
+    const { imap, native, inbox, open } = await setup();
+    const { id, release } = await open('Report');
+    await inbox.downloadAttachment(id, '0.1');
+    // The system is still presenting the first preview, as on a device under heavy load.
+    const show = native.presentAttachment;
+    const shown: Array<() => void> = [];
+    const presenting = vi
+      .spyOn(native, 'presentAttachment')
+      .mockImplementation(async (...request) => {
+        // oxlint-disable-next-line promise/avoid-new -- Hold the presentation until the test shows it.
+        await new Promise<void>((resolve) => {
+          shown.push(resolve);
+        });
+        return show(...request);
+      });
+    const first = inbox.presentAttachment(id, '0.1', 'open');
+    await vi.waitFor(() => {
+      expect(presenting).toHaveBeenCalledOnce();
+    });
+    const again = inbox.presentAttachment(id, '0.1', 'open');
+    const share = inbox.presentAttachment(id, '0.1', 'share');
+    for (const resume of shown.splice(0)) {
+      resume();
+    }
+    await Promise.all([first, again, share]);
+    expect(imap.files.presentations).toStrictEqual([
+      { name: 'report.pdf', action: 'open' },
+    ]);
+    expect(stateOf(inbox, id)).toStrictEqual({ kind: 'downloaded' });
+
+    // Once the preview is shown, Open presents the file again.
+    presenting.mockRestore();
+    await inbox.presentAttachment(id, '0.1', 'open');
+    expect(imap.files.presentations).toHaveLength(2);
     release();
   });
 
