@@ -1120,6 +1120,15 @@ iPhone's in the Format panel and iPad's on the format bar, is off there and **Ou
 Outdent moves the item out and one **Undo** nests it again. The capture "Nested list" is named with
 the appearance.
 
+`testRecipientSuggestions` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testRecipientSuggestions` on iPhone and iPad. Its Recipient Suggestions rows are
+system buttons ([#3282](https://github.com/unwired-dev/product/issues/3282)). In a New Message, `ro`
+typed in To lists Rowan Hale. A short drag that starts on the row and is released early adds nobody
+and keeps the composer where it was; a tap adds Rowan to To and keeps To focused with the keyboard
+up. In the body, `Hi @ro` lists Rowan, now in To, and a tap writes `Hi Rowan Hale`. The captures
+"Recipient Suggestions", "Recipient Suggestion added" and "Body Recipient Suggestions" are named with
+the appearance.
+
 `testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with
 `UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
 ([#3261](https://github.com/unwired-dev/product/issues/3261)). After signing in, a New Message body

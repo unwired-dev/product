@@ -15,7 +15,9 @@ import {
   disabled as inactive,
   presentationDetents,
   presentationDragIndicator,
+  accessibilityHint as spokenHint,
   accessibilityLabel as spokenLabel,
+  accessibilityValue as spokenValue,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { spacing, typography } from '@private-email/mail-core/theme';
@@ -24,7 +26,6 @@ import {
   ActivityIndicator,
   Animated,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -64,15 +65,19 @@ const styles = StyleSheet.create({
     paddingTop: 0,
     paddingBottom: 0,
   },
-  progressAction: {
-    minHeight: 44,
-    paddingTop: 10,
+  progressLabel: {
+    paddingVertical: 10,
+  },
+  progressMeasured: {
     paddingBottom: 12,
   },
   // Without a bar, a 44pt target around the one line, without growing the 40pt capsule.
   progressLine: {
     marginVertical: -2,
-    paddingBottom: 10,
+  },
+  // A capsule button's 44pt target.
+  label: {
+    minHeight: 44,
     justifyContent: 'center',
   },
   status: {
@@ -87,9 +92,7 @@ const styles = StyleSheet.create({
   },
   // A 44pt target around a 17pt label, without growing the capsule.
   action: {
-    minHeight: 44,
     marginVertical: -14,
-    justifyContent: 'center',
   },
   actionLabel: {
     ...typography.ios.footnote,
@@ -121,10 +124,9 @@ const styles = StyleSheet.create({
   pausedText: {
     flexShrink: 1,
   },
-  // A 44pt target within the 48pt capsule.
+  // Wraps within the capsule.
   pausedStatus: {
     flexShrink: 1,
-    minHeight: 44,
   },
   // Leaves the message room at the largest text sizes, wrapping instead.
   tryAgain: {
@@ -489,6 +491,7 @@ export function SyncStatusCapsule({
   // takes the capsule's width, so it would otherwise overflow and be clipped by the list (#2484).
   const [room, setRoom] = useState(capsuleWidth);
   const width = Math.min(capsuleWidth, room);
+  const { fontScale } = useWindowDimensions();
   const status = syncStatusOf(shown);
   const waited = useWaited(status?.kind === 'progress');
   const [retrying, setRetrying] = useState(false);
@@ -546,7 +549,11 @@ export function SyncStatusCapsule({
         motion.style,
       ]}>
       <Glass cornerRadius={height / 2} />
+      {/* A hosted label keeps its old size in another state or at another text size or width, and
+          the paused one, which hugs its text, in other text: fresh hosts measure it again. A
+          percentage that ticks keeps its button. */}
       <CapsuleStatus
+        key={`${fontScale} ${width} ${said.kind === 'paused' ? said.spoken : said.kind} ${said.percent === undefined}`}
         said={said}
         onShowDetails={() => {
           setDetails(true);
@@ -635,6 +642,63 @@ function Presenter({
   );
 }
 
+// One of the capsule's buttons: the system button, with its content as its label (#3262).
+function CapsuleButton({
+  modifiers,
+  hugs = false,
+  onPress,
+  style,
+  children,
+}: {
+  readonly modifiers: NonNullable<
+    Parameters<typeof SwiftUIButton>[0]['modifiers']
+  >;
+  // Takes its content's width, within its frame, instead of filling it.
+  readonly hugs?: boolean;
+  readonly onPress: () => void;
+  readonly style: Parameters<typeof Host>[0]['style'];
+  readonly children: ReactNode;
+}) {
+  const matched = hugs ? true : { vertical: true };
+  // A label that fills its frame is measured at the frame's width, once known: Try Again takes its
+  // share of the row after the message's first measure, and a host never narrows its label.
+  const [filled, setFilled] = useState(0);
+  return (
+    <View
+      style={style}
+      onLayout={
+        hugs
+          ? undefined
+          : ({ nativeEvent }) => {
+              setFilled(Math.round(nativeEvent.layout.width));
+            }
+      }>
+      {/* The capsule already clears the safe area; a second inset would move the label. */}
+      <Host
+        key={hugs ? undefined : filled}
+        ignoreSafeArea="all"
+        matchContents={matched}>
+        <SwiftUIButton
+          onPress={onPress}
+          modifiers={[buttonStyle('plain'), ...modifiers]}>
+          <RNHostView
+            boundedByHost={hugs}
+            matchContents={matched}>
+            <View
+              accessibilityElementsHidden
+              style={[
+                styles.label,
+                !hugs && filled > 0 && { minWidth: filled, maxWidth: filled },
+              ]}>
+              {children}
+            </View>
+          </RNHostView>
+        </SwiftUIButton>
+      </Host>
+    </View>
+  );
+}
+
 // The capsule's one line: a failure with its Try Again, or progress with a bar while measurable.
 function CapsuleStatus({
   said,
@@ -645,99 +709,105 @@ function CapsuleStatus({
   readonly onShowDetails: () => void;
   readonly onTryAgain: () => void;
 }) {
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const colors = usePalette();
+  const spoken = [
+    spokenLabel(said.spoken ?? said.label),
+    spokenHint(t('syncStatus.showDetails')),
+  ];
   if (said.kind === 'paused') {
     return (
-      <Pressable
-        accessibilityHint={t('syncStatus.showDetails')}
-        accessibilityLabel={said.spoken}
-        accessibilityRole="button"
+      <CapsuleButton
+        hugs
+        modifiers={spoken}
         onPress={onShowDetails}
-        style={[styles.status, styles.pausedStatus]}>
-        <View style={styles.pausedIcon}>
-          <SFSymbol
-            name="clock"
-            color={colors.statusWarning}
-            size={20}
-          />
-        </View>
-        <View style={styles.pausedText}>
-          <Text style={[styles.pausedLabel, { color: colors.textPrimary }]}>
-            {said.label}
-          </Text>
-          {said.detail === undefined ? null : (
-            <Text style={[styles.pausedDetail, { color: colors.accentInk }]}>
-              {said.detail}
+        style={styles.pausedStatus}>
+        <View style={styles.status}>
+          <View style={styles.pausedIcon}>
+            <SFSymbol
+              name="clock"
+              color={colors.statusWarning}
+              size={20}
+            />
+          </View>
+          <View style={styles.pausedText}>
+            <Text style={[styles.pausedLabel, { color: colors.textPrimary }]}>
+              {said.label}
             </Text>
-          )}
+            {said.detail === undefined ? null : (
+              <Text style={[styles.pausedDetail, { color: colors.accentInk }]}>
+                {said.detail}
+              </Text>
+            )}
+          </View>
         </View>
-      </Pressable>
+      </CapsuleButton>
     );
   }
   return said.kind === 'attention' ? (
     <View style={styles.status}>
-      <Pressable
-        accessibilityHint={t('syncStatus.showDetails')}
-        accessibilityLabel={said.label}
-        accessibilityRole="button"
+      <CapsuleButton
+        modifiers={spoken}
         onPress={onShowDetails}
-        style={[styles.status, styles.action, { flex: 1 }]}>
-        <SFSymbol
-          name="exclamationmark.triangle.fill"
-          color={colors.statusWarning}
-        />
-        {/* Each button names itself: inside the popover's SwiftUI host its text would otherwise
-            stay a separate element too small to press (#2484). */}
-        <Text
-          accessible={false}
-          style={[styles.message, { color: colors.textPrimary }]}>
-          {said.label}
-        </Text>
-      </Pressable>
-      <Pressable
-        accessibilityLabel={t('syncStatus.tryAgain')}
-        accessibilityRole="button"
+        style={[styles.action, { flex: 1 }]}>
+        <View style={styles.status}>
+          <SFSymbol
+            name="exclamationmark.triangle.fill"
+            color={colors.statusWarning}
+          />
+          <Text style={[styles.message, { color: colors.textPrimary }]}>
+            {said.label}
+          </Text>
+        </View>
+      </CapsuleButton>
+      <CapsuleButton
+        hugs
+        modifiers={[spokenLabel(t('syncStatus.tryAgain'))]}
         onPress={onTryAgain}
         style={[styles.action, styles.tryAgain]}>
-        <Text
-          accessible={false}
-          style={[styles.actionLabel, { color: colors.accentInk }]}>
+        <Text style={[styles.actionLabel, { color: colors.accentInk }]}>
           {t('syncStatus.tryAgain')}
         </Text>
-      </Pressable>
+      </CapsuleButton>
     </View>
   ) : (
-    <Pressable
-      accessibilityHint={t('syncStatus.showDetails')}
-      accessibilityLabel={said.label}
-      accessibilityRole="button"
-      accessibilityValue={
-        said.percent === undefined
-          ? undefined
-          : { min: 0, max: 100, now: said.percent }
-      }
+    <CapsuleButton
+      modifiers={[
+        ...spoken,
+        ...(said.percent === undefined
+          ? []
+          : [
+              spokenValue(
+                new Intl.NumberFormat(settings.locale, {
+                  style: 'percent',
+                }).format(said.percent / 100),
+              ),
+            ]),
+      ]}
       onPress={onShowDetails}
-      style={[
-        styles.progressAction,
-        said.percent === undefined && styles.progressLine,
-      ]}>
-      <View style={styles.status}>
-        <ActivityIndicator
-          size="small"
-          color={colors.textSecondary}
-        />
-        <Text style={[styles.message, { color: colors.textPrimary }]}>
-          {said.label}
-        </Text>
+      style={said.percent === undefined ? styles.progressLine : undefined}>
+      <View
+        style={[
+          styles.progressLabel,
+          said.percent !== undefined && styles.progressMeasured,
+        ]}>
+        <View style={styles.status}>
+          <ActivityIndicator
+            size="small"
+            color={colors.textSecondary}
+          />
+          <Text style={[styles.message, { color: colors.textPrimary }]}>
+            {said.label}
+          </Text>
+        </View>
+        {said.percent === undefined ? null : (
+          <ProgressBar
+            percent={said.percent}
+            style={styles.track}
+          />
+        )}
       </View>
-      {said.percent === undefined ? null : (
-        <ProgressBar
-          percent={said.percent}
-          style={styles.track}
-        />
-      )}
-    </Pressable>
+    </CapsuleButton>
   );
 }
 
