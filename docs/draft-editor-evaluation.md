@@ -170,7 +170,8 @@ the current composer's:
 - **Assistance.** [Draft rewrites, generated drafts, reply suggestions](draft-assistance.md)
   and [Draft translation](message-translation.md) capture the selection or body the page
   last reported, through the same capture rules and review panels as the current
-  composer; a generated draft goes in at the end of that selection. On iPhone and iPad, choosing one ends editing in the page so the software
+  composer; a generated draft reads only its prompt and goes in at the end of that
+  selection. On iPhone and iPad, choosing one ends editing in the page so the software
   keyboard does not cover the review panel; the selection is kept. An accepted
   result replaces exactly the captured text in the page as
   one edit that one **Undo** reverts and **Redo** restores; surrounding formatting is

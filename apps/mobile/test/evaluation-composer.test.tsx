@@ -1052,27 +1052,40 @@ describe('the Tiptap evaluation composer', () => {
   });
 
   it.each([
-    ['compact', 'bottom-sheet'],
-    ['regular', 'popover'],
+    {
+      size: 'compact',
+      presenter: 'bottom-sheet',
+      otherSize: 'regular',
+      otherPresenter: 'popover',
+    },
+    {
+      size: 'regular',
+      presenter: 'popover',
+      otherSize: 'compact',
+      otherPresenter: 'bottom-sheet',
+    },
   ] as const)(
-    'generates a draft on %s from Writing tools and the Slash Command Menu and inserts it at the caret',
-    async (size, presenter) => {
+    'generates a draft on $size from Writing tools and the Slash Command Menu and inserts it at the caret',
+    async ({ size, presenter, otherSize, otherPresenter }) => {
       expect.hasAssertions();
       injectedScripts.length = 0;
       const mock = createMockMailSession('open-read-relaunch');
       const storage = createSyntheticDrafts(() => 'synthetic-product-account');
       const drafts = createDrafts(storage.native, registration);
-      await render(
-        <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
+      const ui = (layout: typeof size) => (
+        <ComposerLayoutContext
+          value={{ size: layout, avoidKeyboard: false, top: 0 }}>
           <AssistanceContext value={mock.assistance}>
             <App drafts={drafts} />
           </AssistanceContext>
-        </ComposerLayoutContext>,
+        </ComposerLayoutContext>
       );
+      await render(ui(size));
       await press('New Message');
       const { report, revision } = simulatedPage();
       const sent = (command: Command) => commandScript(command);
       const shown = () => screen.queryByTestId(presenter);
+      const prompt = () => screen.getByLabelText('What to write');
       const body = (text: string): SemanticDocument => [
         {
           kind: 'paragraph',
@@ -1094,10 +1107,18 @@ describe('the Tiptap evaluation composer', () => {
         'Generate a draft from a description of what to write',
       );
       expect(shown()).toBeOnTheScreen();
-      await fireEvent.changeText(
-        screen.getByLabelText('What to write'),
-        'thank Maya',
-      );
+      await fireEvent.changeText(prompt(), 'thank Maya');
+      // An open prompt keeps its text through a resize to the other layout and back.
+      await act(async () => {
+        await screen.rerender(ui(otherSize));
+      });
+      expect(screen.queryByTestId(otherPresenter)).toBeOnTheScreen();
+      expect(prompt()).toHaveDisplayValue('thank Maya');
+      await act(async () => {
+        await screen.rerender(ui(size));
+      });
+      expect(shown()).toBeOnTheScreen();
+      expect(prompt()).toHaveDisplayValue('thank Maya');
       await press('Generate a draft from this description');
       expect(shown()).toBeNull();
       // The page stops editing so the software keyboard does not cover the review.
@@ -1131,15 +1152,40 @@ describe('the Tiptap evaluation composer', () => {
         });
       }
       await press('Generate a Draft…');
+      const line = inserted.length + 1;
+      expect(injectedScripts.slice(-2)).toStrictEqual([
+        sent({
+          type: 'replace',
+          revision: revision(),
+          document: [...body(inserted), ...body('')],
+          selection: { start: line, end: line },
+        }),
+        sent({ type: 'menu', open: false }),
+      ]);
+      // The prompt opens once the page reports that the removal made the edit.
       expect(shown()).toBeNull();
       await report({
-        document: [...body(inserted), { kind: 'paragraph', spans: [] }],
-        selection: { start: inserted.length + 1, end: inserted.length + 1 },
+        document: [...body(inserted), ...body('')],
+        selection: { start: line, end: line },
         replaced: revision(),
       });
       expect(shown()).toBeOnTheScreen();
-      await press('Close Generate a Draft');
-      expect(shown()).toBeNull();
+      expect(prompt()).toHaveDisplayValue('');
+      await fireEvent.changeText(prompt(), 'thank Maya again');
+      await press('Generate a draft from this description');
+      await screen.findByText(syntheticRewrite);
+      await press('Insert this draft at the cursor');
+      expect(lastCommand()).toBe(
+        sent({
+          type: 'replace',
+          revision: revision(),
+          document: [...body(inserted), ...body(syntheticRewrite)],
+          selection: {
+            start: line + syntheticRewrite.length,
+            end: line + syntheticRewrite.length,
+          },
+        }),
+      );
     },
   );
 
