@@ -439,8 +439,11 @@ a slice of [#1728](https://github.com/unwired-dev/product/issues/1728)), in its 
 Mail group, zooms received formatted mail on iPhone and iPad. **Text Size** reads
 Follows iOS: app text, and plain-text messages, keep following Dynamic Type.
 **Message Zoom** offers Safari's page zoom levels from 50% to 300%, 100% by default.
-The reader adds the zoom to the sanitized document as the app's own CSS `zoom`, so
-the stored message and Drafts never change; WebKit's minimum font size still floors
+The reader applies the zoom to the mounted sanitized document as the app's own CSS `zoom`
+(the patched WebView's `messageZoom`, set by the isolated client-world measurement), so
+the stored message and Drafts never change, and an open reader follows a change in place,
+keeping the text at the top of the reader where it is as a refit does
+([#2684](https://github.com/unwired-dev/product/issues/2684)); WebKit's minimum font size still floors
 the smallest text below 100%. The zoom is a Device-Local Preference in this
 device's user defaults (`UnwiredMessageZoom`). **Fit Wide Messages to the Screen**
 ([#2485](https://github.com/unwired-dev/product/issues/2485)), on by default as in
@@ -456,12 +459,12 @@ widest content (`width:fit-content`, `min-width:100%`); text that wraps within
 the view keeps its size. The body's `transform` then scales the full span, content
 past the left edge included, to the view's width and moves it into view, or is
 removed, in the same navigation. The height reported is the shrunk body's bottom,
-since the root never measures shorter than the view. A refit to a new scale rewraps
+since the root never measures shorter than the view. A refit or a zoom change to a new scale rewraps
 the text, so the measurement first finds the character at the top of the reader's
 visible area, the first text across that row outside an image placeholder: a document taller than its view keeps that character in place in
 WebKit's own scroll, one that grows past the reader's 20,000-point height cap scrolls
-WebKit by the excess, and otherwise the measurement reports how far it moved, and the
-reader moves its offset by as much. The reader's WebView uses WebKit's mobile content
+WebKit by the excess, one that shrinks below the cap returns WebKit's scroll to its top, and the reader
+moves its offset by as far as the measurement reports the character moved. The reader's WebView uses WebKit's mobile content
 mode, so iPad, too, leaves a wide document to this fit instead of zooming it out
 with an unscaled height. The switch is kept in `UnwiredFitWideMessages`.
 
