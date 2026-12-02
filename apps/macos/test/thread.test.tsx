@@ -168,7 +168,9 @@ describe('mac thread reader', () => {
       bodies: screen
         .getAllByText(/^Body \d$/u)
         .map((body) => String(body.props.children)),
-      mailbox: screen.getByText(/^In alex@example\.invalid/u).props.children,
+      // As VoiceOver reads it.
+      mailbox: screen.getByLabelText(/^In alex@example\.invalid/u).props
+        .accessibilityLabel,
     }).toStrictEqual({
       html: 1,
       subject: 1,

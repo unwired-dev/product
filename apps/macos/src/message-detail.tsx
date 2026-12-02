@@ -750,11 +750,15 @@ function ThreadMessages({
     }
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
     // nothing.
+    const { height, extent, floor } = viewport.get();
     if (index === 0) {
       placed.current = opened;
+      // Newer messages gone from the Thread leave no reservation behind.
+      if (floor !== undefined) {
+        viewport.reserve(undefined);
+      }
       return;
     }
-    const { height, extent, floor } = viewport.get();
     if (floor !== offset) {
       viewport.reserve(offset);
     }
@@ -881,6 +885,32 @@ function ThreadMessage({
   );
 }
 
+// The mailbox a message is in, counting its Thread's messages when it has others. Plain text is
+// outside the accessibility tree, so VoiceOver reads the line from its wrapper.
+function MailboxLine({
+  address,
+  count,
+}: {
+  readonly address: string;
+  readonly count: number;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const line =
+    count > 1
+      ? t('message.inMailboxThread', { mailbox: address, count })
+      : t('inbox.inMailbox', { mailbox: address });
+  return (
+    <View
+      accessible
+      accessibilityLabel={line}>
+      <Text style={[styles.secondary, { color: colors.textSecondary }]}>
+        {line}
+      </Text>
+    </View>
+  );
+}
+
 function MailboxMessage({
   id,
   folder,
@@ -971,14 +1001,10 @@ function MailboxMessage({
               items={blockItems(message, connection ?? '', message.id)}
             />
             {address === undefined ? null : (
-              <Text style={[styles.secondary, { color: colors.textSecondary }]}>
-                {thread.length > 1
-                  ? t('message.inMailboxThread', {
-                      mailbox: address,
-                      count: thread.length,
-                    })
-                  : t('inbox.inMailbox', { mailbox: address })}
-              </Text>
+              <MailboxLine
+                address={address}
+                count={thread.length}
+              />
             )}
             {labelNames.length === 0 ? null : (
               <Text style={[styles.secondary, { color: colors.textSecondary }]}>
