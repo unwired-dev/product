@@ -20,6 +20,7 @@ import {
   unifiedFolders,
   unifiedMailbox,
 } from '@private-email/mail-core/mailboxes';
+import { pinnedThread } from '@private-email/mail-core/pins';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
@@ -565,5 +566,92 @@ describe('unified mailboxes across connections', () => {
       threadRows([...list.entries, ...list.entries]).map(({ count }) => count),
     ).toStrictEqual([1, 1, 3, 1, 1, 1]);
     expect(threadRows([])).toStrictEqual([]);
+  });
+
+  it('groups IMAP mail by the Thread its Message-IDs name, across folders but not connections', async () => {
+    expect.hasAssertions();
+    const { imap, stores } = await connections();
+    const other = createSyntheticImap({ address: 'other@example.invalid' });
+    other.addFolder('Sent Messages', ['sent']);
+    other.addFolder('Junk', ['junk']);
+    other.addFolder('Deleted Messages', ['trash']);
+    stores.push({
+      id: 'other',
+      provider: 'imap',
+      inbox: createImapInbox(other.native),
+    });
+    const root = '<plans.1@example.invalid>';
+    // The first message, a reply naming only it, and the person's reply filed in Sent.
+    imap.deliver('INBOX', {
+      subject: 'Plans',
+      messageId: root,
+      received: minute(1),
+    });
+    imap.deliver('INBOX', {
+      subject: 'Re: Plans',
+      messageId: '<plans.2@example.invalid>',
+      inReplyTo: root,
+      flags: [String.raw`\Seen`],
+      received: minute(3),
+    });
+    imap.deliver('Sent Messages', {
+      subject: 'Re: Plans, sent',
+      messageId: '<plans.3@example.invalid>',
+      inReplyTo: '<plans.2@example.invalid>',
+      firstReference: root,
+      flags: [String.raw`\Seen`],
+      received: minute(5),
+      recipients: ['sender@example.invalid'],
+    });
+    // The same subject without ids, and the same root in another connection, stay apart.
+    imap.deliver('INBOX', {
+      subject: 'Plans',
+      flags: [String.raw`\Seen`],
+      received: minute(4),
+    });
+    other.deliver('INBOX', {
+      subject: 'Re: Plans',
+      firstReference: root,
+      flags: [String.raw`\Seen`],
+      received: minute(6),
+    });
+    // A malformed first reference, its local part starting with a dot, is passed over for the
+    // message it replies to.
+    imap.deliver('INBOX', {
+      subject: 'Budget',
+      messageId: '<budget.1@example.invalid>',
+      flags: [String.raw`\Seen`],
+      received: minute(2),
+    });
+    imap.deliver('INBOX', {
+      subject: 'Re: Budget',
+      firstReference: '<.budget@example.invalid>',
+      inReplyTo: '<budget.1@example.invalid>',
+      flags: [String.raw`\Seen`],
+      received: minute(7),
+    });
+    for (const { inbox } of stores) {
+      await inbox.load();
+    }
+
+    const list = await opened(stores, allMail);
+    const threads = threadRows(list.entries);
+    expect(
+      threads.map(({ entry, count, unread }) => [
+        entry.mailbox.id,
+        entry.message.subject,
+        count,
+        unread,
+      ]),
+    ).toStrictEqual([
+      ['imap', 'Re: Budget', 2, false],
+      ['other', 'Re: Plans', 1, false],
+      ['imap', 'Re: Plans, sent', 3, true],
+      ['imap', 'Plans', 1, false],
+    ]);
+    // An IMAP Pin stays on its message, which its move receipts follow.
+    const sent = threads[2]?.entry.message;
+    assert.ok(sent !== undefined);
+    expect(pinnedThread(sent)).toBe(sent.id);
   });
 });
