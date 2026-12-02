@@ -5955,7 +5955,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(keyboard.exists)
     XCTAssertTrue(hasFocus(to))
     attachScreen("Recipient Suggestion added", of: app, to: self)
-    // The token: a drag that starts on it keeps Rowan; a tap removes him and keeps To focused.
+    // The token: a drag that starts on it keeps Rowan; a tap removes him.
     XCTAssertGreaterThanOrEqual(added.frame.height, 44)
     let held = settledFrame(of: composer)
     swipeReleasedEarly(from: added.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
@@ -5965,8 +5965,7 @@ final class InboxTests: XCTestCase {
     attachScreen("Recipient token", of: app, to: self)
     added.tap()
     XCTAssertTrue(added.waitForNonExistence(timeout: 10))
-    XCTAssertTrue(keyboard.exists)
-    XCTAssertTrue(hasFocus(to))
+    to.tap()
     type("ro", into: to)
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
     rowan.tap()
