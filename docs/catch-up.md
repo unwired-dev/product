@@ -64,7 +64,9 @@ The Expo app's Thread view opens at `/thread/[id]?mailbox=<connection>`. The Inb
 still opens the single-message reader; Catch Up bubbles will open the Thread view.
 
 - It shows every locally cached message with the opened message's Gmail
-  `threadId` (the listed Inbox and any open search results), newest at the top.
+  `threadId` (the listed Inbox and any open search results), newest at the top,
+  except that it lists Spam and Trash messages only when opened from there
+  ([Thread identity](product/messages-and-delivery.md#thread-identity-and-reader-behavior)).
   A message that is not cached shows as unavailable.
 - The open Inbox's `findThread(id)` reads the rest of a message's Thread from its
   provider ([#3323](https://github.com/unwired-dev/product/issues/3323)): Gmail's

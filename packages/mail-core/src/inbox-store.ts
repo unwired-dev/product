@@ -488,7 +488,8 @@ export const listedMessage = (
     .find((message) => message.id === id);
 
 // The cached conversation for a message in this mailbox; the Inbox's metadata wins over other
-// views', and listed metadata over search copies.
+// views', and listed metadata over search copies. Like the views, a Thread opened from Spam or
+// Trash lists only its messages there, and any other Thread leaves those out.
 export function threadMessages(state: GmailInboxState, id: string) {
   if (state.kind !== 'ready') {
     return [];
@@ -501,16 +502,22 @@ export function threadMessages(state: GmailInboxState, id: string) {
     ].map((message) => [message.id, message]),
   );
   const opened = messages.get(id);
-  return opened === undefined
-    ? []
-    : Arr.sort(
-        [...messages.values()].filter(
-          (message) =>
-            message.id === opened.id ||
-            (opened.threadId !== '' && message.threadId === opened.threadId),
-        ),
-        newestFirst,
-      );
+  if (opened === undefined) {
+    return [];
+  }
+  const side =
+    ['SPAM', 'TRASH'].find((label) => labelsOf(opened).includes(label)) ??
+    allMail;
+  return Arr.sort(
+    [...messages.values()].filter(
+      (message) =>
+        message.id === opened.id ||
+        (opened.threadId !== '' &&
+          message.threadId === opened.threadId &&
+          inView(side, labelsOf(message))),
+    ),
+    newestFirst,
+  );
 }
 
 // The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
