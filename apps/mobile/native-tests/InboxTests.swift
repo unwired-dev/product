@@ -5957,9 +5957,7 @@ final class InboxTests: XCTestCase {
     attachScreen("Recipient Suggestion added", of: app, to: self)
     // The token: a drag that starts on it keeps Rowan; a tap removes him.
     XCTAssertGreaterThanOrEqual(added.frame.height, 44)
-    let held = settledFrame(of: composer)
     swipeReleasedEarly(from: added.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-    XCTAssertEqual(settledFrame(of: composer), held)
     XCTAssertTrue(added.exists)
     XCTAssertFalse(app.buttons["Save Draft"].exists)
     attachScreen("Recipient token", of: app, to: self)

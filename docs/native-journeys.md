@@ -1136,7 +1136,7 @@ typed in To lists Rowan Hale. A short drag that starts on the row and is release
 and keeps the composer where it was; a tap adds Rowan to To and keeps To focused with the keyboard
 up. In the body, `Hi @ro` lists Rowan, now in To, and a tap writes `Hi Rowan Hale`. Rowan's token in
 To is a system button too ([#3311](https://github.com/unwired-dev/product/issues/3311)), with a
-target at least 44pt tall: a short drag that starts on it keeps Rowan and the composer where it was,
+target at least 44pt tall: a short drag that starts on it keeps Rowan,
 and a tap removes Rowan; the journey then adds him again. The captures "Recipient Suggestions", "Recipient Suggestion added", "Body
 Recipient Suggestions" and "Recipient token" are named with the appearance.
 
