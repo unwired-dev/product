@@ -2,9 +2,9 @@
   {
     "ecosystem": "npm",
     "name": "@expo/ui",
-    "version": "58.0.30",
+    "version": "58.1.0",
     "file": "expo-ui/LICENSE",
-    "url": "https://raw.githubusercontent.com/expo/expo/aa54ffb9c66e63043a61a10198ec7a003c2bd825/LICENSE",
+    "url": "https://raw.githubusercontent.com/expo/expo/19106b0dc66402581ae8df1a9bd267606cd50f59/LICENSE",
     "sha256": "fb3ca4a837f5779e83cef89b78253a8949cfb9429c340309f62d0465ec6610b4",
     "role": "root"
   },
@@ -20,9 +20,9 @@
   {
     "ecosystem": "npm",
     "name": "expo-router",
-    "version": "58.0.33",
+    "version": "58.0.34",
     "file": "expo-router/LICENSE",
-    "url": "https://raw.githubusercontent.com/expo/expo/aa54ffb9c66e63043a61a10198ec7a003c2bd825/LICENSE",
+    "url": "https://raw.githubusercontent.com/expo/expo/19106b0dc66402581ae8df1a9bd267606cd50f59/LICENSE",
     "sha256": "fb3ca4a837f5779e83cef89b78253a8949cfb9429c340309f62d0465ec6610b4",
     "role": "root"
   },
@@ -637,9 +637,9 @@
   {
     "ecosystem": "npm",
     "name": "@expo/ui",
-    "version": "58.0.30",
+    "version": "58.1.0",
     "file": "expo-ui/vendor-LICENSE",
-    "url": "https://raw.githubusercontent.com/expo/expo/aa54ffb9c66e63043a61a10198ec7a003c2bd825/packages/expo-ui/src/community/segmented-control/vendor/LICENSE",
+    "url": "https://raw.githubusercontent.com/expo/expo/19106b0dc66402581ae8df1a9bd267606cd50f59/packages/expo-ui/src/community/segmented-control/vendor/LICENSE",
     "sha256": "22a28f29cff8f5ecf9f463301d9c03b8245a2952ebae0bcab633fd654c0792fb",
     "role": "vendor"
   },
@@ -655,9 +655,9 @@
   {
     "ecosystem": "npm",
     "name": "expo-router",
-    "version": "58.0.33",
+    "version": "58.0.34",
     "file": "expo-router/vendor-LICENSE",
-    "url": "https://raw.githubusercontent.com/expo/expo/aa54ffb9c66e63043a61a10198ec7a003c2bd825/packages/expo-router/vendor/react-helmet-async/LICENSE",
+    "url": "https://raw.githubusercontent.com/expo/expo/19106b0dc66402581ae8df1a9bd267606cd50f59/packages/expo-router/vendor/react-helmet-async/LICENSE",
     "sha256": "c358ea82eed53098b2ee0913e1de8243c69d45862e11c48614db47fd5889d947",
     "role": "vendor"
   },
