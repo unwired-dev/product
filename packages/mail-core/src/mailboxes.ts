@@ -85,6 +85,7 @@ export {
   sectionFolders,
   sectionShown,
   showFolder,
+  threadRows,
 } from './mailbox-views.ts';
 export type {
   Favorite,

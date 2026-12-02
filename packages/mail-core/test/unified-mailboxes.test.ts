@@ -16,6 +16,7 @@ import {
   mailboxSidebar,
   notIncludedDetail,
   profileMailboxes,
+  threadRows,
   unifiedFolders,
   unifiedMailbox,
 } from '@private-email/mail-core/mailboxes';
@@ -501,5 +502,64 @@ describe('unified mailboxes across connections', () => {
     assert.ok(after.kind === 'ready');
     expect(viewMessage(after, id, 'SENT')).toBeUndefined();
     expect(graph.folderOf(id)).toBe(destination);
+  });
+
+  it('lists one row per Thread of a connection, and IMAP mail and other connections apart', async () => {
+    expect.hasAssertions();
+    const { gmail, graph, imap, stores } = await connections();
+    const work = createSyntheticGmail({ address: 'work@example.invalid' });
+    stores.push({
+      id: 'work',
+      provider: 'gmail',
+      inbox: createInboxStore(work.native),
+    });
+    const thread = 'plans';
+    // A Thread with archived unread mail, a read reply in the Inbox and the person's Sent reply.
+    gmail.archive(gmail.deliver({ subject: 'Plans', thread, at: minute(1) }));
+    gmail.deliver({
+      subject: 'Re: Plans',
+      thread,
+      unread: false,
+      at: minute(4),
+    });
+    const sent = gmail.deliver({
+      subject: 'Re: Plans, sent',
+      thread,
+      unread: false,
+      at: minute(6),
+    });
+    gmail.archive(sent);
+    gmail.setLabel(sent, 'SENT', true);
+    // Same subject, or the same Thread ID in another connection, is not the same Thread.
+    gmail.deliver({ subject: 'Plans', unread: false, at: minute(2) });
+    work.deliver({ subject: 'Plans', thread, unread: false, at: minute(8) });
+    graph.deliver({ subject: 'Plans', isRead: true, at: minute(3) });
+    imap.deliver('INBOX', { subject: 'Plans', received: minute(5) });
+    imap.deliver('INBOX', {
+      subject: 'Plans',
+      flags: ['\\Seen'],
+      received: minute(7),
+    });
+    for (const { inbox } of stores) {
+      await inbox.load();
+    }
+
+    const list = await opened(stores, allMail);
+    expect(
+      threadRows(list.entries).map(({ entry, count, unread }) => [
+        entry.mailbox.id,
+        entry.message.subject,
+        count,
+        unread,
+      ]),
+    ).toStrictEqual([
+      ['work', 'Plans', 1, false],
+      ['imap', 'Plans', 1, false],
+      ['gmail', 'Re: Plans, sent', 3, true],
+      ['imap', 'Plans', 1, true],
+      ['graph', 'Plans', 1, false],
+      ['gmail', 'Plans', 1, false],
+    ]);
+    expect(threadRows([])).toStrictEqual([]);
   });
 });
