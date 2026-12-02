@@ -614,7 +614,7 @@ async function composeWithTemplates(
     });
   };
   await reopen();
-  return { ...templates, reminders, drafts, storage, id, reopen };
+  return { ...templates, reminders, drafts, storage, id, reopen, registration };
 }
 
 // Chooses New Template from This Message… and Save Template with `name`.
@@ -4023,37 +4023,69 @@ describe('composing Drafts', () => {
       },
       { items: [{ id: 'save', title: 'New Template from This Message…' }] },
     ];
-    // A composer whose read fails never shows the Profile as empty.
+    const listed = [
+      {
+        items: [
+          {
+            id: 'heading',
+            title: 'Insert Template',
+            disabled: true,
+            header: true,
+          },
+          {
+            id: 'template-lease',
+            title: 'Lease confirmation',
+            subtitle: 'No subject · body only',
+          },
+        ],
+      },
+      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+    ];
+    // Reads settle before the menu opens again; it shows what it had when it opened.
+    const settled = async (profile = defaultProfile) => {
+      await act(async () => {
+        await templates.store.templates(profile);
+      });
+    };
+    const moveTo = async (profile?: string) => {
+      await act(async () => {
+        templates.registration.change({
+          ...connected(['alex@example.invalid']),
+          mailboxes: JSON.stringify([
+            {
+              id: alex,
+              address: 'alex@example.invalid',
+              state: 'connected',
+              ...(profile === undefined ? {} : { profile }),
+            },
+          ]),
+        });
+      });
+      await settled(profile);
+    };
+    // A Profile whose read fails is never shown as empty, and one read before keeps its list.
     templates.state.unreadable = true;
+    await moveTo('work');
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(unavailable);
+    await dismissMenu();
+    await moveTo();
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(listed);
+    await dismissMenu();
+    // A composer whose first read fails offers Try Again until a read succeeds.
     await templates.reopen();
     await press('Templates');
     expect(menuSections()).toStrictEqual(unavailable);
     await chooseMenuItem('Try Again');
+    await settled();
     await press('Templates');
     expect(menuSections()).toStrictEqual(unavailable);
     templates.state.unreadable = false;
     await chooseMenuItem('Try Again');
+    await settled();
     await press('Templates');
-    await waitFor(() => {
-      expect(menuSections()).toStrictEqual([
-        {
-          items: [
-            {
-              id: 'heading',
-              title: 'Insert Template',
-              disabled: true,
-              header: true,
-            },
-            {
-              id: 'template-lease',
-              title: 'Lease confirmation',
-              subtitle: 'No subject · body only',
-            },
-          ],
-        },
-        { items: [{ id: 'save', title: 'New Template from This Message…' }] },
-      ]);
-    });
+    expect(menuSections()).toStrictEqual(listed);
   });
 
   it('saves a Draft as a new template and stores nothing it refuses', async () => {

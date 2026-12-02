@@ -2625,11 +2625,10 @@ function DraftTemplates({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
-  // The last list read for `profile`, or none when its read failed before any succeeded.
-  const [templates, setTemplates] = useState<{
-    readonly profile: string;
-    readonly list: readonly StoredMailTemplate[] | undefined;
-  }>();
+  // Each Profile's last list read, or undefined when its reads have all failed.
+  const [templates, setTemplates] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
   const anchor = useRef<View>(null);
@@ -2649,9 +2648,9 @@ function DraftTemplates({
       if (at === reads.current) {
         // A failed read keeps the Profile's last list.
         setTemplates((last) =>
-          list === undefined && last?.profile === owner
+          list === undefined && last.get(owner) !== undefined
             ? last
-            : { profile: owner, list },
+            : new Map(last).set(owner, list),
         );
       }
     },
@@ -2719,7 +2718,7 @@ function DraftTemplates({
       collapsable={false}>
       <TemplatesMenu
         disabled={disabled}
-        templates={templates?.profile === profile ? templates.list : []}
+        templates={templates.has(profile) ? templates.get(profile) : []}
         onInsert={onInsert}
         onTryAgain={() => {
           void read(profile);
