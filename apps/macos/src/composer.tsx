@@ -2609,8 +2609,8 @@ const templateId = () => {
 };
 
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
-// read when it opens and after it saves one, and saving the Draft as `getDraft` gives it, when
-// chosen, as a new template under the name asked for. The Draft itself does not change.
+// read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
+// it, when chosen, as a new template under the name asked for. The Draft itself does not change.
 function DraftTemplates({
   connection,
   disabled,
@@ -2625,9 +2625,10 @@ function DraftTemplates({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  // The last list read for `profile`, or none when its read failed before any succeeded.
   const [templates, setTemplates] = useState<{
     readonly profile: string;
-    readonly list: readonly StoredMailTemplate[];
+    readonly list: readonly StoredMailTemplate[] | undefined;
   }>();
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
@@ -2645,8 +2646,13 @@ function DraftTemplates({
       reads.current += 1;
       const at = reads.current;
       const list = await store.templates(owner).catch(() => undefined);
-      if (at === reads.current && list !== undefined) {
-        setTemplates({ profile: owner, list });
+      if (at === reads.current) {
+        // A failed read keeps the Profile's last list.
+        setTemplates((last) =>
+          list === undefined && last?.profile === owner
+            ? last
+            : { profile: owner, list },
+        );
       }
     },
     [store],
@@ -2715,6 +2721,9 @@ function DraftTemplates({
         disabled={disabled}
         templates={templates?.profile === profile ? templates.list : []}
         onInsert={onInsert}
+        onTryAgain={() => {
+          void read(profile);
+        }}
         onSave={() => {
           void save();
         }}

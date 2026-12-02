@@ -1514,6 +1514,8 @@
     "templates": {
       "menu": "Templates",
       "insert": "Insert Template",
+      "unavailable": "Templates unavailable",
+      "tryAgain": "Try Again",
       "subject": "Subject: {{subject}}",
       "bodyOnly": "No subject · body only",
       "newFromMessage": "New Template from This Message…",
