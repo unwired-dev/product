@@ -181,9 +181,10 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   ([#3326](https://github.com/unwired-dev/product/issues/3326), part of
   [#846](https://github.com/unwired-dev/product/issues/846)): the first References
   id, else the In-Reply-To, else its own Message-ID, so a reply filed in Sent joins
-  the Thread of the Inbox message it answers. A References field past the MIME
-  header budget ends that read and its connection; the folder is examined again and
-  the envelopes read without References, so one message cannot stall its folder.
+  the Thread of the Inbox message it answers. References fields past the read's
+  header budget, 256 KiB for each message it names, or one past the 40 MiB literal
+  limit end that read and its connection; the folder is examined again and the
+  envelopes read without References, so one message cannot stall its folder.
   An id that is not one RFC 5322 msg-id is passed over, and a message naming none,
   or listed before Threads were kept,
   stays a Thread of its own until it is listed again. A Thread never spans

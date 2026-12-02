@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import * as Vitest from '@effect/vitest';
+import { threadRows } from '@private-email/mail-core/mailboxes';
 
 import type {
   ImapBodyState,
@@ -9,7 +10,6 @@ import type {
 } from '../src/imap-inbox.ts';
 
 import { applyFolderRead, createImapInbox } from '../src/imap-inbox.ts';
-import { threadRows } from '../src/mailbox-views.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, mailboxesOf } from '../src/registration.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';

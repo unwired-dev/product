@@ -767,12 +767,15 @@ extension PrivateInboxTests {
           ["<controlled@example.invalid>", "<parent@example.invalid>", "<root@example.invalid>"]
         ])
       #expect(try await reading.envelopes(.uids([11])).map(\.firstReference) == ["<root@example.invalid>"])
-      // A References field past the MIME header budget drops the read and its connection; the
-      // folder is examined again and the envelope read without it, so the message still arrives.
-      #expect(
-        try await reading.envelopes(.uids([15])).map { [$0.messageId, $0.firstReference] } == [
-          ["<controlled@example.invalid>", nil]
-        ])
+      // A References field past the MIME header budget, or past the session's literal limit, drops
+      // the read and its connection; the folder is examined again and the envelope read without
+      // it, so the message still arrives.
+      for uid: UInt32 in [15, 16] {
+        #expect(
+          try await reading.envelopes(.uids([uid])).map { [$0.messageId, $0.firstReference] } == [
+            ["<controlled@example.invalid>", nil]
+          ])
+      }
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])
       // A large folder whose UIDNEXT has not moved is read by its known flags alone.
       #expect(

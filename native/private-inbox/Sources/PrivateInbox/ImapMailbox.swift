@@ -239,10 +239,11 @@ struct SwiftMailImap: ImapProvider {
     FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
   }
 
-  // Reads the envelopes `fetch` names with each message's References field, whose literal each
-  // message may send within the MIME header budget. Past it, SwiftMail drops the read and its
-  // connection and logs in again for the next command: the examined folder is examined again and
-  // its envelopes read without References, so one message's field cannot stall its folder.
+  // Reads the envelopes `fetch` names with each message's References field, whose literals the
+  // read may send within the MIME header budget for each message it names. Past it, or past the
+  // session's literal limit, SwiftMail drops the read and its connection and logs in again for the
+  // next command: the examined folder is examined again and its envelopes read without References,
+  // so one message's field cannot stall its folder.
   static func envelopes(
     _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
     _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
@@ -253,7 +254,9 @@ struct SwiftMailImap: ImapProvider {
       infos = try await fetch(["References"]) {
         limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
       }
-    } catch where failure(error) as? ImapFailure == .tooLarge {
+    } catch where failure(error) as? ImapFailure == .tooLarge
+      || String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError")
+    {
       guard let examined else { throw error }
       guard try await examine(server, folder: examined.folder).uidValidity.value
         == examined.uidValidity
