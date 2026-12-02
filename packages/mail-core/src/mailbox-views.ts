@@ -393,6 +393,49 @@ export const newestFirst = <
   );
 };
 
+// A newest-first list as Threads: one row per Thread of a connection, shown by its newest listed
+// message and placed where that message is, counting its distinct listed messages and unread when
+// any is. A message without a Thread identity, such as IMAP mail, is a row of its own; a subject
+// never groups messages, and a Thread never spans connections.
+export const threadRows = <
+  E extends Readonly<{
+    mailbox: Readonly<{ id: string }>;
+    message: Readonly<{ id: string; unread: boolean; threadId?: string }>;
+  }>,
+>(
+  entries: readonly E[],
+) => {
+  const rows = new Map<
+    string,
+    { entry: E; ids: Set<string>; unread: boolean }
+  >();
+  for (const entry of entries) {
+    const { mailbox, message } = entry;
+    const thread = message.threadId ?? '';
+    const key = JSON.stringify(
+      thread === ''
+        ? [mailbox.id, 'message', message.id]
+        : [mailbox.id, 'thread', thread],
+    );
+    const row = rows.get(key);
+    if (row === undefined) {
+      rows.set(key, {
+        entry,
+        ids: new Set([message.id]),
+        unread: message.unread,
+      });
+    } else {
+      row.ids.add(message.id);
+      row.unread ||= message.unread;
+    }
+  }
+  return Array.from(rows.values(), ({ entry, ids, unread }) => ({
+    entry,
+    count: ids.size,
+    unread,
+  }));
+};
+
 // The Unified Mailboxes the Favorites list after All Inboxes, by Mailbox Role. All Mail is the
 // product's own: every message outside Spam and Trash.
 export const unifiedRoles = [

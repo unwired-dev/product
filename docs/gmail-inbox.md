@@ -111,6 +111,14 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   Trash, leaving out an IMAP server whose `\All` folder may hold both. A connection
   without the role is never guessed from folder names: the list shows **… isn't
   included** for it, and its folders stay under it in the sidebar.
+- **Thread rows.** mail-core's `threadRows` turns any of these newest-first lists
+  into one row per Thread ([#3316](https://github.com/unwired-dev/product/issues/3316),
+  part of [#846](https://github.com/unwired-dev/product/issues/846)): the listed
+  messages of one connection that share a Gmail thread or Microsoft conversation.
+  A row shows its newest listed message, sits where that message sits, counts its
+  listed messages and is unread when any of them is. A Thread never spans
+  connections, the same subject never groups messages, and IMAP mail, which has no
+  Thread identity yet, stays one row per message. The lists do not use it yet.
 - **Separate states.** Each mailbox reports its own **Checking Gmail…**, **Gmail
   could not be reached** and storage notices, waiting changes, **Undo**, and
   **Try Again** or **Discard Change**, prefixed with its address when there are
