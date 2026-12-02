@@ -220,7 +220,7 @@ describe('imap received attachments', () => {
       });
     const first = inbox.presentAttachment(id, '0.1', 'open');
     await vi.waitFor(() => {
-      expect(presenting).toHaveBeenCalledOnce();
+      expect(shown).toHaveLength(1);
     });
     const again = inbox.presentAttachment(id, '0.1', 'open');
     const share = inbox.presentAttachment(id, '0.1', 'share');

@@ -496,11 +496,13 @@ export function createAttachmentDownloads<S extends Scope, E>(
       if (pending !== undefined) {
         return pending;
       }
-      const shown = runLogged(
-        present(id, locator, action).pipe(Effect.asVoid),
-      ).finally(() => {
-        presenting.delete(file);
-      });
+      const shown = (async () => {
+        try {
+          await runLogged(present(id, locator, action).pipe(Effect.asVoid));
+        } finally {
+          presenting.delete(file);
+        }
+      })();
       presenting.set(file, shown);
       return shown;
     },
