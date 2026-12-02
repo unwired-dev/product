@@ -147,18 +147,20 @@ const mailboxList = (value: RegistrationRecord) => {
   const { positions, colors } = connectionDisplay(value);
   const sending = sendingDefaults(value);
   const signatures = identitySignatures(value);
-  const marks = (id: string) => {
+  const signatureMark = (id: string) => {
     const signature = signatures.get(id);
-    return {
-      ...(notifying.has(id) ? { notifications: true } : {}),
-      ...(sending.has(id) ? { sendingDefault: true } : {}),
-      ...(signature === undefined
-        ? {}
-        : signature === 'unreadable'
-          ? { signatureUnreadable: true }
-          : { signature }),
-    };
+    if (signature === undefined) {
+      return {};
+    }
+    return signature === 'unreadable'
+      ? { signatureUnreadable: true }
+      : { signature };
   };
+  const marks = (id: string) => ({
+    ...(notifying.has(id) ? { notifications: true } : {}),
+    ...(sending.has(id) ? { sendingDefault: true } : {}),
+    ...signatureMark(id),
+  });
   return JSON.stringify(
     arranged(value.mailboxes, positions).map((mailbox) => {
       const profile = owners.get(mailbox.id);

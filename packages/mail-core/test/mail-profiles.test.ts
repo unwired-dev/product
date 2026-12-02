@@ -101,6 +101,17 @@ const forgetPolicyIdentifiers = (
     ),
   };
 };
+// Profile state from before this device read any signature record.
+const forgetSignatures = (device: ReturnType<typeof setup>['device']) => {
+  const saved = device.record;
+  if (saved?.profiles === undefined || saved.profiles === 'unreadable') {
+    throw new Error('No Profile state');
+  }
+  saved.profiles = Struct.omit(saved.profiles, [
+    'signatures',
+    'unreadableSignatures',
+  ]);
+};
 // The only notification policy stored for the account.
 const policyOf = (sync: ReturnType<typeof setup>['sync']) => {
   const policy = storedProfiles(sync, account).find(
@@ -1411,9 +1422,25 @@ describe('mail profiles', () => {
       code: 'unavailable',
     });
     expect(records()).toStrictEqual(unreadable);
+    // Records that no longer open read as unreadable, whether or not this device read them before.
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    const cached = device.record!.profiles;
+    forgetSignatures(device);
+    expect(signatures(await relaunch().refreshPrivateSync())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, 'unreadable'],
+    ]);
+    device.record!.profiles = cached;
     for (const [ciphertext, sealedRecord] of sealed) {
       sync.sealedProfiles.set(ciphertext, sealedRecord);
     }
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, ['Bea B.']],
+    ]);
 
     // Removed and connected again, the connection has no signature.
     await flow.removeMailbox(ids.b);

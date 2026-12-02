@@ -234,9 +234,13 @@ export const ProfileStateSchema = Schema.Struct({
         signature: Schema.optionalKey(Schema.NonEmptyString),
         version: Version,
         updatedAt: Schema.Finite,
+        // The record's opaque Product Sync identifier, so a later unreadable read names it.
+        identifier: Schema.optionalKey(Schema.NonEmptyString),
       }),
     ),
   ),
+  // The identifiers of signature records that last did not open here.
+  unreadableSignatures: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 export type ProfileState = typeof ProfileStateSchema.Type;
 

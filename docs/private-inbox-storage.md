@@ -194,7 +194,9 @@ registration store already offers these operations:
   incarnation and address. A connection removed, added again or given another
   address has none, so no other identity's signature stands in. While this device
   cannot read the Profile state, its keys or a stored signature, the snapshot
-  marks the connection `signatureUnreadable` instead. An edit naming a
+  marks the connection `signatureUnreadable` instead. A signature record that no
+  longer opens marks its connection, or, before this device ever read it, every
+  connection without a known record, until a readable record replaces it. An edit naming a
   connection another device has since removed or added again is refused as
   `profile-changed`. An edit commits through compare-and-set, and one that does not
   commit changes nothing: the store reports it as `signatureFailure` with the

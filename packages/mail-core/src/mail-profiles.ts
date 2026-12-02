@@ -299,34 +299,55 @@ export const sendingDefaults = (value: RegistrationRecord) => {
 
 // The synchronized signature of each of this device's connections whose record names its current
 // incarnation and primary address, or 'unreadable' where this device cannot tell: its Profile
-// state or Product Sync keys are unreadable or missing, or the stored signature does not decode. A
-// connection without one is left out.
+// state or Product Sync keys are unreadable or missing, or its signature record does not open or
+// decode here. A record that did not open and matches no known connection leaves every connection
+// without a known record unreadable. A connection without a signature is left out.
 export const identitySignatures = (value: RegistrationRecord) => {
+  const state = value.profiles;
+  const vault = stateOf(value);
   if (
-    value.profiles === 'unreadable' ||
-    (value.productSync !== undefined && stateOf(value) === undefined)
+    state === 'unreadable' ||
+    (value.productSync !== undefined && vault === undefined)
   ) {
     return new Map(
       value.mailboxes.map(({ id }) => [id, 'unreadable' as const]),
     );
   }
+  if (state === undefined || vault === undefined) {
+    return new Map<string, SemanticDocument | 'unreadable'>();
+  }
+  const signatures = state.signatures ?? [];
+  const failed = state.unreadableSignatures ?? [];
+  const unmatched = failed.some(
+    (identifier) => !signatures.some((item) => item.identifier === identifier),
+  );
   return new Map(
-    currentEntries(value, ({ signatures }) => signatures).flatMap(
-      ([{ id, address }, entry]) => {
-        if (entry.address !== address || entry.signature === undefined) {
-          return [];
-        }
-        const signature = decodeSignature(entry.signature);
-        return [
-          [
-            id,
-            Option.isSome(signature)
-              ? signature.value
-              : ('unreadable' as const),
-          ] as const,
-        ];
-      },
-    ),
+    value.mailboxes.flatMap(({ id, epoch, address }) => {
+      const record = vault.mailboxes.find((item) => item.id === id)?.record;
+      const entry = signatures.find((item) => item.record === record);
+      if (
+        entry?.identifier === undefined
+          ? unmatched
+          : failed.includes(entry.identifier)
+      ) {
+        return [[id, 'unreadable' as const] as const];
+      }
+      if (
+        entry === undefined ||
+        entry.epoch !== epoch ||
+        entry.address !== address ||
+        entry.signature === undefined
+      ) {
+        return [];
+      }
+      const signature = decodeSignature(entry.signature);
+      return [
+        [
+          id,
+          Option.isSome(signature) ? signature.value : ('unreadable' as const),
+        ] as const,
+      ];
+    }),
   );
 };
 
@@ -428,9 +449,22 @@ const withConnectionRecord = (
   }
   if (record.kind === 'signature') {
     const { kind: _, ...signature } = record;
+    const { unreadableSignatures, ...rest } = state;
+    const unreadable = unreadableSignatures?.filter(
+      (identifier) => identifier !== payloadIdentifier,
+    );
     return {
-      ...state,
-      signatures: replacing(state.signatures, { ...signature, updatedAt }),
+      ...rest,
+      ...(unreadable === undefined || unreadable.length === 0
+        ? {}
+        : { unreadableSignatures: unreadable }),
+      signatures: replacing(state.signatures, {
+        ...signature,
+        updatedAt,
+        ...(payloadIdentifier === undefined
+          ? {}
+          : { identifier: payloadIdentifier }),
+      }),
     };
   }
   if (record.kind === 'notifications') {
@@ -532,13 +566,32 @@ const withoutUnreadableSending = (
       }
     : state;
 
+// A signature record that no longer opens here is remembered until a readable one replaces it.
+const withUnreadableSignature = (
+  state: ProfileState,
+  identifier: string | undefined,
+): ProfileState =>
+  identifier?.startsWith('mailbox-signature.') === true &&
+  state.unreadableSignatures?.includes(identifier) !== true
+    ? {
+        ...state,
+        unreadableSignatures: [
+          ...(state.unreadableSignatures ?? []),
+          identifier,
+        ],
+      }
+    : state;
+
 // What a record that no longer opens here turns off.
 const withoutUnreadable = (
   state: ProfileState,
   identifier: string | undefined,
 ) =>
-  withoutUnreadableSending(
-    withoutUnreadablePolicy(state, identifier),
+  withUnreadableSignature(
+    withoutUnreadableSending(
+      withoutUnreadablePolicy(state, identifier),
+      identifier,
+    ),
     identifier,
   );
 

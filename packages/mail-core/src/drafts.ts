@@ -730,6 +730,18 @@ export const withSender = (
   mailbox: Pick<MailboxConnection, 'id' | 'address'>,
 ): Draft => ({ ...draft, connection: mailbox.id, from: mailbox.address });
 
+// The Draft with `identity`'s signature, or without one when it has none, counted as unedited: a
+// new Draft's, or the one Replace Signature, Remove Signature or Try Again puts in.
+export const withIdentitySignature = (
+  draft: Draft,
+  identity: Pick<MailboxConnection, 'signature'>,
+): Draft => {
+  const { signature: _, signatureEdit: _edit, ...unsigned } = draft;
+  return identity.signature === undefined
+    ? unsigned
+    : { ...unsigned, signature: identity.signature };
+};
+
 // The Draft sending from `mailbox` instead, with its signature following From: an unedited one
 // becomes the new identity's, or goes when it has none; one the person edited stays. Choosing the
 // current sender again changes nothing.
@@ -744,18 +756,6 @@ export const withSignedSender = (
   return draft.signatureEdit === undefined
     ? withIdentitySignature(sending, mailbox)
     : sending;
-};
-
-// The Draft with `identity`'s signature, or without one when it has none, counted as unedited: a
-// new Draft's, or the one Replace Signature, Remove Signature or Try Again puts in.
-export const withIdentitySignature = (
-  draft: Draft,
-  identity: Pick<MailboxConnection, 'signature'>,
-): Draft => {
-  const { signature: _, signatureEdit: _edit, ...unsigned } = draft;
-  return identity.signature === undefined
-    ? unsigned
-    : { ...unsigned, signature: identity.signature };
 };
 
 const sameSignature = Schema.toEquivalence(
