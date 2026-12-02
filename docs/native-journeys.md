@@ -1137,7 +1137,7 @@ and keeps the composer where it was; a tap adds Rowan to To and keeps To focused
 up. In the body, `Hi @ro` lists Rowan, now in To, and a tap writes `Hi Rowan Hale`. Rowan's token in
 To is a system button too ([#3311](https://github.com/unwired-dev/product/issues/3311)), with a
 target at least 44pt tall: a short drag that starts on it keeps Rowan and the composer where it was,
-and a tap removes Rowan. The captures "Recipient Suggestions", "Recipient Suggestion added", "Body
+and a tap removes Rowan and keeps To focused; the journey then adds him again. The captures "Recipient Suggestions", "Recipient Suggestion added", "Body
 Recipient Suggestions" and "Recipient token" are named with the appearance.
 
 `testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with

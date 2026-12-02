@@ -5955,6 +5955,22 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(keyboard.exists)
     XCTAssertTrue(hasFocus(to))
     attachScreen("Recipient Suggestion added", of: app, to: self)
+    // The token: a drag that starts on it keeps Rowan; a tap removes him and keeps To focused.
+    XCTAssertGreaterThanOrEqual(added.frame.height, 44)
+    let held = settledFrame(of: composer)
+    swipeReleasedEarly(from: added.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), held)
+    XCTAssertTrue(added.exists)
+    XCTAssertFalse(app.buttons["Save Draft"].exists)
+    attachScreen("Recipient token", of: app, to: self)
+    added.tap()
+    XCTAssertTrue(added.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(keyboard.exists)
+    XCTAssertTrue(hasFocus(to))
+    type("ro", into: to)
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rowan.tap()
+    XCTAssertTrue(added.waitForExistence(timeout: 10))
     // XCUITest cannot type into the multiline body; hardware key presses reach it. A key the field
     // drops while it re-renders is pressed once more (#1510).
     let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
@@ -5974,16 +5990,6 @@ final class InboxTests: XCTestCase {
     attachScreen("Body Recipient Suggestions", of: app, to: self)
     mention.tap()
     waitUntil({ !mention.exists && body.value as? String == "Hi Rowan Hale" }, timeout: 30)
-    XCTAssertGreaterThanOrEqual(added.frame.height, 44)
-    let held = settledFrame(of: composer)
-    swipeReleasedEarly(from: added.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-    XCTAssertEqual(settledFrame(of: composer), held)
-    XCTAssertTrue(added.exists)
-    XCTAssertFalse(app.buttons["Save Draft"].exists)
-    attachScreen("Recipient token", of: app, to: self)
-    added.tap()
-    XCTAssertTrue(added.waitForNonExistence(timeout: 10))
-    XCTAssertEqual(body.value as? String, "Hi Rowan Hale")
   }
 
   // #2656: a / first in a body block opens the Slash Command Menu's Basic Blocks; Escape closes it,
