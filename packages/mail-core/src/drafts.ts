@@ -81,7 +81,9 @@ import {
   displayOf,
   insertImage,
   marksAt,
+  plainText,
   replaceSelection,
+  SemanticDocumentSchema,
   setBlockKind,
   textOf,
   withImage,
@@ -722,11 +724,70 @@ export const sendingStateOf = (
     : 'renamed';
 };
 
-// The Draft sending from `mailbox` instead, as the person chose.
+// The Draft sending from `mailbox` instead, as the person chose. An unedited signature becomes the
+// new identity's, or goes when it has none; one the person edited stays.
 export const withSender = (
   draft: Draft,
-  mailbox: Pick<MailboxConnection, 'id' | 'address'>,
-): Draft => ({ ...draft, connection: mailbox.id, from: mailbox.address });
+  mailbox: Pick<MailboxConnection, 'id' | 'address' | 'signature'>,
+): Draft => {
+  const sending = { ...draft, connection: mailbox.id, from: mailbox.address };
+  return draft.signatureEdit === undefined
+    ? withIdentitySignature(sending, mailbox)
+    : sending;
+};
+
+// The Draft with `identity`'s signature, or without one when it has none, counted as unedited: a
+// new Draft's, or the one Replace Signature, Remove Signature or Try Again puts in.
+export const withIdentitySignature = (
+  draft: Draft,
+  identity: Pick<MailboxConnection, 'signature'>,
+): Draft => {
+  const { signature: _, signatureEdit: _edit, ...unsigned } = draft;
+  return identity.signature === undefined
+    ? unsigned
+    : { ...unsigned, signature: identity.signature };
+};
+
+const sameSignature = Schema.toEquivalence(
+  Schema.UndefinedOr(SemanticDocumentSchema),
+);
+
+// What changing From to `identity` offers for a signature the person edited in `draft`: putting in
+// the identity's signature, or removing the edited one when the identity has none. Nothing once
+// they kept it, for an unedited signature, which the change swaps, when the identity's signature
+// cannot be read, or when nothing would change.
+export const signatureChoice = (
+  draft: Draft,
+  identity: Pick<MailboxConnection, 'signature' | 'signatureUnreadable'>,
+): 'replace' | 'remove' | undefined => {
+  if (
+    draft.signatureEdit !== 'edited' ||
+    identity.signatureUnreadable === true ||
+    sameSignature(draft.signature, identity.signature)
+  ) {
+    return undefined;
+  }
+  return identity.signature === undefined ? 'remove' : 'replace';
+};
+
+// The Draft with its signature as the person edited it; deleting all its text removes it.
+export const withEditedSignature = (
+  draft: Draft,
+  signature: SemanticDocument,
+): Draft => {
+  const { signature: _, ...unsigned } = draft;
+  return {
+    ...unsigned,
+    ...(/\S/u.test(plainText(signature)) ? { signature } : {}),
+    signatureEdit: draft.signatureEdit ?? 'edited',
+  };
+};
+
+// Keep Edited Signature: later From changes keep the edited signature without asking.
+export const keepSignature = (draft: Draft): Draft =>
+  draft.signatureEdit === 'edited'
+    ? { ...draft, signatureEdit: 'kept' }
+    : draft;
 
 // The provider thread a reply joins: only while it sends from the mailbox that received the
 // message, as a thread belongs to that mailbox. From any other sender, or for IMAP, which has no

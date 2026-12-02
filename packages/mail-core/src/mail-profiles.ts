@@ -298,19 +298,38 @@ export const sendingDefaults = (value: RegistrationRecord) => {
 };
 
 // The synchronized signature of each of this device's connections whose record names its current
-// incarnation and primary address. Unreadable Profile state or keys give none.
-export const identitySignatures = (value: RegistrationRecord) =>
-  new Map(
+// incarnation and primary address, or 'unreadable' where this device cannot tell: its Profile
+// state or keys are unreadable, or the stored signature does not decode. A connection without one
+// is left out.
+export const identitySignatures = (value: RegistrationRecord) => {
+  const state = value.profiles;
+  if (
+    state === 'unreadable' ||
+    (state !== undefined && stateOf(value) === undefined)
+  ) {
+    return new Map(
+      value.mailboxes.map(({ id }) => [id, 'unreadable' as const]),
+    );
+  }
+  return new Map(
     currentEntries(value, ({ signatures }) => signatures).flatMap(
       ([{ id, address }, entry]) => {
-        const signature =
-          entry.address === address && entry.signature !== undefined
-            ? decodeSignature(entry.signature)
-            : Option.none();
-        return Option.isSome(signature) ? [[id, signature.value] as const] : [];
+        if (entry.address !== address || entry.signature === undefined) {
+          return [];
+        }
+        const signature = decodeSignature(entry.signature);
+        return [
+          [
+            id,
+            Option.isSome(signature)
+              ? signature.value
+              : ('unreadable' as const),
+          ] as const,
+        ];
       },
     ),
   );
+};
 
 // The Mail Profiles besides the Default Profile, as JSON text, or undefined without any: each one's
 // identifier, name and style this client knows, and whether that name is not yet synchronized.

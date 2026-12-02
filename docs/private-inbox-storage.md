@@ -192,7 +192,9 @@ registration store already offers these operations:
   no Sending Identity. Each incarnation keeps one record naming its address, and the
   snapshot gives a connection its `signature` while that record names its current
   incarnation and address. A connection removed, added again or given another
-  address has none, so no other identity's signature stands in. An edit naming a
+  address has none, so no other identity's signature stands in. While this device
+  cannot read the Profile state, its keys or a stored signature, the snapshot
+  marks the connection `signatureUnreadable` instead. An edit naming a
   connection another device has since removed or added again is refused as
   `profile-changed`. An edit commits through compare-and-set, and one that does not
   commit changes nothing: the store reports it as `signatureFailure` with the

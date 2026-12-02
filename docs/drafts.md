@@ -499,9 +499,23 @@ or None, and edits the chosen one with bold, italic, underline and links
 ([#2056](https://github.com/unwired-dev/product/issues/2056),
 [#2059](https://github.com/unwired-dev/product/issues/2059)). Leaving the editor,
 or a format or link change, stores the signature; empty text or Delete clears it.
-An edit that does not commit shows the stored signature again and says so. Adding
-the From identity's signature to a Draft follows in a later
-[#850](https://github.com/unwired-dev/product/issues/850) slice.
+An edit that does not commit shows the stored signature again and says so.
+
+mail-core keeps the rules for the From identity's signature in a Draft
+([#3307](https://github.com/unwired-dev/product/issues/3307)); the composers do
+not use them yet ([#850](https://github.com/unwired-dev/product/issues/850)). A
+Draft records whether its signature was edited in it, and whether the person
+chose Keep Edited Signature; storage and Product Sync keep both. Editing the
+signature marks it edited, and deleting all its text removes it, which is an
+edit too. Changing From swaps an unedited signature for the new identity's, or
+removes it when that identity has none, without asking. An edited signature
+stays; the change then offers Replace Signature, or Remove Signature when the
+identity has none. It offers neither once the person kept the signature, while
+the identity's signature cannot be read, or when the identity's signature is
+the edited one. Replace, Remove and a new Draft's signature count as unedited.
+A signature changed in Settings reaches only new Drafts and later From changes.
+A connection whose signature this device cannot read is marked
+`signatureUnreadable` rather than shown as having none.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice

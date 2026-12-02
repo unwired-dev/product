@@ -279,7 +279,7 @@ describe('synchronizing Drafts through Product Sync', () => {
     }
   });
 
-  it('keeps a signature apart from the body through a relaunch and on another device, and refuses one with an image', async () => {
+  it('keeps a signature apart from the body, with whether it was edited, through a relaunch and on another device, and refuses one with an image', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
     const phone = await device(server);
@@ -290,6 +290,7 @@ describe('synchronizing Drafts through Product Sync', () => {
       signature: [
         { kind: 'paragraph', spans: [{ text: 'Alex', marks: ['bold'] }] },
       ],
+      signatureEdit: 'kept',
     } satisfies Draft;
     await phone.drafts.update(signed, phone.draft(id));
     await phone.relaunch();

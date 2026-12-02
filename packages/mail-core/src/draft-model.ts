@@ -77,6 +77,9 @@ export const DraftSchema = Schema.Struct({
   // The sender's signature, kept apart from the authored body and sent between it and the quoted
   // correspondence. It holds no inline image.
   signature: Schema.optionalKey(SignatureSchema),
+  // 'edited' once the person changed or deleted the signature in this Draft, so a From change asks
+  // before replacing it; 'kept' once they chose to keep it, so later From changes keep it.
+  signatureEdit: Schema.optionalKey(Schema.Literals(['edited', 'kept'])),
   // Milliseconds since 1970 of the last edit.
   updatedAt: Schema.Finite,
 });

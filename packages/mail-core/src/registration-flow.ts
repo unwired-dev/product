@@ -152,7 +152,11 @@ const mailboxList = (value: RegistrationRecord) => {
     return {
       ...(notifying.has(id) ? { notifications: true } : {}),
       ...(sending.has(id) ? { sendingDefault: true } : {}),
-      ...(signature === undefined ? {} : { signature }),
+      ...(signature === undefined
+        ? {}
+        : signature === 'unreadable'
+          ? { signatureUnreadable: true }
+          : { signature }),
     };
   };
   return JSON.stringify(
