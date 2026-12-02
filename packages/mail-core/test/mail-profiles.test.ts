@@ -1450,6 +1450,21 @@ describe('mail profiles', () => {
       [a, ['Alex', 'Example Ltd']],
       [b, undefined],
     ]);
+    // The old incarnation's signature, confirmed here before, gives none even once it no longer
+    // opens; the current one's reads as unreadable.
+    const confirmedRows = new Map(sync.sealedProfiles);
+    forgetKeys(sync, 'signature');
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, 'unreadable'],
+      [b, undefined],
+    ]);
+    for (const [ciphertext, sealedRecord] of confirmedRows) {
+      sync.sealedProfiles.set(ciphertext, sealedRecord);
+    }
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, undefined],
+    ]);
 
     // A signature naming another address gives none: no other identity's stands in.
     await flow.chooseSignature(ids.b, signed('Bea'));

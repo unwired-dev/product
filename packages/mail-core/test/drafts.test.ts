@@ -1895,6 +1895,23 @@ describe('entering Draft recipients', () => {
         ],
       }),
     ).toBeUndefined();
+    // Or in the order of the same marks.
+    const bold = withEditedSignature(started, [
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'Al', marks: ['bold', 'italic'] }],
+      },
+    ])!;
+    expect(
+      signatureChoice(bold, {
+        signature: [
+          {
+            kind: 'paragraph',
+            spans: [{ text: 'Al', marks: ['italic', 'bold'] }],
+          },
+        ],
+      }),
+    ).toBeUndefined();
     // Replace Signature puts in the identity's signature, unedited again.
     const replaced = withIdentitySignature(
       withSignedSender(edited, work),

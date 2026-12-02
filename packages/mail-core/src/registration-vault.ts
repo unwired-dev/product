@@ -238,7 +238,15 @@ export const ProfileStateSchema = Schema.Struct({
     ),
   ),
   // The descriptor records of connections whose signature record last did not open here.
-  unreadableSignatures: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  unreadableSignatures: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        record: Schema.NonEmptyString,
+        // The Convex revision of the record that did not open.
+        updatedAt: Schema.Finite,
+      }),
+    ),
+  ),
 });
 export type ProfileState = typeof ProfileStateSchema.Type;
 

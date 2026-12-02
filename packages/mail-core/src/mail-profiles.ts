@@ -321,16 +321,23 @@ export const identitySignatures = (value: RegistrationRecord) => {
   return new Map(
     value.mailboxes.flatMap(({ id, epoch, address }) => {
       const record = vault.mailboxes.find((item) => item.id === id)?.record;
+      const known = state.signatures?.find((item) => item.record === record);
+      const entry =
+        known?.epoch === epoch && known?.address === address
+          ? known
+          : undefined;
+      const failed = state.unreadableSignatures?.find(
+        (row) => row.record === record,
+      );
+      // A revision this device confirmed before keeps its incarnation and address, so one for
+      // another incarnation or address gives none even when it no longer opens.
       if (
-        record !== undefined &&
-        state.unreadableSignatures?.includes(record)
+        failed !== undefined &&
+        (entry !== undefined || known?.updatedAt !== failed.updatedAt)
       ) {
         return [[id, 'unreadable' as const] as const];
       }
-      const entry = state.signatures?.find(
-        (item) => item.record === record && item.epoch === epoch,
-      );
-      if (entry?.address !== address || entry.signature === undefined) {
+      if (entry?.signature === undefined) {
         return [];
       }
       const signature = decodeSignature(entry.signature);
@@ -424,13 +431,14 @@ type Read = Readonly<{
 // here, and those just read cleared.
 const withSignatureUnreadable = (
   state: ProfileState,
-  failed: readonly string[],
+  failed: ReadonlyArray<Readonly<{ record: string; updatedAt: number }>>,
   read: readonly string[],
 ): ProfileState => {
   const { unreadableSignatures, ...rest } = state;
   const unreadable = [
     ...(unreadableSignatures ?? []).filter(
-      (record) => !read.includes(record) && !failed.includes(record),
+      ({ record }) =>
+        !read.includes(record) && !failed.some((row) => row.record === record),
     ),
     ...failed,
   ];
@@ -872,9 +880,9 @@ export function createMailProfileProgram<E>(
   // identifiers, from the device's own bindings so an unreadable descriptor does not hide them:
   // native code derives each identifier by sealing a record that is never stored.
   const signedRecords = Effect.fnUntraced(function* (
-    identifiers: readonly string[],
+    failed: readonly Stored[],
   ) {
-    if (identifiers.length === 0) {
+    if (failed.length === 0) {
       return [];
     }
     const { vault: bindings } = yield* sync;
@@ -893,7 +901,9 @@ export function createMailProfileProgram<E>(
           Sealed,
         ).pipe(
           Effect.map(({ payloadIdentifier }) =>
-            identifiers.includes(payloadIdentifier) ? [record] : [],
+            failed
+              .filter((row) => row.payloadIdentifier === payloadIdentifier)
+              .map(({ updatedAt }) => ({ record, updatedAt })),
           ),
         ),
       { concurrency: 1 },
@@ -909,11 +919,10 @@ export function createMailProfileProgram<E>(
   ) {
     const opened = yield* openAll(records);
     const failed = yield* signedRecords(
-      records.flatMap(({ payloadIdentifier }, index) =>
-        opened[index] === null &&
-        payloadIdentifier.startsWith('mailbox-signature.')
-          ? [payloadIdentifier]
-          : [],
+      records.filter(
+        ({ payloadIdentifier }, index) =>
+          opened[index] === null &&
+          payloadIdentifier.startsWith('mailbox-signature.'),
       ),
     );
     const { next: read, replayed } = merged(state, opened, records);
