@@ -625,7 +625,7 @@ function RichDocument({
             // A refit or a zoom change to a new scale keeps the text at the top of the reader in place.
             container.current?.measureLayout(content, (_left, top) => {
               const read = viewport.get().offset - top;
-              if (read > 0 && read < Math.min(height, heightCap)) {
+              if (read >= 0 && read < Math.min(height, heightCap)) {
                 const next =
                   top +
                   Math.max(

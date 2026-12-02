@@ -689,7 +689,7 @@ function RichDocument({
                 return;
               }
               const read = viewport.get().offset - top;
-              if (read > 0 && read < Math.min(height, heightCap)) {
+              if (read >= 0 && read < Math.min(height, heightCap)) {
                 const next =
                   top +
                   Math.max(
