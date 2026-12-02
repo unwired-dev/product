@@ -20,6 +20,7 @@ import {
   commandScript,
   decodeMessage,
   knownAssets,
+  linkAt,
 } from '@private-email/draft-editor/messages';
 import { editorPage } from '@private-email/draft-editor/page';
 import {
@@ -42,7 +43,6 @@ import {
 import {
   clip,
   displayOf,
-  editableLinkAt,
   imagesOf,
   replaceSelection,
   setLink,
@@ -150,16 +150,18 @@ function usePageSlashMenu(
   }, [ready, run, shown]);
   return {
     ...menu,
-    // Moving the caret without an edit closes the menu, as in the current composer; a scroll
-    // reports the same selection.
+    // Moving the caret without an edit, or into a table, closes the menu; a scroll reports the
+    // same selection.
     moved: (
       before: Selection | undefined,
-      after: Selection,
+      after: PageState,
       edited: boolean,
     ) => {
       if (
-        !edited &&
-        (before?.start !== after.start || before.end !== after.end)
+        after.table === true ||
+        (!edited &&
+          (before?.start !== after.selection.start ||
+            before.end !== after.selection.end))
       ) {
         menu.close();
       }
@@ -500,7 +502,7 @@ function EvaluationEditor({
     run({
       type: 'replace',
       revision: reported.revision,
-      document: result.document,
+      document: withText(authored.current.body, result.document),
       selection: result.selection ?? {
         start: choice.query.start,
         end: choice.query.start,
@@ -532,6 +534,7 @@ function EvaluationEditor({
       busy.current ||
       !assistanceEnabled() ||
       reported === undefined ||
+      reported.table === true ||
       // The selection must describe the body this editor holds.
       reported.revision !== bodyRevision.current
     ) {
@@ -604,7 +607,11 @@ function EvaluationEditor({
     run({
       type: 'replace',
       revision: reported.revision,
-      document: result.document,
+      document: withText(
+        authored.current.body,
+        result.document,
+        captured.selection,
+      ),
       selection: result.selection ?? captured.selection,
     });
   };
@@ -614,7 +621,7 @@ function EvaluationEditor({
   const editLink = (link: Link, text: string, href?: string) => {
     const reported = pageNow.current;
     const body = textOf(authored.current.body);
-    const current = reported && editableLinkAt(body, reported.selection);
+    const current = reported && linkAt(authored.current.body, reported);
     if (
       !mounted.current ||
       busy.current ||
@@ -631,7 +638,7 @@ function EvaluationEditor({
     run({
       type: 'replace',
       revision: reported.revision,
-      document: result.document,
+      document: withText(authored.current.body, result.document),
       selection: result.selection ?? reported.selection,
     });
   };
@@ -664,7 +671,7 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: textOf(opening.body), attachments: opening.attachments ?? [], label: t('drafts.body') })}; true;`,
+      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; true;`,
   );
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
@@ -1094,7 +1101,7 @@ function EvaluationEditor({
                 const flushed =
                   frozen && next.revision === bodyRevision.current;
                 const was = pageNow.current?.selection;
-                slashMenu.moved(was, next.selection, reported !== undefined);
+                slashMenu.moved(was, next, reported !== undefined);
                 pageNow.current = next;
                 setPageState(next);
                 if (reported === undefined || flushed) {
@@ -1107,15 +1114,13 @@ function EvaluationEditor({
                 // Editing again retires captured text, as in the current composer.
                 forget();
                 const previous = authored.current;
-                // The host gives the page the Draft's text without its tables (#2865), and no paste
-                // makes a table, so the page reports none.
                 const { body, attachments } = knownAssets(known.current, {
-                  document: textOf(reported),
+                  document: reported,
                   attachments: attached,
                 });
                 change({
                   ...previous,
-                  body: withText(previous.body, body),
+                  body,
                   ...(attachments.length === 0 &&
                   previous.attachments === undefined
                     ? {}
@@ -1123,7 +1128,7 @@ function EvaluationEditor({
                 });
                 slashMenu.reported(
                   { body: textOf(previous.body), selection: was },
-                  { ...next, body },
+                  { ...next, body: textOf(body) },
                 );
                 afterSlash(next.replaced);
                 if (frozen) {

@@ -177,8 +177,8 @@ const isText = (body: TableDocument): body is SemanticDocument =>
   body.every((part) => part.kind !== 'table');
 const texts = new WeakMap<TableDocument, SemanticDocument>();
 
-// The text a composer edits: the body without its tables, which no composer shows yet. The same
-// array for the same body.
+// The text a composer edits: the body without its tables, which only the Draft editor page shows.
+// The same array for the same body.
 export const textOf = (body: TableDocument): SemanticDocument => {
   if (isText(body)) {
     return body;
@@ -226,9 +226,12 @@ const sharedEnds = (before: SemanticDocument, after: SemanticDocument) => {
 
 // `body` with its text replaced by `text`, an edit of `textOf(body)`. Each table stays between the
 // unchanged blocks around it, or follows the edit that replaced them; no edit removes a table.
+// `replaced`, the part of `textOf(body)` the edit replaced, keeps the tables after it there even
+// when the edit repeats a block it replaced.
 export const withText = (
   body: TableDocument,
   text: SemanticDocument,
+  replaced?: Selection,
 ): TableDocument => {
   const before = textOf(body);
   if (text === before) {
@@ -238,6 +241,8 @@ export const withText = (
     return text;
   }
   const { prefix, suffix } = sharedEnds(before, text);
+  // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
+  const last = replaced ? locate(before, replaced.end).line : before.length;
   // Where each table goes: before the text block at that index, or at the end.
   const tables = new Map<number, Table[]>();
   let blocks = 0;
@@ -246,13 +251,13 @@ export const withText = (
       // An edit that keeps the number of blocks, such as formatting, keeps every table in place.
       // Otherwise a table after the edit keeps its place from the end, and one among the
       // replaced blocks follows the edit.
-      const at =
-        blocks <= prefix || text.length === before.length
-          ? blocks
-          : Math.max(
-              blocks + text.length - before.length,
-              text.length - suffix,
-            );
+      const moved = blocks + text.length - before.length;
+      let at = Math.max(moved, text.length - suffix);
+      if (blocks > last) {
+        at = moved;
+      } else if (blocks <= prefix || text.length === before.length) {
+        at = blocks;
+      }
       tables.set(at, [...(tables.get(at) ?? []), part]);
     } else {
       blocks += 1;
