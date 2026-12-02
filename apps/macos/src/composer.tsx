@@ -269,6 +269,9 @@ const styles = StyleSheet.create({
   },
   notice: { ...textStyles.body },
   review: { paddingHorizontal: fieldInset, paddingTop: spacing.m },
+  // A Writing tools card sits at the body inset, 20pt below the format bar as in the #806 frames:
+  // 12pt here after the notices' 8pt.
+  assistanceReview: { paddingHorizontal: bodyInset, paddingTop: spacing.m },
   body: {
     ...textStyles.reading.body,
     flexGrow: 1,
@@ -2052,11 +2055,19 @@ export function DraftAssets({
   );
 }
 
-// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown.
-function QuotedText({ quoted }: { readonly quoted: SemanticDocument }) {
+// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown;
+// nothing for a Draft without any.
+export function QuotedText({
+  quoted,
+}: {
+  readonly quoted: SemanticDocument | undefined;
+}) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [shown, setShown] = useState(false);
+  if (quoted === undefined) {
+    return null;
+  }
   return (
     <View style={styles.quoted}>
       <Action
@@ -2466,6 +2477,10 @@ export const retires = (
   !sameDraftAssistanceSource(captured.draft, draft, captured.purpose) ||
   (captured.purpose === 'translate' ? translation : assistance) === undefined;
 
+// A Draft translation keeps the field inset; a Writing tools card takes its frames' place.
+const reviewStyle = (purpose: CapturedDraftText['purpose']) =>
+  purpose === 'translate' ? styles.review : styles.assistanceReview;
+
 // The review panel for captured Draft text, while its framework is enabled.
 export function CapturedAssistance({
   captured,
@@ -2609,8 +2624,8 @@ const templateId = () => {
 };
 
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
-// read when it opens and after it saves one, and saving the Draft as `getDraft` gives it, when
-// chosen, as a new template under the name asked for. The Draft itself does not change.
+// read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
+// it, when chosen, as a new template under the name asked for. The Draft itself does not change.
 function DraftTemplates({
   connection,
   disabled,
@@ -2625,10 +2640,10 @@ function DraftTemplates({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
-  const [templates, setTemplates] = useState<{
-    readonly profile: string;
-    readonly list: readonly StoredMailTemplate[];
-  }>();
+  // Each Profile's last list read, or undefined when its reads have all failed.
+  const [templates, setTemplates] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
   const anchor = useRef<View>(null);
@@ -2645,8 +2660,13 @@ function DraftTemplates({
       reads.current += 1;
       const at = reads.current;
       const list = await store.templates(owner).catch(() => undefined);
-      if (at === reads.current && list !== undefined) {
-        setTemplates({ profile: owner, list });
+      if (at === reads.current) {
+        // A failed read keeps the Profile's last list.
+        setTemplates((last) =>
+          list === undefined && last.get(owner) !== undefined
+            ? last
+            : new Map(last).set(owner, list),
+        );
       }
     },
     [store],
@@ -2713,8 +2733,11 @@ function DraftTemplates({
       collapsable={false}>
       <TemplatesMenu
         disabled={disabled}
-        templates={templates?.profile === profile ? templates.list : []}
+        templates={templates.has(profile) ? templates.get(profile) : []}
         onInsert={onInsert}
+        onTryAgain={() => {
+          void read(profile);
+        }}
         onSave={() => {
           void save();
         }}
@@ -5519,7 +5542,7 @@ function Editor({
           }}
         />
         {captured === undefined ? null : (
-          <View style={styles.review}>
+          <View style={reviewStyle(captured.purpose)}>
             <CapturedAssistance
               key={captured.id}
               captured={captured}
@@ -5537,7 +5560,7 @@ function Editor({
           </View>
         )}
         {dropped === undefined ? null : (
-          <View style={styles.review}>
+          <View style={styles.assistanceReview}>
             <DroppedAssistance
               purpose={dropped}
               rewritable={canRewrite(draft.body, selection)}
@@ -5647,9 +5670,7 @@ function Editor({
           labelOf={slashMenu.labelOf}
           onChoose={chooseSlash}
         />
-        {draft.quoted === undefined ? null : (
-          <QuotedText quoted={draft.quoted} />
-        )}
+        <QuotedText quoted={draft.quoted} />
         <DraftAssets
           check={check}
           draft={draft}
@@ -5885,4 +5906,4 @@ export function Composer({
 }
 
 // The evaluation editor composes the same layout around its own body.
-export { styles as composerStyles };
+export { styles as composerStyles, reviewStyle };

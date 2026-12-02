@@ -227,7 +227,7 @@ const isOffline = (cause: unknown): boolean =>
   rejectionCode(cause) === 'offline' ||
   (Predicate.hasProperty(cause, 'cause') && isOffline(cause.cause));
 
-// A refused Mail Profile change leaves the snapshot as it was, with the reason.
+// A refused Mail Profile change keeps the latest snapshot read, with the reason.
 const profileRefusal = (
   snapshot: RegistrationSnapshot,
   cause: unknown,
@@ -638,8 +638,27 @@ export function createRegistration(
       { queued },
     );
   };
+  // A change can be saved before a later step fails, such as the read that follows it, so the
+  // registration is read again and reported as storage holds it.
   const changeProfile = (operation: Parameters<typeof execute>[0]) =>
-    execute(admitted(operation), profileRefusal, { queued: true });
+    execute(
+      admitted(
+        operation.pipe(
+          Effect.tapError(() =>
+            request(native.snapshot()).pipe(
+              Effect.tap((snapshot) =>
+                Effect.sync(() => {
+                  publish({ ...state, snapshot });
+                }),
+              ),
+              Effect.ignore,
+            ),
+          ),
+        ),
+      ),
+      profileRefusal,
+      { queued: true },
+    );
   const restoredAccount = (routed?: string) =>
     request(native.restore(routed)).pipe(
       Effect.map((snapshot) =>
@@ -876,18 +895,7 @@ export function createRegistration(
             }
           }
           return yield* request(native.removeProfile(profile));
-        }).pipe(
-          Effect.tapError(() =>
-            request(native.snapshot()).pipe(
-              Effect.tap((snapshot) =>
-                Effect.sync(() => {
-                  publish({ ...state, snapshot });
-                }),
-              ),
-              Effect.ignore,
-            ),
-          ),
-        ),
+        }),
       ),
     moveMailbox: (connection: string, profile: string) =>
       changeProfile(request(native.moveMailbox(connection, profile))),

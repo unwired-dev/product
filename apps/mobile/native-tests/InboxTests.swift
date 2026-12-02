@@ -944,7 +944,7 @@ final class InboxTests: XCTestCase {
         .completed)
       app.buttons["Reply"].tap()
       let actions = app.scrollViews.containing(.button, identifier: "Reply All").firstMatch
-      let move = actions.buttons["Folders"]
+      let move = actions.buttons["Move to…"]
       XCTAssertTrue(move.waitForExistence(timeout: 10))
       move.tap()
       XCTAssertTrue(
@@ -5705,6 +5705,10 @@ final class InboxTests: XCTestCase {
     // The fields stay clear of the keyboard inside the sheet.
     XCTAssertLessThanOrEqual(subject.frame.maxY, keyboard.frame.minY)
     attachScreen("Composer sheet with keyboard", of: app, to: self)
+    // #3269: the system text action keeps the keyboard up.
+    app.buttons["Show Cc and Bcc"].tap()
+    XCTAssertTrue(app.textFields["Cc"].waitForExistence(timeout: 10))
+    XCTAssertTrue(keyboard.exists)
     app.buttons["Send"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
     // Send admitted the message: the Outbox offers its Undo inside the Undo Send Window.
@@ -6013,6 +6017,15 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(row(name).exists, name)
     }
     attachScreen("Slash Command Menu", of: app, to: self)
+    // #3286: the rows are system buttons. A drag that starts on one and is released early chooses
+    // nothing, and in iPhone's sheet keeps the sheet.
+    let composer = app.otherElements["composer-overlay"]
+    let rest = settledFrame(of: composer)
+    swipeReleasedEarly(
+      from: row("Heading 1").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), rest)
+    XCTAssertTrue(menu.exists)
+    XCTAssertEqual(body.value as? String, "Hi\n/")
     // Command-period reaches key commands as Escape on the simulator (#1396); it closes the menu
     // and keeps the /, and a / first on the next line opens it again. A synthesized Delete does not
     // edit the body, so deleting the / is left to Jest.
@@ -6025,8 +6038,13 @@ final class InboxTests: XCTestCase {
     attachScreen("Slash Command Menu filtered", of: app, to: self)
     app.typeKey(.downArrow, modifierFlags: [])
     waitUntil({ row("Heading 2").isSelected }, timeout: 60)
-    press("\n", in: app)
+    // A tap takes the row and leaves the body focused with the keyboard up (#3286).
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists)
+    row("Heading 2").tap()
     waitUntil({ !menu.exists && body.value as? String == "Hi\n/\n" }, timeout: 60)
+    XCTAssertTrue(hasFocus(body))
+    XCTAssertTrue(keyboard.exists)
     attachScreen("Heading 2 from the Slash Command Menu", of: app, to: self)
     formatControl("Undo", in: app).tap()
     waitUntil({ body.value as? String == "Hi\n/\n/he" }, timeout: 60)
@@ -6160,6 +6178,9 @@ final class InboxTests: XCTestCase {
     waitUntil({ !row("Text").exists && row("Heading 2").exists }, timeout: 60)
     row("Heading 2").tap()
     waitUntil({ !menu.exists && !self.webText("/he", in: app).exists }, timeout: 60)
+    // The body keeps focus and the keyboard after the tap (#3286).
+    XCTAssertTrue(hasFocus(body))
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
     formatControl("Undo", in: app).tap()
     XCTAssertTrue(webText("/he", in: app).waitForExistence(timeout: 60))
     XCTAssertFalse(menu.exists)
@@ -6306,7 +6327,14 @@ final class InboxTests: XCTestCase {
     }
     // A summary runs only when asked, through the packaged assistance bridge, whose synthetic
     // model answers in this build.
-    app.buttons["Summarize this message"].tap()
+    // #3269: Summarize is a system button; a swipe released early from it runs nothing.
+    let summarize = app.buttons["Summarize this message"]
+    swipeReleasedEarly(
+      from: summarize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertFalse(
+      app.staticTexts["Synthetic summary of local mail."].waitForExistence(timeout: 3),
+      "Summarize fired at a swipe released early")
+    summarize.tap()
     XCTAssertTrue(app.staticTexts["Synthetic summary of local mail."].waitForExistence(timeout: 10))
     app.buttons["Dismiss summary"].tap()
     XCTAssertTrue(app.buttons["Summarize this message"].waitForExistence(timeout: 10))

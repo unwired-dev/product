@@ -2159,6 +2159,21 @@ describe('storing Drafts', () => {
       table,
       end,
     ]);
+    // A rewrite that repeats the line it replaces stays on that line's side of the table.
+    const twice = (text: string) =>
+      replaceSelection([intro, end], { start: 0, end: 5 }, text).document;
+    const added = { kind: 'paragraph', spans: [{ text: 'New' }] } as const;
+    expect(
+      withText([intro, table, end], twice('Intro\nNew'), { start: 0, end: 5 }),
+    ).toStrictEqual([intro, added, table, end]);
+    const preceded = replaceSelection(
+      [intro, keep],
+      { start: 6, end: 10 },
+      'New\nIntro\nKeep',
+    ).document;
+    expect(
+      withText([intro, table, keep], preceded, { start: 6, end: 10 }),
+    ).toStrictEqual([intro, table, added, intro, keep]);
     // Rewriting the lines before the table keeps it before the next line.
     const meet = {
       kind: 'paragraph',

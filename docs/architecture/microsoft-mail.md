@@ -57,10 +57,14 @@ The Graph URL allowlist admits only HTTPS `graph.microsoft.com/v1.0/me` message,
 attachment, own-folder and mailbox search paths, the one setting
 `mailboxSettings/automaticRepliesSetting` and the category list
 `outlook/masterCategories`; no shared/delegated `/users` path is
-accepted. The one settings write, `graphSaveAutomaticReplies` (#3124), sends a
+accepted. The settings writes are two. `graphSaveAutomaticReplies` (#3124) sends a
 `PATCH me/mailboxSettings` whose body native code builds as
 `{ "automaticRepliesSetting": … }` from a JSON object of at most 1 MiB holding only the
-automatic-reply fields the read decodes. A refresh also asks for a granted `MailboxSettings.Read` or
+automatic-reply fields the read decodes. `graphChangeCategory` (#3292) sends one
+change to the category list, in a request native code builds: a `POST
+outlook/masterCategories` with a new category's one-line name of at most 255
+characters and colour preset, a `PATCH` of only the colour preset, or a `DELETE`,
+of `outlook/masterCategories/{id}` for a Graph ID. A refresh also asks for a granted `MailboxSettings.Read` or
 `MailboxSettings.ReadWrite`, so the settings reads keep their grant. Continuations support documented `mailFolders`/`mailfolders`, slash and
 quoted folder IDs. Responses use the existing ephemeral, redirect-refusing,
 bounded `GmailTransport`, and carry `Prefer: IdType="ImmutableId"` and page size 50.

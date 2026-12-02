@@ -432,6 +432,8 @@ const styles = StyleSheet.create({
   // A docked reply's text starts 13.8pt beneath its format bar and its fields meet its footer.
   dockedContent: { paddingBottom: 0 },
   dockedBody: { paddingTop: spacing.m * ipadListScale },
+  // Its Writing tools card still sits 23pt beneath the format bar, 16.1pt above its text.
+  dockedReview: { marginBottom: (14 - spacing.m) * ipadListScale },
   dockedFormatBar: { height: 36 * ipadListScale },
   bar: {
     flexDirection: 'row',
@@ -442,7 +444,6 @@ const styles = StyleSheet.create({
   notice: { ...textStyles.subheadline },
   // Why Send waits for a file still importing, above the body.
   waiting: { ...textStyles.footnote },
-  review: { paddingHorizontal: fieldInset, paddingTop: spacing.m },
   body: {
     ...textStyles.body,
     minHeight: 160,
@@ -711,10 +712,19 @@ export const layoutStyles = {
     // inset, 8pt below From.
     assetProgress: { width: 144, marginTop: 2 },
     waiting: { marginHorizontal: inset - fieldInset, marginTop: 4 },
+    // A Writing tools card at the body's inset, 12pt beneath From with the notices' 8pt.
+    review: { paddingHorizontal: inset, paddingTop: spacing.xs },
   }),
   // The New Message card's text starts 23pt down and its fields end 6.9pt above its edge.
   regular: StyleSheet.create({
     content: { flexGrow: 1, paddingBottom: 6 * ipadListScale },
+    // A Writing tools card where the text starts, with the text 16.1pt beneath it, as the frames
+    // place the Mac's card at 1.15×.
+    review: {
+      paddingHorizontal: padInset,
+      paddingTop: 20 * ipadListScale,
+      marginBottom: (14 - 20) * ipadListScale,
+    },
     body: {
       flexGrow: 1,
       paddingTop: 20 * ipadListScale,
@@ -2141,8 +2151,7 @@ function AssetRow({
           onPress={retry}
         />
       ) : null}
-      {/* R1 and R2 of #2092 draw the chip's actions at the reader's 15pt, its capsule reaching
-          past the label. */}
+      {/* R1 and R2 of #2092 draw the chip's actions at the reader's 15pt. */}
       {onTryAgain === undefined || running ? null : (
         <Action
           variant="reader"
@@ -2269,12 +2278,20 @@ export function DraftAssets({
   );
 }
 
-// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown.
-function QuotedText({ quoted }: { readonly quoted: SemanticDocument }) {
+// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown;
+// nothing for a Draft without any.
+export function QuotedText({
+  quoted,
+}: {
+  readonly quoted: SemanticDocument | undefined;
+}) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [shown, setShown] = useState(false);
   const sized = layoutStyles[use(ComposerLayoutContext).size];
+  if (quoted === undefined) {
+    return null;
+  }
   return (
     <View style={[styles.quoted, sized.quoted]}>
       <Action
@@ -3209,8 +3226,13 @@ const titleStyles = {
   card: styles.regularTitle,
   docked: [styles.regularTitle, styles.leadingTitle],
 } as const;
-// A docked reply's tighter body, fields and format bar.
-const sharedParts = { content: null, body: null, formatBar: null } as const;
+// A docked reply's tighter body, fields, format bar and Writing tools card.
+const sharedParts = {
+  content: null,
+  body: null,
+  formatBar: null,
+  review: null,
+} as const;
 const partStyles = {
   compact: sharedParts,
   card: sharedParts,
@@ -3218,6 +3240,7 @@ const partStyles = {
     content: styles.dockedContent,
     body: styles.dockedBody,
     formatBar: styles.dockedFormatBar,
+    review: styles.dockedReview,
   },
 } as const;
 
@@ -4462,6 +4485,9 @@ export function SlashMenuPanel({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
+  // A text size changed while the menu shows keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   const list = useRef<ScrollViewInstance>(null);
   const rowEnds = useRef(new Map<SlashCommand, number>());
   // Scrolls as far as the highlighted row needs to show, as the highlight moves or its row lays out.
@@ -4558,61 +4584,82 @@ export function SlashMenuPanel({
                       : colors.accentFill,
                   };
                 }
+                // The system button, with the row as its label (#3286). SwiftUI runs the press,
+                // outside React Native's responder system; claiming the touch keeps the body
+                // focused in the composer's scroll view, as the shared Button does.
                 return (
-                  <Pressable
+                  <View
                     key={kind}
-                    accessibilityLabel={titleOf(kind)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: chosen }}
+                    onStartShouldSetResponder={() => true}
                     onLayout={({ nativeEvent: { layout } }) => {
                       const end = layout.y + layout.height;
                       rowEnds.current.set(kind, end);
                       if (kind === shown.active) {
                         reveal(end);
                       }
-                    }}
-                    onPress={() => {
-                      onChoose(kind);
-                    }}
-                    style={({ pressed }) => [
-                      styles.suggestion,
-                      styles.slashRow,
-                      pressed
-                        ? {
-                            backgroundColor: colors.accentSelectionSubtle,
-                          }
-                        : null,
-                      highlight,
-                    ]}>
-                    <View
-                      style={[
-                        styles.slashIcon,
-                        kind === 'translate' ? styles.slashTranslateIcon : null,
-                      ]}>
-                      {glyph ? (
-                        <Text style={[styles.slashGlyph, { color: ink }]}>
-                          {icon}
-                        </Text>
-                      ) : null}
-                      {glyph || icon === '' ? null : (
-                        <SFSymbol
-                          name={icon}
-                          color={ink}
-                          // The translate symbol is wide: this draws it as wide as the frames' symbols.
-                          size={kind === 'translate' ? 9.5 : 15}
-                        />
-                      )}
-                    </View>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.suggestionName,
-                        sized.suggestionName,
-                        { flex: 1, color: ink },
-                      ]}>
-                      {titleOf(kind)}
-                    </Text>
-                  </Pressable>
+                    }}>
+                    <Host
+                      key={fontScale}
+                      // The host's own safe area inset would narrow the button inside the row.
+                      ignoreSafeArea="all"
+                      matchContents={{ vertical: true }}>
+                      <SwiftUIButton
+                        onPress={() => {
+                          onChoose(kind);
+                        }}
+                        modifiers={[
+                          buttonStyle('plain'),
+                          spokenLabel(titleOf(kind)),
+                          ...(chosen
+                            ? [accessibilityAddTraits(['isSelected'])]
+                            : []),
+                        ]}>
+                        <RNHostView
+                          boundedByHost
+                          matchContents={{ vertical: true }}>
+                          <View
+                            accessibilityElementsHidden
+                            style={[
+                              styles.suggestion,
+                              styles.slashRow,
+                              highlight,
+                            ]}>
+                            <View
+                              style={[
+                                styles.slashIcon,
+                                kind === 'translate'
+                                  ? styles.slashTranslateIcon
+                                  : null,
+                              ]}>
+                              {glyph ? (
+                                <Text
+                                  style={[styles.slashGlyph, { color: ink }]}>
+                                  {icon}
+                                </Text>
+                              ) : null}
+                              {glyph || icon === '' ? null : (
+                                <SFSymbol
+                                  name={icon}
+                                  color={ink}
+                                  // The translate symbol is wide: this draws it as wide as the frames' symbols.
+                                  size={kind === 'translate' ? 9.5 : 15}
+                                />
+                              )}
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.suggestionName,
+                                sized.suggestionName,
+                                { flex: 1, color: ink },
+                              ]}>
+                              {titleOf(kind)}
+                            </Text>
+                          </View>
+                        </RNHostView>
+                      </SwiftUIButton>
+                    </Host>
+                  </View>
                 );
               })}
             </Fragment>
@@ -6276,7 +6323,7 @@ function Editor({
               }}
             />
             {captured === undefined ? null : (
-              <View style={styles.review}>
+              <View style={[sized.review, parts.review]}>
                 <CapturedAssistance
                   key={captured.id}
                   captured={captured}
@@ -6291,7 +6338,7 @@ function Editor({
               </View>
             )}
             {dropped === undefined ? null : (
-              <View style={styles.review}>
+              <View style={[sized.review, parts.review]}>
                 <DroppedAssistance
                   purpose={dropped}
                   rewritable={canRewrite(draft.body, selection)}
@@ -6432,9 +6479,7 @@ function Editor({
               reserve={menuReserve}
               onChoose={chooseBlock}
             />
-            {draft.quoted === undefined ? null : (
-              <QuotedText quoted={draft.quoted} />
-            )}
+            <QuotedText quoted={draft.quoted} />
             <View style={below.afterQuoted} />
             <DraftAssets
               draft={draft}

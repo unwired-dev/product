@@ -780,6 +780,8 @@ export function createSyntheticGraph({
     gmailSaveVacation: () => rejection('unavailable'),
     // Tests that save the automatic replies answer for Graph themselves.
     graphSaveAutomaticReplies: () => rejection('unavailable'),
+    // Tests that change the category list answer for Graph themselves.
+    graphChangeCategory: () => rejection('unavailable'),
     gmailSend: () => rejection('unavailable'),
     graphSend: (outgoing) => {
       if (!('draft' in outgoing)) {

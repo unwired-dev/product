@@ -2316,6 +2316,65 @@ describe('the host assembly', () => {
     expect(notified).toHaveLength(2);
   });
 
+  it('mutes a connection moved into a Profile that hides it when the read after the move fails', async () => {
+    expect.hasAssertions();
+    const { host, native, gmail, notified } = syntheticHost(undefined, true);
+    await host.registration.register('google');
+    await host.registration.addMailbox();
+    await host.gmailMailboxes.load();
+    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    await host.notifications.request();
+    await host.registration.notifyMailbox(connection, true);
+    await host.registration.createProfile('Work');
+    const work = required(
+      profilesOf(host.registration.getSnapshot().snapshot).find(
+        ({ name }) => name === 'Work',
+      ),
+    ).id;
+    gmail.deliver({ subject: 'Shown in Primary' });
+    await host.gmailMailboxes.load();
+    await vi.waitFor(() => {
+      expect(notified).toHaveLength(1);
+    });
+    // Another Trusted Device hid the connection in Work; Private Sync carries the hide.
+    const preferences = JSON.stringify({
+      profile: work,
+      fields: {
+        [`sectionShown:${connection}`]: { value: false, at: Date.now() },
+      },
+    });
+    vi.spyOn(native, 'pullInboxPreferences').mockImplementation((owner) =>
+      Promise.resolve({
+        owner,
+        records: [{ id: work, version: 1, updatedAt: Date.now(), preferences }],
+        unreadable: [],
+      }),
+    );
+
+    // The move is saved, then the read of the registration that follows fails once.
+    const record = native.recordProfiles;
+    const read = vi.spyOn(native, 'registration');
+    vi.spyOn(native, 'recordProfiles').mockImplementationOnce(async (state) => {
+      const saved = await record(state);
+      read.mockRejectedValueOnce(new Error('Synthetic failed read'));
+      return saved;
+    });
+    await host.registration.moveMailbox(connection, work);
+    // The failure is reported, and the connection shows in the Profile storage holds.
+    expect(host.registration.getSnapshot()).toMatchObject({
+      profileFailure: 'failed',
+    });
+    expect(
+      mailboxesOf(host.registration.getSnapshot().snapshot).map(
+        ({ profile }) => profile,
+      ),
+    ).toStrictEqual([work]);
+
+    gmail.deliver({ subject: 'Hidden in Work' });
+    await host.gmailMailboxes.load();
+    expect(notified).toHaveLength(1);
+  });
+
   it('keeps a background freshness opportunity alive until notification posting settles', async () => {
     expect.hasAssertions();
     const { host, gmail, notified, settingsGate } = syntheticHost(

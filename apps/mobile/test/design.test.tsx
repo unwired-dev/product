@@ -10,6 +10,7 @@ import { Animated, StyleSheet } from 'react-native';
 
 import type { usePalette } from '../src/theme.ts';
 
+import { Action } from '../src/action.tsx';
 import {
   Button,
   Glass,
@@ -100,6 +101,39 @@ describe('design components', () => {
     );
     const { root } = screen;
     expect(root?.props.onStartShouldSetResponder()).toBe(true);
+  });
+
+  it('ignores presses on a disabled text action and shows its grey label', async () => {
+    expect.hasAssertions();
+    const onPress = jest.fn();
+    await render(
+      <Action
+        disabled
+        label="Retry"
+        onPress={onPress}
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Retry' });
+    await fireEvent.press(button);
+    expect(onPress).not.toHaveBeenCalled();
+    expect(button).toBeDisabled();
+    // The system would dim the button's own label, so the copy beneath it shows instead.
+    const [beneath, hosted] = screen.getAllByText('Retry', {
+      includeHiddenElements: true,
+    });
+    expect(beneath?.parent).not.toHaveStyle({ opacity: 0 });
+    expect(hosted?.parent).toHaveStyle({ opacity: 0 });
+  });
+
+  it('claims a text action touch, so a scroll view keeps the keyboard up', async () => {
+    expect.hasAssertions();
+    await render(
+      <Action
+        label="Summarize"
+        onPress={() => undefined}
+      />,
+    );
+    expect(screen.root?.props.onStartShouldSetResponder()).toBe(true);
   });
 
   it('retires closing menu controls immediately and keeps an interrupted exit open', async () => {

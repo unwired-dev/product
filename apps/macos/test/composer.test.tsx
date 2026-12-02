@@ -138,21 +138,25 @@ function account(initial: RegistrationSnapshot) {
 }
 
 // One encrypted document on this device for the synthetic account, as native code keeps Mail
-// Templates and Send Reminders; `refusing` makes a write fail as locked storage does.
+// Templates and Send Reminders; `refusing` makes a write, and `unreadable` a read, fail as locked
+// storage does.
 function documentStorage() {
   const state = {
     revision: 0,
     document: null as string | null,
     refusing: false,
+    unreadable: false,
   };
   return {
     state,
     open: () =>
-      Promise.resolve({
-        owner: 'synthetic-product-account',
-        revision: state.revision,
-        document: state.document,
-      }),
+      state.unreadable
+        ? Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }))
+        : Promise.resolve({
+            owner: 'synthetic-product-account',
+            revision: state.revision,
+            document: state.document,
+          }),
     commit: (owner: string, expectedRevision: number, document: string) => {
       if (state.refusing || expectedRevision !== state.revision) {
         return Promise.reject(
@@ -610,7 +614,7 @@ async function composeWithTemplates(
     });
   };
   await reopen();
-  return { ...templates, reminders, drafts, storage, id, reopen };
+  return { ...templates, reminders, drafts, storage, id, reopen, registration };
 }
 
 // Chooses New Template from This Message… and Save Template with `name`.
@@ -3951,7 +3955,12 @@ describe('composing Drafts', () => {
     expect(menuSections()).toStrictEqual([
       {
         items: [
-          { id: 'heading', title: 'Insert Template', disabled: true },
+          {
+            id: 'heading',
+            title: 'Insert Template',
+            disabled: true,
+            header: true,
+          },
           {
             id: 'template-lease',
             title: 'Lease confirmation',
@@ -3985,6 +3994,98 @@ describe('composing Drafts', () => {
     await press('Undo');
     expect(shownBody()).toStrictEqual([[{ text: 'Hi Tomáš, ' }]]);
     expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+  });
+
+  it('says when the Draft’s Profile’s templates cannot be read and reads them on Try Again', async () => {
+    expect.hasAssertions();
+    const templates = await composeWithTemplates(
+      (draft) => draft,
+      async (store) => {
+        await store.save(defaultProfile, {
+          id: 'lease',
+          name: 'Lease confirmation',
+          subject: '',
+          body: [{ kind: 'paragraph', spans: [{ text: 'Thursday works' }] }],
+        });
+      },
+    );
+    const unavailable = [
+      {
+        items: [
+          {
+            id: 'heading',
+            title: 'Templates unavailable',
+            disabled: true,
+            header: true,
+          },
+          { id: 'tryAgain', title: 'Try Again' },
+        ],
+      },
+      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+    ];
+    const listed = [
+      {
+        items: [
+          {
+            id: 'heading',
+            title: 'Insert Template',
+            disabled: true,
+            header: true,
+          },
+          {
+            id: 'template-lease',
+            title: 'Lease confirmation',
+            subtitle: 'No subject · body only',
+          },
+        ],
+      },
+      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+    ];
+    // Reads settle before the menu opens again; it shows what it had when it opened.
+    const settled = async (profile = defaultProfile) => {
+      await act(async () => {
+        await templates.store.templates(profile);
+      });
+    };
+    const moveTo = async (profile: string) => {
+      await act(async () => {
+        templates.registration.change({
+          ...connected(['alex@example.invalid']),
+          mailboxes: JSON.stringify([
+            {
+              id: alex,
+              address: 'alex@example.invalid',
+              state: 'connected',
+              profile,
+            },
+          ]),
+        });
+      });
+      await settled(profile);
+    };
+    // A Profile whose read fails is never shown as empty, and one read before keeps its list.
+    templates.state.unreadable = true;
+    await moveTo('work');
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(unavailable);
+    await dismissMenu();
+    await moveTo(defaultProfile);
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(listed);
+    await dismissMenu();
+    // A composer whose first read fails offers Try Again until a read succeeds.
+    await templates.reopen();
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(unavailable);
+    await chooseMenuItem('Try Again');
+    await settled();
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(unavailable);
+    templates.state.unreadable = false;
+    await chooseMenuItem('Try Again');
+    await settled();
+    await press('Templates');
+    expect(menuSections()).toStrictEqual(listed);
   });
 
   it('saves a Draft as a new template and stores nothing it refuses', async () => {

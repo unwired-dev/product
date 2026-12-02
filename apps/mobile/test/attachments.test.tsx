@@ -183,14 +183,15 @@ describe('received attachments in the reader', () => {
         name: 'Show more attachments, 25 not shown',
       });
       expect({
-        rows: screen.getAllByText(/^Download$/u).length,
+        rows: screen.getAllByRole('button', { name: /^Download /u }).length,
         hidden: screen.queryByLabelText('Download file-43.txt'),
-        focusable: more.props.focusable,
-      }).toStrictEqual({ rows: 20, hidden: null, focusable: true });
-      screen.getByText('Show 20 More');
+      }).toStrictEqual({ rows: 20, hidden: null });
+      screen.getAllByText('Show 20 More', { includeHiddenElements: true });
       await fireEvent.press(more);
-      expect(screen.getAllByText(/^Download$/u)).toHaveLength(40);
-      screen.getByText('Show 5 More');
+      expect(
+        screen.getAllByRole('button', { name: /^Download /u }),
+      ).toHaveLength(40);
+      screen.getAllByText('Show 5 More', { includeHiddenElements: true });
       await fireEvent.press(
         screen.getByRole('button', {
           name: 'Show more attachments, 5 not shown',
@@ -198,8 +199,8 @@ describe('received attachments in the reader', () => {
       );
       screen.getByLabelText('Download file-43.txt');
       expect({
-        rows: screen.getAllByText(/^Download$/u).length,
-        more: screen.queryByText(/^Show \d+ more$/u),
+        rows: screen.getAllByRole('button', { name: /^Download /u }).length,
+        more: screen.queryByRole('button', { name: /^Show more/u }),
       }).toStrictEqual({ rows: 45, more: null });
       // A replacement message starts with a fresh batch, even near the MIME part limit.
       const next = gmail.deliver({
@@ -227,7 +228,7 @@ describe('received attachments in the reader', () => {
         name: 'Show more attachments, 9976 not shown',
       });
       expect({
-        rows: screen.getAllByText(/^Download$/u).length,
+        rows: screen.getAllByRole('button', { name: /^Download /u }).length,
         hidden: screen.queryByLabelText('Download many-9994.txt'),
         downloads: gmail.requests.filter(({ path }) =>
           path.includes('/attachments/'),

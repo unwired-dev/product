@@ -13,6 +13,7 @@ import type {
 } from '@private-email/mail-core/semantic-document';
 import type { Editor } from '@tiptap/core';
 import type { Schema } from '@tiptap/pm/model';
+import type { Selection } from '@tiptap/pm/state';
 
 import {
   createDrafts,
@@ -28,7 +29,7 @@ import {
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import { palette } from '@private-email/mail-core/theme';
 import { Slice } from '@tiptap/pm/model';
-import { NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { AllSelection, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection, TableMap } from '@tiptap/pm/tables';
 import * as Arr from 'effect/Array';
 import * as Fn from 'effect/Function';
@@ -2980,5 +2981,133 @@ describe('tables in the Tiptap page', () => {
     page.command({ type: 'add', images: [sketch], attachments: [] });
     expect(attachmentsOf(page)).toStrictEqual([photo, sketch]);
     expect(bodyOf(page)?.[1]).toStrictEqual(table);
+  });
+
+  it('reports where the selection is in the text around tables, and whether it is in one', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      paragraph('Hi'),
+      shaped([[{}, {}]]),
+      paragraph('mid'),
+      shaped([[{}, {}], [{}]]),
+      paragraph('end'),
+    ]);
+    const { editor } = page;
+    const reported = (selection: Selection) => {
+      editor.view.dispatch(editor.state.tr.setSelection(selection));
+      const { selection: at, table } = nth(page.posted, -1);
+      return [at.start, at.end, table];
+    };
+    const { doc } = editor.state;
+    const text = (from: number, to = from) =>
+      TextSelection.create(doc, from, to);
+    const at = (line: string) => {
+      const found = textblocks(editor).find((each) => each.text === line);
+      ok(found, `Expected ${line}`);
+      return found.from;
+    };
+    const table = doc.child(0).nodeSize;
+    const kept = table + doc.child(1).nodeSize + doc.child(2).nodeSize;
+    expect({
+      before: reported(text(at('Hi') + 2)),
+      cell: reported(text(at('00') + 1)),
+      intoCell: reported(text(at('Hi') + 1, at('00') + 1)),
+      outOfCell: reported(text(at('01') + 1, at('mid') + 1)),
+      cells: reported(CellSelection.create(doc, table + 2, table + 2)),
+      table: reported(NodeSelection.create(doc, table)),
+      kept: reported(NodeSelection.create(doc, kept)),
+      between: reported(text(at('mid'))),
+      across: reported(text(at('Hi') + 1, at('end') + 2)),
+      all: reported(new AllSelection(doc)),
+    }).toStrictEqual({
+      before: [2, 2, undefined],
+      cell: [2, 2, true],
+      intoCell: [1, 2, true],
+      outOfCell: [2, 4, true],
+      cells: [2, 2, true],
+      table: [2, 2, true],
+      kept: [6, 6, true],
+      between: [3, 3, undefined],
+      across: [1, 9, undefined],
+      all: [0, 10, undefined],
+    });
+  });
+
+  it.each([
+    [
+      'a selected table',
+      (doc) => NodeSelection.create(doc, doc.child(0).nodeSize),
+    ],
+    [
+      'a range across a table',
+      (doc) => TextSelection.create(doc, 2, doc.content.size - 2),
+    ],
+    ['Select All', (doc) => new AllSelection(doc)],
+  ] satisfies ReadonlyArray<
+    readonly [string, (doc: Editor['state']['doc']) => Selection]
+  >)('replaces %s with no Inline Image', async (_name, select) => {
+    expect.hasAssertions();
+    const page = await open(letter, [photo]);
+    const sketch: Asset = { ...photo, id: 'sketch001', name: 'Sketch.png' };
+    const { editor } = page;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(select(editor.state.doc)),
+    );
+    page.command({ type: 'convert', id: photo.id });
+    page.command({ type: 'add', images: [sketch], attachments: [] });
+    expect([bodyOf(page), attachmentsOf(page)]).toStrictEqual([
+      letter,
+      [photo, sketch],
+    ]);
+  });
+
+  it('offers no Slash Command Menu line in a cell', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      { kind: 'table', rows: [[cell('')]] },
+      paragraph(''),
+    ]);
+    page.editor.commands.setTextSelection(nth(cellsOf(page.editor), 0));
+    page.type('/');
+    expect(bodyOf(page)).toStrictEqual([
+      { kind: 'table', rows: [[cell('/')]] },
+      paragraph(''),
+    ]);
+    expect(nth(page.posted, -1).caret).toBeUndefined();
+  });
+
+  it('applies the host’s edits at their place in the text around a table', async () => {
+    expect.hasAssertions();
+    const page = await open(letter);
+    page.command({
+      type: 'replace',
+      revision: 0,
+      document: [paragraph('Hello,'), handover, paragraph('Bye')],
+      selection: { start: 10, end: 10 },
+    });
+    expect(bodyOf(page)).toStrictEqual([
+      paragraph('Hello,'),
+      handover,
+      paragraph('Bye'),
+    ]);
+    const { selection } = page.editor.state;
+    expect([
+      nth(page.posted, -1).selection,
+      selection.$from.parent.textContent,
+    ]).toStrictEqual([{ start: 10, end: 10 }, 'Bye']);
+    page.command({
+      type: 'add',
+      images: [photo],
+      attachments: [],
+      at: { revision: 1, offset: 7 },
+    });
+    expect(bodyOf(page)).toMatchObject([
+      paragraph('Hello,'),
+      handover,
+      { spans: [{ image: photo }, { text: 'Bye' }] },
+    ]);
+    page.command({ type: 'undo' });
+    page.command({ type: 'undo' });
+    expect(bodyOf(page)).toStrictEqual(letter);
   });
 });

@@ -9,6 +9,8 @@ export const radius = {
   control: 6,
   row: 7,
   card: 10,
+  // A Mac Writing tools card, as its #806 frames draw it.
+  cardMac: 12,
   menu: 12,
   formatPanel: 34,
   closeQuestion: 36,

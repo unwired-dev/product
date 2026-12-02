@@ -201,6 +201,8 @@ export type PopUpItem = Readonly<{
   symbolColor?: ColorValue;
   checked?: boolean;
   disabled?: boolean;
+  // A disabled heading AppKit draws as the menu's section header.
+  header?: boolean;
   destructive?: boolean;
   run?: () => void;
   items?: readonly PopUpItem[];
@@ -559,16 +561,19 @@ export function FormatBar({
 }
 
 // The format bar's Templates pull-down: the Draft's Mail Profile's templates to insert, then saving
-// the Draft as a new one.
+// the Draft as a new one. `templates` is undefined when they could not be read: the menu then says
+// so and offers Try Again, never an empty Profile.
 export function TemplatesMenu({
   templates,
   disabled,
   onInsert,
+  onTryAgain,
   onSave,
 }: {
-  readonly templates: readonly StoredMailTemplate[];
+  readonly templates: readonly StoredMailTemplate[] | undefined;
   readonly disabled: boolean;
   readonly onInsert: (template: StoredMailTemplate) => void;
+  readonly onTryAgain: () => void;
   readonly onSave: () => void;
 }) {
   const { t } = useLocalization();
@@ -582,10 +587,24 @@ export function TemplatesMenu({
           items: [
             {
               key: 'heading',
-              title: t('drafts.templates.insert'),
+              title: t(
+                templates === undefined
+                  ? 'drafts.templates.unavailable'
+                  : 'drafts.templates.insert',
+              ),
               disabled: true,
+              header: true,
             },
-            ...templates.map((template) => ({
+            ...(templates === undefined
+              ? [
+                  {
+                    key: 'tryAgain',
+                    title: t('drafts.templates.tryAgain'),
+                    run: onTryAgain,
+                  },
+                ]
+              : []),
+            ...(templates ?? []).map((template) => ({
               key: `template-${template.id}`,
               title: template.name,
               subtitle:

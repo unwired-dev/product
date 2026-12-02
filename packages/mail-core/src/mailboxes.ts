@@ -152,6 +152,10 @@ export interface NativeGmailMailboxes {
     >[0],
     mailbox: Scope,
   ) => Promise<unknown>;
+  readonly graphChangeCategory: (
+    change: Parameters<NativeGmailMailbox['graphChangeCategory']>[0],
+    mailbox: Scope,
+  ) => Promise<unknown>;
   readonly gmailSend: (
     message: Parameters<NativeGmailMailbox['gmailSend']>[0],
     mailbox: Scope,
@@ -344,6 +348,8 @@ const bound = (
       native.gmailSaveVacation(vacation, scope(mailbox)),
     graphSaveAutomaticReplies: (automaticReplies, mailbox) =>
       native.graphSaveAutomaticReplies(automaticReplies, scope(mailbox)),
+    graphChangeCategory: (change, mailbox) =>
+      native.graphChangeCategory(change, scope(mailbox)),
     gmailSend: (message, mailbox) => native.gmailSend(message, scope(mailbox)),
     graphSend: (message, mailbox) => native.graphSend(message, scope(mailbox)),
     graphPrepare: (draft, mailbox) =>

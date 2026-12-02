@@ -1444,6 +1444,21 @@ extension UnwiredRegistration {
     }
   }
 
+  // `change` is a new Outlook category's `displayName` and `color`, a `category` ID with its new
+  // `color`, or a `category` ID alone to delete it.
+  @objc(graphChangeCategory:mailbox:resolver:rejecter:)
+  func graphChangeCategory(
+    _ change: [String: Any], mailbox scope: [String: Any],
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("graphChangeCategory", resolve, reject: reject) {
+      let (connection, address, generation) = try Self.scope(scope)
+      return try await $0.graphChangeCategory(
+        change: change, connection: connection, address: address, generation: generation)
+    }
+  }
+
   // `change` names a Microsoft message and exactly one of `read`, `folder` or `categories`.
   @objc(graphModify:mailbox:resolver:rejecter:)
   func graphModify(

@@ -2,18 +2,20 @@ import type {
   Asset,
   ImageWidth,
   Selection,
-  SemanticDocument,
   TableDocument,
 } from '@private-email/mail-core/semantic-document';
 
 import {
   AssetSchema,
   BlockKindSchema,
+  editableLinkAt,
   imagesOf,
   MarkSchema,
   TableDocumentSchema,
+  textOf,
   withImage,
   withoutImage,
+  withText,
 } from '@private-email/mail-core/semantic-document';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
@@ -35,8 +37,10 @@ const PageMessageSchema = Schema.fromJsonString(
       document: Schema.optionalKey(TableDocumentSchema),
       attachments: Schema.optionalKey(Schema.Array(AssetSchema)),
       // Display offsets, as the current composer counts them: blocks joined by line breaks, list
-      // items after their shown marker.
+      // items after their shown marker, and tables left out, as `textOf` leaves them out.
       selection: Schema.Struct({ start: Offset, end: Offset }),
+      // The selection is a table or cells, or has an end in a cell, which the offsets do not name.
+      table: Schema.optionalKey(Schema.Literal(true)),
       marks: Schema.Array(MarkSchema),
       kind: BlockKindSchema,
       undo: Schema.Boolean,
@@ -70,6 +74,13 @@ const PageMessageSchema = Schema.fromJsonString(
 );
 export type PageMessage = typeof PageMessageSchema.Type;
 export type Update = Extract<PageMessage, { type: 'update' }>;
+
+// The link the Link control edits at the page's selection: none in a table, whose links the page
+// does not report.
+export const linkAt = (
+  body: TableDocument,
+  { selection, table }: Pick<Update, 'selection' | 'table'>,
+) => (table ? undefined : editableLinkAt(textOf(body), selection));
 
 // The page message, or undefined for any malformed message.
 export const decodeMessage = (message: string) =>
@@ -130,16 +141,20 @@ export const knownAssets = (
     document,
     attachments,
   }: Readonly<{
-    document: SemanticDocument;
+    document: TableDocument;
     attachments: readonly Asset[];
   }>,
 ) => ({
-  body: imagesOf(document).reduce((body, { id }) => {
-    const asset = known.get(id);
-    return asset === undefined
-      ? withoutImage(body, id)
-      : withImage(body, id, () => asset);
-  }, document),
+  // A table cell holds no Inline Image.
+  body: withText(
+    document,
+    imagesOf(textOf(document)).reduce((body, { id }) => {
+      const asset = known.get(id);
+      return asset === undefined
+        ? withoutImage(body, id)
+        : withImage(body, id, () => asset);
+    }, textOf(document)),
+  ),
   attachments: attachments.flatMap(({ id }) => {
     const asset = known.get(id);
     return asset === undefined ? [] : [asset];

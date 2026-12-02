@@ -31,7 +31,7 @@ import {
   createDraftAssistance,
   isTextTool,
 } from '@private-email/mail-core/assistance';
-import { radius, spacing } from '@private-email/mail-core/theme';
+import { ipadListScale, radius, spacing } from '@private-email/mail-core/theme';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
@@ -42,20 +42,31 @@ import { useLocalization } from './localization.ts';
 import { useMailAssistanceLifetime } from './mail-assistance-lifetime.ts';
 import { textStyles, usePalette } from './theme.ts';
 
+// The frames' Rewrite Review card: on iPhone 14pt in, 10pt between its parts, with 18pt corners;
+// on iPad the Mac's 14 × 12pt, 10pt and 12pt corners at 1.15×. It has no rim.
 const styles = StyleSheet.create({
-  panel: {
-    gap: spacing.s,
-    padding: spacing.l,
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
+  panel: ipad
+    ? {
+        gap: 10 * ipadListScale,
+        paddingHorizontal: 14 * ipadListScale,
+        paddingVertical: 12 * ipadListScale,
+        borderRadius: 12 * ipadListScale,
+        borderCurve: 'continuous',
+      }
+    : {
+        gap: 10,
+        padding: 14,
+        borderRadius: radius.touchCard,
+        borderCurve: 'continuous',
+      },
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.xl,
   },
-  text: { ...textStyles.reading.body },
+  // The composer body's type: iPhone Body, iPad the Mac's 15/22 at 1.15×, rounded.
+  text: ipad ? { fontSize: 17, lineHeight: 25 } : { ...textStyles.body },
   secondary: { ...textStyles.subheadline },
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.s },
   // Centres a note's symbol on the first line of its footnote text.
@@ -73,6 +84,7 @@ const styles = StyleSheet.create({
     gap: spacing.s,
     paddingVertical: spacing.s,
   },
+  pairedActions: { marginTop: spacing.xs },
   stackedRow: { gap: spacing.xs, paddingVertical: spacing.s },
   line: { flexDirection: 'row', gap: spacing.s },
   heading: { ...textStyles.footnote },
@@ -80,7 +92,11 @@ const styles = StyleSheet.create({
   value: { ...textStyles.reading.body, flex: 3 },
   status: { ...textStyles.footnote, fontWeight: '600', flex: 2 },
   trailing: { flex: 0, flexShrink: 1, textAlign: 'right' },
-  buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s },
+  buttons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.s * ipadListScale,
+  },
 });
 
 type Purpose = DraftAssistanceInput['purpose'];
@@ -469,10 +485,13 @@ function Status({
 }
 
 // Try Again and Close share the card's width on iPhone, as the stale-result card's buttons do, and
-// take their own width on iPad.
+// take their own width on iPad. The iPhone frame sets them 14pt below the message, 4pt more than the
+// card's other parts.
 const pairedActions = (stacked: boolean, first: ReactNode, second: ReactNode) =>
   stacked ? (
-    <Host matchContents={{ vertical: true }}>
+    <Host
+      matchContents={{ vertical: true }}
+      style={styles.pairedActions}>
       <HStack spacing={spacing.s}>
         {first}
         {second}
@@ -648,7 +667,6 @@ export function DraftAssistance({
       style={[
         styles.panel,
         {
-          borderColor: colors.separator,
           backgroundColor:
             state.kind === 'ready' || clarification
               ? colors.onDeviceSurface
@@ -746,7 +764,6 @@ export function DroppedAssistance({
       style={[
         styles.panel,
         {
-          borderColor: colors.separator,
           backgroundColor: colors.onDeviceSurface,
         },
       ]}>

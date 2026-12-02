@@ -1,4 +1,5 @@
 import type { createDrafts } from '@private-email/mail-core/drafts';
+import type { createOutbox } from '@private-email/mail-core/outbox';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
@@ -51,6 +52,7 @@ export function App({
   onNavigation,
   onExpand,
   restore,
+  outbox,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly onNavigation?: (
@@ -60,6 +62,8 @@ export function App({
   readonly onExpand?: (id: string) => void;
   // A composer recovery record the window's offer restored, open from the start.
   readonly restore?: Recovered;
+  // Where Send queues messages, in place of one that refuses every Send.
+  readonly outbox?: ReturnType<typeof createOutbox>;
 }) {
   const mailboxes = useMemo(
     () =>
@@ -84,7 +88,8 @@ export function App({
       }}>
       <InboxProvider
         drafts={drafts}
-        mailboxes={mailboxes}>
+        mailboxes={mailboxes}
+        {...(outbox === undefined ? {} : { outbox })}>
         <NavigationProbe onNavigation={onNavigation} />
         <Inbox
           composing={composing}

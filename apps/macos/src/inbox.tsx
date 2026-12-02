@@ -99,6 +99,7 @@ import {
   OutboxRow,
   forgetRetired,
   useOutboxActions,
+  useOutboxNotice,
   useOutboxView,
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
@@ -1135,6 +1136,15 @@ export function Inbox({
     canCompose: onCompose !== undefined,
     searching: results !== undefined,
   });
+  const outboxNotice = useOutboxNotice({
+    canCompose: onCompose !== undefined,
+    listed: outboxView !== undefined,
+    // View in Outbox ends a search, which would list mail instead.
+    onView: () => {
+      setQuery('');
+      onView({ outbox: true });
+    },
+  });
   const sections = inboxSections({
     drafts: profileDrafts({ drafts, outbox, account, profile }).drafts,
     outbox: outboxView?.entries,
@@ -1590,13 +1600,18 @@ export function Inbox({
             {readerToast}
           </>
         }
-        moved={shown.map(({ id }) => (
-          <MailboxScope
-            key={id}
-            id={id}>
-            <OrganizeToast />
-          </MailboxScope>
-        ))}
+        moved={
+          <>
+            {shown.map(({ id }) => (
+              <MailboxScope
+                key={id}
+                id={id}>
+                <OrganizeToast />
+              </MailboxScope>
+            ))}
+            {outboxNotice}
+          </>
+        }
       />
     </View>
   );
