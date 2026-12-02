@@ -465,6 +465,26 @@ export function createSyntheticGmail({
       ? partAttachment(content, attachmentId)
       : fileAttachment(content, attachmentId);
   };
+  const listedMetadata = (
+    message: SyntheticMessage,
+    params: URLSearchParams,
+  ) => ({
+    id: message.id,
+    threadId: message.threadId,
+    labelIds: [...message.labels],
+    snippet: message.snippet,
+    historyId: String(historyId),
+    internalDate: String(message.internalDate),
+    payload: {
+      headers: [
+        { name: 'From', value: message.from },
+        { name: 'Subject', value: message.subject },
+        ...message.headers.filter(({ name }) =>
+          params.getAll('metadataHeaders').includes(name),
+        ),
+      ],
+    },
+  });
   const metadata = (id: string, params: URLSearchParams) => {
     const message = messages.get(id);
     if (message === undefined) {
@@ -498,23 +518,25 @@ export function createSyntheticGmail({
         },
       });
     }
-    return respond({
-      id: message.id,
-      threadId: message.threadId,
-      labelIds: [...message.labels],
-      snippet: message.snippet,
-      historyId: String(historyId),
-      internalDate: String(message.internalDate),
-      payload: {
-        headers: [
-          { name: 'From', value: message.from },
-          { name: 'Subject', value: message.subject },
-          ...message.headers.filter(({ name }) =>
-            params.getAll('metadataHeaders').includes(name),
-          ),
-        ],
-      },
-    });
+    return respond(listedMetadata(message, params));
+  };
+
+  // A Thread's messages, oldest first as Gmail answers, wherever each is; not found when it has none.
+  const thread = (id: string, params: URLSearchParams) => {
+    const held = Arr.sort(
+      [...messages.values()].filter(({ threadId }) => threadId === id),
+      Order.mapInput(
+        Order.Number,
+        (message: SyntheticMessage) => message.internalDate,
+      ),
+    );
+    return held.length === 0
+      ? notFound()
+      : respond({
+          id,
+          historyId: String(historyId),
+          messages: held.map((message) => listedMetadata(message, params)),
+        });
   };
   // Three records per page, so long histories are paginated.
   const historyPage = (params: URLSearchParams) => {
@@ -556,6 +578,10 @@ export function createSyntheticGmail({
     }
     if (path === 'messages') {
       return listPage(params);
+    }
+    const threadId = /^threads\/(?<id>\w+)$/u.exec(path)?.groups?.id;
+    if (threadId !== undefined) {
+      return thread(threadId, params);
     }
     const [, id = '', attachmentId] =
       /^messages\/(?<id>\w+)(?:\/attachments\/(?<part>[\w-]+))?$/u.exec(path) ??

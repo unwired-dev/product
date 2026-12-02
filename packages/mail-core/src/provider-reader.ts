@@ -66,6 +66,11 @@ export type HistoryStep = Readonly<{
   keep: readonly string[];
 }>;
 
+export type ThreadRead = Readonly<{
+  messages: readonly GmailMessage[];
+  complete: boolean;
+}>;
+
 // How the Inbox store reads its mailbox's provider. The store keeps cache publication, reader
 // lifetime, prefetch and presentation admission; the reader owns the provider's requests and
 // answers.
@@ -151,6 +156,12 @@ export interface ProviderReader {
     Readonly<{ messages: readonly GmailMessage[]; next?: string | undefined }>,
     ReadFailure
   >;
+  // The Thread's messages of a message, by its provider identity, and whether those are all of
+  // them; none when the provider has no such Thread.
+  readonly thread: (
+    scope: MailboxScope,
+    message: Readonly<{ id: string; threadId: string }>,
+  ) => Effect.Effect<Option.Option<ThreadRead>, SyncFailure | GmailInvalidPage>;
   // Evidence that a message whose handoff had no answer was sent.
   readonly sentCopy: (
     scope: MailboxScope,

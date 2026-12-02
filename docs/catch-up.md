@@ -66,6 +66,14 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
 - It shows every locally cached message with the opened message's Gmail
   `threadId` (the listed Inbox and any open search results), newest at the top.
   A message that is not cached shows as unavailable.
+- The open Inbox's `findThread(id)` reads the rest of a message's Thread from its
+  provider ([#3323](https://github.com/unwired-dev/product/issues/3323)): Gmail's
+  `threads/<threadId>`, or Microsoft's messages with that `conversationId` in every
+  folder, at most 100. It holds them as search results are held, in memory only, so the
+  Thread lists them, and keeps only messages of that Thread identity outside Spam and
+  Trash; a complete read also drops held ones the provider no longer has. It resolves `complete`, `incomplete` when Microsoft has more, or undefined
+  when nothing was read: the message is unknown or has no Thread identity, the provider
+  has no such Thread, or the Inbox closed or changed. No reader calls it yet.
 - It scrolls to the opened message and highlights it
   (`accessibilityState.selected`); it takes the `accent/selection-subtle` tint and
   a 4pt bar only while the Command Palette targets it as the Selected Message.

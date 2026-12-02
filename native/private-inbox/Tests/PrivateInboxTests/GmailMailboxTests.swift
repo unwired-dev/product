@@ -1149,6 +1149,33 @@ extension PrivateInboxTests {
     }
   }
 
+  // Of Gmail's Threads, reads reach only one Thread by its ID, as metadata (#3323).
+  @Test @MainActor func gmailReadsReachOnlyOneThreadsMetadata() throws {
+    let metadata = [
+      URLQueryItem(name: "format", value: "metadata"),
+      URLQueryItem(name: "metadataHeaders", value: "From"),
+    ]
+    #expect(
+      try RegistrationStore.gmailURL(path: "threads/18c2f0a1b2", query: metadata).absoluteString
+        == "https://gmail.googleapis.com/gmail/v1/users/me/threads/18c2f0a1b2?format=metadata&metadataHeaders=From")
+    for path in ["threads", "threads/", "threads/18c2/modify", "threads/18c2/trash", "threads/a-b"] {
+      #expect(throws: RegistrationError.unavailable) {
+        _ = try RegistrationStore.gmailURL(path: path, query: metadata)
+      }
+    }
+    for query in [
+      [],
+      [URLQueryItem(name: "format", value: "full")],
+      [URLQueryItem(name: "format", value: "minimal")],
+      metadata + [URLQueryItem(name: "format", value: "full")],
+      metadata + [URLQueryItem(name: "fields", value: "messages")],
+    ] {
+      #expect(throws: RegistrationError.unavailable) {
+        _ = try RegistrationStore.gmailURL(path: "threads/18c2f0a1b2", query: query)
+      }
+    }
+  }
+
   // A usage limit on the grant's profile probe keeps the saved Inbox open, as a 429 does; only a
   // refusal asks for Gmail again (#2502).
   @Test @MainActor func profileProbeTreatsUsageLimitsAsTransient() throws {
