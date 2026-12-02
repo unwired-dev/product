@@ -443,6 +443,7 @@ describe('evaluation composer lifetime', () => {
         await page.typed('A changed message');
         for (const [trigger, action, dismiss] of menus) {
           await press(trigger);
+          await motion.finish();
           expect(
             screen.getByRole('button', { name: action }),
           ).toBeOnTheScreen();
@@ -470,6 +471,9 @@ describe('evaluation composer lifetime', () => {
           }),
         ).toBeNull();
         await page.report({ frozen: true });
+        // Accessibility reaches the answers once the panel has grown to their place (#3270).
+        expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull();
+        await motion.finish();
         expect(
           screen.getByRole('button', { name: 'Save Draft' }),
         ).toBeOnTheScreen();

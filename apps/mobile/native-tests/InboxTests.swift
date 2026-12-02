@@ -5521,6 +5521,12 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Delete Draft"].frame.intersects(closeFrame))
     XCTAssertFalse(app.textFields["Type a command"].exists)
     attachScreen("Composer sheet asks before closing", of: app, to: self)
+    // #3270: a swipe released early from an answer presses nothing and keeps the question.
+    let answer = settledFrame(of: save)
+    swipeReleasedEarly(
+      from: save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: save), answer)
+    XCTAssertTrue(app.buttons["Delete Draft"].isHittable)
     // Keep Editing, outside the question, keeps the sheet and its text.
     app.buttons["Keep Editing"].tap()
     XCTAssertTrue(save.waitForNonExistence(timeout: 10))
