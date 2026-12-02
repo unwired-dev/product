@@ -1,3 +1,5 @@
+import type { TurboModule } from 'react-native';
+
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
@@ -9,7 +11,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { ScrollView } from 'react-native';
+import { ScrollView, TurboModuleRegistry, View } from 'react-native';
 
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
@@ -123,6 +125,16 @@ const openedIn = (sender: string) => {
   return { reader, section };
 };
 
+// The window host, as the reader's zoom control sees it.
+const commandModule = (host: TurboModule) => {
+  const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
+  jest
+    .spyOn(TurboModuleRegistry, 'get')
+    .mockImplementation((name) =>
+      name === 'UnwiredCommands' ? host : get(name),
+    );
+};
+
 const senders = () =>
   screen
     .getAllByText(/^(?:Sender \d|Pat Doe)$/u)
@@ -184,6 +196,19 @@ describe('mac thread reader', () => {
     const scrollTo = jest
       .spyOn(ScrollView.prototype, 'scrollTo')
       .mockReturnValue(undefined);
+    // The opened message's offset in the reader's content, below the subject.
+    let placed = 0;
+    /* oxlint-disable typescript/no-unsafe-type-assertion -- Untyped Jest native method stubs. */
+    jest
+      .spyOn(ScrollView.prototype as never, 'getNativeScrollRef')
+      .mockReturnValue({} as never);
+    jest.spyOn(View.prototype as never, 'measureLayout').mockImplementation(((
+      _relative: unknown,
+      success: (...values: number[]) => void,
+    ) => {
+      success(0, placed, 600, 300);
+    }) as never);
+    /* oxlint-enable typescript/no-unsafe-type-assertion */
     const { ids, started, answerAll, open } = await threadMailbox();
     await open(2);
     await waitFor(async () => {
@@ -196,28 +221,63 @@ describe('mac thread reader', () => {
 
     const { reader, section } = openedIn('Sender 2');
     const layOut = async (y: number) => {
+      placed = y;
       await act(async () => {
         await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 300 } },
         });
       });
     };
-    await layOut(480);
-    await layOut(900);
-    // The person scrolls elsewhere; later layout leaves the reader where they put it.
-    await act(async () => {
-      await fireEvent(reader, 'scroll', {
-        nativeEvent: {
-          contentOffset: { y: 200 },
-          layoutMeasurement: { height: 700 },
-        },
+    const scroll = async (y: number) => {
+      await act(async () => {
+        await fireEvent(reader, 'scroll', {
+          nativeEvent: {
+            contentOffset: { y },
+            layoutMeasurement: { height: 700 },
+          },
+        });
       });
+    };
+    await act(async () => {
+      await fireEvent(reader, 'contentSizeChange', 600, 1500);
     });
+    await layOut(480);
+    // AppKit stops the scroll at the content's end, which is not the person scrolling.
+    await layOut(900);
+    await scroll(800);
+    await layOut(1000);
+    // The person scrolls elsewhere; later layout leaves the reader where they put it.
+    await scroll(200);
     await layOut(1200);
     expect(scrollTo.mock.calls).toStrictEqual([
       [{ y: 480, animated: false }],
       [{ y: 900, animated: false }],
+      [{ y: 1000, animated: false }],
     ]);
+    jest.restoreAllMocks();
+  });
+
+  it("keeps an opened plain-text message's zoom off when another Thread message is formatted", async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setMessageZoomable: ReturnType<typeof jest.fn>;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setMessageZoomable: jest.fn(),
+    };
+    commandModule(host);
+    const { answerAll, open } = await threadMailbox();
+    await open(0);
+    await waitFor(async () => {
+      await answerAll();
+      expect(screen.getByRole('link', { name: 'map' })).toBeOnTheScreen();
+    });
+    expect(host.setMessageZoomable).not.toHaveBeenCalled();
+    jest.restoreAllMocks();
   });
 
   it("confirms a link in another Thread message's body", async () => {

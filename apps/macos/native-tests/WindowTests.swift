@@ -4641,11 +4641,6 @@ final class WindowTests: XCTestCase {
     entry.click()
     entry.typeText(String(presented.suffix(4)))
     window.buttons["Confirm Recovery Key"].click()
-    // The synthetic relay holds Crew 4's body until this notification.
-    let identifier = try XCTUnwrap(Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier)
-    CFNotificationCenterPostNotification(
-      CFNotificationCenterGetDarwinNotifyCenter(),
-      CFNotificationName((identifier + ".thread-body-release") as CFString), nil, nil, true)
     func row(_ crew: Int) -> XCUIElement {
       window.buttons.matching(
         NSPredicate(
@@ -4674,17 +4669,27 @@ final class WindowTests: XCTestCase {
     // below it, newest first.
     row(6).click()
     XCTAssertTrue(text("· 6 messages", in: window).waitForExistence(timeout: 20))
+    XCTAssertTrue(body("Crew 6, note 2.", in: window).waitForExistence(timeout: 20))
     XCTAssertTrue(header(5).waitForExistence(timeout: 20))
     XCTAssertTrue(window.frame.contains(header(6).frame))
     XCTAssertLessThan(header(6).frame.minY, header(5).frame.minY)
     XCTAssertLessThan(header(5).frame.minY, header(4).frame.minY)
     attach("Thread opened at its newest message")
-    // An older message opens in view, below the newer ones.
+    // An older message opens in view, below the newer ones, and stays there while Crew 4's body,
+    // which the synthetic relay holds until this notification, loads above it.
     row(3).click()
     XCTAssertTrue(header(3).waitForExistence(timeout: 20))
     waitUntil { window.frame.contains(header(3).frame) }
     XCTAssertLessThan(header(4).frame.minY, header(3).frame.minY)
     XCTAssertTrue(body("Crew 3, note 2.", in: window).waitForExistence(timeout: 20))
+    XCTAssertFalse(body("Crew 4, note 40.", in: window).exists)
+    let anchored = header(3).frame.minY
+    let identifier = try XCTUnwrap(Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier)
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((identifier + ".thread-body-release") as CFString), nil, nil, true)
+    XCTAssertTrue(body("Crew 4, note 40.", in: window).waitForExistence(timeout: 20))
+    waitUntil { abs(header(3).frame.minY - anchored) <= 2 }
     attach("Thread opened at an older message")
   }
 

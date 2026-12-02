@@ -168,7 +168,8 @@ reader shows the whole Thread in one flat scroll, newest first, as the approved
 draw it ([#3322](https://github.com/unwired-dev/product/issues/3322)). The opened message
 keeps the reader's header, whose mailbox line also counts the Thread's messages; every
 other message has a compact sender-and-date header above its body, with a separator
-between messages. The toolbar, Commands and marking read still act on the opened message.
+between messages. The toolbar, Commands, Message Zoom and marking read still act on the opened
+message; the others draw at the stored Message zoom.
 Its body loads first, then the others by distance from it, and while bodies above it lay
 out the reader keeps it in view until the person scrolls. IMAP mail and a Thread of one
 show the single message.

@@ -375,7 +375,12 @@ function ReadableText({
 // What the reader's scroll view shows, so Remote Message Content loads only near it.
 interface ReaderViewport {
   readonly subscribe: (listener: () => void) => () => void;
-  readonly get: () => Readonly<{ offset: number; height: number }>;
+  // `extent` is the content's height.
+  readonly get: () => Readonly<{
+    offset: number;
+    height: number;
+    extent: number;
+  }>;
   readonly content: () =>
     | ReturnType<ScrollView['getNativeScrollRef']>
     | undefined;
@@ -392,6 +397,24 @@ const ReaderViewportContext = createContext<ReaderViewport | undefined>(
 export const useReaderTop = () => use(ReaderViewportContext)?.top;
 export const useReaderViewport = () => use(ReaderViewportContext);
 
+// Gives `children` a reader whose top is `top`: an older opened message in a Thread.
+export function ReaderTop({
+  top,
+  children,
+}: {
+  readonly top: () => void;
+  readonly children: ReactNode;
+}) {
+  const viewport = use(ReaderViewportContext);
+  const value = useMemo(
+    () => viewport && { ...viewport, top },
+    [viewport, top],
+  );
+  return (
+    <ReaderViewportContext value={value}>{children}</ReaderViewportContext>
+  );
+}
+
 // The reader's scrolling content, reporting its visible range to the documents inside it.
 export function ReaderScrollView({
   children,
@@ -401,7 +424,7 @@ export function ReaderScrollView({
   // oxlint-disable-next-line react/hook-use-state -- The viewport store is created once and updates its listeners.
   const [viewport] = useState(() => {
     const listeners = new Set<() => void>();
-    let visible = { offset: 0, height: 0 };
+    let visible = { offset: 0, height: 0, extent: 0 };
     const update = (next: Partial<typeof visible>) => {
       visible = { ...visible, ...next };
       for (const listener of listeners) {
@@ -433,6 +456,9 @@ export function ReaderScrollView({
         ref={scroll}
         contentContainerStyle={contentContainerStyle}
         scrollEventThrottle={100}
+        onContentSizeChange={(_width, extent) => {
+          viewport.update({ extent });
+        }}
         onLayout={({ nativeEvent }) => {
           viewport.update({ height: nativeEvent.layout.height });
         }}

@@ -25,6 +25,7 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import {
   createContext,
   use,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -74,12 +75,17 @@ import {
   LinkConfirmationProvider,
   MessageBody,
   ReaderScrollView,
+  ReaderTop,
   useReaderViewport,
   DownloadsContext,
   SaveOutcomeContext,
 } from './message-body.tsx';
 import { MessageSummary } from './message-summary.tsx';
-import { MessageZoomScope, ZoomCommands } from './message-zoom.tsx';
+import {
+  MessageZoomScope,
+  OutsideMessageZoom,
+  ZoomCommands,
+} from './message-zoom.tsx';
 import { MessageActions, MessageActionsNotice } from './organize.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { textStyles, usePalette } from './theme.ts';
@@ -700,6 +706,20 @@ function SenderLine({
 
 type ThreadEntry = ReturnType<typeof threadMessages>[number];
 
+// Where `view` lies in the reader's content.
+function measureIn(
+  viewport: ReturnType<typeof useReaderViewport>,
+  view: View | null,
+  then: (top: number) => void,
+) {
+  const content = viewport?.content();
+  if (content) {
+    view?.measureLayout(content, (_left, top) => {
+      then(top);
+    });
+  }
+}
+
 // The opened message's Thread in one flat scroll, newest first: the opened message as `children`,
 // each other one under a compact header, a separator between them. Bodies load the opened message
 // first, then the others by distance from it. The reader keeps the opened message in view while the
@@ -717,8 +737,15 @@ function ThreadMessages({
 }) {
   const viewport = useReaderViewport();
   const colors = usePalette();
+  const section = useRef<View>(null);
   // The offset the reader last scrolled the opened message to; false once the person scrolls.
   const pinned = useRef<number | false | undefined>(undefined);
+  // Notices beneath the opened message's header bring it back into view.
+  const top = useCallback(() => {
+    measureIn(viewport, section.current, (at) => {
+      viewport?.scrollTo(at);
+    });
+  }, [viewport]);
   const index = messages.findIndex(({ id }) => id === opened);
   const ids = messages.map(({ id }) => id).join('\n');
   // Requested in that order before each body's own reader asks, which then shares the read.
@@ -740,7 +767,14 @@ function ThreadMessages({
     () =>
       viewport?.subscribe(() => {
         const at = pinned.current;
-        if (at !== undefined && at !== false && viewport.get().offset !== at) {
+        const { offset, height, extent } = viewport.get();
+        // AppKit stops a scroll past the content's end there.
+        if (
+          at !== undefined &&
+          at !== false &&
+          Math.abs(offset - at) > 1 &&
+          Math.abs(offset - Math.max(0, extent - height)) > 1
+        ) {
           pinned.current = false;
         }
       }),
@@ -754,10 +788,16 @@ function ThreadMessages({
         message.id === opened ? (
           <View
             key={message.id}
-            onLayout={({ nativeEvent }) => {
+            ref={section}
+            collapsable={false}
+            onLayout={() => {
               if (position > 0 && pinned.current !== false) {
-                pinned.current = nativeEvent.layout.y;
-                viewport?.scrollTo(nativeEvent.layout.y);
+                measureIn(viewport, section.current, (at) => {
+                  if (pinned.current !== false) {
+                    pinned.current = at;
+                    viewport?.scrollTo(at);
+                  }
+                });
               }
             }}
             style={[
@@ -767,7 +807,11 @@ function ThreadMessages({
                 { borderTopColor: colors.separator },
               ],
             ]}>
-            {children}
+            {position === 0 ? (
+              children
+            ) : (
+              <ReaderTop top={top}>{children}</ReaderTop>
+            )}
           </View>
         ) : (
           <ThreadMessage
@@ -810,11 +854,13 @@ function ThreadMessage({
           items={items(message, connection ?? '', message.id)}
         />
       </View>
-      <ReaderBody
-        inbox={inbox}
-        message={message}
-        connection={connection}
-      />
+      <OutsideMessageZoom>
+        <ReaderBody
+          inbox={inbox}
+          message={message}
+          connection={connection}
+        />
+      </OutsideMessageZoom>
     </View>
   );
 }
