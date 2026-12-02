@@ -514,7 +514,8 @@ It sets Light; `testMessageZoomDark` runs it in Dark.
 `testThreadReader` needs a `registration-thread` build
 ([#3322](https://github.com/unwired-dev/product/issues/3322)). It connects the
 synthetic Google mailbox and sizes the window to the frames' 1280×800. Opening
-Crew 6 shows the Thread newest first, its mailbox line reading `· 6 messages`.
+Crew 6 shows the Thread newest first; the capture shows its mailbox line
+counting six messages.
 Opening Crew 3 shows its header in view below Crew 4's, and it stays in place
 when the journey releases Crew 4's held body above it. Both readers are kept as
 attachments. It sets Light;

@@ -4665,10 +4665,10 @@ final class WindowTests: XCTestCase {
       thenDragTo: corner.withOffset(
         CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
       withVelocity: .slow, thenHoldForDuration: 0.5)
-    // The newest message opens at the top, its mailbox line counting the Thread, the older ones
-    // below it, newest first.
+    // The newest message opens at the top, the older ones below it, newest first. The mailbox
+    // line, which counts the Thread, is plain text outside the accessibility tree: see the capture.
     row(6).click()
-    XCTAssertTrue(text("· 6 messages", in: window).waitForExistence(timeout: 20))
+    XCTAssertTrue(header(6).waitForExistence(timeout: 20))
     XCTAssertTrue(body("Crew 6, note 2.", in: window).waitForExistence(timeout: 20))
     XCTAssertTrue(header(5).waitForExistence(timeout: 20))
     XCTAssertTrue(window.frame.contains(header(6).frame))
