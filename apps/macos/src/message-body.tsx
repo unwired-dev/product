@@ -434,8 +434,8 @@ export function ReaderScrollView({
   contentContainerStyle,
   keepsPosition = false,
 }: Pick<ScrollViewProps, 'children' | 'contentContainerStyle'> & {
-  // AppKit keeps what the reader shows in place as content above it lays out: an older opened
-  // message of a Thread while the newer ones load.
+  // AppKit keeps what the reader shows in place as content above it lays out: a Thread's
+  // messages while newer ones load or arrive.
   readonly keepsPosition?: boolean;
 }) {
   const scroll = useRef<ScrollView>(null);

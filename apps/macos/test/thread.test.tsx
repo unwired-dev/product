@@ -105,7 +105,19 @@ async function threadMailbox() {
         />
       </InboxProvider>,
     );
-  return { ids, started, answerAll, open };
+  // Delivers a newer message to the Thread, and syncs it.
+  const arrive = async () => {
+    gmail.deliver({
+      from: 'Sender 9 <sender9@example.invalid>',
+      subject: 'Lisbon weekend',
+      content: { text: 'Body 9' },
+      thread: ids[5] ?? '',
+    });
+    await act(async () => {
+      await store.load();
+    });
+  };
+  return { ids, started, answerAll, open, arrive };
 }
 
 // The reader, and the opened message's section in it: the outermost view under the reader's
@@ -236,6 +248,44 @@ describe('mac thread reader', () => {
     expect(reader.props.maintainVisibleContentPosition).toStrictEqual({
       minIndexForVisible: 0,
     });
+    // However short the opened message, the reader can scroll it to its top.
+    await act(async () => {
+      await fireEvent(reader, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+      });
+    });
+    expect(section).toHaveStyle({ minHeight: 700 });
+    jest.restoreAllMocks();
+  });
+
+  it('leaves the reader where the person read when a newer message arrives', async () => {
+    expect.hasAssertions();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    // React Native's Jest ScrollView keeps one scrollTo mock across tests.
+    scrollTo.mockClear();
+    const { answerAll, open, arrive } = await threadMailbox();
+    await open(0);
+    await answerAll();
+    const layOut = async () => {
+      await act(async () => {
+        await fireEvent(openedIn('Sender 0').section, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 300 } },
+        });
+      });
+    };
+    await layOut();
+    await arrive();
+    await waitFor(async () => {
+      await answerAll();
+      expect(screen.getByText('Body 9')).toBeOnTheScreen();
+    });
+    await layOut();
+    expect(scrollTo.mock.calls).toStrictEqual([]);
+    expect(
+      openedIn('Sender 0').reader.props.maintainVisibleContentPosition,
+    ).toStrictEqual({ minIndexForVisible: 0 });
     jest.restoreAllMocks();
   });
 

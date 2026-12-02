@@ -135,6 +135,7 @@ const styles = StyleSheet.create({
   // A Thread's opened message spaces its header, notices and body as a lone message does; each
   // other message puts its body 12pt under its compact header.
   threadOpened: { gap: spacing.l },
+  threadRest: { gap: spacing.l },
   threadMessage: { gap: spacing.m },
   // Every message after the newest starts 16pt under a separator 12pt below the message above,
   // which the reader's content spaces 16pt apart.
@@ -721,6 +722,9 @@ function measureIn(
   }
 }
 
+// Outside the reader there is no viewport to follow.
+const ignore = () => () => undefined;
+
 // The opened message's Thread in one flat scroll, newest first: the opened message as `children`,
 // each other one under a compact header, a separator between them. Bodies load the opened message
 // first, then the others by distance from it. An older opened message is scrolled to once, and
@@ -739,16 +743,22 @@ function ThreadMessages({
   const viewport = useReaderViewport();
   const colors = usePalette();
   const section = useRef<View>(null);
-  // The opened message the reader last scrolled to. AppKit then keeps what the reader shows in
-  // place while the messages above it lay out (`maintainVisibleContentPosition`).
+  // The opened message the reader has placed, once: scrolled to when older, left at the top when
+  // the newest. AppKit then keeps what the reader shows in place while messages above it lay out
+  // or arrive (`maintainVisibleContentPosition`).
   const placed = useRef<string | undefined>(undefined);
-  // Notices beneath the opened message's header bring it back into view.
+  const index = messages.findIndex(({ id }) => id === opened);
+  // Notices beneath the opened message's header bring it back into view: the reader's top when
+  // it is the newest.
   const top = useCallback(() => {
+    if (index === 0) {
+      viewport?.top();
+      return;
+    }
     measureIn(viewport, section.current, (at) => {
       viewport?.scrollTo(at);
     });
-  }, [viewport]);
-  const index = messages.findIndex(({ id }) => id === opened);
+  }, [index, viewport]);
   const ids = messages.map(({ id }) => id).join('\n');
   // Requested in that order before each body's own reader asks, which then shares the read.
   useLayoutEffect(() => {
@@ -765,45 +775,50 @@ function ThreadMessages({
     }
     return release;
   }, [inbox, ids, index]);
+  const height = useSyncExternalStore(
+    viewport?.subscribe ?? ignore,
+    () => viewport?.get().height ?? 0,
+  );
+  const entries = (from: number, to?: number) =>
+    messages.slice(from, to).map((message) => (
+      <ThreadMessage
+        key={message.id}
+        inbox={inbox}
+        message={message}
+        next={message !== messages[0]}
+      />
+    ));
   return (
     <LinkConfirmationProvider
       inbox={inbox}
       ids={messages.map(({ id }) => id)}
       flat>
-      {messages.map((message, position) =>
-        message.id === opened ? (
-          <View
-            key={message.id}
-            ref={section}
-            collapsable={false}
-            onLayout={() => {
-              if (position > 0 && placed.current !== opened) {
-                placed.current = opened;
-                top();
-              }
-            }}
-            style={[
-              styles.threadOpened,
-              position > 0 && [
-                styles.threadNext,
-                { borderTopColor: colors.separator },
-              ],
-            ]}>
-            {position === 0 ? (
-              children
-            ) : (
-              <ReaderTop top={top}>{children}</ReaderTop>
-            )}
-          </View>
-        ) : (
-          <ThreadMessage
-            key={message.id}
-            inbox={inbox}
-            message={message}
-            next={position > 0}
-          />
-        ),
-      )}
+      {entries(0, index)}
+      {/* The opened message and those after it: at least the reader's height beneath an older
+          one, so the reader can scroll it to the top whatever the messages above it grow to. */}
+      <View
+        ref={section}
+        collapsable={false}
+        onLayout={() => {
+          if (placed.current !== opened) {
+            placed.current = opened;
+            if (index > 0) {
+              top();
+            }
+          }
+        }}
+        style={[
+          styles.threadRest,
+          index > 0 && [
+            styles.threadNext,
+            { borderTopColor: colors.separator, minHeight: height },
+          ],
+        ]}>
+        <View style={styles.threadOpened}>
+          <ReaderTop top={top}>{children}</ReaderTop>
+        </View>
+        {entries(index + 1)}
+      </View>
     </LinkConfirmationProvider>
   );
 }
@@ -1016,9 +1031,7 @@ function MailboxMessage({
             </View>
             <ReaderScrollView
               contentContainerStyle={styles.content}
-              keepsPosition={thread
-                .slice(1)
-                .some(({ id: entry }) => entry === message.id)}>
+              keepsPosition={thread.length > 1}>
               <Text
                 accessibilityRole="header"
                 selectable
