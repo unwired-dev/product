@@ -4167,14 +4167,18 @@ describe('product registration', () => {
       };
       const window = Dimensions.get('window');
       const accessible = await blockLabels();
-      Dimensions.set({ window: { ...window, fontScale: 1 } });
+      await act(async () => {
+        Dimensions.set({ window: { ...window, fontScale: 1 } });
+      });
       try {
         expect({ accessible, default: await blockLabels() }).toStrictEqual({
           accessible: ['Block'],
           default: [`Block ${long}`],
         });
       } finally {
-        Dimensions.set({ window });
+        await act(async () => {
+          Dimensions.set({ window });
+        });
       }
 
       await openAccount();
