@@ -177,6 +177,7 @@ export function createSyntheticGraph({
     folder = 'inbox',
     categories = [],
     calendar,
+    conversation,
   }: {
     readonly from?: SyntheticGraphMessage['from'];
     readonly recipients?: SyntheticRecipients;
@@ -193,13 +194,15 @@ export function createSyntheticGraph({
     readonly folder?: string;
     readonly categories?: readonly string[];
     readonly calendar?: string;
+    // The conversation the message joins; by default it starts its own.
+    readonly conversation?: string;
   } = {}) => {
     nextId += 1;
     // Graph IDs are long URL-safe base64 text.
     const id = `AAMkAGI2-${String(nextId).padStart(4, '0')}_x=`;
     messages.set(id, {
       id,
-      conversationId: `conversation-${nextId}`,
+      conversationId: conversation ?? `conversation-${nextId}`,
       receivedDateTime: new Date(at).toISOString().replace('.000Z', 'Z'),
       subject,
       bodyPreview: preview,
@@ -610,6 +613,29 @@ export function createSyntheticGraph({
     });
   };
 
+  // A conversation's messages in every folder, in no particular order, a page at a time.
+  const conversationPage = (url: URL) => {
+    const id = /^conversationId eq '(?<id>.+)'$/u.exec(
+      url.searchParams.get('$filter') ?? '',
+    )?.groups?.id;
+    if (url.pathname !== '/v1.0/me/messages' || id === undefined) {
+      return undefined;
+    }
+    const matching = [...messages.values()].filter(
+      (each) => each.conversationId === id.replaceAll("''", "'"),
+    );
+    const limit = Number(url.searchParams.get('$top'));
+    return respond({
+      value: matching.slice(0, limit).map((each) => ({
+        ...selected(url, each),
+        parentFolderId: folderId(each.folder),
+      })),
+      ...(matching.length > limit
+        ? { '@odata.nextLink': `${graph}/me/messages?$skiptoken=${limit}` }
+        : {}),
+    });
+  };
+
   // Sent Items' messages with one Message-ID, as the Outbox looks for a message it sent.
   const sentCopies = (url: URL) => {
     const id = /^internetMessageId eq '(?<id>.+)'$/u.exec(
@@ -698,6 +724,7 @@ export function createSyntheticGraph({
       folderMessages(url) ??
       folderRead(url) ??
       searchPage(url) ??
+      conversationPage(url) ??
       placementRead(url) ??
       messageAt(url)
     );

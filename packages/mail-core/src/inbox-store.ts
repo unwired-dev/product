@@ -54,6 +54,7 @@ import type {
   ProviderPayload,
   ProviderReader,
   ReaderViews,
+  ThreadRead,
   ViewEntry,
 } from './provider-reader.ts';
 import type { MailGrantProvider } from './registration-snapshot.ts';
@@ -433,6 +434,36 @@ const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
   return { kind: 'unavailable', reason };
 };
 
+// Where a Thread read from its provider leaves messages out.
+const hiddenLabels = new Set(['SPAM', 'TRASH']);
+
+// Holds a provider's read of a Thread among the found messages. A Thread never spans another
+// Thread identity, whatever the provider answers, and leaves out Spam and Trash, as search does,
+// also for a message held from before. A complete read also drops a held message the provider no
+// longer has. Returns the messages it no longer holds.
+const holdThread = (
+  found: Map<string, GmailMessage>,
+  threadId: string,
+  { messages, complete }: ThreadRead,
+) => {
+  const answered = messages.filter((message) => message.threadId === threadId);
+  const read = new Set(answered.map(({ id }) => id));
+  const dropped = [...found.values()]
+    .filter(
+      (held) => held.threadId === threadId && (complete || read.has(held.id)),
+    )
+    .map(({ id }) => id);
+  for (const id of dropped) {
+    found.delete(id);
+  }
+  for (const message of answered) {
+    if (!message.labels?.some((label) => hiddenLabels.has(label))) {
+      found.set(message.id, message);
+    }
+  }
+  return dropped.filter((id) => !found.has(id));
+};
+
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
 const bodiesInMemory = 20;
 
@@ -457,7 +488,8 @@ export const listedMessage = (
     .find((message) => message.id === id);
 
 // The cached conversation for a message in this mailbox; the Inbox's metadata wins over other
-// views', and listed metadata over search copies.
+// views', and listed metadata over search copies. Like the views, a Thread opened from Spam or
+// Trash lists only its messages there, and any other Thread leaves those out.
 export function threadMessages(state: GmailInboxState, id: string) {
   if (state.kind !== 'ready') {
     return [];
@@ -470,16 +502,22 @@ export function threadMessages(state: GmailInboxState, id: string) {
     ].map((message) => [message.id, message]),
   );
   const opened = messages.get(id);
-  return opened === undefined
-    ? []
-    : Arr.sort(
-        [...messages.values()].filter(
-          (message) =>
-            message.id === opened.id ||
-            (opened.threadId !== '' && message.threadId === opened.threadId),
-        ),
-        newestFirst,
-      );
+  if (opened === undefined) {
+    return [];
+  }
+  const side =
+    ['SPAM', 'TRASH'].find((label) => labelsOf(opened).includes(label)) ??
+    allMail;
+  return Arr.sort(
+    [...messages.values()].filter(
+      (message) =>
+        message.id === opened.id ||
+        (opened.threadId !== '' &&
+          message.threadId === opened.threadId &&
+          inView(side, labelsOf(message))),
+    ),
+    newestFirst,
+  );
 }
 
 // The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
@@ -4525,6 +4563,49 @@ export function createInboxStore(
             GmailInvalidPage: () => Effect.void,
           }),
         ),
+      );
+    },
+    // Holds the rest of a message's Thread from its provider for the reader, as search results are
+    // held, so `threadMessages` lists the whole Thread. Resolves whether the provider's Thread was
+    // read `complete` or `incomplete`, or undefined when it was not read: the message is not held
+    // here or has no Thread identity, the provider has no such Thread, or the mailbox closed or
+    // changed meanwhile. It waits for a synchronization, as `findMessage` does.
+    findThread: (id: string) => {
+      const scope = opened;
+      const reading = owner;
+      const threadId = threadMessages(state, id).find(
+        (message) => message.id === id,
+      )?.threadId;
+      if (scope === undefined || forgotten || !threadId) {
+        return Promise.resolve(undefined);
+      }
+      return runLogged(
+        foreground
+          .withPermit(providerReader.thread(scope, { id, threadId }))
+          .pipe(
+            Effect.map((read) => {
+              if (
+                Option.isNone(read) ||
+                owner !== reading ||
+                state.kind !== 'ready'
+              ) {
+                return undefined;
+              }
+              // A message no longer held or listed releases its body and files, as settling does.
+              for (const dropped of holdThread(found, threadId, read.value)) {
+                if (!listed(dropped)) {
+                  releaseBody(dropped);
+                }
+              }
+              publish(render());
+              return read.value.complete ? 'complete' : 'incomplete';
+            }),
+            Effect.catchTags({
+              SyncFailure: (failure) =>
+                searchFailed(failure, reading).pipe(Effect.as(undefined)),
+              GmailInvalidPage: () => Effect.undefined,
+            }),
+          ),
       );
     },
     recordResponse: (

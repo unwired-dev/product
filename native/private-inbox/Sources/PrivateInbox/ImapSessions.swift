@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 #if canImport(SwiftMail)
   import SwiftMail
@@ -83,8 +84,18 @@ enum ImapStoredFlag: String, Sendable {
       (.trash, "\\Trash"), (.inbox, "\\Inbox"), (.all, "\\All"), (.important, "\\Important"),
     ]
     private let server: IMAPServer
+    // The folder the last EXAMINE opened and its UIDVALIDITY, which an envelope read examines again
+    // after SwiftMail drops its connection.
+    private let examined = Mutex<(folder: String, uidValidity: UInt32)?>(nil)
 
     init(server: IMAPServer) { self.server = server }
+
+    private func examine(_ server: IMAPServer, _ folder: String) async throws -> Mailbox.Selection {
+      examined.withLock { $0 = nil }
+      let selection = try await SwiftMailImap.examine(server, folder: folder)
+      examined.withLock { $0 = (folder, selection.uidValidity.value) }
+      return selection
+    }
 
     private func run<Value: Sendable>(_ work: @Sendable (IMAPServer) async throws -> Value)
       async throws -> Value
@@ -139,6 +150,7 @@ enum ImapStoredFlag: String, Sendable {
 
     func select(_ folder: String) async throws -> UInt32 {
       try await run { server in
+        examined.withLock { $0 = nil }
         let selection: Mailbox.Selection
         do {
           selection = try await server.selectMailbox(folder)
@@ -154,7 +166,7 @@ enum ImapStoredFlag: String, Sendable {
 
     func examine(_ folder: String) async throws -> ImapSelection {
       try await run { server in
-        let selection = try await SwiftMailImap.examine(server, folder: folder)
+        let selection = try await examine(server, folder)
         return ImapSelection(
           uidValidity: selection.uidValidity.value, uidNext: selection.uidNext.value,
           messages: selection.messageCount)
@@ -163,21 +175,22 @@ enum ImapStoredFlag: String, Sendable {
 
     func envelopes(_ read: ImapEnvelopeRead) async throws -> [ImapEnvelope] {
       try await run { server in
-        let infos: [MessageInfo]
-        switch read {
-        case .uids(let uids):
-          let named = UIDSet(uids.map(UID.init))
-          infos = try await server.fetchMessageInfosBulk(
-            using: named, options: .slim, limits: SwiftMailImap.limits(named.count))
-        case .from(let uid):
-          infos = try await server.fetchMessageInfos(
-            uidRange: UID(uid)..., options: .slim, limits: SwiftMailImap.limits(200))
-        case .newest(let count, let total):
-          infos = try await server.fetchMessageInfos(
-            sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),
-            options: .slim, limits: SwiftMailImap.limits(min(count, total)))
+        try await SwiftMailImap.envelopes(server, examined: examined.withLock { $0 }) {
+          fields, limits in
+          switch read {
+          case .uids(let uids):
+            let named = UIDSet(uids.map(UID.init))
+            return try await server.fetchMessageInfosBulk(
+              using: named, options: .slim, headerFields: fields, limits: limits(named.count))
+          case .from(let uid):
+            return try await server.fetchMessageInfos(
+              uidRange: UID(uid)..., options: .slim, headerFields: fields, limits: limits(200))
+          case .newest(let count, let total):
+            return try await server.fetchMessageInfos(
+              sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),
+              options: .slim, headerFields: fields, limits: limits(min(count, total)))
+          }
         }
-        return infos.compactMap(SwiftMailImap.envelope)
       }
     }
 
@@ -267,7 +280,7 @@ enum ImapStoredFlag: String, Sendable {
       return try await run { server in
         let selection: Mailbox.Selection
         do {
-          selection = try await SwiftMailImap.examine(server, folder: folder)
+          selection = try await examine(server, folder)
         } catch IMAPError.selectFailed {
           throw ImapFailure.missing
         }
@@ -295,7 +308,7 @@ enum ImapStoredFlag: String, Sendable {
 
     func idle(folder: String, seconds: Int) async throws -> [String] {
       try await run { server in
-        _ = try await SwiftMailImap.examine(server, folder: folder)
+        _ = try await examine(server, folder)
         let events = try await server.idle()
         let deadline = ContinuousClock.now + .seconds(seconds)
         // DONE ends the stream once the server acknowledges it, after any events it sent first.

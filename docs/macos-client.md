@@ -161,6 +161,18 @@ alongside the keyboard-navigation work in
 Each window owns its selected message. Opening another starts with no selection.
 Opening an unread message marks it read once the reader can change it. Explicit read/unread actions persist and
 update all windows without changing their selections.
+When this Mac holds other messages of the opened Gmail or Microsoft message's Thread
+(the same `threadId` in the Inbox, open views and search results of its connection), the
+reader shows the whole Thread in one flat scroll, newest first, as the approved
+[Mac Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=15-1047) frames
+draw it ([#3322](https://github.com/unwired-dev/product/issues/3322)). The opened message
+keeps the reader's header, whose mailbox line also counts the Thread's messages; every
+other message has a compact sender-and-date header above its body, with a separator
+between messages. The toolbar, Commands, Message Zoom and marking read still act on the opened
+message; the others draw at the stored Message zoom.
+Its body loads first, then the others by distance from it, and while bodies above it lay
+out, or a newer message arrives, the reader keeps in place whatever it shows. IMAP mail and a
+Thread of one show the single message.
 A window's one composer overlays the reader as described in
 [composing](drafts.md#composing); opening a Draft keeps the selected message
 behind it, whose toolbar stays usable above the overlay, selecting another

@@ -77,6 +77,8 @@
     "markUnread": "Mark as Unread",
     "count_one": "{{count}} Message",
     "count_other": "{{count}} Messages",
+    "inMailboxThread_one": "In {{mailbox}} · {{count}} message",
+    "inMailboxThread_other": "In {{mailbox}} · {{count}} messages",
     "back": "Back",
     "backUnread": "Back, {{count}} unread",
     "more": "More",
