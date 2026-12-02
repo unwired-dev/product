@@ -1586,10 +1586,14 @@ const logCreationCleanupFailure = (cleanupError: unknown) =>
 // never sees these Drafts: a change of account forgets them and opens that account's own.
 // With `sync`, the Drafts also synchronize through Product Sync: on opening, `delay` milliseconds
 // after edits, and on `sync`.
+// oxlint-disable-next-line eslint/max-params -- Whether Drafts start signed is the host's, beside optional sync.
 export function createDrafts(
   storage: NativeDrafts,
   registration: Pick<Registration, 'subscribe' | 'getSnapshot'>,
   sync?: DraftSyncOptions,
+  // Whether a new Draft starts with its From identity's signature, for a host whose composer shows
+  // it.
+  { signed = false }: Readonly<{ signed?: boolean }> = {},
 ) {
   const semaphore = Semaphore.makeUnsafe(1);
   // Advances with each Product Account opened; work for an earlier one never publishes.
@@ -3608,9 +3612,10 @@ export function createDrafts(
       }
       return saved;
     },
-    // Starts a Draft sending from `mailbox`; resolves its identifier, or undefined when Draft
-    // storage is not open, the mailbox cannot send for the current Product Account and is not its
-    // Profile's Default Sending Identity, or that account changes before creation finishes.
+    // Starts a Draft sending from `mailbox`, with its signature when the store is signed; resolves
+    // its identifier, or undefined when Draft storage is not open, the mailbox cannot send for the
+    // current Product Account and is not its Profile's Default Sending Identity, or that account
+    // changes before creation finishes.
     // `finish`, when supplied, completes an open editor within the request's account fence.
     create: async (
       mailbox: Pick<MailboxConnection, 'id' | 'address'>,
@@ -3637,6 +3642,9 @@ export function createDrafts(
       if (!usable) {
         return undefined;
       }
+      const signature = signed
+        ? listed.find(({ id }) => id === mailbox.id)?.signature
+        : undefined;
       const created: { id?: string } = {};
       try {
         await change((drafts, { now, id }) => {
@@ -3652,6 +3660,7 @@ export function createDrafts(
               bcc: [],
               subject: '',
               body: emptyDocument,
+              ...(signature === undefined ? {} : { signature }),
               signatureEdit: 'unedited',
               updatedAt: now,
             },

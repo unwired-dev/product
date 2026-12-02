@@ -93,8 +93,9 @@ import {
   slashInserts,
   slashQuery,
   prepareFiles,
+  signatureChoice,
   withAsset,
-  withSender,
+  withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
@@ -193,6 +194,7 @@ import {
   useOutcomeAnnouncement,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
+import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
 import { native } from './host.ts';
 import { useLocalization } from './localization.ts';
 import {
@@ -280,6 +282,8 @@ const styles = StyleSheet.create({
     paddingTop: spacing.m,
     paddingBottom: spacing.l,
   },
+  // The signature follows the body's text 14pt below it, as the #850 frames draw it.
+  signedBody: { flexGrow: 0, minHeight: 0, paddingBottom: 0 },
   // Why Send waits for a file still importing, above the body as R2 of #2092 draws it.
   sendReason: {
     ...textStyles.subheadline,
@@ -4083,6 +4087,8 @@ function Editor({
     }
   }, [rebind, store]);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
+  // The connection a From change kept an edited signature for, whose banner offers its own.
+  const [offered, setOffered] = useState<string>();
   // Body text captured for an explicitly requested translation, rewrite or reply suggestion, until
   // its result is applied or the original kept.
   const profile = use(MailAssistanceProfileContext);
@@ -4196,6 +4202,7 @@ function Editor({
   const subjectCaret = useRef<number | undefined>(undefined);
   const deletion = useRef<'backward' | 'forward' | undefined>(undefined);
   const draft = history.present;
+  const signed = useSignatureShown(draft, offered);
   const [closeRecord, journalNow] = useRecoveryJournal(
     draft,
     useCallback(() => {
@@ -5243,7 +5250,22 @@ function Editor({
       draft={draft}
       editable={!paused}
       onChange={(mailbox) => {
-        change(withSender(authored.current, mailbox));
+        // One edit changes From and the signature that follows it.
+        const before = authored.current;
+        const next = withSignedSender(before, mailbox);
+        change(next);
+        setOffered(
+          signatureChoice(next, mailbox) === undefined ? undefined : mailbox.id,
+        );
+        if (
+          next.signature !== undefined &&
+          next.signature !== before.signature
+        ) {
+          AccessibilityInfo.announceForAccessibilityWithOptions(
+            t('drafts.signature.changed', { address: mailbox.address }),
+            { queue: true },
+          );
+        }
       }}
     />
   );
@@ -5631,7 +5653,11 @@ function Editor({
           ref={bodyInput}
           scrollEnabled={false}
           selection={placed}
-          style={[styles.body, { color: colors.textPrimary }]}
+          style={[
+            styles.body,
+            signed ? styles.signedBody : null,
+            { color: colors.textPrimary },
+          ]}
           // ComposerFormatting.m shows formatting shortcuts and marked typing before this renders.
           testID={bodyID}
           textAlignVertical="top">
@@ -5669,6 +5695,18 @@ function Editor({
           titleOf={slashMenu.titleOf}
           labelOf={slashMenu.labelOf}
           onChoose={chooseSlash}
+        />
+        <DraftSignature
+          draft={draft}
+          getDraft={getDraft}
+          offered={offered}
+          editable={!paused}
+          onChange={(next, word) => {
+            change(next, word, 'signature');
+          }}
+          onSettle={() => {
+            setOffered(undefined);
+          }}
         />
         <QuotedText quoted={draft.quoted} />
         <DraftAssets

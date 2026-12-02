@@ -918,6 +918,30 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac composer signature journey
+
+The `testComposerSignature` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3366](https://github.com/unwired-dev/product/issues/3366)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testComposerSignature
+```
+
+Settings › Signatures gives the Microsoft mailbox a two-line signature, which a New
+Message starts with under "Signature for casey@example.invalid". Changing From to
+the Gmail mailbox, which has none, removes it, and one Command-Z restores From and
+the signature. Once the Gmail mailbox has a signature too, changing From swaps it
+in. After the signature is edited, changing From keeps it under "Edited signature"
+and offers **Replace Signature** and **Keep Edited Signature**; Keep closes the
+banner. The captures "S1 Signature inserted", "S2 From changed, signature swapped",
+"S3 Edited signature kept" and "S4 Identity without signature" are named with the
+appearance, after the #850 frames. The unreadable signature (S5) has no mock
+session, so Jest covers it.
+
 ## Mac Draft editor page journey
 
 In the `registration-draft-editor` `Testing` build, `testIndependentWindowsCloseReopenAndQuit`

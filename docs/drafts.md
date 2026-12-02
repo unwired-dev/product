@@ -502,8 +502,10 @@ or a format or link change, stores the signature; empty text or Delete clears it
 An edit that does not commit shows the stored signature again and says so.
 
 mail-core keeps the rules for the From identity's signature in a Draft
-([#3307](https://github.com/unwired-dev/product/issues/3307)); the composers do
-not use them yet ([#850](https://github.com/unwired-dev/product/issues/850)). A
+([#3307](https://github.com/unwired-dev/product/issues/3307)); the Mac
+composer uses them ([#3366](https://github.com/unwired-dev/product/issues/3366)),
+and the iPhone and iPad composers do not yet
+([#850](https://github.com/unwired-dev/product/issues/850)). A
 Draft records whether its signature is unedited, was edited in it, or was kept
 with Keep Edited Signature; storage and Product Sync keep that. A Draft without
 the record, such as one saved by a client predating it, counts as edited, so
@@ -518,6 +520,17 @@ the edited one. A new Draft, Replace and Remove count as unedited.
 A signature changed in Settings reaches only new Drafts and later From changes.
 A connection whose signature this device cannot read is marked
 `signatureUnreadable` rather than shown as having none.
+
+On the Mac a New Message, reply or forward starts with its From identity's
+signature; a reply typed into a notification has none. The composer shows the
+signature as its own text after the body and above the quoted text, under
+"Signature for {address}", or "Edited signature" once it is edited in the
+Draft. A From change and its signature swap are one Undo step. When a From
+change leaves an edited signature, a banner offers Replace Signature or Remove
+Signature, and Keep Edited Signature; it closes once answered and is not raised
+by later signature edits. When the From identity's signature cannot be read and
+the Draft has none, a warning with Try Again stands where the signature would
+be; Try Again adds the signature once it reads, and Send stays available.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice

@@ -354,7 +354,7 @@ export const typedReply = (
 ) => {
   const { edit } = replied(t, 'reply', source);
   return (draft: Draft): Draft => ({
-    ...Struct.omit(edit(draft), ['quoted']),
+    ...Struct.omit(edit(draft), ['quoted', 'signature']),
     body: typedBody(text),
   });
 };

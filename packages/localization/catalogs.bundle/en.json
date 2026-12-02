@@ -1553,6 +1553,16 @@
     },
     "evaluation": {
       "stopped": "The evaluation editor stopped. Close this Draft to save or delete it, then open it again."
+    },
+    "signature": {
+      "edited": "Edited signature",
+      "kept": "You edited this signature, so it wasn’t replaced.",
+      "replace": "Replace Signature",
+      "remove": "Remove Signature",
+      "keep": "Keep Edited Signature",
+      "unreadable": "Your signature couldn’t be read, so it wasn’t added.",
+      "retryLabel": "Try Again to add your signature",
+      "changed": "Signature changed to the one for {{address}}."
     }
   },
   "outbox": {

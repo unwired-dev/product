@@ -18,6 +18,7 @@ import {
   defaultProfile,
   mailboxesOf,
 } from '@private-email/mail-core/registration';
+import { typedBody } from '@private-email/mail-core/responses';
 import {
   imageCharacter,
   imagesOf,
@@ -1559,6 +1560,172 @@ describe('composing Drafts', () => {
       'accessibilityState',
       expect.objectContaining({ disabled: false }),
     );
+  });
+
+  it("starts a Draft with its From identity's signature and follows From changes", async () => {
+    expect.hasAssertions();
+    const signed = (
+      signatures: Readonly<{ alex?: object; other?: object }>,
+    ): RegistrationSnapshot => ({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          ...signatures.alex,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          ...signatures.other,
+        },
+      ]),
+    });
+    const registration = account(
+      signed({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signature: typedBody('Other Person') },
+      }),
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    const banner = 'You edited this signature, so it wasn’t replaced.';
+    const changeFrom = async (from: string, to: string) => {
+      await press(`Send from ${from}`);
+      await chooseMenuItem(to);
+    };
+    // S1: the signature follows the body under a caption naming its identity.
+    await press('New Message');
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
+    expect(draftsOf(drafts.getSnapshot())[0]?.signature).toStrictEqual(
+      typedBody('Alex Morgan'),
+    );
+
+    // S2: changing From swaps an unedited signature, and one Undo restores both.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    // Editing the swapped signature offers nothing until From changes again.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other',
+    );
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    await press('Undo');
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    await press('Undo');
+    expect(
+      screen.getByRole('button', { name: 'Send from alex@example.invalid' }),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
+
+    // S3: an edited signature stays through a From change, which offers the identity's instead.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    await press('Replace Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other',
+    );
+    await changeFrom('other@example.invalid', 'alex@example.invalid');
+    await press('Keep Edited Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    // Keep holds for the rest of the Draft.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    // Deleting all its text removes the signature.
+    await fireEvent.changeText(screen.getByLabelText('Edited signature'), '');
+    expect(screen.queryByLabelText('Edited signature')).not.toBeOnTheScreen();
+  });
+
+  it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signatureUnreadable: true,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    // S5: a warning where the signature would be.
+    expect(
+      screen.getByText('Your signature couldn’t be read, so it wasn’t added.'),
+    ).toBeOnTheScreen();
+    // S4: an identity without a signature shows nothing.
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(
+      screen.queryByText(
+        'Your signature couldn’t be read, so it wasn’t added.',
+      ),
+    ).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
+    await press('Undo');
+    await press('Try Again to add your signature');
+    await act(async () => {
+      registration.change({
+        ...connected([]),
+        mailboxes: JSON.stringify([
+          {
+            id: alex,
+            address: 'alex@example.invalid',
+            state: 'connected',
+            signature: typedBody('Alex Morgan'),
+          },
+          { id: other, address: 'other@example.invalid', state: 'connected' },
+        ]),
+      });
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
   });
 
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {

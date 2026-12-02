@@ -1,0 +1,10 @@
+---
+'@private-email/macos': patch
+'@private-email/mail-core': patch
+---
+
+On the Mac, a new Draft, reply or forward starts with its From identity's
+signature, shown as its own text after the body. Changing From swaps an unedited
+signature in the same Undo step, offers Replace, Remove or Keep Edited Signature
+for an edited one, and an unreadable signature shows a warning with Try Again
+(#3366).

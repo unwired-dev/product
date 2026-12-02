@@ -17,6 +17,7 @@ import {
   mailboxesOf,
   profilesOf,
 } from '../src/registration.ts';
+import { typedBody } from '../src/responses.ts';
 import {
   createSyntheticDrafts,
   createSyntheticProductSync,
@@ -336,7 +337,10 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
       counts.lookups += 1;
       return native;
     },
-    { reportingNative: reporting === undefined ? undefined : () => reporting },
+    {
+      reportingNative: reporting === undefined ? undefined : () => reporting,
+      signed: true,
+    },
   );
   return {
     host,
@@ -1350,6 +1354,11 @@ describe('the host assembly', () => {
     expect.hasAssertions();
     const { host, answered, named, reply, replied, sweeps, admitted } =
       await replyingHost();
+    // The sender has a signature, which a new Draft in this signed host starts with.
+    await host.registration.chooseSignature(
+      named.connection,
+      typedBody('Alex'),
+    );
 
     await reply('reply', answered, 'Thursday works.\nSee you then.');
     // Sending notifications an earlier launch left are withdrawn before any action.
@@ -1362,12 +1371,17 @@ describe('the host assembly', () => {
       subject: 'Re: Studio review',
       response: { kind: 'reply', inReplyTo: '<review@example.invalid>' },
     });
-    // No quote and no signature: a paragraph per typed line.
+    // No quote and no signature, though the sender has one: a paragraph per typed line.
     expect({
+      sender: mailboxesOf(host.registration.getSnapshot().snapshot)[0]
+        ?.signature,
       quoted: queued?.draft.quoted,
+      signature: queued?.draft.signature,
       body: queued?.draft.body,
     }).toStrictEqual({
+      sender: typedBody('Alex'),
       quoted: undefined,
+      signature: undefined,
       body: [
         { kind: 'paragraph', spans: [{ text: 'Thursday works.' }] },
         { kind: 'paragraph', spans: [{ text: 'See you then.' }] },

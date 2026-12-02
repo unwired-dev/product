@@ -1,0 +1,271 @@
+import type { Draft } from '@private-email/mail-core/drafts';
+import type { MailboxConnection } from '@private-email/mail-core/registration';
+import type { Selection } from '@private-email/mail-core/semantic-document';
+
+import {
+  keepSignature,
+  signatureChoice,
+  withEditedSignature,
+  withIdentitySignature,
+} from '@private-email/mail-core/drafts';
+import {
+  applyText,
+  displayOf,
+  emptyDocument,
+  formatStyleOf,
+} from '@private-email/mail-core/semantic-document';
+import { radius, spacing } from '@private-email/mail-core/theme';
+import { use, useEffect, useRef, useState } from 'react';
+import {
+  StyleSheet,
+  Text,
+  TextInput,
+  useColorScheme,
+  View,
+} from 'react-native';
+
+import { kindStyles, markStyle } from './composer-controls.tsx';
+import { Button, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
+import { useLocalization } from './localization.ts';
+import { AccountContext } from './registration-gate.tsx';
+import { textStyles, usePalette } from './theme.ts';
+
+const styles = StyleSheet.create({
+  // At the body's 32pt inset, 14pt below it, as the S1 to S5 frames place it.
+  area: { flexGrow: 1, gap: 14, paddingHorizontal: 32, paddingBottom: 16 },
+  signature: { gap: spacing.xs },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  text: textStyles.reading.body,
+  banner: {
+    gap: spacing.xs,
+    padding: spacing.m,
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  // The warning banner's tint, the status colour at 12%, as the S5 frames draw it.
+  tint: { ...StyleSheet.absoluteFill, opacity: 0.12 },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  actions: { flexDirection: 'row', gap: spacing.s },
+});
+
+// What the signature area shows for `draft` from `identity`: the banner choice after a From change
+// to `offered`, whether the signature could not be read, and whether anything shows at all.
+const signatureArea = (
+  draft: Draft,
+  identity: MailboxConnection | undefined,
+  offered: string | undefined,
+) => {
+  const choice =
+    offered === draft.connection && identity !== undefined
+      ? signatureChoice(draft, identity)
+      : undefined;
+  const unread =
+    identity?.signatureUnreadable === true &&
+    draft.signature === undefined &&
+    draft.signatureEdit === 'unedited';
+  return {
+    choice,
+    unread,
+    shown: draft.signature !== undefined || choice !== undefined || unread,
+  };
+};
+
+// Whether the signature area shows anything for `draft`, after a From change to `offered`.
+export const useSignatureShown = (draft: Draft, offered: string | undefined) =>
+  signatureArea(
+    draft,
+    use(AccountContext)?.mailboxes.find(({ id }) => id === draft.connection),
+    offered,
+  ).shown;
+
+// The Draft's signature after its body, apart from it, as the #850 frames draw it: under a caption
+// naming whose signature it is, or that it was edited here. After a From change that kept an edited
+// signature (`offered`, the connection From changed to), a banner offers the identity's signature
+// instead; when the identity's signature cannot be read, a warning banner offers Try Again.
+export function DraftSignature({
+  draft,
+  getDraft,
+  offered,
+  editable,
+  onChange,
+  onSettle,
+}: {
+  readonly draft: Draft;
+  // The latest Draft, ahead of rendering.
+  readonly getDraft: () => Draft;
+  readonly offered: string | undefined;
+  readonly editable: boolean;
+  // One edit of the Draft; `word` continues a typing step.
+  readonly onChange: (next: Draft, word?: boolean) => void;
+  // Replace, Remove or Keep answered the banner a From change raised.
+  readonly onSettle: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const account = use(AccountContext);
+  const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
+  const [placed, setPlaced] = useState<Selection>();
+  const selectionNow = useRef<Selection>({ start: 0, end: 0 });
+  // Try Again adds the signature once it reads, if the Draft still has none.
+  const wanted = useRef(false);
+  const { choice, unread, shown } = signatureArea(draft, identity, offered);
+  useEffect(() => {
+    const latest = getDraft();
+    if (
+      wanted.current &&
+      identity?.signature !== undefined &&
+      latest.connection === identity.id &&
+      latest.signature === undefined &&
+      latest.signatureEdit === 'unedited'
+    ) {
+      wanted.current = false;
+      onChange(withIdentitySignature(latest, identity));
+    }
+  }, [identity, getDraft, onChange]);
+  const kept = t('drafts.signature.kept');
+  useOutcomeAnnouncement(choice === undefined ? undefined : kept, true);
+  if (!shown) {
+    return null;
+  }
+  const label =
+    draft.signatureEdit === 'unedited'
+      ? t('signatures.signature', { address: draft.from })
+      : t('drafts.signature.edited');
+  const display = displayOf(draft.signature ?? emptyDocument);
+  return (
+    <View style={styles.area}>
+      {choice === undefined || identity === undefined ? null : (
+        <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
+          <Text style={[textStyles.body, { color: colors.textSecondary }]}>
+            {kept}
+          </Text>
+          <View style={styles.actions}>
+            <Button
+              disabled={!editable}
+              label={t(
+                choice === 'replace'
+                  ? 'drafts.signature.replace'
+                  : 'drafts.signature.remove',
+              )}
+              onPress={() => {
+                onChange(withIdentitySignature(getDraft(), identity));
+                onSettle();
+              }}
+            />
+            <Button
+              disabled={!editable}
+              label={t('drafts.signature.keep')}
+              onPress={() => {
+                onChange(keepSignature(getDraft()));
+                onSettle();
+              }}
+            />
+          </View>
+        </View>
+      )}
+      {unread ? (
+        <View style={styles.banner}>
+          <View
+            style={[styles.tint, { backgroundColor: colors.statusWarning }]}
+          />
+          <View style={styles.summary}>
+            <SFSymbol
+              name="exclamationmark.triangle.fill"
+              color={colors.statusWarning}
+              size={13}
+            />
+            <Text
+              accessibilityRole="alert"
+              style={[textStyles.body, { color: colors.textSecondary }]}>
+              {t('drafts.signature.unreadable')}
+            </Text>
+          </View>
+          <View style={styles.actions}>
+            <Button
+              disabled={!editable}
+              label={t('common.retry')}
+              accessibilityLabel={t('drafts.signature.retryLabel')}
+              onPress={() => {
+                wanted.current = true;
+                void account?.refreshInbox(() => Promise.resolve());
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
+      {draft.signature === undefined ? null : (
+        <View style={styles.signature}>
+          <View style={styles.caption}>
+            <SFSymbol
+              name="signature"
+              color={colors.textSecondary}
+              size={11}
+            />
+            <Text
+              style={[textStyles.subheadline, { color: colors.textSecondary }]}>
+              {label}
+            </Text>
+          </View>
+          <TextInput
+            accessibilityLabel={label}
+            editable={editable}
+            accessibilityState={{ disabled: !editable }}
+            enableFocusRing={false}
+            multiline
+            onChangeText={(text) => {
+              const latest = getDraft();
+              const previous = latest.signature ?? emptyDocument;
+              const at = selectionNow.current;
+              const result = applyText(previous, text, { selection: at });
+              const next = withEditedSignature(latest, result.document);
+              if (next === undefined) {
+                return;
+              }
+              if (result.selection !== undefined) {
+                selectionNow.current = result.selection;
+                setPlaced(result.selection);
+              }
+              // One character added at a caret continues a typing step until a word ends.
+              const added =
+                at.start === at.end &&
+                text.length === displayOf(previous).text.length + 1;
+              onChange(next, added && !/\s/u.test(text[at.start] ?? ' '));
+            }}
+            onSelectionChange={({ nativeEvent }) => {
+              selectionNow.current = nativeEvent.selection;
+              setPlaced(undefined);
+            }}
+            scrollEnabled={false}
+            selection={placed}
+            style={[styles.text, { color: colors.textPrimary }]}>
+            {display.lines.map((line, index) => (
+              <Text
+                // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
+                key={index}
+                style={[
+                  kindStyles[line.kind],
+                  line.align === undefined ? null : { textAlign: line.align },
+                ]}>
+                {line.marker}
+                {line.spans.map((span, at) => (
+                  <Text
+                    // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
+                    key={at}
+                    style={[
+                      markStyle(span.marks, 'link' in span),
+                      formatStyleOf(span, appearance),
+                    ]}>
+                    {span.text}
+                  </Text>
+                ))}
+                {index < display.lines.length - 1 ? '\n' : ''}
+              </Text>
+            ))}
+          </TextInput>
+        </View>
+      )}
+    </View>
+  );
+}
