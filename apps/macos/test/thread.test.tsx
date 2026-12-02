@@ -191,7 +191,7 @@ describe('mac thread reader', () => {
     });
   });
 
-  it('loads the opened body first, then the others by distance, and keeps the opened message in view until the person scrolls', async () => {
+  it('loads the opened body first, then the others by distance, and scrolls to the opened message once', async () => {
     expect.hasAssertions();
     const scrollTo = jest
       .spyOn(ScrollView.prototype, 'scrollTo')
@@ -228,60 +228,14 @@ describe('mac thread reader', () => {
         });
       });
     };
-    // The content's height, which each scroll report carries as it was when AppKit scrolled.
-    let extent = 0;
-    const scroll = async (y: number, height = 700, size = extent) => {
-      await act(async () => {
-        await fireEvent(reader, 'scroll', {
-          nativeEvent: {
-            contentOffset: { y },
-            layoutMeasurement: { height },
-            contentSize: { height: size },
-          },
-        });
-      });
-    };
-    const grow = async (height: number) => {
-      extent = height;
-      await act(async () => {
-        await fireEvent(reader, 'contentSizeChange', 600, height);
-      });
-    };
-    await grow(1500);
     await layOut(480);
-    // AppKit stops the scroll at the content's end, which is not the person scrolling, nor is the
-    // content growing beneath it.
+    // The messages above it laying out later leave the scrolling to AppKit, which keeps what the
+    // reader shows in place.
     await layOut(900);
-    await scroll(800);
-    // Nor is a taller window moving it to the content's new end.
-    await scroll(700, 800);
-    await layOut(950);
-    await scroll(700, 800);
-    await grow(3000);
-    // Nor are the reports of its own scrolls arriving after its next request.
-    await layOut(1100);
-    await layOut(1150);
-    await scroll(1100, 800);
-    await scroll(1150, 800);
-    await layOut(2500);
-    // Nor is a clamp reported after the content grew beneath it.
-    await grow(3050);
-    await scroll(2200, 800, 3000);
-    // A request AppKit never reports does not make the person's scroll to the content's new end,
-    // a second later, the reader's own; later layout leaves the reader where they put it.
-    await layOut(2550);
-    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
-    await scroll(2250, 800);
-    await layOut(2600);
-    expect(scrollTo.mock.calls).toStrictEqual([
-      [{ y: 480, animated: false }],
-      [{ y: 900, animated: false }],
-      [{ y: 950, animated: false }],
-      [{ y: 1100, animated: false }],
-      [{ y: 1150, animated: false }],
-      [{ y: 2500, animated: false }],
-      [{ y: 2550, animated: false }],
-    ]);
+    expect(scrollTo.mock.calls).toStrictEqual([[{ y: 480, animated: false }]]);
+    expect(reader.props.maintainVisibleContentPosition).toStrictEqual({
+      minIndexForVisible: 0,
+    });
     jest.restoreAllMocks();
   });
 

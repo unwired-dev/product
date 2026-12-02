@@ -132,11 +132,15 @@ export function LinkConfirmationProvider({
   children,
   inbox,
   ids,
+  flat = false,
 }: {
   readonly children: ReactNode;
   readonly inbox: object | undefined;
   // The messages whose bodies the reader shows: the opened message, or each one of its Thread.
   readonly ids: readonly string[];
+  // Leaves `children` direct children of their parent, its sheet anchor beside them: a Thread's
+  // messages stay the reader's content, which AppKit keeps in place as those above lay out.
+  readonly flat?: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -225,12 +229,23 @@ export function LinkConfirmationProvider({
   }, [colors, pending, shown, t]);
   return (
     <LinkConfirmationContext value={setPending}>
-      <View
-        ref={anchor}
-        collapsable={false}
-        style={styles.fill}>
-        {children}
-      </View>
+      {flat ? (
+        <>
+          {children}
+          <View
+            ref={anchor}
+            collapsable={false}
+            style={styles.anchor}
+          />
+        </>
+      ) : (
+        <View
+          ref={anchor}
+          collapsable={false}
+          style={styles.fill}>
+          {children}
+        </View>
+      )}
     </LinkConfirmationContext>
   );
 }
@@ -375,14 +390,7 @@ function ReadableText({
 // What the reader's scroll view shows, so Remote Message Content loads only near it.
 interface ReaderViewport {
   readonly subscribe: (listener: () => void) => () => void;
-  // `extent` is the content's height. `reported` is AppKit's last scroll report, with the
-  // content and viewport heights it carried, while `offset` already holds a requested scroll.
-  readonly get: () => Readonly<{
-    offset: number;
-    height: number;
-    extent: number;
-    reported?: Readonly<{ offset: number; height: number; extent: number }>;
-  }>;
+  readonly get: () => Readonly<{ offset: number; height: number }>;
   readonly content: () =>
     | ReturnType<ScrollView['getNativeScrollRef']>
     | undefined;
@@ -417,20 +425,24 @@ export function ReaderTop({
   );
 }
 
+// Keeps the first view at least partly visible where it is.
+const keptPosition = { minIndexForVisible: 0 };
+
 // The reader's scrolling content, reporting its visible range to the documents inside it.
 export function ReaderScrollView({
   children,
   contentContainerStyle,
-}: Pick<ScrollViewProps, 'children' | 'contentContainerStyle'>) {
+  keepsPosition = false,
+}: Pick<ScrollViewProps, 'children' | 'contentContainerStyle'> & {
+  // AppKit keeps what the reader shows in place as content above it lays out: an older opened
+  // message of a Thread while the newer ones load.
+  readonly keepsPosition?: boolean;
+}) {
   const scroll = useRef<ScrollView>(null);
   // oxlint-disable-next-line react/hook-use-state -- The viewport store is created once and updates its listeners.
   const [viewport] = useState(() => {
     const listeners = new Set<() => void>();
-    let visible: ReturnType<ReaderViewport['get']> = {
-      offset: 0,
-      height: 0,
-      extent: 0,
-    };
+    let visible = { offset: 0, height: 0 };
     const update = (next: Partial<typeof visible>) => {
       visible = { ...visible, ...next };
       for (const listener of listeners) {
@@ -461,23 +473,17 @@ export function ReaderScrollView({
       <ScrollView
         ref={scroll}
         contentContainerStyle={contentContainerStyle}
+        maintainVisibleContentPosition={
+          keepsPosition ? keptPosition : undefined
+        }
         scrollEventThrottle={100}
-        onContentSizeChange={(_width, extent) => {
-          viewport.update({ extent });
-        }}
         onLayout={({ nativeEvent }) => {
           viewport.update({ height: nativeEvent.layout.height });
         }}
         onScroll={({ nativeEvent }) => {
-          const reported = {
+          viewport.update({
             offset: nativeEvent.contentOffset.y,
             height: nativeEvent.layoutMeasurement.height,
-            extent: nativeEvent.contentSize.height,
-          };
-          viewport.update({
-            offset: reported.offset,
-            height: reported.height,
-            reported,
           });
         }}>
         {children}

@@ -26,7 +26,6 @@ import {
   createContext,
   use,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -137,9 +136,10 @@ const styles = StyleSheet.create({
   // other message puts its body 12pt under its compact header.
   threadOpened: { gap: spacing.l },
   threadMessage: { gap: spacing.m },
-  // Every message after the newest starts 16pt under a separator 12pt below the message above.
+  // Every message after the newest starts 16pt under a separator 12pt below the message above,
+  // which the reader's content spaces 16pt apart.
   threadNext: {
-    marginTop: spacing.m,
+    marginTop: spacing.m - spacing.l,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: spacing.l,
   },
@@ -723,8 +723,8 @@ function measureIn(
 
 // The opened message's Thread in one flat scroll, newest first: the opened message as `children`,
 // each other one under a compact header, a separator between them. Bodies load the opened message
-// first, then the others by distance from it. The reader keeps the opened message in view while the
-// messages above it lay out, until the person scrolls.
+// first, then the others by distance from it. An older opened message is scrolled to once, and
+// stays in view while the messages above it lay out.
 function ThreadMessages({
   inbox,
   messages,
@@ -739,10 +739,9 @@ function ThreadMessages({
   const viewport = useReaderViewport();
   const colors = usePalette();
   const section = useRef<View>(null);
-  // The offset the reader last scrolled the opened message to; false once the person scrolls.
-  const pinned = useRef<number | false | undefined>(undefined);
-  // The offsets the reader scrolled it to whose reports have yet to arrive, oldest first.
-  const requested = useRef<Array<{ offset: number; time: number }>>([]);
+  // The opened message the reader last scrolled to. AppKit then keeps what the reader shows in
+  // place while the messages above it lay out (`maintainVisibleContentPosition`).
+  const placed = useRef<string | undefined>(undefined);
   // Notices beneath the opened message's header bring it back into view.
   const top = useCallback(() => {
     measureIn(viewport, section.current, (at) => {
@@ -766,49 +765,11 @@ function ThreadMessages({
     }
     return release;
   }, [inbox, ids, index]);
-  useEffect(() => {
-    if (viewport === undefined) {
-      return undefined;
-    }
-    let last = viewport.get().reported;
-    return viewport.subscribe(() => {
-      const at = pinned.current;
-      const { reported } = viewport.get();
-      // Only AppKit's report of a scroll moves the reader; a layout leaves it where it is.
-      if (reported === undefined || reported.offset === last?.offset) {
-        return;
-      }
-      const previous = last?.offset ?? 0;
-      last = reported;
-      if (at === undefined || at === false) {
-        return;
-      }
-      // AppKit reports each of the reader's own scrolls, possibly after its next request, where
-      // it stopped it: at the end of the content the report carries when the request lies past
-      // it. A request AppKit never reports, the reader being there already, lapses after a second.
-      // A taller window or shorter content also moves the reader back to the content's new end.
-      // Any other scroll is the person's.
-      const { offset } = reported;
-      const end = Math.max(0, reported.extent - reported.height);
-      const now = Date.now();
-      const pending = requested.current.filter(({ time }) => now - time < 1000);
-      const own = pending.findIndex(
-        (asked) => Math.abs(offset - Math.min(asked.offset, end)) <= 1,
-      );
-      requested.current = pending.slice(own + 1);
-      if (
-        own === -1 &&
-        Math.abs(offset - at) > 1 &&
-        (Math.abs(offset - end) > 1 || previous <= end + 1)
-      ) {
-        pinned.current = false;
-      }
-    });
-  }, [viewport]);
   return (
     <LinkConfirmationProvider
       inbox={inbox}
-      ids={messages.map(({ id }) => id)}>
+      ids={messages.map(({ id }) => id)}
+      flat>
       {messages.map((message, position) =>
         message.id === opened ? (
           <View
@@ -816,14 +777,9 @@ function ThreadMessages({
             ref={section}
             collapsable={false}
             onLayout={() => {
-              if (position > 0 && pinned.current !== false) {
-                measureIn(viewport, section.current, (at) => {
-                  if (pinned.current !== false) {
-                    pinned.current = at;
-                    requested.current.push({ offset: at, time: Date.now() });
-                    viewport?.scrollTo(at);
-                  }
-                });
+              if (position > 0 && placed.current !== opened) {
+                placed.current = opened;
+                top();
               }
             }}
             style={[
@@ -1058,7 +1014,11 @@ function MailboxMessage({
                 </MessageActions>
               </ToolbarWidth>
             </View>
-            <ReaderScrollView contentContainerStyle={styles.content}>
+            <ReaderScrollView
+              contentContainerStyle={styles.content}
+              keepsPosition={thread
+                .slice(1)
+                .some(({ id: entry }) => entry === message.id)}>
               <Text
                 accessibilityRole="header"
                 selectable
