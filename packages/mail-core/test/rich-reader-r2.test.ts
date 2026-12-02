@@ -352,7 +352,7 @@ describe('rich-reader review regressions', () => {
     expect(observed.full).toBe(1);
   });
 
-  it('uses retained plain text after sanitizer stack exhaustion without leaving a loader', async () => {
+  it('uses retained plain text after the sanitizer fails without leaving a loader', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
@@ -360,11 +360,10 @@ describe('rich-reader review regressions', () => {
       mimeType: 'multipart/alternative',
       parts: [
         textPart('text/plain', 'Retained fallback'),
+        // Table spans past the layout work limit make the sanitizer throw.
         textPart(
           'text/html',
-          `${'<div>'.repeat(6000)}<img src="cid:never">${'</div>'.repeat(
-            6000,
-          )}`,
+          `<table><col style="visibility:collapse">${'<tr><td colspan="1000" rowspan="0"><img src="cid:never"></td></tr>'.repeat(1000)}</table>`,
         ),
       ],
     });
@@ -380,6 +379,34 @@ describe('rich-reader review regressions', () => {
         },
       },
     });
+  });
+
+  it('reads deeply nested messages without exhausting the call stack', () => {
+    expect.hasAssertions();
+    // Past WebKit's parser depth the tree is flattened as WebKit flattens it (#3329).
+    const shapes = [
+      ['<div>', '</div>'],
+      ['<table><tr><td>', '</td></tr></table>'],
+      ['<blockquote>', '</blockquote>'],
+      ['<ul><li>', '</li></ul>'],
+      ['<a href="https://example.invalid/">', '</a>'],
+    ] as const;
+    for (const [open, close] of shapes) {
+      const { readable } = sanitizeHtml(
+        `${open.repeat(5000)}Deep text${close.repeat(5000)}`,
+      );
+      expect(readable.paragraphs.flat().map(({ text }) => text)).toContain(
+        'Deep text',
+      );
+    }
+    // Nested boxes too narrow for text each widen, without rescanning the siblings below them.
+    const narrow = sanitizeHtml(
+      `${'<div style="width:2px">'.repeat(600)}${'<b></b>'.repeat(20_000)}<b>Narrow text</b>${'</div>'.repeat(600)}`,
+    );
+    expect(narrow.document).toContain('min-width: 4px');
+    expect(narrow.readable.paragraphs.flat().map(({ text }) => text)).toContain(
+      'Narrow text',
+    );
   });
 
   it('keeps the blocked-image notice when rich HTML has a retained plain alternative', async () => {

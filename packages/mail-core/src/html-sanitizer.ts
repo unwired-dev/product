@@ -1170,7 +1170,11 @@ const unescapeCSS = (source: string) =>
 // that can be emitted without escapes. Escaped digits remain identifiers, never numbers.
 const plainCSSIdentifier =
   /^(?:--|-?[a-z_\u0080-\u{10FFFF}])[\w\u0080-\u{10FFFF}-]*$/iu;
-const identEscape = cssEscape.source.replaceAll(/\(\?<[^>]+>/gu, '(?:');
+// A hex escape takes every hex digit it can, as CSS tokenizes it. Letting it stop short would let
+// the identifier's other characters take the rest, and backtracking grows exponentially (#3329).
+const identEscape = cssEscape.source
+  .replaceAll(/\(\?<[^>]+>/gu, '(?:')
+  .replace('[\\da-f]{1,6}', '(?:[\\da-f]{6}|[\\da-f]{1,5}(?![\\da-f]))');
 const identStart = String.raw`(?:[a-z_\u0080-\u{10FFFF}]|${identEscape})`;
 const identRest = String.raw`(?:[\w\u0080-\u{10FFFF}-]|${identEscape})`;
 const identSource = `(?:--|-?${identStart})${identRest}*`;
@@ -2602,10 +2606,19 @@ const ownText = (element: Element) =>
       hasVisibleText(node.value),
   );
 
-// Whether the element or a descendant holds visible text.
-const heldText = (element: Element): boolean =>
-  ownText(element) ||
-  element.childNodes.some((node) => isElement(node) && heldText(node));
+// Whether the element or a descendant holds visible text. Remembered, so nested narrow boxes do
+// not each walk their whole subtree again (#3329).
+const textHolders = new WeakMap<Element, boolean>();
+const heldText = (element: Element): boolean => {
+  let holds = textHolders.get(element);
+  if (holds === undefined) {
+    holds =
+      ownText(element) ||
+      element.childNodes.some((node) => isElement(node) && heldText(node));
+    textHolders.set(element, holds);
+  }
+  return holds;
+};
 
 // A box too narrow for readable text widens to hold it (#2213).
 const widenedBox = (
@@ -3518,6 +3531,39 @@ const responsiveLayout = (
   };
 };
 
+// WebKit's HTML parser nests elements at most this deep (its `maximumHTMLParserDOMTreeDepth`
+// setting) and appends every deeper node to the element at the limit, so the reader never shows
+// deeper structure. Flattening the parsed tree the same way bounds the recursive passes below,
+// which would otherwise overflow the call stack (#3329).
+const treeDepthLimit = 512;
+const flattenPastDepthLimit = (root: Element) => {
+  const pending: Array<readonly [Element, number]> = [[root, 1]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [element, depth] = next;
+    if (depth < treeDepthLimit) {
+      for (const child of element.childNodes) {
+        if (isElement(child)) {
+          pending.push([child, depth + 1]);
+        }
+      }
+    } else {
+      const flattened: DefaultTreeAdapterTypes.ChildNode[] = [];
+      const nodes = Arr.reverse(element.childNodes);
+      for (let node = nodes.pop(); node !== undefined; node = nodes.pop()) {
+        flattened.push(node);
+        node.parentNode = element;
+        if (isElement(node)) {
+          for (const child of Arr.reverse(node.childNodes)) {
+            nodes.push(child);
+          }
+          node.childNodes = [];
+        }
+      }
+      element.childNodes = flattened;
+    }
+  }
+};
+
 // Turns untrusted HTML into a passive document: allowlisted elements, attributes, CSS and URLs,
 // sender colors removed, remote images replaced by non-loading placeholders, and only admitted
 // inline images shown, as `data:` sources the app generated from validated bytes.
@@ -3532,6 +3578,9 @@ export function sanitizeHtml(
 ): SanitizedHtml {
   const document = parse(html);
   const root = document.childNodes.find(isElement);
+  if (root !== undefined) {
+    flattenPastDepthLimit(root);
+  }
   const body = root?.childNodes.find(
     (node): node is Element => isElement(node) && node.tagName === 'body',
   );
