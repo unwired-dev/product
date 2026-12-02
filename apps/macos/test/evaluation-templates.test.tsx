@@ -137,18 +137,20 @@ describe('the Tiptap evaluation composer’s Templates', () => {
       replaced: revision(),
     });
     expect(subject()).toHaveProp('value', 'Lease signing on Thursday');
+  });
 
-    // A Draft with a Subject keeps it.
-    await press('Templates');
-    await chooseMenuItem('Lease confirmation');
+  it('keeps the Subject a Draft has', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const { report, typed, revision } = await compose();
     await act(async () => {
       fireEvent.changeText(subject(), 'Keys');
     });
-    await report({
-      document: [inserted],
-      selection: { start: 38, end: 38 },
-      replaced: revision(),
-    });
+    await typed('Hi');
+    await press('Templates');
+    await chooseMenuItem('Lease confirmation');
+    expect(replacements()).toHaveLength(1);
+    await report({ document: [paragraph('Hi')], replaced: revision() });
     expect(subject()).toHaveProp('value', 'Keys');
   });
 
