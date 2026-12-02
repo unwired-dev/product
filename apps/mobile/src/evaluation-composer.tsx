@@ -49,6 +49,7 @@ import {
   withAsset,
   withSender,
 } from '@private-email/mail-core/drafts';
+import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import {
   displayOf,
   imagesOf,
@@ -99,6 +100,7 @@ import {
   SlashMenuPanel,
   useRecoveryJournal,
   useSlashMenu,
+  useTemplateItems,
 } from './composer.tsx';
 import {
   PhoneControls,
@@ -738,6 +740,37 @@ function EvaluationEditor({
       selection: result.selection ?? reported.selection,
     });
   };
+  // Inserts a template after the selection the page reported, in that body revision, as one
+  // undoable edit in the page; its subject fills only an empty one.
+  const templates = useTemplateItems({
+    connection: draft.connection,
+    getDraft,
+    onInsert: (template) => {
+      const reported = pageNow.current;
+      if (
+        !mounted.current ||
+        busy.current ||
+        reported === undefined ||
+        reported.table === true ||
+        reported.revision !== bodyRevision.current
+      ) {
+        return;
+      }
+      const latest = authored.current;
+      const applied = applyTemplate(
+        { ...latest, body: textOf(latest.body) },
+        reported.selection,
+        template,
+      );
+      change({ ...latest, subject: applied.subject });
+      run({
+        type: 'replace',
+        revision: reported.revision,
+        document: withText(latest.body, applied.edit.document),
+        selection: applied.edit.selection ?? reported.selection,
+      });
+    },
+  });
   const slashMenu = usePageSlashMenu(draft, pageState, {
     closing,
     sending,
@@ -1032,6 +1065,7 @@ function EvaluationEditor({
       void add(from, inline);
     },
     prompt: generatePrompt,
+    templates,
     onCapture: capture,
     onGenerate: (prompt: string) => {
       capture({ prompt });

@@ -93,6 +93,11 @@ import { TranslationContext } from '../src/translation.tsx';
 import { appleContacts } from './contacts.ts';
 import { remindFromSendMenu } from './send-menu.tsx';
 import { choose, queuedChoice, systemMenu } from './system-menu.tsx';
+import {
+  chooseTemplateItem,
+  saveAsTemplate,
+  templateGroups,
+} from './templates-menu.tsx';
 import { targetChoice, translateInto } from './translation-menu.tsx';
 import {
   addFilesChoice,
@@ -584,55 +589,6 @@ function reminderStorage(
   };
 }
 
-interface TemplateItem {
-  readonly id: string;
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly disabled?: boolean;
-  readonly sections?: ReadonlyArray<{
-    readonly items: readonly TemplateItem[];
-  }>;
-}
-const isTemplateMenu = (
-  props: unknown,
-): props is {
-  readonly sections: ReadonlyArray<{ readonly items: readonly TemplateItem[] }>;
-  readonly onSelect: (event: { nativeEvent: { id: string } }) => void;
-} =>
-  Predicate.hasProperty(props, 'sections') &&
-  Predicate.hasProperty(props, 'onSelect');
-
-// The Templates menu as the system receives it: the iPad format bar's Templates button, or on
-// iPhone the Add files menu's Insert Template… submenu.
-const templatesMenu = () => {
-  const button = screen.queryByLabelText('Templates');
-  const props: unknown = (button ?? screen.getByLabelText('Add files')).props;
-  ok(isTemplateMenu(props));
-  if (button !== null) {
-    return props;
-  }
-  const submenu = props.sections
-    .flatMap(({ items }) => items)
-    .find(({ title }) => title === 'Insert Template…');
-  ok(submenu?.sections);
-  return { sections: submenu.sections, onSelect: props.onSelect };
-};
-// Each group's items as their title, subtitle and whether they are disabled.
-const templateGroups = () =>
-  templatesMenu().sections.map(({ items }) =>
-    items.map(({ title, subtitle, disabled }) => [title, subtitle, disabled]),
-  );
-const chooseTemplateItem = async (title: string) => {
-  const { sections, onSelect } = templatesMenu();
-  const item = sections
-    .flatMap(({ items }) => items)
-    .find((each) => each.title === title && each.disabled !== true);
-  ok(item);
-  await act(async () => {
-    onSelect({ nativeEvent: { id: item.id } });
-  });
-};
-
 // Opens a Draft from alex's mailbox in the `size` layout with the content `edit` gives it, beside
 // Mail Template storage holding what `seed` saves and Send Reminder storage synchronizing through
 // `sync` when given. `reopen` opens it again in a new composer.
@@ -688,31 +644,6 @@ async function composeWithTemplates(
   await reopen();
   return { ...templates, reminders, drafts, id, reopen };
 }
-
-// Chooses New Template from This Message… and answers the name prompt with `name`, if given.
-const saveAsTemplate = async (name?: string) => {
-  const prompt = jest.spyOn(Alert, 'prompt').mockReturnValue(undefined);
-  await chooseTemplateItem('New Template from This Message…');
-  if (name === undefined) {
-    expect(prompt).not.toHaveBeenCalled();
-    prompt.mockRestore();
-    return;
-  }
-  const [title, detail, buttons] = prompt.mock.calls[0] ?? [];
-  prompt.mockRestore();
-  expect([title, detail]).toStrictEqual([
-    'New Template',
-    'Saves this message’s subject and body, without recipients or files, as a template for this Profile.',
-  ]);
-  ok(Array.isArray(buttons));
-  expect(buttons.map(({ text }) => text)).toStrictEqual([
-    'Cancel',
-    'Save Template',
-  ]);
-  await act(async () => {
-    buttons[1]?.onPress?.(name);
-  });
-};
 
 // Close asks about a changed Draft; Save Draft stores it and closes.
 const saveDraft = async () => {

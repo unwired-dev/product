@@ -141,7 +141,18 @@ the current composer's:
   the text tools, **Translate** and, on replies, **Suggest Reply**, while
   [Mail Assistance Enablement](message-summaries.md#mail-assistance-enablement) or
   translation is available
-  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad). The controls appear once the page reports that it has
+  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad).
+  On iPhone and iPad the current composer's
+  [Mail Templates](drafts.md#composing) menus follow
+  ([#3370](https://github.com/unwired-dev/product/issues/3370)): **Templates** in
+  the iPad format bar, or its **More** menu when narrow, and **Insert Template…**
+  in the iPhone **Add files** menu. A template's body goes in after the selection
+  the page reported, as one edit that one **Undo** reverts, and its subject fills
+  only an empty **Subject**, which that **Undo** leaves. The templates are
+  unavailable while the selection is in a table. **New Template from This
+  Message…** saves the Subject and the body the page last reported, refusing
+  images and tables as the current composer does. The Mac page has no Templates
+  menu yet. The controls appear once the page reports that it has
   loaded, so no command or accepted result can reach a page that cannot apply it.
   Each press is one command to the page. A mark applies to the selection, or to the
   next typed text at the caret until the caret moves. A block kind applies to every
