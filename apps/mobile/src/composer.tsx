@@ -2616,6 +2616,53 @@ export function CloseButton({
   );
 }
 
+// One answer of the Close question: the system button, with the filled capsule as its label. A text
+// size or window width changed while it shows keeps the hosted label's old size; a fresh host
+// measures it again.
+function CloseChoice({
+  label,
+  destructive = false,
+  onPress,
+}: {
+  readonly label: string;
+  readonly destructive?: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { fontScale, width } = useWindowDimensions();
+  return (
+    <Host
+      key={`${fontScale} ${width}`}
+      ignoreSafeArea="all"
+      matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        role={destructive ? 'destructive' : 'default'}
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        <RNHostView
+          boundedByHost
+          matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={[styles.closeChoice, { backgroundColor: colors.fillQuiet }]}>
+            <Text
+              style={[
+                styles.closeChoiceText,
+                {
+                  color: destructive
+                    ? colors.statusDestructive
+                    : colors.textPrimary,
+                },
+              ]}>
+              {label}
+            </Text>
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
+  );
+}
+
 // Delete Draft and Save Draft open over the header's Close (`anchor`) and grow out of it, as a
 // system menu does; a tap outside them (Keep Editing) keeps editing.
 export function CloseQuestion({
@@ -2632,12 +2679,17 @@ export function CloseQuestion({
   readonly onCancel: () => void;
 }) {
   const { t } = useLocalization();
-  const colors = usePalette();
   const layer = useRef<ViewInstance>(null);
+  const settled = useRef(false);
   const [at, setAt] = useState<Readonly<{ left: number; top: number }>>();
+  const [opened, setOpened] = useState(false);
+  if (opened && !open) {
+    setOpened(false);
+  }
   // Measured as it opens, so the panel covers Close wherever its header placed it.
   useLayoutEffect(() => {
     if (open) {
+      settled.current = false;
       anchor.current?.measureInWindow((x, y) => {
         layer.current?.measureInWindow((left, top) => {
           setAt({ left: x - left, top: y - top });
@@ -2645,36 +2697,21 @@ export function CloseQuestion({
       });
     }
   }, [anchor, open]);
-  const choice = (label: string, destructive: boolean, onPress: () => void) => (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.closeChoice,
-        {
-          // The selection tint lowers destructive text below AA contrast.
-          backgroundColor:
-            pressed && !destructive
-              ? colors.accentSelectionSubtle
-              : colors.fillQuiet,
-        },
-      ]}>
-      <Text
-        style={[
-          styles.closeChoiceText,
-          {
-            color: destructive ? colors.statusDestructive : colors.textPrimary,
-          },
-        ]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
+  // The first answer settles the question at once: a press delivered with it, or as it closes,
+  // does nothing.
+  const answer = (run: () => void) => {
+    if (open && !settled.current) {
+      settled.current = true;
+      run();
+    }
+  };
   return (
     <View
       ref={layer}
       accessibilityViewIsModal={open}
-      onAccessibilityEscape={onCancel}
+      onAccessibilityEscape={() => {
+        answer(onCancel);
+      }}
       pointerEvents={open ? 'auto' : 'none'}
       style={styles.closeQuestion}>
       {open ? (
@@ -2682,13 +2719,17 @@ export function CloseQuestion({
         <Pressable
           accessibilityLabel={t('drafts.keepEditing')}
           accessibilityRole="button"
-          onPress={onCancel}
+          onPress={() => {
+            answer(onCancel);
+          }}
           style={StyleSheet.absoluteFill}
         />
       ) : null}
       <View
         accessibilityRole="menu"
-        accessibilityElementsHidden={!open}
+        // SwiftUI keeps the frame accessibility first reads, and the panel's scale never updates it:
+        // read while it grows, Save Draft's would lie on Delete Draft.
+        accessibilityElementsHidden={!opened}
         pointerEvents="box-none"
         style={[styles.closeQuestionPlace, at]}>
         <GlassPanel
@@ -2697,9 +2738,23 @@ export function CloseQuestion({
           // Grows out of Close's centre, 22pt into the panel's corner.
           origin="22px 22px"
           from={0.2}
+          onOpened={() => {
+            setOpened(true);
+          }}
           style={styles.closeQuestionPanel}>
-          {choice(t('drafts.deleteDraft'), true, onDelete)}
-          {choice(t('drafts.saveDraft'), false, onSave)}
+          <CloseChoice
+            destructive
+            label={t('drafts.deleteDraft')}
+            onPress={() => {
+              answer(onDelete);
+            }}
+          />
+          <CloseChoice
+            label={t('drafts.saveDraft')}
+            onPress={() => {
+              answer(onSave);
+            }}
+          />
         </GlassPanel>
       </View>
     </View>
