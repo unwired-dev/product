@@ -740,6 +740,8 @@ function ThreadMessages({
   const section = useRef<View>(null);
   // The offset the reader last scrolled the opened message to; false once the person scrolls.
   const pinned = useRef<number | false | undefined>(undefined);
+  // Whether the reader's last scroll to it has yet to report where AppKit stopped it.
+  const requested = useRef(false);
   // Notices beneath the opened message's header bring it back into view.
   const top = useCallback(() => {
     measureIn(viewport, section.current, (at) => {
@@ -776,12 +778,15 @@ function ThreadMessages({
         return;
       }
       last = offset;
+      if (at === undefined || at === false || Math.abs(offset - at) <= 1) {
+        return;
+      }
       // The reader's own scroll reports its request, then where AppKit stopped it: at the
-      // content's end when the request lies past it.
+      // content's end when the request lies past it. Any other scroll is the person's.
+      const clamp = requested.current;
+      requested.current = false;
       if (
-        at !== undefined &&
-        at !== false &&
-        Math.abs(offset - at) > 1 &&
+        !clamp ||
         Math.abs(offset - Math.min(at, Math.max(0, extent - height))) > 1
       ) {
         pinned.current = false;
@@ -803,6 +808,7 @@ function ThreadMessages({
                 measureIn(viewport, section.current, (at) => {
                   if (pinned.current !== false) {
                     pinned.current = at;
+                    requested.current = true;
                     viewport?.scrollTo(at);
                   }
                 });

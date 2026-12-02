@@ -251,13 +251,18 @@ describe('mac thread reader', () => {
     await scroll(800);
     await grow(3000);
     await layOut(1100);
-    // The person scrolls to the end; later layout leaves the reader where they put it.
+    await layOut(2500);
     await scroll(2300);
-    await layOut(1200);
+    // The content grows below and the person scrolls to its new end; later layout leaves the
+    // reader where they put it.
+    await grow(3050);
+    await scroll(2350);
+    await layOut(2600);
     expect(scrollTo.mock.calls).toStrictEqual([
       [{ y: 480, animated: false }],
       [{ y: 900, animated: false }],
       [{ y: 1100, animated: false }],
+      [{ y: 2500, animated: false }],
     ]);
     jest.restoreAllMocks();
   });
