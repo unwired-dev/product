@@ -4047,7 +4047,7 @@ describe('composing Drafts', () => {
         await templates.store.templates(profile);
       });
     };
-    const moveTo = async (profile?: string) => {
+    const moveTo = async (profile: string) => {
       await act(async () => {
         templates.registration.change({
           ...connected(['alex@example.invalid']),
@@ -4056,7 +4056,7 @@ describe('composing Drafts', () => {
               id: alex,
               address: 'alex@example.invalid',
               state: 'connected',
-              ...(profile === undefined ? {} : { profile }),
+              profile,
             },
           ]),
         });
@@ -4069,7 +4069,7 @@ describe('composing Drafts', () => {
     await press('Templates');
     expect(menuSections()).toStrictEqual(unavailable);
     await dismissMenu();
-    await moveTo();
+    await moveTo(defaultProfile);
     await press('Templates');
     expect(menuSections()).toStrictEqual(listed);
     await dismissMenu();
