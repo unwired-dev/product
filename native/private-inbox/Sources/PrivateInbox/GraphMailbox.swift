@@ -38,16 +38,8 @@ extension RegistrationStore {
     func valid(_ value: String) -> Bool {
       value.range(of: #"^[\w=-]{1,512}$"#, options: .regularExpression) != nil
     }
-    // An Outlook category name: one line of at most 255 characters. Format characters such as
-    // the emoji joiner stay allowed.
-    func name(_ value: String) -> Bool {
-      !value.isEmpty && value.count <= 255
-        && !value.unicodeScalars.contains {
-          [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
-        }
-    }
     guard valid(message), [read != nil, folder != nil, categories != nil].filter({ $0 }).count == 1,
-      folder.map(valid) ?? true, categories?.allSatisfy(name) ?? true,
+      folder.map(valid) ?? true, categories?.allSatisfy(Self.categoryName) ?? true,
       let url = URL(
         string: "https://graph.microsoft.com/v1.0/me/messages/\(message)"
           + (folder == nil ? "" : "/move"))
@@ -59,6 +51,46 @@ extension RegistrationStore {
       url: url, method: folder == nil ? "PATCH" : "POST",
       body: try JSONSerialization.data(withJSONObject: body), connection: connection,
       address: address, generation: generation)
+  }
+
+  // An Outlook category name: one line of at most 255 characters. Format characters such as the
+  // emoji joiner stay allowed.
+  static func categoryName(_ value: String) -> Bool {
+    !value.isEmpty && value.count <= 255
+      && !value.unicodeScalars.contains {
+        [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+      }
+  }
+
+  // The one category list write, in exactly one of three shapes: a new category's `displayName`
+  // and `color`, the `color` for the category that `category` names, or that category alone to
+  // delete it. The colour is one of Graph's presets.
+  func graphChangeCategory(
+    change: [String: Any], connection: String, address: String, generation: String
+  ) async throws -> [String: Any] {
+    let list = "https://graph.microsoft.com/v1.0/me/outlook/masterCategories"
+    let color = change["color"] as? String
+    let category = change["category"] as? String
+    guard color.map({ $0 == "none" || (0...24).map { "preset\($0)" }.contains($0) }) ?? true,
+      category.map(Self.graphID) ?? true
+    else { throw RegistrationError.unavailable }
+    let (url, method, body): (String, String, Data)
+    switch (Set(change.keys), change["displayName"] as? String, category, color) {
+    case (["displayName", "color"], let name?, nil, let color?) where Self.categoryName(name):
+      (url, method) = (list, "POST")
+      body = try JSONSerialization.data(withJSONObject: ["displayName": name, "color": color])
+    case (["category", "color"], nil, let category?, let color?):
+      (url, method) = ("\(list)/\(category)", "PATCH")
+      body = try JSONSerialization.data(withJSONObject: ["color": color])
+    case (["category"], nil, let category?, nil):
+      (url, method, body) = ("\(list)/\(category)", "DELETE", Data())
+    default:
+      throw RegistrationError.unavailable
+    }
+    guard let url = URL(string: url) else { throw RegistrationError.unavailable }
+    return try await graphCall(
+      url: url, method: method, body: body, connection: connection, address: address,
+      generation: generation)
   }
 
   // The automatic-reply fields the read decodes, the only mailbox settings TypeScript may change:

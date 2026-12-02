@@ -46,6 +46,8 @@ import type {
   GraphAutomaticReplies,
   GraphAutomaticRepliesChange,
   GraphCategory,
+  GraphCategoryChange,
+  GraphCategoryChanged,
 } from './microsoft-graph.ts';
 import type { DraftFile, OutgoingSend } from './outgoing-message.ts';
 import type {
@@ -394,6 +396,9 @@ export type OutOfOfficeRead = SettingRead<
 export type OutlookCategoriesRead = SettingRead<
   Readonly<{ kind: 'found'; categories: readonly GraphCategory[] }>
 >;
+
+// A Microsoft mailbox's Outlook category list after a change, or why Microsoft did not change it.
+export type OutlookCategoryChangeResult = SettingRead<GraphCategoryChanged>;
 
 // A change to a mailbox's Out of Office, named as its provider's read answers it.
 export type OutOfOfficeChange =
@@ -1343,6 +1348,8 @@ export function createInboxStore(
   const publication = Semaphore.makeUnsafe(2);
   // Each Out of Office save follows the one before it.
   const vacationSaves = Semaphore.makeUnsafe(1);
+  // Each change to the Outlook category list follows the one before it.
+  const categoryChanges = Semaphore.makeUnsafe(1);
   let state: GmailInboxState = { kind: 'loading' };
   // An already-running metadata sync cannot dismiss a newer body grant rejection.
   let authenticationRejected = false;
@@ -4667,6 +4674,47 @@ export function createInboxStore(
             GmailNotFound: () => Effect.succeed(searchUnavailable('failed')),
             GmailInvalidPage: () => Effect.succeed(searchUnavailable('failed')),
           }),
+          Effect.map((result) => (current() ? result : undefined)),
+        ),
+      );
+    },
+    // Sends `change` to a Microsoft mailbox's Outlook category list, as an Out of Office save does.
+    // Undefined when it was not sent, as for a mailbox of another provider, or when the Inbox closed
+    // or changed meanwhile.
+    changeOutlookCategory: (
+      change: GraphCategoryChange,
+    ): Promise<OutlookCategoryChangeResult | undefined> => {
+      const scope = opened;
+      const reading = owner;
+      const current = () => owner === reading && state.kind === 'ready';
+      const changing = providerReader.changeOutlookCategory;
+      if (
+        scope === undefined ||
+        state.kind !== 'ready' ||
+        changing === undefined
+      ) {
+        return Promise.resolve(undefined);
+      }
+      return runLogged(
+        categoryChanges.withPermit(changing(scope, change, current)).pipe(
+          Effect.map(
+            Option.getOrElse((): OutlookCategoryChangeResult | undefined =>
+              searchUnavailable('failed'),
+            ),
+          ),
+          Effect.catchTag('SyncFailure', (failure) =>
+            // Microsoft's 403 asks for MailboxSettings.ReadWrite, not for mail again.
+            failure.kind === 'authentication' && failure.cause === 403
+              ? Effect.succeed<OutlookCategoryChangeResult>({
+                  kind: 'unavailable',
+                  reason: 'permission',
+                })
+              : searchFailed(
+                  failure,
+                  reading,
+                  'An Outlook category could not be changed:',
+                ),
+          ),
           Effect.map((result) => (current() ? result : undefined)),
         ),
       );
