@@ -2269,12 +2269,20 @@ export function DraftAssets({
   );
 }
 
-// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown.
-function QuotedText({ quoted }: { readonly quoted: SemanticDocument }) {
+// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown;
+// nothing for a Draft without any.
+export function QuotedText({
+  quoted,
+}: {
+  readonly quoted: SemanticDocument | undefined;
+}) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [shown, setShown] = useState(false);
   const sized = layoutStyles[use(ComposerLayoutContext).size];
+  if (quoted === undefined) {
+    return null;
+  }
   return (
     <View style={[styles.quoted, sized.quoted]}>
       <Action
@@ -6432,9 +6440,7 @@ function Editor({
               reserve={menuReserve}
               onChoose={chooseBlock}
             />
-            {draft.quoted === undefined ? null : (
-              <QuotedText quoted={draft.quoted} />
-            )}
+            <QuotedText quoted={draft.quoted} />
             <View style={below.afterQuoted} />
             <DraftAssets
               draft={draft}

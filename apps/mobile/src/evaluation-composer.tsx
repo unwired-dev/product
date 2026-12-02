@@ -87,6 +87,7 @@ import {
   isSlashInsert,
   isSlashTool,
   padFieldInset,
+  QuotedText,
   retires,
   savedOf,
   SendingMailbox,
@@ -972,7 +973,7 @@ function EvaluationEditor({
       answerLeave(false);
     }
   }, [answerLeave, open]);
-  // Quoted correspondence and its images stay as the Draft has them.
+  // Quoted correspondence and its images stay as the Draft has them, shown only as text.
   const { quoted: _quoted, ...owned } = draft;
   const controls = {
     draft,
@@ -1216,6 +1217,7 @@ function EvaluationEditor({
                   />
                 </View>
               )}
+              <QuotedText quoted={draft.quoted} />
               <DraftAssets
                 draft={owned}
                 editable={shown !== undefined}

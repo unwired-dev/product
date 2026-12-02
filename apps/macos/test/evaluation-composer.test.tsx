@@ -1218,6 +1218,12 @@ describe('the Tiptap evaluation composer', () => {
     // The reopened page starts again at its first body revision.
     await press(/^Draft\./u);
     await simulatedPage().report({});
+    // The quoted text starts collapsed, shows on request and is never part of the page's body.
+    expect(screen.queryByText('Can we meet?')).toBeNull();
+    await press('Show Quoted Text');
+    expect(screen.getByText('Can we meet?')).toBeOnTheScreen();
+    await press('Hide Quoted Text');
+    expect(screen.queryByText('Can we meet?')).toBeNull();
     await press('Writing tools');
     await chooseMenuItem('Suggest Reply');
     await screen.findByText(syntheticReply);

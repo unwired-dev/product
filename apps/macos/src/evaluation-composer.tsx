@@ -84,6 +84,7 @@ import {
   DraftAssets,
   noIndents,
   Notice,
+  QuotedText,
   retires,
   runSlash,
   SendingMailbox,
@@ -916,7 +917,7 @@ function EvaluationEditor({
     title.length < draft.subject.length
       ? t('drafts.titleShortened', { title })
       : title;
-  // Quoted correspondence and its images stay as the Draft has them.
+  // Quoted correspondence and its images stay as the Draft has them, shown only as text.
   const { quoted: _quoted, ...owned } = draft;
   // Controls appear once the page reports that it is ready for commands.
   const shown = stopped || closing === 'saving' ? undefined : pageState;
@@ -1148,6 +1149,7 @@ function EvaluationEditor({
           labelOf={slashMenu.labelOf}
           onChoose={chooseSlash}
         />
+        <QuotedText quoted={draft.quoted} />
         <DraftAssets
           draft={owned}
           editable={shown !== undefined}
