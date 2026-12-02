@@ -21,17 +21,24 @@
     ]
 
     // `registration-imap-folders` also lists a message larger than a message read allows, so it
-    // opens without its body.
+    // opens without its body; `registration-forward` lists one with a PNG attachment.
     private static let inbox: [ImapEnvelope] = {
       let welcome = envelope(1, "Sam Rivera", "sam@example.invalid", "Welcome to IMAP")
-      guard
-        Bundle.main.object(forInfoDictionaryKey: "UnwiredMockScenario") as? String
-          == "registration-imap-folders"
-      else { return [welcome] }
-      let recording = envelope(
-        2, "Morgan Lee", "morgan@example.invalid", "Conference recording", size: 50_000_000)
-      return [welcome, recording]
+      switch Bundle.main.object(forInfoDictionaryKey: "UnwiredMockScenario") as? String {
+      case "registration-imap-folders":
+        let recording = envelope(
+          2, "Morgan Lee", "morgan@example.invalid", "Conference recording", size: 50_000_000)
+        return [welcome, recording]
+      case "registration-forward":
+        let photo = envelope(2, "Jordan Park", "jordan@example.invalid", sitePhoto, size: 1_000)
+        return [welcome, photo]
+      default: return [welcome]
+      }
     }()
+    private static let sitePhoto = "Site photo"
+    // A 48×48 PNG of one colour, base64.
+    private static let sitePhotoPNG =
+      "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAOklEQVR42u3OMQ0AAAgDsIlCHMq5cUE4mlRAUz2vREhISEhISEhISEhISEhISEhISEhISEhISEjozgKt6LLTOIWswAAAAABJRU5ErkJggg=="
 
     private static func listed(_ name: String, _ attributes: String...) -> ImapListedFolder {
       ImapListedFolder(name: name, attributes: ["\\HasNoChildren"] + attributes, delimiter: "/")
@@ -79,6 +86,30 @@
       }
       // As the server's reported size refuses an oversized message before its download.
       guard found.size <= limit else { throw ImapFailure.tooLarge }
+      if found.subject == Self.sitePhoto {
+        return Data(
+          """
+          From: \(found.sender) <\(found.address)>\r
+          To: alex@example.invalid\r
+          Subject: \(found.subject)\r
+          Date: Sun, 01 Nov 2026 09:00:00 +0000\r
+          MIME-Version: 1.0\r
+          Content-Type: multipart/mixed; boundary="photo"\r
+          \r
+          --photo\r
+          Content-Type: text/plain; charset=utf-8\r
+          \r
+          The site photo is attached.\r
+          --photo\r
+          Content-Type: image/png; name="site.png"\r
+          Content-Disposition: attachment; filename="site.png"\r
+          Content-Transfer-Encoding: base64\r
+          \r
+          \(Self.sitePhotoPNG)\r
+          --photo--\r
+
+          """.utf8)
+      }
       return Data(
         """
         From: \(found.sender) <\(found.address)>\r
