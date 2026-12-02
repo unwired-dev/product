@@ -2262,7 +2262,10 @@ describe('composing Drafts', () => {
         }),
       ).resolves.toBeOnTheScreen();
       expect(
-        within(screen.getByLabelText('Recipient suggestions')).getByText('To'),
+        // Drawn in the row, which VoiceOver reads as its button's label.
+        within(screen.getByLabelText('Recipient suggestions')).getByText('To', {
+          includeHiddenElements: true,
+        }),
       ).toBeOnTheScreen();
       expect(
         screen.getByRole('button', { name: 'Ana Kovač, ana@example.invalid' }),
