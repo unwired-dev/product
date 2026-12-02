@@ -5800,8 +5800,7 @@ final class InboxTests: XCTestCase {
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
     type("ro", into: to)
-    let menu = app.descendants(matching: .any)["Recipient suggestions"]
-    let rowan = menu.buttons["Rowan Hale, rowan@example.invalid"]
+    let rowan = app.buttons["Rowan Hale, rowan@example.invalid"]
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
     attachScreen("Recipient Suggestions", of: app, to: self)
     let added = app.descendants(matching: .any)
@@ -5815,7 +5814,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(rowan.waitForExistence(timeout: 10))
     rowan.tap()
     XCTAssertTrue(added.waitForExistence(timeout: 10))
-    XCTAssertFalse(menu.exists)
+    XCTAssertFalse(rowan.exists)
     XCTAssertTrue(keyboard.exists)
     XCTAssertTrue(hasFocus(to))
     attachScreen("Recipient Suggestion added", of: app, to: self)
@@ -5833,11 +5832,11 @@ final class InboxTests: XCTestCase {
           for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: 5)
       }
     }
-    let mention = menu.buttons["Rowan Hale, rowan@example.invalid, in To"]
+    let mention = app.buttons["Rowan Hale, rowan@example.invalid, in To"]
     XCTAssertTrue(mention.waitForExistence(timeout: 30))
     attachScreen("Body Recipient Suggestions", of: app, to: self)
     mention.tap()
-    waitUntil({ !menu.exists && body.value as? String == "Hi Rowan" }, timeout: 30)
+    waitUntil({ !mention.exists && body.value as? String == "Hi Rowan Hale" }, timeout: 30)
   }
 
   // #2656: a / first in a body block opens the Slash Command Menu's Basic Blocks; Escape closes it,

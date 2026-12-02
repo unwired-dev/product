@@ -1275,10 +1275,13 @@ function SuggestionMenu({
                       : colors.accentFill,
                   };
                 }
-                // The system button, with the row as its label (#3282).
+                // The system button, with the row as its label (#3282). SwiftUI runs the press,
+                // outside React Native's responder system; claiming the touch keeps the field
+                // focused in the composer's scroll view, as the shared Button does.
                 return (
                   <View
                     key={recipient.address}
+                    onStartShouldSetResponder={() => true}
                     {...(scroll === undefined
                       ? {}
                       : {
@@ -1292,6 +1295,8 @@ function SuggestionMenu({
                         })}>
                     <Host
                       key={fontScale}
+                      // The host's own safe area inset would narrow the button inside the row.
+                      ignoreSafeArea="all"
                       matchContents={{ vertical: true }}>
                       <SwiftUIButton
                         onPress={() => {
