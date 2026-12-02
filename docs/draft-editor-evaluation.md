@@ -137,10 +137,11 @@ the current composer's:
   the keyboard. **Format** replaces the keyboard with the Format panel: **Undo**,
   **Redo**, the three headings and **Body**, the five marks, the Link control, lists,
   quote and code block; closing it, or tapping into the body, brings the keyboard
-  back. **Writing tools** lists today's **Rewrite**,
-  **Translate** and **Suggest Reply** while
+  back. **Writing tools** is the current composer's menu, with **Generate a Draft**,
+  the text tools, **Translate** and, on replies, **Suggest Reply**, while
   [Mail Assistance Enablement](message-summaries.md#mail-assistance-enablement) or
-  translation is available. The controls appear once the page reports that it has
+  translation is available
+  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad). The controls appear once the page reports that it has
   loaded, so no command or accepted result can reach a page that cannot apply it.
   Each press is one command to the page. A mark applies to the selection, or to the
   next typed text at the caret until the caret moves. A block kind applies to every
@@ -166,10 +167,11 @@ the current composer's:
   and every other edit are steps of their own. Repeated commands before the host
   redraws each advance the history. Command-Z and Shift-Command-Z on Mac, and the
   page's other Tiptap keyboard shortcuts, act in the page.
-- **Assistance.** [Draft rewrites, reply suggestions](draft-assistance.md) and
-  [Draft translation](message-translation.md) capture the selection or body the page
+- **Assistance.** [Draft rewrites, generated drafts, reply suggestions](draft-assistance.md)
+  and [Draft translation](message-translation.md) capture the selection or body the page
   last reported, through the same capture rules and review panels as the current
-  composer. On iPhone and iPad, choosing one ends editing in the page so the software
+  composer; a generated draft reads only its prompt and goes in at the end of that
+  selection. On iPhone and iPad, choosing one ends editing in the page so the software
   keyboard does not cover the review panel; the selection is kept. An accepted
   result replaces exactly the captured text in the page as
   one edit that one **Undo** reverts and **Redo** restores; surrounding formatting is
@@ -178,7 +180,8 @@ the current composer's:
 - **Slash Command Menu.** On iPhone and iPad a `/` typed first in a body block
   opens the current composer's [Slash Command Menu](drafts.md#composing)
   ([#2952](https://github.com/unwired-dev/product/issues/2952)) with the same rows,
-  less **Generate a Draft…**: the host reads the query from the body and selection
+  **Generate a Draft…** included since
+  [#3310](https://github.com/unwired-dev/product/issues/3310): the host reads the query from the body and selection
   the page reports, and the page reports where the caret's line is, so the menu
   hangs under it, or over it without room. While it shows, the page hands Return,
   Tab, Up Arrow, Down Arrow and Escape to the host instead of editing. A Basic

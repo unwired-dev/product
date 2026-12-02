@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
+import * as SchemaTransformation from 'effect/SchemaTransformation';
 
 import type { ImapSetup } from './imap-setup.ts';
 import type {
@@ -237,8 +238,35 @@ export const ProfileStateSchema = Schema.Struct({
       }),
     ),
   ),
+  // The descriptor records of connections whose signature record last did not open here.
+  unreadableSignatures: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        record: Schema.NonEmptyString,
+        // The Convex revision of the record that did not open.
+        updatedAt: Schema.Finite,
+      }),
+    ),
+  ),
 });
 export type ProfileState = typeof ProfileStateSchema.Type;
+
+const ProfilesSchema = Schema.Union([
+  Schema.Literal('unreadable'),
+  ProfileStateSchema,
+]);
+const isProfiles = Schema.is(ProfilesSchema);
+// Saved Profile state that does not decode reads as unreadable, never failing the rest of the
+// registration.
+const SavedProfilesSchema = Schema.Unknown.pipe(
+  Schema.decodeTo(
+    ProfilesSchema,
+    SchemaTransformation.transform({
+      decode: (value) => (isProfiles(value) ? value : 'unreadable'),
+      encode: (value) => value,
+    }),
+  ),
+);
 
 // This device's Product Sync state as native device storage projects it: no key, credential or
 // provider subject. The Recovery Key and Enrollment Code are text for display only. `record` is the
@@ -352,9 +380,7 @@ export const RegistrationRecordSchema = Schema.Struct({
     Schema.Union([Schema.Literal('unreadable'), ProductSyncStateSchema]),
   ),
   // Mail Profile state, saved apart from the Product Sync keys; absent before any Profile.
-  profiles: Schema.optionalKey(
-    Schema.Union([Schema.Literal('unreadable'), ProfileStateSchema]),
-  ),
+  profiles: Schema.optionalKey(SavedProfilesSchema),
   // This process holds a verified Product Sign-In.
   session: Schema.Boolean,
 });
@@ -530,6 +556,11 @@ export interface NativeRegistrationVault {
   // `{ payloadIdentifier, encryptedPayload }`.
   readonly sealProfileRecord: (
     record: ProfileRecord | DeviceRecord,
+  ) => Promise<unknown>;
+  // The opaque identifier each connection's signature record is stored under, by descriptor record;
+  // resolves them in order. It needs no sealing key.
+  readonly signatureIdentifiers: (
+    records: readonly string[],
   ) => Promise<unknown>;
   // Each stored record's Profile definition or ownership, or null when it does not open under the
   // identifier its own content determines.

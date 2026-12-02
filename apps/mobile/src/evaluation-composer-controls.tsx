@@ -6,24 +6,16 @@ import type { ReactNode, RefObject } from 'react';
 import type { ViewInstance } from 'react-native';
 
 import { linkAt } from '@private-email/draft-editor/messages';
-import {
-  canRewrite,
-  canSuggestReply,
-} from '@private-email/mail-core/assistance';
-import {
-  clip,
-  selectedText,
-  textOf,
-} from '@private-email/mail-core/semantic-document';
+import { canSuggestReply } from '@private-email/mail-core/assistance';
+import { clip } from '@private-email/mail-core/semantic-document';
 import { spacing } from '@private-email/mail-core/theme';
-import {
-  hasTranslatableText,
-  translationInputLimit,
-} from '@private-email/mail-core/translation';
 import { use } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import type { LinkEditorState } from './composer-controls.tsx';
+import type {
+  GeneratePromptState,
+  LinkEditorState,
+} from './composer-controls.tsx';
 
 import { Action } from './action.tsx';
 import { CommandInput, InSheet, usePaletteHeader } from './command-palette.tsx';
@@ -37,13 +29,11 @@ import {
   layoutStyles,
   Recipients,
   SendButton,
-  textToolLabel,
-  textToolSymbols,
+  WritingTools,
 } from './composer.tsx';
 import {
   GlassGroup,
   MenuButton,
-  scaledToolbar,
   SFSymbol,
   ToolbarButton,
   useMenuMotion,
@@ -81,84 +71,45 @@ type Add = (source: PickSource, inline: boolean) => void;
 type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
 
-// The writing tools the Draft's body offers now, in the system menu: today's Rewrite, Translate and
-// Suggest Reply. They appear only where assistance or translation is available.
-function WritingTools({
+// The current composer's Writing tools, on the selection the page reports; unavailable while it is
+// in a table.
+function PageWritingTools({
   draft,
   page,
   popover,
+  prompt,
   onCapture,
+  onGenerate,
 }: {
   readonly draft: Draft;
   readonly page: PageState;
   readonly popover: boolean;
+  readonly prompt: GeneratePromptState;
   readonly onCapture: Capture;
+  readonly onGenerate: (prompt: string) => void;
 }) {
-  const colors = usePalette();
-  const { t } = useLocalization();
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
-  if (assistance === undefined && translation === undefined) {
-    return null;
-  }
-  const { selection } = page;
-  const rewrite = {
-    key: 'rewrite',
-    title: t('assistance.rewrite'),
-    accessibilityLabel: t(textToolLabel('rewrite', selection)),
-    symbol: textToolSymbols.rewrite,
-    disabled: !canRewrite(draft.body, selection),
-    run: () => {
-      onCapture('rewrite');
-    },
-  };
-  const translate = {
-    key: 'translate',
-    title: t('translation.translate'),
-    accessibilityLabel: t('translation.translateSelectionLabel'),
-    symbol: 'translate',
-    disabled: !hasTranslatableText(
-      selectedText(textOf(draft.body), selection, translationInputLimit + 1),
-    ),
-    run: () => {
-      onCapture('translate');
-    },
-  };
-  const suggestReply = {
-    key: 'reply',
-    title: t('assistance.suggestReply'),
-    accessibilityLabel: t('assistance.suggestReplyLabel'),
-    symbol: '',
-    run: () => {
-      onCapture('reply');
-    },
-  };
-  const menu = (
-    <MenuButton
-      accessibilityLabel={t('drafts.writingTools')}
+  return (
+    <WritingTools
+      assistance={assistance !== undefined}
+      translation={translation !== undefined}
+      reply={canSuggestReply(draft)}
+      body={draft.body}
+      selection={page.selection}
       disabled={page.table === true}
-      alignMenuToRowEnd={iphone && !popover}
-      sections={[
-        {
-          items: [
-            ...(assistance === undefined ? [] : [rewrite]),
-            ...(translation === undefined ? [] : [translate]),
-            ...(assistance !== undefined && canSuggestReply(draft)
-              ? [suggestReply]
-              : []),
-          ],
-        },
-      ]}
-      style={s.menuControl}>
-      <SFSymbol
-        name="sparkles"
-        size={popover ? scaledToolbar.symbol : 20}
-        color={colors.textPrimary}
-      />
-    </MenuButton>
+      popover={popover}
+      prompt={prompt}
+      onGenerate={onGenerate}
+      onTextTool={onCapture}
+      onTranslate={() => {
+        onCapture('translate');
+      }}
+      onReply={() => {
+        onCapture('reply');
+      }}
+    />
   );
-  // On iPhone the menu floats in its own glass beside the pill.
-  return popover ? menu : <GlassGroup style={s.pillGroup}>{menu}</GlassGroup>;
 }
 
 // Finishing retires input immediately while the controls' menus complete their exit.
@@ -198,16 +149,20 @@ export function PhoneControls({
   open,
   run,
   onOpen,
+  prompt,
   onAdd,
   onCapture,
+  onGenerate,
 }: {
   readonly draft: Draft;
   readonly page: PageState;
   readonly open: Open | undefined;
   readonly run: (command: Command) => void;
+  readonly prompt: GeneratePromptState;
   readonly onOpen: (open: Open | undefined) => void;
   readonly onAdd: Add;
   readonly onCapture: Capture;
+  readonly onGenerate: (prompt: string) => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -249,11 +204,13 @@ export function PhoneControls({
           />
         </MenuButton>
       </GlassGroup>
-      <WritingTools
+      <PageWritingTools
         draft={draft}
         page={page}
         popover={false}
+        prompt={prompt}
         onCapture={onCapture}
+        onGenerate={onGenerate}
       />
     </View>
   );
@@ -265,16 +222,20 @@ export function PadFormatBar({
   draft,
   page,
   run,
+  prompt,
   onAdd,
   onCapture,
+  onGenerate,
   onLink,
   linkEditor,
 }: {
   readonly draft: Draft;
   readonly page: PageState;
   readonly run: (command: Command) => void;
+  readonly prompt: GeneratePromptState;
   readonly onAdd: Add;
   readonly onCapture: Capture;
+  readonly onGenerate: (prompt: string) => void;
   readonly onLink: EditLink;
   readonly linkEditor: LinkEditorState;
 }) {
@@ -365,11 +326,13 @@ export function PadFormatBar({
             </>
           ) : null}
           <View style={s.grow} />
-          <WritingTools
+          <PageWritingTools
             draft={draft}
             page={page}
             popover
+            prompt={prompt}
             onCapture={onCapture}
+            onGenerate={onGenerate}
           />
           <View style={[s.divider, { backgroundColor: colors.separator }]} />
           {assets.slice(0, lists === undefined ? undefined : 1).map((item) => (

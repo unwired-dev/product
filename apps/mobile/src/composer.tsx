@@ -54,6 +54,8 @@ import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import {
   accessibilityAddTraits,
   buttonStyle,
+  accessibilityHint as spokenHint,
+  disabled as inactive,
   accessibilityLabel as spokenLabel,
 } from '@expo/ui/swift-ui/modifiers';
 import {
@@ -626,7 +628,9 @@ const styles = StyleSheet.create({
   // The 1pt line between the menu's sections, 8pt in, centred in 11pt.
   slashSeparator: { height: 1, marginVertical: 5, marginHorizontal: 8 },
   slashGlyph: { ...textStyles.caption1, fontWeight: '700' },
-  // The whole 44pt row height removes the recipient; its chip stays compact.
+  // A 44pt target removes the recipient; its chip stays compact. The system button can't reach past
+  // its label, so the label reaches over the row's rule as the entry's slop does, and its button
+  // gives that back as margin to keep the row's height.
   token: { minHeight: 44, justifyContent: 'center' },
   tokenFill: {
     flexDirection: 'row',
@@ -701,7 +705,8 @@ export const layoutStyles = {
       minWidth: 60,
     },
     placeholder: textStyles.body,
-    token: { minHeight: compactFieldHeight },
+    token: { paddingTop: fieldSlop.compact.top },
+    tokenButton: { marginTop: -fieldSlop.compact.top },
     // A short name's token still makes a 44pt wide target.
     tokenFill: {
       minWidth: 44,
@@ -782,7 +787,8 @@ export const layoutStyles = {
       marginTop: 9 * ipadListScale,
       padding: 6 * ipadListScale,
     },
-    token: { minHeight: padFieldHeight },
+    token: { paddingVertical: fieldSlop.regular },
+    tokenButton: { marginVertical: -fieldSlop.regular },
     tokenFill: {},
     tokenText: {},
     // Cc/Bcc's 44pt target overhangs the 41.4pt row rather than growing it.
@@ -1471,6 +1477,9 @@ export function Recipients({
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
   const large = useLargeText();
+  // A text size or window width changed while tokens show keeps a hosted token's old size; a
+  // fresh host measures it again.
+  const { fontScale, width } = useWindowDimensions();
   const [notice, setNotice] = useState<RecipientNotice>();
   const selection = useRef<Selection>({ start: 0, end: 0 });
   const caret = useRef<number | undefined>(undefined);
@@ -1564,64 +1573,83 @@ export function Recipients({
         ]}>
         <FieldLabel>{`${name}:`}</FieldLabel>
         <View style={[styles.entries, large && styles.stackedEntries]}>
+          {/* Each token is the system button, with the token as its label (#3311). SwiftUI runs the
+              press, outside React Native's responder system; claiming the touch keeps the
+              keyboard up in the composer's scroll view, as the shared Button does. */}
           {draft[field].map((recipient) => (
-            <Pressable
+            <View
               key={recipient.address}
-              accessibilityHint={t('drafts.removeRecipient')}
-              accessibilityLabel={t('drafts.recipientLabel', {
-                field: name,
-                recipient: recipientLabel(recipient),
-              })}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !editable }}
-              disabled={!editable}
-              focusable
-              onPress={() => {
-                const current = getDraft();
-                onChange(
-                  {
-                    ...current,
-                    [field]: current[field].filter(
-                      (each) => each.address !== recipient.address,
+              onStartShouldSetResponder={() => editable}
+              style={sized.tokenButton}>
+              <Host
+                key={`${fontScale} ${width}`}
+                // The host's own safe area inset would narrow and move the button.
+                ignoreSafeArea="all"
+                matchContents>
+                <SwiftUIButton
+                  onPress={() => {
+                    const current = getDraft();
+                    onChange(
+                      {
+                        ...current,
+                        [field]: current[field].filter(
+                          (each) => each.address !== recipient.address,
+                        ),
+                      },
+                      false,
+                      field,
+                    );
+                  }}
+                  modifiers={[
+                    buttonStyle('plain'),
+                    inactive(!editable),
+                    spokenLabel(
+                      t('drafts.recipientLabel', {
+                        field: name,
+                        recipient: recipientLabel(recipient),
+                      }),
                     ),
-                  },
-                  false,
-                  field,
-                );
-              }}
-              hitSlop={fieldSlop[size]}
-              style={[styles.token, sized.token]}>
-              {({ pressed }) => (
-                <View
-                  style={[
-                    styles.tokenFill,
-                    sized.tokenFill,
-                    {
-                      backgroundColor: pressed
-                        ? colors.accentSelectionSubtle
-                        : colors.fillQuiet,
-                      opacity: editable ? 1 : 0.4,
-                    },
+                    spokenHint(t('drafts.removeRecipient')),
                   ]}>
-                  <Text
-                    style={[
-                      styles.tokenText,
-                      sized.tokenText,
-                      { color: colors.textPrimary },
-                    ]}>
-                    {recipient.name ?? recipient.address}
-                  </Text>
-                  {/* iPhone's tokens are their name alone, as its frames draw them. */}
-                  {size === 'compact' ? null : (
-                    <SFSymbol
-                      name="xmark"
-                      size={10}
-                      color={colors.textSecondary}
-                    />
-                  )}
-                </View>
-              )}
-            </Pressable>
+                  <RNHostView
+                    boundedByHost
+                    matchContents>
+                    <View
+                      accessibilityElementsHidden
+                      style={[styles.token, sized.token]}>
+                      {/* The system dims a disabled button's label to half; the token draws at
+                          40%. */}
+                      <View
+                        style={[
+                          styles.tokenFill,
+                          sized.tokenFill,
+                          {
+                            backgroundColor: colors.fillQuiet,
+                            opacity: editable ? 1 : 0.8,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.tokenText,
+                            sized.tokenText,
+                            { color: colors.textPrimary },
+                          ]}>
+                          {recipient.name ?? recipient.address}
+                        </Text>
+                        {/* iPhone's tokens are their name alone, as its frames draw them. */}
+                        {size === 'compact' ? null : (
+                          <SFSymbol
+                            name="xmark"
+                            size={10}
+                            color={colors.textSecondary}
+                          />
+                        )}
+                      </View>
+                    </View>
+                  </RNHostView>
+                </SwiftUIButton>
+              </Host>
+            </View>
           ))}
           <View style={[styles.entry, sized.entry]}>
             <TextInput
@@ -2946,13 +2974,13 @@ export function ComposerNotices({
 // The format bar's Writing tools: one system menu of Generate a Draft, the text tools and Translate
 // where they are available, plus Suggest Reply on replies. Hidden when neither is available.
 // Generate a Draft first asks for a prompt, which is never kept.
-function WritingTools({
+export function WritingTools({
   assistance,
   translation,
   reply,
   body,
   selection,
-  sending,
+  disabled,
   popover,
   prompt,
   onGenerate,
@@ -2965,7 +2993,7 @@ function WritingTools({
   readonly reply: boolean;
   readonly body: Draft['body'];
   readonly selection: Selection;
-  readonly sending: boolean;
+  readonly disabled: boolean;
   readonly popover: boolean;
   readonly prompt: GeneratePromptState;
   readonly onGenerate: (prompt: string) => void;
@@ -3020,7 +3048,7 @@ function WritingTools({
     <MenuButton
       accessibilityLabel={t('drafts.writingTools')}
       alignMenuToRowEnd={iphone && !popover}
-      disabled={sending}
+      disabled={disabled}
       sections={[
         [
           ...(assistance ? [generate] : []),
@@ -3044,7 +3072,7 @@ function WritingTools({
     <GeneratePrompt
       state={prompt}
       popover={popover}
-      disabled={sending}
+      disabled={disabled}
       // On iPhone the menu floats in its own glass beside the pill.
       trigger={
         popover ? (
@@ -5972,7 +6000,7 @@ function Editor({
       reply={canSuggestReply(draft)}
       body={draft.body}
       selection={selection}
-      sending={sending}
+      disabled={sending}
       popover={regular}
       prompt={generatePrompt}
       onGenerate={(prompt) => {

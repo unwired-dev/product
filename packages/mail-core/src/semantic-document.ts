@@ -404,6 +404,24 @@ const documentOf = (blocks: readonly Block[]): SemanticDocument => {
   return first === undefined ? emptyDocument : [first, ...rest];
 };
 
+// A span with its marks in their one order.
+const orderedMarks = (span: Span): Span => {
+  const [first, ...rest] = markOrder.filter((mark) =>
+    marksOf(span).includes(mark),
+  );
+  return first === undefined ? span : { ...span, marks: [first, ...rest] };
+};
+
+// The document as it reads and sends: marks in one order, adjacent spans of the same formatting
+// merged and indentation only on list items, so two documents that send the same compare equal.
+export const canonicalDocument = (document: SemanticDocument) =>
+  documentOf(
+    document.map((block) => ({
+      ...block,
+      spans: joinSpans(block.spans.map((span) => orderedMarks(span))),
+    })),
+  );
+
 export type DisplayLine = Block & Readonly<{ marker: string }>;
 
 // What the editor shows for a document, line by line, and as one text.

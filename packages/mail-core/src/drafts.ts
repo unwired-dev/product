@@ -50,6 +50,7 @@ import {
   ImportedSchema,
   OutboxEntrySchema,
   SentSchema,
+  SignatureSchema,
   SyncedSchema,
   sameContent,
   sameDrafts,
@@ -81,7 +82,10 @@ import {
   displayOf,
   insertImage,
   marksAt,
+  canonicalDocument,
+  plainText,
   replaceSelection,
+  SemanticDocumentSchema,
   setBlockKind,
   textOf,
   withImage,
@@ -727,6 +731,93 @@ export const withSender = (
   draft: Draft,
   mailbox: Pick<MailboxConnection, 'id' | 'address'>,
 ): Draft => ({ ...draft, connection: mailbox.id, from: mailbox.address });
+
+// The Draft with `identity`'s signature, or without one when it has none, counted as unedited: a
+// new Draft's, or the one Replace Signature, Remove Signature or Try Again puts in.
+export const withIdentitySignature = (
+  draft: Draft,
+  identity: Pick<MailboxConnection, 'signature'>,
+): Draft => {
+  const { signature: _, ...unsigned } = draft;
+  return {
+    ...unsigned,
+    ...(identity.signature === undefined
+      ? {}
+      : { signature: identity.signature }),
+    signatureEdit: 'unedited',
+  };
+};
+
+// The Draft sending from `mailbox` instead, with its signature following From: an unedited one
+// becomes the new identity's, or goes when it has none; one the person edited, or one not known to
+// be unedited, stays. Choosing the current sender again changes nothing.
+export const withSignedSender = (
+  draft: Draft,
+  mailbox: Pick<MailboxConnection, 'id' | 'address' | 'signature'>,
+): Draft => {
+  if (draft.connection === mailbox.id && draft.from === mailbox.address) {
+    return draft;
+  }
+  const sending = withSender(draft, mailbox);
+  return draft.signatureEdit === 'unedited'
+    ? withIdentitySignature(sending, mailbox)
+    : sending;
+};
+
+const equivalentDocument = Schema.toEquivalence(SemanticDocumentSchema);
+const sameSignature = (
+  left: SemanticDocument | undefined,
+  right: SemanticDocument | undefined,
+) =>
+  left === undefined || right === undefined
+    ? left === right
+    : equivalentDocument(canonicalDocument(left), canonicalDocument(right));
+
+// What changing From to `identity` offers for a signature the person edited in `draft`, or one not
+// known to be unedited: putting in the identity's signature, or removing the Draft's when the
+// identity has none. Nothing once
+// they kept it, for an unedited signature, which the change swaps, when the identity's signature
+// cannot be read, or when nothing would change.
+export const signatureChoice = (
+  draft: Draft,
+  identity: Pick<MailboxConnection, 'signature' | 'signatureUnreadable'>,
+): 'replace' | 'remove' | undefined => {
+  if (
+    draft.signatureEdit === 'unedited' ||
+    draft.signatureEdit === 'kept' ||
+    identity.signatureUnreadable === true ||
+    sameSignature(draft.signature, identity.signature)
+  ) {
+    return undefined;
+  }
+  return identity.signature === undefined ? 'remove' : 'replace';
+};
+
+const isSignature = Schema.is(SignatureSchema);
+
+// The Draft with its signature as the person edited it; deleting all its text removes it. Undefined
+// for an edit a signature cannot hold, such as an Inline Image.
+export const withEditedSignature = (
+  draft: Draft,
+  signature: SemanticDocument,
+): Draft | undefined => {
+  if (!isSignature(signature)) {
+    return undefined;
+  }
+  const kept = /\S/u.test(plainText(signature));
+  const { signature: _, ...unsigned } = draft;
+  return {
+    ...unsigned,
+    ...(kept ? { signature } : {}),
+    signatureEdit: draft.signatureEdit === 'kept' ? 'kept' : 'edited',
+  };
+};
+
+// Keep Edited Signature: later From changes keep the edited signature without asking.
+export const keepSignature = (draft: Draft): Draft =>
+  draft.signatureEdit === 'unedited'
+    ? draft
+    : { ...draft, signatureEdit: 'kept' };
 
 // The provider thread a reply joins: only while it sends from the mailbox that received the
 // message, as a thread belongs to that mailbox. From any other sender, or for IMAP, which has no
@@ -3561,6 +3652,7 @@ export function createDrafts(
               bcc: [],
               subject: '',
               body: emptyDocument,
+              signatureEdit: 'unedited',
               updatedAt: now,
             },
           ];

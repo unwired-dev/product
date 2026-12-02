@@ -5915,7 +5915,9 @@ final class InboxTests: XCTestCase {
 
   // #3282: the Recipient Suggestions rows are system buttons. A drag that starts on a row adds
   // nobody, and in iPhone's sheet keeps the sheet; a tap adds the person and keeps To focused with
-  // the keyboard up. In the body, a tap on the @ menu's row writes the name.
+  // the keyboard up. In the body, a tap on the @ menu's row writes the name. #3311: the recipient
+  // tokens are system buttons with 44pt targets; a drag that starts on one keeps the recipient, and
+  // a tap removes it.
   func testRecipientSuggestions() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -5938,8 +5940,8 @@ final class InboxTests: XCTestCase {
     let rowan = app.buttons["Rowan Hale, rowan@example.invalid"]
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
     attachScreen("Recipient Suggestions", of: app, to: self)
-    let added = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale")).firstMatch
+    let added = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale"))
+      .firstMatch
     let rest = settledFrame(of: composer)
     swipeReleasedEarly(from: rowan.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
     XCTAssertEqual(settledFrame(of: composer), rest)
@@ -5953,6 +5955,19 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(keyboard.exists)
     XCTAssertTrue(hasFocus(to))
     attachScreen("Recipient Suggestion added", of: app, to: self)
+    // The token: a drag that starts on it keeps Rowan; a tap removes him.
+    XCTAssertGreaterThanOrEqual(added.frame.height, 44)
+    attachScreen("Recipient token", of: app, to: self)
+    swipeReleasedEarly(from: added.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertTrue(added.exists)
+    XCTAssertFalse(app.buttons["Save Draft"].exists)
+    added.tap()
+    XCTAssertTrue(added.waitForNonExistence(timeout: 10))
+    to.tap()
+    type("ro", into: to)
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rowan.tap()
+    XCTAssertTrue(added.waitForExistence(timeout: 10))
     // XCUITest cannot type into the multiline body; hardware key presses reach it. A key the field
     // drops while it re-renders is pressed once more (#1510).
     let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))

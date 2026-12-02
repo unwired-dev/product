@@ -1,13 +1,23 @@
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
+
 import type { Draft } from '../src/drafts.ts';
 
 import {
   assetsOf,
   createDrafts,
   draftOf,
+  signatureChoice,
   unsendableAssets,
+  withSignedSender,
 } from '../src/drafts.ts';
 import { createRegistration } from '../src/registration.ts';
-import { applyText, insertImage, textOf } from '../src/semantic-document.ts';
+import {
+  applyText,
+  insertImage,
+  SemanticDocumentSchema,
+  textOf,
+} from '../src/semantic-document.ts';
 import {
   createSyntheticDrafts,
   createSyntheticProductSync,
@@ -279,7 +289,7 @@ describe('synchronizing Drafts through Product Sync', () => {
     }
   });
 
-  it('keeps a signature apart from the body through a relaunch and on another device, and refuses one with an image', async () => {
+  it('keeps a signature apart from the body, with whether it was edited, through a relaunch and on another device, and refuses one with an image', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
     const phone = await device(server);
@@ -290,6 +300,7 @@ describe('synchronizing Drafts through Product Sync', () => {
       signature: [
         { kind: 'paragraph', spans: [{ text: 'Alex', marks: ['bold'] }] },
       ],
+      signatureEdit: 'kept',
     } satisfies Draft;
     await phone.drafts.update(signed, phone.draft(id));
     await phone.relaunch();
@@ -331,6 +342,70 @@ describe('synchronizing Drafts through Product Sync', () => {
     const kept = mac.draft(id);
     await mac.drafts.sync();
     expect(mac.draft(id)).toStrictEqual(kept);
+  });
+
+  it('lets a client predating the signature edit state read a Draft with a kept signature, and asks before replacing it after that client saves the Draft', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const identifier = (id: string) => `draft.${id}`;
+    // How a client predating the edit state reads a record: it ignores fields it does not know.
+    const readByOlder = Schema.decodeUnknownOption(
+      Schema.fromJsonString(
+        Schema.Struct({
+          draft: Schema.fromJsonString(
+            Schema.Struct({
+              signature: Schema.optionalKey(SemanticDocumentSchema),
+            }),
+          ),
+        }),
+      ),
+    );
+    const id = present(await phone.drafts.create(alex), 'a new Draft');
+    const kept = {
+      ...phone.draft(id),
+      signature: [{ kind: 'paragraph', spans: [{ text: 'Alex' }] }],
+      signatureEdit: 'kept',
+    } satisfies Draft;
+    await phone.drafts.update(kept, phone.draft(id));
+    await phone.drafts.sync();
+    const record = present(
+      server.open(
+        present(server.get('account-a', identifier(id)), 'a record').sealed,
+        'account-a',
+        identifier(id),
+      ),
+      'an opened record',
+    );
+    expect(
+      Option.getOrUndefined(readByOlder(record))?.draft.signature,
+    ).toStrictEqual(kept.signature);
+
+    // That client saves the Draft without the field.
+    const { signatureEdit: _, ...older } = {
+      ...kept,
+      subject: 'From an older client',
+    };
+    server.replace(
+      'account-a',
+      identifier(id),
+      server.seal(
+        'account-a',
+        identifier(id),
+        JSON.stringify({ id, version: 100, draft: JSON.stringify(older) }),
+      ),
+    );
+    await phone.drafts.sync();
+    expect(phone.draft(id)).toStrictEqual(older);
+    const sam = {
+      id: 'connection-sam',
+      address: 'sam@example.invalid',
+      signature: [{ kind: 'paragraph', spans: [{ text: 'Sam' }] }] as const,
+    };
+    expect(withSignedSender(phone.draft(id), sam).signature).toStrictEqual(
+      kept.signature,
+    );
+    expect(signatureChoice(phone.draft(id), sam)).toBe('replace');
   });
 
   it('preserves edits made on two devices as separate Drafts, and the editor follows its own copy', async () => {

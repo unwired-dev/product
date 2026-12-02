@@ -260,6 +260,7 @@ export function createHost(
     recordMailboxReadback: (addresses, confirmed, epochs) =>
       native().recordMailboxReadback(addresses, confirmed, epochs),
     sealProfileRecord: (record) => native().sealProfileRecord(record),
+    signatureIdentifiers: (records) => native().signatureIdentifiers(records),
     openProfileRecords: (records) => native().openProfileRecords(records),
     recordProfiles: (state) => native().recordProfiles(state),
     forgetMailboxAccess: (keeping = []) =>

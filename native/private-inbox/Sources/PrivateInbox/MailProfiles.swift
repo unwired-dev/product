@@ -262,6 +262,13 @@ extension RegistrationStore {
     }
   }
 
+  // The identifier each connection's signature record is stored under, by descriptor record. It
+  // needs only the account's first key, so a record that no longer opens can still be placed.
+  func signatureIdentifiers(_ records: [String]) throws -> [String] {
+    let vault = try publishedVault()
+    return try records.map { try vault.ring.identifier("mailbox-signature", $0) }
+  }
+
   // Seals a Profile definition or connection ownership at the newest key epoch, under the
   // identifier its Profile or connection determines.
   func sealProfileRecord(_ value: [String: Any]) throws -> [String: Any] {
