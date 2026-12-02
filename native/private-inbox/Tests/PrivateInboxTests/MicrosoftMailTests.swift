@@ -367,8 +367,8 @@ extension PrivateInboxTests {
       "PATCH \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
       "DELETE \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
     ])
-    #expect(microsoft.graphWrites.suffix(3).dropLast().map { $0.body as NSDictionary } == [
-      ["displayName": "👩‍💻 Work", "color": "preset24"], ["color": "none"],
+    #expect(microsoft.graphWrites.suffix(3).map { $0.body as NSDictionary } == [
+      ["displayName": "👩‍💻 Work", "color": "preset24"], ["color": "none"], [:],
     ])
     google.gmailRequests = []
     await #expect(throws: RegistrationError.unavailable) {
