@@ -84,6 +84,7 @@ const styles = StyleSheet.create({
     gap: spacing.s,
     paddingVertical: spacing.s,
   },
+  pairedActions: { marginTop: spacing.xs },
   stackedRow: { gap: spacing.xs, paddingVertical: spacing.s },
   line: { flexDirection: 'row', gap: spacing.s },
   heading: { ...textStyles.footnote },
@@ -484,10 +485,13 @@ function Status({
 }
 
 // Try Again and Close share the card's width on iPhone, as the stale-result card's buttons do, and
-// take their own width on iPad.
+// take their own width on iPad. The iPhone frame sets them 14pt below the message, 4pt more than the
+// card's other parts.
 const pairedActions = (stacked: boolean, first: ReactNode, second: ReactNode) =>
   stacked ? (
-    <Host matchContents={{ vertical: true }}>
+    <Host
+      matchContents={{ vertical: true }}
+      style={styles.pairedActions}>
       <HStack spacing={spacing.s}>
         {first}
         {second}
