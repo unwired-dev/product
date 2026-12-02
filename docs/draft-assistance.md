@@ -33,8 +33,7 @@ results for changed details on Mac, and on iPhone and iPad.
   **Rewrite**, and its review panel carries its own title. **Proofread** corrects
   only spelling, grammar and punctuation; **Break into Paragraphs** only splits the
   text into paragraphs; **Expand Text** and **Shorten Text** change its length;
-  the tone tools change only its tone. The `registration-draft-editor` evaluation
-  editor still offers only **Rewrite** on iPhone and iPad.
+  the tone tools change only its tone.
 - The body's **Slash Command Menu** also lists the Writing tools that apply at the
   slash query, in the same groups after Insert. Choosing one removes the query and
   runs it as the menu item does
