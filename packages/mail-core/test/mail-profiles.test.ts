@@ -1477,6 +1477,24 @@ describe('mail profiles', () => {
       [a, ['Alex', 'Example Ltd']],
       [b, 'unreadable'],
     ]);
+    // A record that opens but is not a signature record reads the same, and marks only its own
+    // connection, whether or not this device read it before.
+    storeProfile(sync, account, {
+      ...current,
+      version: current.version + 3,
+      signature: '',
+    });
+    expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    const known = device.record!.profiles;
+    forgetSignatures(device);
+    expect(signatures(await relaunch().refreshPrivateSync())).toStrictEqual([
+      [a, ['Alex', 'Example Ltd']],
+      [b, 'unreadable'],
+    ]);
+    device.record!.profiles = known;
     const confirmed = device.record!.profiles;
     device.record!.profiles = 'unreadable';
     expect(signatures(await relaunch().restore())).toStrictEqual([
@@ -1500,7 +1518,7 @@ describe('mail profiles', () => {
     device.productSync.vault = held;
     storeProfile(sync, account, {
       ...current,
-      version: current.version + 3,
+      version: current.version + 4,
       address: 'alias@example.invalid',
     });
 

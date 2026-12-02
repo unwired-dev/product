@@ -50,6 +50,7 @@ import {
   ImportedSchema,
   OutboxEntrySchema,
   SentSchema,
+  SignatureSchema,
   SyncedSchema,
   sameContent,
   sameDrafts,
@@ -780,15 +781,22 @@ export const signatureChoice = (
   return identity.signature === undefined ? 'remove' : 'replace';
 };
 
-// The Draft with its signature as the person edited it; deleting all its text removes it.
+const isSignature = Schema.is(SignatureSchema);
+
+// The Draft with its signature as the person edited it; deleting all its text removes it. Undefined
+// for an edit a signature cannot hold, such as an Inline Image.
 export const withEditedSignature = (
   draft: Draft,
   signature: SemanticDocument,
-): Draft => {
+): Draft | undefined => {
+  const kept = /\S/u.test(plainText(signature));
+  if (kept && !isSignature(signature)) {
+    return undefined;
+  }
   const { signature: _, ...unsigned } = draft;
   return {
     ...unsigned,
-    ...(/\S/u.test(plainText(signature)) ? { signature } : {}),
+    ...(kept ? { signature } : {}),
     signatureEdit: draft.signatureEdit ?? 'edited',
   };
 };

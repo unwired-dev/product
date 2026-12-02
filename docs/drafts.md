@@ -507,7 +507,7 @@ not use them yet ([#850](https://github.com/unwired-dev/product/issues/850)). A
 Draft records whether its signature was edited in it, and whether the person
 chose Keep Edited Signature; storage and Product Sync keep both. Editing the
 signature marks it edited, and deleting all its text removes it, which is an
-edit too. Changing From to another sender swaps an unedited signature for the
+edit too. An edit a signature cannot hold, such as an Inline Image, is refused. Changing From to another sender swaps an unedited signature for the
 new identity's, or removes it when that identity has none, without asking. An edited signature
 stays; the change then offers Replace Signature, or Remove Signature when the
 identity has none. It offers neither once the person kept the signature, while

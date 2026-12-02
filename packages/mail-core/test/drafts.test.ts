@@ -1868,7 +1868,7 @@ describe('entering Draft recipients', () => {
     );
 
     // An edited signature stays, and the change offers replacing or removing it.
-    const edited = withEditedSignature(started, typed(emptyDocument, 'Al'));
+    const edited = withEditedSignature(started, typed(emptyDocument, 'Al'))!;
     expect(edited.signatureEdit).toBe('edited');
     expect(withSignedSender(edited, work)).toMatchObject({
       from: work.address,
@@ -1893,7 +1893,7 @@ describe('entering Draft recipients', () => {
     // Deleting all its text removes the signature and counts as an edit.
     const deleted = withEditedSignature(started, [
       { kind: 'paragraph', spans: [{ text: ' \n' }] },
-    ]);
+    ])!;
     expect(deleted).not.toHaveProperty('signature');
     expect(deleted.signatureEdit).toBe('edited');
     expect(signatureChoice(deleted, work)).toBe('replace');
@@ -1903,7 +1903,26 @@ describe('entering Draft recipients', () => {
     const kept = withEditedSignature(
       keepSignature(edited),
       typed(emptyDocument, 'A'),
-    );
+    )!;
+    // A signature cannot hold an Inline Image: that edit is refused.
+    expect(
+      withEditedSignature(edited, [
+        {
+          kind: 'paragraph',
+          spans: [
+            {
+              text: '\uFFFC',
+              image: {
+                id: 'logo0001',
+                name: 'logo.png',
+                type: 'image/png',
+                state: 'importing',
+              },
+            },
+          ],
+        },
+      ]),
+    ).toBeUndefined();
     expect(kept.signatureEdit).toBe('kept');
     expect(withSignedSender(kept, unsigned).signature).toStrictEqual(
       kept.signature,
