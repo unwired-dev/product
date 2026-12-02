@@ -774,11 +774,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
 - **Writing tools card buttons:** on iPhone and iPad the card's actions, such as
-  Try Again and Close, are SwiftUI buttons at the system's size, shape and label
-  type: about 50pt tall with a regular 17pt label, where the iPhone frames draw
-  44pt capsules with 15/20 semibold labels and the iPad frames 32.2pt buttons
-  with 6.9pt corners. The card grows by the difference; its inset, padding and
-  gaps follow the frames
+  Try Again and Close, are SwiftUI buttons at the system's size, shape, fill and
+  label type: about 50pt tall with a regular 17pt label, where the iPhone frames
+  draw 44pt capsules with 15/20 semibold labels and the iPad frames 32.2pt
+  buttons with 6.9pt corners; their tinted fill is darker in Light and lighter
+  in Dark than the frames' 5% and 6% overlays. The card grows by the difference;
+  its inset, padding and gaps follow the frames
   ([#3281](https://github.com/unwired-dev/product/issues/3281)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
