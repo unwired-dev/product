@@ -228,6 +228,7 @@ final class InboxTests: XCTestCase {
     blockSenderJourney(app)
     blockDomainJourney(app)
     blockedSendersJourney(app)
+    blockingLargestTextJourney(app)
     pinJourney(app)
     // The opened body arrives from Gmail as text; its image is not loaded.
     XCTAssertTrue(
@@ -626,6 +627,130 @@ final class InboxTests: XCTestCase {
     app.buttons["Block example.invalid"].tap()
     XCTAssertTrue(title.waitForNonExistence(timeout: 10))
     XCTAssertTrue(sender.exists)
+  }
+
+  // #3301: at the largest text size, and on iPad in either orientation, every part of the Block
+  // Domain sheet scrolls into view above Cancel and Block, which stay in the window, and Block
+  // blocks the domain. Settings › Blocked Senders keeps the domain and the address in the window,
+  // and a swipe's Delete unblocks each there. The journey then relaunches at the default size and
+  // reopens the message.
+  private func blockingLargestTextJourney(_ app: XCUIApplication) {
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let arguments = app.launchArguments
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    let window = app.windows.firstMatch
+    // A frame wholly inside the window; isHittable alone misses an element beyond the sheet's edge.
+    func inWindow(_ element: XCUIElement, _ name: String) {
+      XCTAssertTrue(element.exists, "\(name) is missing")
+      XCTAssertTrue(
+        window.frame.insetBy(dx: -0.5, dy: -0.5).contains(element.frame),
+        "\(name) at \(element.frame) leaves the window \(window.frame)")
+    }
+    let row = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
+    ).firstMatch
+    let sender = header("rowan@example.invalid", in: app)
+    func reopen() {
+      app.terminate()
+      app.launch()
+      waitWithoutWelcome(for: row, in: app)
+      for _ in 0..<5 where !row.isHittable { app.swipeDown() }
+      row.tap()
+      XCTAssertTrue(sender.waitForExistence(timeout: 10))
+    }
+    func rotate(_ orientation: UIDeviceOrientation) {
+      XCUIDevice.shared.orientation = orientation
+      waitUntil { (window.frame.width > window.frame.height) == orientation.isLandscape }
+    }
+    reopen()
+    let orientations: [(UIDeviceOrientation, String)] =
+      pad ? [(.portrait, "Portrait"), (.landscapeLeft, "Landscape")] : [(.portrait, "")]
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    for (orientation, name) in orientations {
+      rotate(orientation)
+      XCTAssertTrue(sender.waitForExistence(timeout: 10))
+      sender.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)
+      let item = app.buttons["Block Domain…"]
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      item.tap()
+      let title = app.staticTexts["Block example.invalid"].firstMatch
+      XCTAssertTrue(title.waitForExistence(timeout: 10))
+      let cancel = app.buttons["Cancel"].firstMatch
+      let block = app.buttons["Block example.invalid"].firstMatch
+      _ = settledFrame(of: block)
+      attachScreen("Block Domain sheet at the largest text size \(name)", of: screen, to: self)
+      inWindow(title, "The title")
+      inWindow(cancel, "Cancel")
+      inWindow(block, "Block")
+      XCTAssertTrue(cancel.isHittable, "Cancel cannot be tapped")
+      XCTAssertTrue(block.isHittable, "Block cannot be tapped")
+      // Each part's foot scrolls into the form's view, which ends above the buttons; the footer
+      // alone is taller than the view. A held drag of a third of the form moves it without
+      // momentum, so every line between the feet passes through the view.
+      let form = app.scrollViews.containing(
+        NSPredicate(format: "label CONTAINS %@", "Nothing is reported as spam.")
+      ).firstMatch
+      let parts = [
+        (text("From “Rowan Hale” <rowan@example.invalid>", in: app), "The sender"),
+        (app.buttons["example.invalid and its subdomains"], "The first choice"),
+        (app.buttons["example.invalid only"], "The second choice"),
+        (text("Blocks @example.invalid and every subdomain", in: app), "The rule"),
+        (text("Nothing is reported as spam.", in: app), "The footer"),
+      ]
+      for (part, label) in parts {
+        func shown() -> Bool {
+          part.frame.maxY >= form.frame.minY
+            && part.frame.maxY <= min(form.frame.maxY, cancel.frame.minY) + 0.5
+        }
+        for _ in 0..<20 where !shown() {
+          form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
+            forDuration: 0.1,
+            thenDragTo: form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37)),
+            withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        _ = settledFrame(of: part)
+        XCTAssertTrue(shown(), "\(label) at \(part.frame) cannot be scrolled above Cancel")
+      }
+      inWindow(block, "Block after scrolling")
+      attachScreen(
+        "Block Domain sheet's footer at the largest text size \(name)", of: screen, to: self)
+      // Cancel closes the sheet; Block, in the last orientation, blocks the domain.
+      (orientation == orientations.last!.0 ? block : cancel).tap()
+      XCTAssertTrue(title.waitForNonExistence(timeout: 10))
+    }
+    blockSenderJourney(app)
+    openAccount(app)
+    openSettings("Blocked Senders", in: app)
+    let domain = app.cells.containing(NSPredicate(format: "label == %@", "example.invalid"))
+      .firstMatch
+    let address = app.cells.containing(
+      NSPredicate(format: "label == %@", "rowan@example.invalid")
+    ).firstMatch
+    for (orientation, name) in orientations {
+      rotate(orientation)
+      XCTAssertTrue(domain.waitForExistence(timeout: 15))
+      _ = settledFrame(of: domain)
+      inWindow(domain, "The domain row")
+      inWindow(text("With subdomains", in: app), "The domain's choices")
+      attachScreen("Blocked Senders at the largest text size \(name)", of: screen, to: self)
+      for _ in 0..<5 where !address.isHittable { domain.swipeUp() }
+      inWindow(address, "The address row")
+    }
+    for unblocked in [domain, address] {
+      for _ in 0..<5 where !unblocked.isHittable { app.swipeDown() }
+      unblocked.swipeLeft()
+      let delete = app.buttons["Delete"].firstMatch
+      XCTAssertTrue(delete.waitForExistence(timeout: 5))
+      delete.tap()
+      XCTAssertTrue(unblocked.waitForNonExistence(timeout: 10))
+    }
+    XCTAssertTrue(text("No Blocked Senders.", in: app).waitForExistence(timeout: 15))
+    rotate(.portrait)
+    app.launchArguments = arguments
+    reopen()
   }
 
   // #2343: Pin pins the open message's Thread from the toolbar's last group on iPad and from the
