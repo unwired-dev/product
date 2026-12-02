@@ -935,7 +935,9 @@ Settings › Signatures gives the Microsoft mailbox a two-line signature, which 
 Message starts with under "Signature for casey@example.invalid". Changing From to
 the Gmail mailbox, which has none, removes it, and one Command-Z restores From and
 the signature. Once the Gmail mailbox has a signature too, changing From swaps it
-in. After the signature is edited, changing From keeps it under "Edited signature"
+in. Tab moves from the body into the signature and Shift-Tab returns, as does Down Arrow
+from the body's last line. After the signature is edited, changing From keeps it under
+"Edited signature"
 and offers **Replace Signature** and **Keep Edited Signature**; Keep closes the
 banner. The captures "S1 Signature inserted", "S2 From changed, signature swapped",
 "S3 Edited signature kept" and "S4 Identity without signature" are named with the
