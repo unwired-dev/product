@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 
 import { MessageBody, ReaderScrollView } from '../src/message-body.tsx';
+import { setMessageZoom } from '../src/reading.ts';
 import {
   RemoteContentContext,
   RemoteContentSettings,
@@ -494,6 +495,71 @@ describe('remote message content in the reader', () => {
       expect(gmail.remoteFetches).toStrictEqual([source]);
     } finally {
       await app.unmount();
+    }
+  });
+
+  it('keeps the text being read in place when Message Zoom crosses the 20,000-point view', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    const always = settingsWith('{"policy":"always","overrides":{}}');
+    await always.load();
+    const { app, scroll } = await openReader(always);
+    const size = (height: number, fitShift: number) => ({
+      nativeEvent: {
+        ...measured(0),
+        contentSize: { width: 320, height },
+        fitShift,
+      },
+    });
+    try {
+      const webview = await screen.findByTestId('message-webview');
+      const { source: mounted } = webview.props;
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', size(16_000, 0));
+      });
+      // The person reads 15,000 points into the document, which starts 200 points down.
+      await act(() => {
+        fireEvent.scroll(scroll, {
+          nativeEvent: {
+            contentOffset: { y: 15_200 },
+            layoutMeasurement: { height: 600 },
+          },
+        });
+      });
+      await act(() => {
+        setMessageZoom(125);
+      });
+      // Zoomed in, the document grows 500 points past the view's height: WebKit scrolls the view by
+      // that much and the line being read, now 18,750 points down, sits 3,250 points lower in it.
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', size(20_500, 3250));
+      });
+      await act(() => {
+        setMessageZoom(100);
+      });
+      // Zoomed out again, the document fits its view, and the line returns 3,250 points up.
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', size(16_000, -3250));
+      });
+      const shown = await screen.findByTestId('message-webview');
+      expect({
+        mounted: shown.props.source === mounted,
+        zoom: shown.props.nativeConfig.props.messageZoom,
+        scrolled: scrollTo.mock.calls,
+      }).toStrictEqual({
+        mounted: true,
+        zoom: 1,
+        scrolled: [
+          [{ y: 18_450, animated: false }],
+          [{ y: 15_200, animated: false }],
+        ],
+      });
+    } finally {
+      await app.unmount();
+      setMessageZoom(100);
     }
   });
 });

@@ -18,7 +18,7 @@ import {
 
 import { ImapMessageBody } from '../src/imap-message-body.tsx';
 import { GmailMessageBody, ReaderScrollView } from '../src/message-body.tsx';
-import { setMessageZoom } from '../src/reading.ts';
+import { setFitWideMessages, setMessageZoom } from '../src/reading.ts';
 import {
   RemoteContentContext,
   RemoteContentSettings,
@@ -537,7 +537,7 @@ describe('remote message content in the reader', () => {
     }
   });
 
-  it('withdraws queued images when Message Zoom replaces the document', async () => {
+  it('withdraws queued images when Fit Wide Messages replaces the document', async () => {
     expect.hasAssertions();
     placeDocument();
     const always = settingsWith('{"policy":"always","overrides":{}}');
@@ -569,7 +569,7 @@ describe('remote message content in the reader', () => {
       // Six fetches run per message; the seventh waits its turn.
       expect(gmail.remoteFetches).toHaveLength(6);
       await act(() => {
-        setMessageZoom(150);
+        setFitWideMessages(false);
       });
       await act(async () => {
         gmail.resumeRemote();
@@ -579,7 +579,7 @@ describe('remote message content in the reader', () => {
       expect(gmail.remoteFetches).toStrictEqual(sources.slice(0, 6));
     } finally {
       await app.unmount();
-      setMessageZoom(100);
+      setFitWideMessages(true);
     }
   });
 
@@ -624,6 +624,71 @@ describe('remote message content in the reader', () => {
       ]);
     } finally {
       await app.unmount();
+    }
+  });
+
+  it('keeps the text being read in place when Message Zoom crosses the 20,000-point view', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    const always = settingsWith('{"policy":"always","overrides":{}}');
+    await always.load();
+    const { app, scroll } = await openReader(always);
+    const size = (height: number, fitShift: number) => ({
+      nativeEvent: {
+        ...measured(0),
+        contentSize: { width: 320, height },
+        fitShift,
+      },
+    });
+    try {
+      const webview = await screen.findByTestId('message-webview');
+      const { source: mounted } = webview.props;
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', size(16_000, 0));
+      });
+      // The person reads 15,000 points into the document, which starts 200 points down.
+      await act(() => {
+        fireEvent.scroll(scroll, {
+          nativeEvent: {
+            contentOffset: { y: 15_200 },
+            layoutMeasurement: { height: 600 },
+          },
+        });
+      });
+      await act(() => {
+        setMessageZoom(125);
+      });
+      const zoomed = await screen.findByTestId('message-webview');
+      // Zoomed in, the document grows 500 points past the view's height: WebKit scrolls the view by
+      // that much and the line being read, now 18,750 points down, sits 3,250 points lower in it.
+      await act(() => {
+        fireEvent(zoomed, 'contentSizeChange', size(20_500, 3250));
+      });
+      await act(() => {
+        setMessageZoom(100);
+      });
+      // Zoomed out again, the document fits its view, and the line returns 3,250 points up.
+      await act(() => {
+        fireEvent(zoomed, 'contentSizeChange', size(16_000, -3250));
+      });
+      expect({
+        mounted: zoomed.props.source === mounted,
+        zoom: zoomed.props.nativeConfig.props.messageZoom,
+        scrolled: scrollTo.mock.calls,
+      }).toStrictEqual({
+        mounted: true,
+        zoom: 1,
+        scrolled: [
+          [{ y: 18_450, animated: false }],
+          [{ y: 15_200, animated: false }],
+        ],
+      });
+    } finally {
+      await app.unmount();
+      setMessageZoom(100);
     }
   });
 });

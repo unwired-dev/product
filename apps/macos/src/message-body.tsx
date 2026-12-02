@@ -24,6 +24,7 @@ import {
 } from '@private-email/mail-core/link-inspection';
 import {
   decodeMessageContentSize,
+  decodeMessageFitShift,
   decodeRemoteImagePositions,
   labelImagePlaceholders,
 } from '@private-email/mail-core/message-body';
@@ -379,6 +380,7 @@ interface ReaderViewport {
     | undefined;
   // Scrolls back to the header, where the reader's notices show.
   readonly top: () => void;
+  readonly scrollTo: (offset: number) => void;
 }
 
 const ReaderViewportContext = createContext<ReaderViewport | undefined>(
@@ -398,6 +400,12 @@ export function ReaderScrollView({
   const [viewport] = useState(() => {
     const listeners = new Set<() => void>();
     let visible = { offset: 0, height: 0 };
+    const update = (next: Partial<typeof visible>) => {
+      visible = { ...visible, ...next };
+      for (const listener of listeners) {
+        listener();
+      }
+    };
     return {
       subscribe: (listener: () => void) => {
         listeners.add(listener);
@@ -410,12 +418,11 @@ export function ReaderScrollView({
       top: () => {
         scroll.current?.scrollTo({ y: 0 });
       },
-      update: (next: Partial<typeof visible>) => {
-        visible = { ...visible, ...next };
-        for (const listener of listeners) {
-          listener();
-        }
+      scrollTo: (offset: number) => {
+        scroll.current?.scrollTo({ y: offset, animated: false });
+        update({ offset });
       },
+      update,
     };
   });
   return (
@@ -443,8 +450,8 @@ export function ReaderScrollView({
 // no link previews, and every navigation cancelled. A chosen link goes to the confirmation.
 // The view stays hidden behind a placeholder until its first layout is measured. Blocked remote
 // images within one viewport of the visible range are reported as they come near. The mounted
-// document takes the reader's Message Zoom in place, keeping its selection, and, with `fit`, shrinks
-// a wider document to the view's width.
+// document takes the reader's Message Zoom in place, keeping its selection and the text being read
+// where it is, and, with `fit`, shrinks a wider document to the view's width.
 function RichDocument({
   rich,
   zoom,
@@ -482,6 +489,14 @@ function RichDocument({
   >([]);
   // How far the view has scrolled inside its document, and the check it reruns.
   const inner = useRef(0);
+  // The reader offset to restore once a refit's or a zoom change's new height lays out.
+  const anchor = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (anchor.current !== undefined) {
+      viewport?.scrollTo(anchor.current);
+      anchor.current = undefined;
+    }
+  });
   const near = useRef<() => void>(undefined);
   // An outgoing document, such as one replaced by a Fit Wide Messages change, withdraws its images.
   const withdraw = useRef(onNear);
@@ -588,11 +603,46 @@ function RichDocument({
           onContentProcessDidTerminate={onFailure}
           onContentSizeChange={(event: WebViewEvent): void => {
             const measured = decodeMessageContentSize(event.nativeEvent);
-            if (measured !== undefined) {
+            if (measured === undefined) {
+              return;
+            }
+            const apply = () => {
               setPositions(decodeRemoteImagePositions(event.nativeEvent));
               setHeight(measured.height);
               setContentWidth(measured.width);
+            };
+            const shift = decodeMessageFitShift(event.nativeEvent);
+            const content = viewport?.content();
+            if (
+              shift === 0 ||
+              height === undefined ||
+              viewport === undefined ||
+              !content
+            ) {
+              apply();
+              return;
             }
+            // A refit or a zoom change to a new scale keeps the text at the top of the reader in place.
+            container.current?.measureLayout(content, (_left, top) => {
+              const read = viewport.get().offset - top;
+              if (read > 0 && read < Math.min(height, heightCap)) {
+                const next =
+                  top +
+                  Math.max(
+                    0,
+                    Math.min(
+                      read + shift,
+                      Math.min(measured.height, heightCap),
+                    ),
+                  );
+                if (measured.height === height) {
+                  viewport.scrollTo(next);
+                } else {
+                  anchor.current = next;
+                }
+              }
+              apply();
+            });
           }}
           onError={onFailure}
           onShouldStartLoadWithRequest={choose}
