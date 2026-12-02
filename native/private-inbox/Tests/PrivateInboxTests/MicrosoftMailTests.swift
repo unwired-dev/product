@@ -102,7 +102,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     }
     graphWrites.append(
       (method, url.absoluteString,
-       try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]))
+       body.isEmpty ? [:] : try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]))
     return (200, Data(#"{"id":"AAMk-id=","parentFolderId":"AQMk-archive=","isRead":true}"#.utf8))
   }
   func upload(url: URL, body: Data, range: String) async throws -> (Int, Data) {
@@ -334,6 +334,42 @@ extension PrivateInboxTests {
     #expect(refused["status"] as? Int == 403)
     #expect(refused["body"] as? String == refusal)
     microsoft.graphReply = nil
+    // A category list change creates, recolours or deletes one category, in a request native code
+    // builds; any other shape, name, colour or ID never reaches Microsoft (#3292).
+    let categories = "https://graph.microsoft.com/v1.0/me/outlook/masterCategories"
+    for change: [String: Any] in [
+      [:], ["displayName": "Travel"], ["displayName": "Travel", "color": "preset25"],
+      ["displayName": "Travel", "color": "Preset1"], ["displayName": "", "color": "none"],
+      ["displayName": "Travel\nBcc", "color": "none"],
+      ["displayName": String(repeating: "a", count: 256), "color": "none"],
+      ["displayName": "Travel", "color": "none", "category": "id"],
+      ["displayName": "Travel", "category": "id"], ["category": "a/../b"],
+      ["category": "id", "color": 1], ["category": 1], ["category": "id", "displayName": "Travel"],
+      ["category": "id", "color": "preset0", "id": "other"],
+    ] {
+      await #expect(throws: RegistrationError.unavailable) {
+        _ = try await store.graphChangeCategory(
+          change: change, connection: id, address: "casey@example.invalid",
+          generation: generation)
+      }
+    }
+    #expect(microsoft.graphWrites.count == 4)
+    for change: [String: Any] in [
+      ["displayName": "👩‍💻 Work", "color": "preset24"],
+      ["category": "bac262b7-485d-4739-b436-e31467d64fac", "color": "none"],
+      ["category": "bac262b7-485d-4739-b436-e31467d64fac"],
+    ] {
+      _ = try await store.graphChangeCategory(
+        change: change, connection: id, address: "casey@example.invalid", generation: generation)
+    }
+    #expect(microsoft.graphWrites.suffix(3).map { "\($0.method) \($0.url)" } == [
+      "POST \(categories)",
+      "PATCH \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
+      "DELETE \(categories)/bac262b7-485d-4739-b436-e31467d64fac",
+    ])
+    #expect(microsoft.graphWrites.suffix(3).dropLast().map { $0.body as NSDictionary } == [
+      ["displayName": "👩‍💻 Work", "color": "preset24"], ["color": "none"],
+    ])
     google.gmailRequests = []
     await #expect(throws: RegistrationError.unavailable) {
       _ = try await store.gmail(
@@ -387,7 +423,7 @@ extension PrivateInboxTests {
         address: "casey@example.invalid", generation: renewed)
     }
     #expect(microsoft.refreshes == beforeRevocation)
-    #expect(microsoft.graphWrites.count == 4)
+    #expect(microsoft.graphWrites.count == 7)
     #expect(try keys.read("registration") == nil)
     #expect(try keys.read("product-sync." + account) == nil)
   }

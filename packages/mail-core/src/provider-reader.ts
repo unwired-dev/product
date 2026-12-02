@@ -25,6 +25,8 @@ import type {
   GraphAutomaticReplies,
   GraphAutomaticRepliesChange,
   GraphCategory,
+  GraphCategoryChange,
+  GraphCategoryChanged,
 } from './microsoft-graph.ts';
 import type { DraftFile, OutgoingSend } from './outgoing-message.ts';
 
@@ -201,6 +203,13 @@ export interface ProviderReader {
   readonly outlookCategories?: (
     scope: MailboxScope,
   ) => Effect.Effect<readonly GraphCategory[], ReadFailure>;
+  // Sends one change to the Outlook category list to Microsoft. None when Microsoft refuses it or
+  // the category is gone, or when `current` says the change is no longer wanted before it is sent.
+  readonly changeOutlookCategory?: (
+    scope: MailboxScope,
+    change: GraphCategoryChange,
+    current: () => boolean,
+  ) => Effect.Effect<Option.Option<GraphCategoryChanged>, SyncFailure>;
   // The mailbox's Out of Office as the provider stores it, when the provider offers one.
   readonly vacation?: (
     scope: MailboxScope,

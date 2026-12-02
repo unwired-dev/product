@@ -28,6 +28,8 @@ import type {
   FolderRoles,
   GraphAttachmentInfo,
   GraphAutomaticRepliesChange,
+  GraphCategoryChange,
+  GraphCategoryChanged,
 } from './microsoft-graph.ts';
 import type { OutgoingSend } from './outgoing-message.ts';
 import type {
@@ -72,6 +74,7 @@ import {
   decodeGraphAttachments,
   decodeGraphAutomaticReplies,
   decodeGraphCategories,
+  decodeGraphCategory,
   decodeGraphCopies,
   decodeGraphDelta,
   decodeGraphFile,
@@ -1324,6 +1327,36 @@ export function createGraphReader(
     outlookCategories: (scope: MailboxScope) =>
       graphRead(scope)(graphMasterCategories, decodeGraphCategories).pipe(
         Effect.map(({ value }) => value),
+      ),
+    // Graph answers a new category with 201, a recoloured one with 200, both as stored now, and a
+    // deletion with 204 and no body. Nothing is sent once `current` says the change is no longer
+    // wanted.
+    changeOutlookCategory: (
+      scope: MailboxScope,
+      change: GraphCategoryChange,
+      current: () => boolean,
+    ) =>
+      Effect.suspend(() =>
+        !current()
+          ? Effect.succeedNone
+          : 'color' in change
+            ? providerWrite(
+                () => native.graphChangeCategory(change, scope),
+                (status) => status === ('category' in change ? 200 : 201),
+                decodeGraphCategory,
+              ).pipe(
+                Effect.map(
+                  Option.map((category): GraphCategoryChanged => ({
+                    kind: 'saved',
+                    category,
+                  })),
+                ),
+              )
+            : providerWrite(
+                () => native.graphChangeCategory(change, scope),
+                (status) => status === 204,
+                () => Effect.succeed<GraphCategoryChanged>({ kind: 'deleted' }),
+              ),
       ),
     labels,
     readLabels,

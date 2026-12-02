@@ -415,46 +415,57 @@ export type GraphAutomaticRepliesChange = Partial<GraphAutomaticReplies>;
 export const decodeSavedAutomaticReplies = json(
   Schema.Struct({ automaticRepliesSetting: GraphAutomaticRepliesSchema }),
 );
-// The category list as Graph stores it: each name with its colour preset, which each Outlook
-// client maps to a colour of its own.
-const GraphCategoriesSchema = Schema.Struct({
-  value: Schema.Array(
-    Schema.Struct({
-      displayName: Schema.String,
-      color: graphEnum([
-        'none',
-        'preset0',
-        'preset1',
-        'preset2',
-        'preset3',
-        'preset4',
-        'preset5',
-        'preset6',
-        'preset7',
-        'preset8',
-        'preset9',
-        'preset10',
-        'preset11',
-        'preset12',
-        'preset13',
-        'preset14',
-        'preset15',
-        'preset16',
-        'preset17',
-        'preset18',
-        'preset19',
-        'preset20',
-        'preset21',
-        'preset22',
-        'preset23',
-        'preset24',
-      ]),
-    }),
-  ),
+// A category's colour preset, which each Outlook client maps to a colour of its own.
+const graphCategoryColors = [
+  'none',
+  'preset0',
+  'preset1',
+  'preset2',
+  'preset3',
+  'preset4',
+  'preset5',
+  'preset6',
+  'preset7',
+  'preset8',
+  'preset9',
+  'preset10',
+  'preset11',
+  'preset12',
+  'preset13',
+  'preset14',
+  'preset15',
+  'preset16',
+  'preset17',
+  'preset18',
+  'preset19',
+  'preset20',
+  'preset21',
+  'preset22',
+  'preset23',
+  'preset24',
+] as const;
+export type GraphCategoryColor = (typeof graphCategoryColors)[number];
+// A category as Graph stores it: the ID a change names, its name and its colour preset.
+const GraphCategorySchema = Schema.Struct({
+  id: Schema.String,
+  displayName: Schema.String,
+  color: graphEnum(graphCategoryColors),
 });
-export type GraphCategory =
-  (typeof GraphCategoriesSchema.Type)['value'][number];
-export const decodeGraphCategories = json(GraphCategoriesSchema);
+export type GraphCategory = typeof GraphCategorySchema.Type;
+export const decodeGraphCategory = json(GraphCategorySchema);
+export const decodeGraphCategories = json(
+  Schema.Struct({ value: Schema.Array(GraphCategorySchema) }),
+);
+// A change to the category list: a new category, a category's new colour preset, or a category's
+// deletion. Graph can't rename a category.
+export type GraphCategoryChange =
+  | Readonly<{ displayName: string; color: GraphCategoryColor }>
+  | Readonly<{ category: string; color: GraphCategoryColor }>
+  | Readonly<{ category: string }>;
+// The category list after a change: the category as Graph stores it now, or its deletion.
+export type GraphCategoryChanged =
+  | Readonly<{ kind: 'saved'; category: GraphCategory }>
+  | Readonly<{ kind: 'deleted' }>;
 export const decodeGraphTotal = json(
   Schema.Struct({
     totalItemCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

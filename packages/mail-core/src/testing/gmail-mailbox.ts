@@ -691,6 +691,7 @@ export function createSyntheticGmail({
     graphRequest: () => rejection('unavailable'),
     graphModify: () => rejection('unavailable'),
     graphSaveAutomaticReplies: () => rejection('unavailable'),
+    graphChangeCategory: () => rejection('unavailable'),
     graphSend: () => rejection('unavailable'),
     graphPrepare: () => rejection('unavailable'),
     graphDiscard: () => rejection('unavailable'),
