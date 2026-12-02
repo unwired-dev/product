@@ -4125,6 +4125,7 @@ function Editor({
     }
   };
   const bodyInput = useRef<TextInput>(null);
+  const signatureInput = useRef<TextInput>(null);
   // The Link Editor's fields take focus from the body, which then drops its selection; the
   // selection is kept, and Escape, Apply or Remove Link put it back with focus.
   const linking = useRef(false);
@@ -4937,6 +4938,17 @@ function Editor({
       indent(nativeEvent.shiftKey ? 'outdent' : 'indent');
       return;
     }
+    // Down Arrow at the end of the body moves into the signature, as the #850 Notes ask.
+    if (
+      nativeEvent.key === 'ArrowDown' &&
+      plainEvent(nativeEvent) &&
+      !recipientMenu.choosing &&
+      !slashMenu.choosing &&
+      selectionNow.current.end === displayOf(textOf(draft.body)).text.length
+    ) {
+      signatureInput.current?.focus();
+      return;
+    }
     if (nativeEvent.key === 'Delete') {
       deletion.current = 'forward';
     } else if (nativeEvent.key === 'Backspace') {
@@ -5253,6 +5265,9 @@ function Editor({
         // One edit changes From and the signature that follows it.
         const before = authored.current;
         const next = withSignedSender(before, mailbox);
+        if (next === before) {
+          return;
+        }
         change(next);
         setOffered(
           signatureChoice(next, mailbox) === undefined ? undefined : mailbox.id,
@@ -5707,6 +5722,10 @@ function Editor({
           onSettle={() => {
             setOffered(undefined);
           }}
+          onUndo={(again) => {
+            travel(again ? redo : undo);
+          }}
+          input={signatureInput}
         />
         <QuotedText quoted={draft.quoted} />
         <DraftAssets

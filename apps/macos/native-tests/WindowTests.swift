@@ -793,8 +793,12 @@ final class WindowTests: XCTestCase {
     attach("S2 From changed, signature swapped")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
-    // S3: an edited signature stays, and the banner offers the identity's.
-    caseySignature.click()
+    // S3: Down Arrow at the end of the body moves into the signature; an edited signature stays
+    // through a From change, and the banner offers the identity's.
+    body.click()
+    app.typeKey(.downArrow, modifierFlags: .command)
+    app.typeKey(.downArrow, modifierFlags: [])
+    app.typeKey(.upArrow, modifierFlags: .command)
     app.typeKey(.rightArrow, modifierFlags: .command)
     app.typeText(" · away until 2 December")
     let edited = window.textViews["Edited signature"]

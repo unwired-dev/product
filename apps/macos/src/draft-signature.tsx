@@ -1,6 +1,7 @@
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { Selection } from '@private-email/mail-core/semantic-document';
+import type { RefObject } from 'react';
 
 import {
   keepSignature,
@@ -32,7 +33,15 @@ import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
   // At the body's 32pt inset, 14pt below it, as the S1 to S5 frames place it.
-  area: { flexGrow: 1, gap: 14, paddingHorizontal: 32, paddingBottom: 16 },
+  // The banners draw above the signature but follow it in the Tab order, as the #850 Notes ask.
+  area: {
+    flexGrow: 1,
+    flexDirection: 'column-reverse',
+    justifyContent: 'flex-end',
+    gap: 14,
+    paddingHorizontal: 32,
+    paddingBottom: 16,
+  },
   signature: { gap: spacing.xs },
   caption: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   text: textStyles.reading.body,
@@ -48,6 +57,14 @@ const styles = StyleSheet.create({
   summary: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   actions: { flexDirection: 'row', gap: spacing.s },
 });
+
+// Command-Z and Shift-Command-Z, which go to the Draft's history rather than the text view's.
+const undoKeys = [
+  { key: 'z', metaKey: true },
+  { key: 'z', metaKey: true, shiftKey: true },
+  // AppKit keeps Shift in the reported key, so Shift-Command-Z arrives as an uppercase Z.
+  { key: 'Z', metaKey: true, shiftKey: true },
+];
 
 // What the signature area shows for `draft` from `identity`: the banner choice after a From change
 // to `offered`, whether the signature could not be read, and whether anything shows at all.
@@ -90,6 +107,8 @@ export function DraftSignature({
   editable,
   onChange,
   onSettle,
+  onUndo,
+  input,
 }: {
   readonly draft: Draft;
   // The latest Draft, ahead of rendering.
@@ -100,6 +119,9 @@ export function DraftSignature({
   readonly onChange: (next: Draft, word?: boolean) => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
+  // Command-Z, or with Shift Redo, through the Draft's history.
+  readonly onUndo: (redo: boolean) => void;
+  readonly input: RefObject<TextInput | null>;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -108,22 +130,31 @@ export function DraftSignature({
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
-  // Try Again adds the signature once it reads, if the Draft still has none.
-  const wanted = useRef(false);
+  // The connection whose signature Try Again adds once it reads, if the Draft still has none.
+  const wanted = useRef<string>(undefined);
   const { choice, unread, shown } = signatureArea(draft, identity, offered);
   useEffect(() => {
     const latest = getDraft();
     if (
-      wanted.current &&
+      wanted.current === latest.connection &&
       identity?.signature !== undefined &&
       latest.connection === identity.id &&
       latest.signature === undefined &&
       latest.signatureEdit === 'unedited'
     ) {
-      wanted.current = false;
+      wanted.current = undefined;
       onChange(withIdentitySignature(latest, identity));
     }
   }, [identity, getDraft, onChange]);
+  // Reads the signatures again; a failed read leaves nothing waiting to be added.
+  const retry = async () => {
+    wanted.current = draft.connection;
+    try {
+      await account?.refreshInbox(async () => undefined);
+    } catch {
+      wanted.current = undefined;
+    }
+  };
   const kept = t('drafts.signature.kept');
   useOutcomeAnnouncement(choice === undefined ? undefined : kept, true);
   if (!shown) {
@@ -136,65 +167,6 @@ export function DraftSignature({
   const display = displayOf(draft.signature ?? emptyDocument);
   return (
     <View style={styles.area}>
-      {choice === undefined || identity === undefined ? null : (
-        <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
-          <Text style={[textStyles.body, { color: colors.textSecondary }]}>
-            {kept}
-          </Text>
-          <View style={styles.actions}>
-            <Button
-              disabled={!editable}
-              label={t(
-                choice === 'replace'
-                  ? 'drafts.signature.replace'
-                  : 'drafts.signature.remove',
-              )}
-              onPress={() => {
-                onChange(withIdentitySignature(getDraft(), identity));
-                onSettle();
-              }}
-            />
-            <Button
-              disabled={!editable}
-              label={t('drafts.signature.keep')}
-              onPress={() => {
-                onChange(keepSignature(getDraft()));
-                onSettle();
-              }}
-            />
-          </View>
-        </View>
-      )}
-      {unread ? (
-        <View style={styles.banner}>
-          <View
-            style={[styles.tint, { backgroundColor: colors.statusWarning }]}
-          />
-          <View style={styles.summary}>
-            <SFSymbol
-              name="exclamationmark.triangle.fill"
-              color={colors.statusWarning}
-              size={13}
-            />
-            <Text
-              accessibilityRole="alert"
-              style={[textStyles.body, { color: colors.textSecondary }]}>
-              {t('drafts.signature.unreadable')}
-            </Text>
-          </View>
-          <View style={styles.actions}>
-            <Button
-              disabled={!editable}
-              label={t('common.retry')}
-              accessibilityLabel={t('drafts.signature.retryLabel')}
-              onPress={() => {
-                wanted.current = true;
-                void account?.refreshInbox(() => Promise.resolve());
-              }}
-            />
-          </View>
-        </View>
-      ) : null}
       {draft.signature === undefined ? null : (
         <View style={styles.signature}>
           <View style={styles.caption}>
@@ -209,11 +181,21 @@ export function DraftSignature({
             </Text>
           </View>
           <TextInput
+            ref={input}
             accessibilityLabel={label}
             editable={editable}
             accessibilityState={{ disabled: !editable }}
             enableFocusRing={false}
+            keyDownEvents={undoKeys}
             multiline
+            onKeyDown={({ nativeEvent }) => {
+              if (
+                nativeEvent.metaKey &&
+                nativeEvent.key.toLowerCase() === 'z'
+              ) {
+                onUndo(nativeEvent.shiftKey);
+              }
+            }}
             onChangeText={(text) => {
               const latest = getDraft();
               const previous = latest.signature ?? emptyDocument;
@@ -266,6 +248,64 @@ export function DraftSignature({
           </TextInput>
         </View>
       )}
+      {choice === undefined || identity === undefined ? null : (
+        <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
+          <Text style={[textStyles.body, { color: colors.textSecondary }]}>
+            {kept}
+          </Text>
+          <View style={styles.actions}>
+            <Button
+              disabled={!editable}
+              label={t(
+                choice === 'replace'
+                  ? 'drafts.signature.replace'
+                  : 'drafts.signature.remove',
+              )}
+              onPress={() => {
+                onChange(withIdentitySignature(getDraft(), identity));
+                onSettle();
+              }}
+            />
+            <Button
+              disabled={!editable}
+              label={t('drafts.signature.keep')}
+              onPress={() => {
+                onChange(keepSignature(getDraft()));
+                onSettle();
+              }}
+            />
+          </View>
+        </View>
+      )}
+      {unread ? (
+        <View style={styles.banner}>
+          <View
+            style={[styles.tint, { backgroundColor: colors.statusWarning }]}
+          />
+          <View style={styles.summary}>
+            <SFSymbol
+              name="exclamationmark.triangle.fill"
+              color={colors.statusWarning}
+              size={13}
+            />
+            <Text
+              accessibilityRole="alert"
+              style={[textStyles.body, { color: colors.textSecondary }]}>
+              {t('drafts.signature.unreadable')}
+            </Text>
+          </View>
+          <View style={styles.actions}>
+            <Button
+              disabled={!editable}
+              label={t('common.retry')}
+              accessibilityLabel={t('drafts.signature.retryLabel')}
+              onPress={() => {
+                void retry();
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

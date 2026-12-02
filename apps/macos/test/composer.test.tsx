@@ -1659,6 +1659,16 @@ describe('composing Drafts', () => {
     await changeFrom('alex@example.invalid', 'other@example.invalid');
     expect(screen.queryByText(banner)).not.toBeOnTheScreen();
     expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    // Choosing the current sender again changes nothing.
+    await changeFrom('other@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    // Command-Z in the signature undoes the From change.
+    await fireEvent(screen.getByLabelText('Edited signature'), 'keyDown', {
+      nativeEvent: { key: 'z', metaKey: true, shiftKey: false },
+    });
+    expect(
+      screen.getByRole('button', { name: 'Send from alex@example.invalid' }),
+    ).toBeOnTheScreen();
     // Deleting all its text removes the signature.
     await fireEvent.changeText(screen.getByLabelText('Edited signature'), '');
     expect(screen.queryByLabelText('Edited signature')).not.toBeOnTheScreen();
