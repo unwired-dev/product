@@ -553,7 +553,7 @@ page bridge with the synthetic assistance and translation providers, and retire 
 capture when the body changes.
 
 The reply component journeys also populate To, Cc, Bcc, subject, quoted
-correspondence (shown and hidden through **Show Quoted Text**) and reply threading, accept the page's body update, close and load a
+correspondence (shown and hidden through **Show Quoted Text** and **Hide Quoted Text**) and reply threading, accept the page's body update, close and load a
 fresh Draft store, and compare the saved Draft with those fields unchanged. Their
 storage boundary is substituted; they do not inspect those hidden fields in the
 native evaluation UI.
