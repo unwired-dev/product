@@ -1,12 +1,7 @@
+import type { StyleProp, TextStyle } from 'react-native';
+
 import { radius } from '@private-email/mail-core/theme';
-import {
-  Pressable,
-  type StyleProp,
-  StyleSheet,
-  Text,
-  type TextStyle,
-  View,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { textStyles, usePalette } from './theme.ts';
 
