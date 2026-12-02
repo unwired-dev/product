@@ -181,9 +181,10 @@ it.
   unknown** with **View in Outbox**, which lists the Outbox and ends a search
   ([#2600](https://github.com/unwired-dev/product/issues/2600)). Each window of
   that Profile shows it once; a send that already needed attention when the
-  window opened shows none. Each send shows its own toast, which stays while a
-  message is being written. A toast leaves on View in Outbox, once the Outbox is
-  listed, or once its send moves on. iPhone and iPad toasts and the system
+  window opened shows none. Each outcome has one toast, so at most two stack;
+  each new change enters again, and a toast stays while a message is being
+  written. A toast leaves on View in Outbox, once the Outbox is listed, or once
+  every send it told of moves on. iPhone and iPad toasts and the system
   notification are not built yet.
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show

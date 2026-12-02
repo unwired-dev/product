@@ -1712,7 +1712,7 @@ describe('sending a Draft', () => {
     }
   });
 
-  it('shows a toast for each send that needs attention at once, until it moves on', async () => {
+  it('shows one toast for each outcome reached at once, until its sends move on', async () => {
     expect.hasAssertions();
     const sender = device();
     try {
@@ -1722,17 +1722,18 @@ describe('sending a Draft', () => {
       await render(<App sender={sender} />);
       sender.gmail.failSend(
         { status: 400, body: '{}' },
+        { status: 400, body: '{}' },
         { status: 503, body: '{}' },
       );
-      await compose('Refused');
-      await press('Send');
-      await compose('Unknown');
-      await press('Send');
+      for (const subject of ['One', 'Two', 'Three']) {
+        await compose(subject);
+        await press('Send');
+      }
       await later(sender, 10_000);
-      expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
-      expect(screen.getByText('Sending status unknown')).toBeOnTheScreen();
+      expect(screen.getAllByText('Message wasn’t sent')).toHaveLength(1);
+      expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
 
-      // A send that moves on, as when another window edits it, takes only its own toast.
+      // A send that moves on, as when another window edits it, takes only its own outcome's toast.
       const unknown = sender.outbox
         .getSnapshot()
         .find(({ state }) => state === 'unknown');

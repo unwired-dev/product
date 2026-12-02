@@ -481,59 +481,77 @@ export function useProfileOutbox() {
   return profileDrafts({ drafts: [], outbox, account, profile }).outbox;
 }
 
-// A toast for each send of the window's Mail Profile that is refused or whose outcome becomes
-// unknown while the window lists something else, with View in Outbox. A send first seen that way,
-// such as when the window opens, shows nothing. Each leaves once the Outbox is listed, as View in
-// Outbox does, or once its send moves on.
-export function useOutboxNotice(
-  props: Readonly<{ canCompose: boolean; listed: boolean; onView: () => void }>,
-) {
-  const outbox = useProfileOutbox();
-  return props.canCompose
-    ? outbox.map((entry) => (
-        <SendNotice
-          key={sendOf(entry)}
-          state={entry.state}
-          {...props}
-        />
-      ))
-    : null;
-}
+const outcomes = ['failed', 'unknown'] as const;
+type Outcome = (typeof outcomes)[number];
 
-function SendNotice({
-  state,
+// A toast for each outcome, refused or unknown, that a send of the window's Mail Profile reaches
+// while the window lists something else, with View in Outbox. A send first seen that way, such as
+// when the window opens, shows nothing. Each new change enters again. A toast stays while a send it
+// told of still stands there, until the Outbox is listed, as View in Outbox does.
+export function useOutboxNotice({
+  canCompose,
   listed,
   onView,
-}: Readonly<{
-  state: OutboxSnapshotEntry['state'];
-  listed: boolean;
-  onView: () => void;
-}>) {
+}: Readonly<{ canCompose: boolean; listed: boolean; onView: () => void }>) {
+  const outbox = useProfileOutbox();
   const { t } = useLocalization();
-  const seen = useRef(state);
-  // The words outlast the toast so it can fade out.
-  const [shown, setShown] = useState<'failed' | 'unknown'>();
-  const [open, setOpen] = useState(false);
+  const seen =
+    useRef<ReadonlyMap<string, OutboxSnapshotEntry['state']>>(undefined);
+  // `entered` keys the toast by its newest change, and outlasts the sends so it can fade out.
+  const [notices, setNotices] = useState<
+    Readonly<
+      Record<Outcome, { sends: readonly string[]; entered: string | undefined }>
+    >
+  >({
+    failed: { sends: [], entered: undefined },
+    unknown: { sends: [], entered: undefined },
+  });
   useEffect(() => {
     const before = seen.current;
-    seen.current = state;
-    if (before !== state && (state === 'failed' || state === 'unknown')) {
-      setShown(state);
-      setOpen(!listed);
-    }
-  }, [state, listed]);
-  if (open && (listed || state !== shown)) {
-    setOpen(false);
-  }
-  return shown === undefined ? null : (
-    <Toast
-      symbol="exclamationmark.triangle.fill"
-      message={t(`outbox.notice.${shown}`)}
-      open={open}
-      action={t('outbox.notice.view')}
-      onAction={onView}
-    />
-  );
+    const now = new Map(outbox.map((entry) => [sendOf(entry), entry.state]));
+    seen.current = now;
+    const changed = outbox.filter(
+      (entry) =>
+        before?.has(sendOf(entry)) === true &&
+        before.get(sendOf(entry)) !== entry.state,
+    );
+    const next = (outcome: Outcome, current: (typeof notices)[Outcome]) => {
+      const fresh = changed
+        .filter(({ state }) => state === outcome)
+        .map(sendOf);
+      const sends = listed
+        ? []
+        : [
+            ...fresh,
+            ...current.sends.filter((send) => now.get(send) === outcome),
+          ];
+      return fresh.length === 0 && sends.length === current.sends.length
+        ? current
+        : { sends, entered: fresh[0] ?? current.entered };
+    };
+    setNotices((current) => {
+      const failed = next('failed', current.failed);
+      const unknown = next('unknown', current.unknown);
+      return failed === current.failed && unknown === current.unknown
+        ? current
+        : { failed, unknown };
+    });
+  }, [outbox, listed]);
+  return canCompose
+    ? outcomes.map((outcome) => {
+        const { sends, entered } = notices[outcome];
+        return entered === undefined ? null : (
+          <Toast
+            key={`${outcome}:${entered}`}
+            symbol="exclamationmark.triangle.fill"
+            message={t(`outbox.notice.${outcome}`)}
+            open={sends.length > 0}
+            action={t('outbox.notice.view')}
+            onAction={onView}
+          />
+        );
+      })
+    : null;
 }
 
 // The Outbox list's subtitle: how many messages wait, and how many were not sent.
