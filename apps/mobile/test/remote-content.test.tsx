@@ -675,7 +675,7 @@ describe('remote message content in the reader', () => {
         fireEvent(zoomed, 'contentSizeChange', size(16_000, -3250));
       });
       // At the document's top, with WebKit scrolled inside the zoomed view, zooming out below the
-      // cap returns WebKit to its top, and the line read moves 6,000 points down the reader.
+      // cap returns WebKit from its last 500 points to its top, and the line read moves 400 points down the reader.
       await act(() => {
         fireEvent.scroll(scroll, {
           nativeEvent: {
@@ -694,7 +694,7 @@ describe('remote message content in the reader', () => {
         setMessageZoom(100);
       });
       await act(() => {
-        fireEvent(zoomed, 'contentSizeChange', size(16_000, 6000));
+        fireEvent(zoomed, 'contentSizeChange', size(16_000, 400));
       });
       expect({
         mounted: zoomed.props.source === mounted,
@@ -706,7 +706,7 @@ describe('remote message content in the reader', () => {
         scrolled: [
           [{ y: 18_450, animated: false }],
           [{ y: 15_200, animated: false }],
-          [{ y: 6200, animated: false }],
+          [{ y: 600, animated: false }],
         ],
       });
     } finally {
