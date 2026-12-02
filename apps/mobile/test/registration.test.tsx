@@ -41,6 +41,7 @@ import {
   AccessibilityInfo,
   Alert,
   AppState,
+  Dimensions,
   Pressable,
   ScrollView,
   Text,
@@ -3924,6 +3925,10 @@ describe('product registration', () => {
       from: 'Oliver Park <oliver@mail.example.invalid>',
       subject: 'Saturday, by the river?',
     });
+    gmail.deliver({
+      from: 'Weekly Picks <news@newsletters.eu.example.com>',
+      subject: 'This week’s picks',
+    });
     const mailboxes = gmailMailboxes(store, {
       [alex]: { native: gmail.native },
     });
@@ -4140,6 +4145,37 @@ describe('product registration', () => {
       // Blocking never asks for Contacts access, and leaves the open message in place.
       expect(appleContacts.requests).toBe(requests);
       expect(sender).toBeVisible();
+      // A domain longer than 24 characters is named by the title alone at an accessibility text
+      // size, where Jest's window reports 2, and on Block too at the default size.
+      await act(async () => {
+        await fireEvent.press(
+          await screen.findByRole('button', { name: /Weekly Picks\. This/u }),
+        );
+      });
+      const long = 'newsletters.eu.example.com';
+      const blockLabels = async () => {
+        await chooseFromMenu(
+          await screen.findByText(`news@${long}`),
+          'Block Domain…',
+        );
+        await screen.findByRole('header', { name: `Block ${long}` });
+        const labels = ['Block', `Block ${long}`].filter(
+          (name) => screen.queryByRole('button', { name }) !== null,
+        );
+        await press('Cancel');
+        return labels;
+      };
+      const window = Dimensions.get('window');
+      const accessible = await blockLabels();
+      Dimensions.set({ window: { ...window, fontScale: 1 } });
+      try {
+        expect({ accessible, default: await blockLabels() }).toStrictEqual({
+          accessible: ['Block'],
+          default: [`Block ${long}`],
+        });
+      } finally {
+        Dimensions.set({ window });
+      }
 
       await openAccount();
       await openSettings('Blocked Senders');
