@@ -755,7 +755,9 @@ function EvaluationEditor({
         busy.current ||
         reported === undefined ||
         reported.table === true ||
-        reported.revision !== bodyRevision.current
+        reported.revision !== bodyRevision.current ||
+        // Another insertion waits for the page's report, which names only its base revision.
+        templateSubject.current !== undefined
       ) {
         return;
       }
@@ -766,10 +768,10 @@ function EvaluationEditor({
         template,
       );
       const at = reported.selection.end;
-      templateSubject.current = {
-        revision: reported.revision,
-        subject: applied.subject,
-      };
+      templateSubject.current =
+        latest.subject.trim() === ''
+          ? { revision: reported.revision, subject: applied.subject }
+          : undefined;
       run({
         type: 'replace',
         revision: reported.revision,

@@ -1291,8 +1291,12 @@ describe('the Tiptap evaluation composer', () => {
         document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, and' }] }],
       });
       expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
-      // The Subject fills once the page reports that the insertion made the edit.
+      // The Subject fills once the page reports that the insertion made the edit; another
+      // template chosen before that report is not sent.
       await chooseTemplateItem('Lease confirmation');
+      const pending = lastCommand();
+      await chooseTemplateItem('Steps');
+      expect(lastCommand()).toBe(pending);
       await report({
         document: [
           {
@@ -1309,6 +1313,25 @@ describe('the Tiptap evaluation composer', () => {
         'value',
         'Lease signing on Thursday',
       );
+      // A Subject cleared while an insertion into a Draft with one waits stays empty.
+      const filled = revision();
+      await chooseTemplateItem('Steps');
+      await fireEvent.changeText(screen.getByLabelText('Subject'), '');
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+          { kind: 'paragraph', spans: [{ text: 'One' }] },
+          { kind: 'paragraph', spans: [{ text: 'Two' }] },
+        ],
+        replaced: filled,
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
       // A table after the selection stays after the inserted text.
       const table = {
         kind: 'table',
