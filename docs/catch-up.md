@@ -71,7 +71,7 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   `threads/<threadId>`, or Microsoft's messages with that `conversationId` in every
   folder, at most 100. It holds them as search results are held, in memory only, so the
   Thread lists them, and keeps only messages of that Thread identity outside Spam and
-  Trash. It resolves `complete`, `incomplete` when Microsoft has more, or undefined
+  Trash; a complete read also drops held ones the provider no longer has. It resolves `complete`, `incomplete` when Microsoft has more, or undefined
   when nothing was read: the message is unknown or has no Thread identity, the provider
   has no such Thread, or the Inbox closed or changed. No reader calls it yet.
 - It scrolls to the opened message and highlights it

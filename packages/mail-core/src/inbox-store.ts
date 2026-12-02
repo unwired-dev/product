@@ -4557,7 +4557,15 @@ export function createInboxStore(
                 return undefined;
               }
               // A Thread never spans another Thread identity, whatever the provider answers, and
-              // leaves out Spam and Trash, as search does, also for a message held from before.
+              // leaves out Spam and Trash, as search does, also for a message held from before. A
+              // complete Thread also drops a held message the provider no longer has.
+              if (read.value.complete) {
+                for (const message of found.values()) {
+                  if (message.threadId === threadId) {
+                    found.delete(message.id);
+                  }
+                }
+              }
               for (const message of read.value.messages) {
                 if (message.threadId === threadId) {
                   if (

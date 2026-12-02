@@ -109,18 +109,21 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
 
-  it('drops a held message of the Thread that moved to Trash', async () => {
+  it('drops a held message of the Thread that moved to Trash or was deleted', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
+    const deleted = gmail.deliver({ thread: 'f6' });
     const earlier = gmail.deliver({ thread: 'f6' });
     const opened = gmail.deliver({ thread: 'f6' });
+    gmail.archive(deleted);
     gmail.archive(earlier);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier]);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier, deleted]);
 
     gmail.setLabel(earlier, 'TRASH', true);
+    gmail.remove(deleted);
     await inbox.findThread(opened);
 
     expect(threadOf(inbox, opened)).toStrictEqual([opened]);
