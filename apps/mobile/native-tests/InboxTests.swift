@@ -5778,6 +5778,67 @@ final class InboxTests: XCTestCase {
     waitUntil({ body.value as? String == nested }, timeout: 60)
   }
 
+  // #3282: the Recipient Suggestions rows are system buttons. A drag that starts on a row adds
+  // nobody, and in iPhone's sheet keeps the sheet; a tap adds the person and keeps To focused with
+  // the keyboard up. In the body, a tap on the @ menu's row writes the name.
+  func testRecipientSuggestions() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    app.buttons["New Message"].tap()
+    let composer = app.otherElements["composer-overlay"]
+    let to = app.textFields["To"]
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(to) { self.hasFocus(to) }
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    type("ro", into: to)
+    let rowan = app.buttons["Rowan Hale, rowan@example.invalid"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    attachScreen("Recipient Suggestions", of: app, to: self)
+    let added = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale")).firstMatch
+    let rest = settledFrame(of: composer)
+    swipeReleasedEarly(from: rowan.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), rest)
+    XCTAssertFalse(added.exists)
+    XCTAssertFalse(app.buttons["Save Draft"].exists)
+    XCTAssertEqual(to.value as? String, "ro")
+    XCTAssertTrue(rowan.waitForExistence(timeout: 10))
+    rowan.tap()
+    XCTAssertTrue(added.waitForExistence(timeout: 10))
+    XCTAssertFalse(rowan.exists)
+    XCTAssertTrue(keyboard.exists)
+    XCTAssertTrue(hasFocus(to))
+    attachScreen("Recipient Suggestion added", of: app, to: self)
+    // XCUITest cannot type into the multiline body; hardware key presses reach it. A key the field
+    // drops while it re-renders is pressed once more (#1510).
+    let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+      .firstMatch
+    focus(body) { !self.hasFocus(to) }
+    for key in "Hi @ro" {
+      let before = body.value as? String
+      let changed = NSPredicate { _, _ in body.value as? String != before }
+      for _ in 0..<2 where body.value as? String == before {
+        press(String(key), in: app)
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: 5)
+      }
+    }
+    let mention = app.buttons["Rowan Hale, rowan@example.invalid, in To"]
+    XCTAssertTrue(mention.waitForExistence(timeout: 30))
+    attachScreen("Body Recipient Suggestions", of: app, to: self)
+    mention.tap()
+    waitUntil({ !mention.exists && body.value as? String == "Hi Rowan Hale" }, timeout: 30)
+  }
+
   // #2656: a / first in a body block opens the Slash Command Menu's Basic Blocks; Escape closes it,
   // typing filters them, Down and Return apply a heading and one Undo restores the typed text.
   func testSlashMenu() throws {

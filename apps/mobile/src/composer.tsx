@@ -50,6 +50,12 @@ import type {
   ViewStyle,
 } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  accessibilityAddTraits,
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   canRewrite,
   canSuggestReply,
@@ -162,6 +168,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -1172,6 +1179,9 @@ function SuggestionMenu({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
+  // A text size changed while the menu shows keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   const none = sections.recent.length + sections.contacts.length === 0;
   const Rows = scroll === undefined ? View : ScrollView;
   // Where each row of the scrolling menu ends, by query and address, so it scrolls as far as the
@@ -1265,16 +1275,13 @@ function SuggestionMenu({
                       : colors.accentFill,
                   };
                 }
+                // The system button, with the row as its label (#3282). SwiftUI runs the press,
+                // outside React Native's responder system; claiming the touch keeps the field
+                // focused in the composer's scroll view, as the shared Button does.
                 return (
-                  <Pressable
+                  <View
                     key={recipient.address}
-                    accessibilityLabel={
-                      role === undefined
-                        ? label
-                        : t('drafts.suggestions.inRole', { label, role })
-                    }
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: chosen }}
+                    onStartShouldSetResponder={() => true}
                     {...(scroll === undefined
                       ? {}
                       : {
@@ -1285,63 +1292,93 @@ function SuggestionMenu({
                               reveal(end);
                             }
                           },
-                        })}
-                    onPress={() => {
-                      onAccept(recipient);
-                    }}
-                    style={({ pressed }) => [
-                      styles.suggestion,
-                      sized.suggestion,
-                      monograms && styles.monogramSuggestion,
-                      pressed
-                        ? { backgroundColor: colors.accentSelectionSubtle }
-                        : null,
-                      highlight,
-                    ]}>
-                    {monograms ? (
-                      <Monogram name={recipient.name ?? recipient.address} />
-                    ) : (
-                      <SFSymbol
-                        name="person.fill"
-                        color={secondary}
-                        size={size === 'regular' ? 11 * ipadListScale : 13}
-                      />
-                    )}
-                    <View style={styles.suggestionText}>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.suggestionName,
-                          sized.suggestionName,
-                          { color: primary },
+                        })}>
+                    <Host
+                      key={fontScale}
+                      // The host's own safe area inset would narrow the button inside the row.
+                      ignoreSafeArea="all"
+                      matchContents={{ vertical: true }}>
+                      <SwiftUIButton
+                        onPress={() => {
+                          onAccept(recipient);
+                        }}
+                        modifiers={[
+                          buttonStyle('plain'),
+                          spokenLabel(
+                            role === undefined
+                              ? label
+                              : t('drafts.suggestions.inRole', { label, role }),
+                          ),
+                          ...(chosen
+                            ? [accessibilityAddTraits(['isSelected'])]
+                            : []),
                         ]}>
-                        {recipient.name ?? recipient.address}
-                      </Text>
-                      {recipient.name === undefined ? null : (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.suggestionAddress,
-                            sized.suggestionAddress,
-                            monograms && styles.monogramAddress,
-                            { color: secondary },
-                          ]}>
-                          {recipient.address}
-                        </Text>
-                      )}
-                    </View>
-                    {role === undefined ? null : (
-                      <Text
-                        style={[
-                          monograms
-                            ? styles.monogramAddress
-                            : [styles.suggestionName, sized.suggestionName],
-                          { color: secondary },
-                        ]}>
-                        {role}
-                      </Text>
-                    )}
-                  </Pressable>
+                        <RNHostView
+                          boundedByHost
+                          matchContents={{ vertical: true }}>
+                          <View
+                            accessibilityElementsHidden
+                            style={[
+                              styles.suggestion,
+                              sized.suggestion,
+                              monograms && styles.monogramSuggestion,
+                              highlight,
+                            ]}>
+                            {monograms ? (
+                              <Monogram
+                                name={recipient.name ?? recipient.address}
+                              />
+                            ) : (
+                              <SFSymbol
+                                name="person.fill"
+                                color={secondary}
+                                size={
+                                  size === 'regular' ? 11 * ipadListScale : 13
+                                }
+                              />
+                            )}
+                            <View style={styles.suggestionText}>
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.suggestionName,
+                                  sized.suggestionName,
+                                  { color: primary },
+                                ]}>
+                                {recipient.name ?? recipient.address}
+                              </Text>
+                              {recipient.name === undefined ? null : (
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.suggestionAddress,
+                                    sized.suggestionAddress,
+                                    monograms && styles.monogramAddress,
+                                    { color: secondary },
+                                  ]}>
+                                  {recipient.address}
+                                </Text>
+                              )}
+                            </View>
+                            {role === undefined ? null : (
+                              <Text
+                                style={[
+                                  monograms
+                                    ? styles.monogramAddress
+                                    : [
+                                        styles.suggestionName,
+                                        sized.suggestionName,
+                                      ],
+                                  { color: secondary },
+                                ]}>
+                                {role}
+                              </Text>
+                            )}
+                          </View>
+                        </RNHostView>
+                      </SwiftUIButton>
+                    </Host>
+                  </View>
                 );
               })}
             </Fragment>
