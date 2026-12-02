@@ -6777,7 +6777,7 @@ describe('composing Drafts', () => {
     await clarify(0);
     await expect(screen.findByText(clarification)).resolves.toBeOnTheScreen();
     expect(announce.mock.calls).toStrictEqual([[clarification]]);
-    expect(screen.getByText('Shorten Text · On device')).toBeOnTheScreen();
+    expect(screen.getByText('Rewrite · Shorter · On device')).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Replace your text/u)).toBeNull();
     expect(
       screen.queryByLabelText('Keep your text and close this suggestion'),

@@ -1,5 +1,12 @@
 import { radius } from '@private-email/mail-core/theme';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  type TextStyle,
+  View,
+} from 'react-native';
 
 import { textStyles, usePalette } from './theme.ts';
 
@@ -26,6 +33,7 @@ export function Action({
   destructive = false,
   expanded,
   variant = 'reader',
+  textStyle,
 }: {
   readonly label: string;
   readonly accessibilityLabel?: string;
@@ -34,6 +42,8 @@ export function Action({
   readonly destructive?: boolean;
   readonly expanded?: boolean;
   readonly variant?: 'reader' | 'composer';
+  // Replaces the label's type, such as the composer's Show Quoted Text.
+  readonly textStyle?: StyleProp<TextStyle>;
 }) {
   const colors = usePalette();
   let color = destructive ? colors.statusDestructive : colors.accentInk;
@@ -63,6 +73,7 @@ export function Action({
           <Text
             style={[
               variant === 'composer' ? textStyles.body : textStyles.subheadline,
+              textStyle,
               { color },
             ]}>
             {label}

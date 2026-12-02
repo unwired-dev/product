@@ -1074,15 +1074,15 @@ describe('the Tiptap evaluation composer', () => {
 
     // A writing tool runs on the body without the query.
     await chooseTyped('/sho');
-    expect(screen.queryByText('Shorten Text · On device')).toBeNull();
+    expect(screen.queryByText('Rewrite · Shorter · On device')).toBeNull();
     await removed();
-    await screen.findByText('Shorten Text · On device');
+    await screen.findByText('Rewrite · Shorter · On device');
     await press('Keep your text and close this suggestion');
 
     // A replacement the page refused as stale runs none.
     await chooseTyped('/sho');
     await show('Hi\n/shor');
-    expect(screen.queryByText('Shorten Text · On device')).toBeNull();
+    expect(screen.queryByText('Rewrite · Shorter · On device')).toBeNull();
 
     // Generate a Draft… opens the format bar's prompt.
     await chooseTyped('/gen');

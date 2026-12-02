@@ -434,7 +434,7 @@ function Status({
     <OnDeviceMarker
       header
       label={t('common.onDeviceMarker', {
-        kind: t(`assistance.${purpose}Title`),
+        kind: t(`assistance.${purpose}Marker`),
       })}
     />
   );
@@ -769,7 +769,7 @@ export function DroppedAssistance({
       ]}>
       <OnDeviceMarker
         label={t('common.onDeviceMarker', {
-          kind: t(`assistance.${purpose}Title`),
+          kind: t(`assistance.${purpose}Marker`),
         })}
       />
       <Text

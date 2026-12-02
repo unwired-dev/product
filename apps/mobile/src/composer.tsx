@@ -452,6 +452,8 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.m,
   },
   quoted: { marginHorizontal: inset, marginBottom: spacing.m, gap: spacing.xs },
+  // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
+  quotedToggle: { ...textStyles.footnote, fontWeight: '600' },
   quotedText: {
     ...textStyles.subheadline,
     paddingLeft: spacing.m,
@@ -667,6 +669,7 @@ export const layoutStyles = {
     content: { flexGrow: 1 },
     body: { flexGrow: 1 },
     quoted: {},
+    quotedToggle: {},
     assets: {},
     fields: {},
     field: {
@@ -733,6 +736,8 @@ export const layoutStyles = {
       lineHeight: 25,
     },
     quoted: { marginHorizontal: padInset },
+    // iPadOS Subheadline Emphasized: 13/16.
+    quotedToggle: { lineHeight: typography.ipadList.subheadline.lineHeight },
     assets: { paddingHorizontal: padFieldInset },
     fields: { paddingHorizontal: padFieldInset },
     field: {
@@ -2297,6 +2302,7 @@ export function QuotedText({
     <View style={[styles.quoted, sized.quoted]}>
       <Action
         expanded={shown}
+        textStyle={[styles.quotedToggle, sized.quotedToggle]}
         label={
           shown
             ? t('drafts.response.hideQuoted')
