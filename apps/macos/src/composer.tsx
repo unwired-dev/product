@@ -5892,4 +5892,4 @@ export function Composer({
 }
 
 // The evaluation editor composes the same layout around its own body.
-export { styles as composerStyles };
+export { styles as composerStyles, reviewStyle };

@@ -81,6 +81,7 @@ import {
   Composer,
   ComposerNotices,
   composerStyles,
+  reviewStyle,
   DraftAssets,
   noIndents,
   Notice,
@@ -1031,7 +1032,7 @@ function EvaluationEditor({
           </Notice>
         ) : null}
         {captured === undefined ? null : (
-          <View style={s.review}>
+          <View style={reviewStyle(captured.purpose)}>
             <CapturedAssistance
               key={captured.id}
               captured={captured}
