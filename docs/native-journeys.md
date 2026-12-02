@@ -1134,9 +1134,11 @@ the appearance.
 system buttons ([#3282](https://github.com/unwired-dev/product/issues/3282)). In a New Message, `ro`
 typed in To lists Rowan Hale. A short drag that starts on the row and is released early adds nobody
 and keeps the composer where it was; a tap adds Rowan to To and keeps To focused with the keyboard
-up. In the body, `Hi @ro` lists Rowan, now in To, and a tap writes `Hi Rowan Hale`. The captures
-"Recipient Suggestions", "Recipient Suggestion added" and "Body Recipient Suggestions" are named with
-the appearance.
+up. In the body, `Hi @ro` lists Rowan, now in To, and a tap writes `Hi Rowan Hale`. Rowan's token in
+To is a system button too ([#3311](https://github.com/unwired-dev/product/issues/3311)), with a
+target at least 44pt tall: a short drag that starts on it keeps Rowan,
+and a tap removes Rowan; the journey then adds him again. The captures "Recipient Suggestions", "Recipient Suggestion added", "Body
+Recipient Suggestions" and "Recipient token" are named with the appearance.
 
 `testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with
 `UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
