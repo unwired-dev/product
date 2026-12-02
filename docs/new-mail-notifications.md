@@ -63,8 +63,9 @@ matches content, grouping and actions to the design.
   the connection is in at that moment in the same step that hands it to the native host, so a hide
   another device published before that pull, or a move into a Profile that hides it, mutes the next
   one, even one already waiting; a hide published after the pull counts from the next delivery. A hide or move this device stores after that check does not recall a
-  notification already handed to the native host, and a move whose following registration read fails
-  is checked against the old Profile until [#2632](https://github.com/unwired-dev/product/issues/2632); while the pull
+  notification already handed to the native host. When the registration read that follows a move
+  fails, the registration is read again, and once that read succeeds the move counts
+  ([#2632](https://github.com/unwired-dev/product/issues/2632)); while the pull
   fails, the Profile's record does not open here, or another device's write overtakes every
   pass, none posts. Until this device has read the Profile's Inbox preferences, and while they
   cannot be read, even after an earlier read, no connection posts, so a muted one never does. Showing it again restores its switch's choice. The Mac's All Inboxes and

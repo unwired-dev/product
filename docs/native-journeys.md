@@ -1120,6 +1120,15 @@ iPhone's in the Format panel and iPad's on the format bar, is off there and **Ou
 Outdent moves the item out and one **Undo** nests it again. The capture "Nested list" is named with
 the appearance.
 
+`testRecipientSuggestions` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testRecipientSuggestions` on iPhone and iPad. Its Recipient Suggestions rows are
+system buttons ([#3282](https://github.com/unwired-dev/product/issues/3282)). In a New Message, `ro`
+typed in To lists Rowan Hale. A short drag that starts on the row and is released early adds nobody
+and keeps the composer where it was; a tap adds Rowan to To and keeps To focused with the keyboard
+up. In the body, `Hi @ro` lists Rowan, now in To, and a tap writes `Hi Rowan Hale`. The captures
+"Recipient Suggestions", "Recipient Suggestion added" and "Body Recipient Suggestions" are named with
+the appearance.
+
 `testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with
 `UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
 ([#3261](https://github.com/unwired-dev/product/issues/3261)). After signing in, a New Message body
@@ -1130,10 +1139,13 @@ with the appearance.
 
 `testSlashMenu` runs on a `registration-declined` Release build with `UNWIRED_JOURNEY=testSlashMenu`.
 It turns Mail Assistance on in Privacy & Data, then in a New Message body a `/` typed first in a block opens the Slash Command Menu's Basic Blocks
-([#2656](https://github.com/unwired-dev/product/issues/2656)). Command-period, the simulator's
-Escape, closes it and keeps the `/`. Typing `/he` on the next line filters the rows to the headings
-with Heading 1 selected; Down selects Heading 2 and Return makes the block a Heading 2 without the typed text, and
-one **Undo** restores `/he`. On a new last line, nine Down presses reach **Insert Image…** under
+([#2656](https://github.com/unwired-dev/product/issues/2656)). Its rows are system buttons
+([#3286](https://github.com/unwired-dev/product/issues/3286)): a short drag that starts on
+**Heading 1** and is released early chooses nothing and keeps the composer where it was.
+Command-period, the simulator's Escape, closes the menu and keeps the `/`. Typing `/he` on the next
+line filters the rows to the headings with Heading 1 selected; Down selects Heading 2, and a tap on
+it makes the block a Heading 2 without the typed text, leaving the body focused with the keyboard
+up. One **Undo** restores `/he`. On a new last line, nine Down presses reach **Insert Image…** under
 Insert ([#2668](https://github.com/unwired-dev/product/issues/2668)) with both Insert rows in view,
 and typing `im` filters to it. On another new line, eighteen Down presses reach **Make More
 Neutral**, the last Writing tools row ([#2687](https://github.com/unwired-dev/product/issues/2687)),
@@ -1155,7 +1167,8 @@ other blocks are covered by Jest and the mail-core tests.
 After signing in and turning Mail Assistance on, a `/` typed on a New Message body's second line
 opens the menu with its Basic Blocks. Typing `heading 2` filters it to **Heading 2**, selected,
 and Return from the software keyboard makes the line a Heading 2 without the typed text. On the
-next line, a tap on **Heading 2** after `/he` does the same, and one **Undo** restores `/he`.
+next line, a tap on **Heading 2** after `/he` does the same and leaves the body focused with the
+keyboard up ([#3286](https://github.com/unwired-dev/product/issues/3286)), and one **Undo** restores `/he`.
 Typing `/sho` on a new line filters to **Shorten Text**, whose tap removes the query and opens the
 synthetic model's review panel. The captures "Draft editor page Slash Command Menu", "… filtered",
 "Heading 2 from the Draft editor page Slash Command Menu", "… Writing tools filtered" and "Shorten
@@ -1170,7 +1183,8 @@ arrows, Tab and Attach File… are covered by Jest and the page tests.
 New Message as the system page sheet over the Inbox, whose rows are out of reach while it is up
 ([#2610](https://github.com/unwired-dev/product/issues/2610)). The sheet turns to landscape and
 back with the device. Swiping the untouched sheet down closes it. With a Subject typed, the same swipe asks **Save Draft** over **Close** while the sheet and its text
-stay, and no Command Palette opens; **Keep Editing**, outside the question, keeps the text, and
+stay, and no Command Palette opens; a swipe released early from **Save Draft** presses nothing
+([#3270](https://github.com/unwired-dev/product/issues/3270)); **Keep Editing**, outside the question, keeps the text, and
 on the next swipe **Save Draft** closes it. In a third New Message the body fills the sheet: with
 text typed in it, Subject starts below the keyboard
 ([#2119](https://github.com/unwired-dev/product/issues/2119)). **Send** with no recipient focuses

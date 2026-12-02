@@ -62,6 +62,7 @@ import { StrictMode, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AccessibilityInfo,
   Alert,
+  Animated,
   AppState,
   DeviceEventEmitter,
   Dimensions,
@@ -76,7 +77,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 
 import { redirectSystemPath } from '../app/+native-intent.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
-import { ComposerLayoutContext } from '../src/composer.tsx';
+import { CloseQuestion, ComposerLayoutContext } from '../src/composer.tsx';
 import { DraftComposer } from '../src/evaluation-composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
 import {
@@ -2262,7 +2263,10 @@ describe('composing Drafts', () => {
         }),
       ).resolves.toBeOnTheScreen();
       expect(
-        within(screen.getByLabelText('Recipient suggestions')).getByText('To'),
+        // Drawn in the row, which VoiceOver reads as its button's label.
+        within(screen.getByLabelText('Recipient suggestions')).getByText('To', {
+          includeHiddenElements: true,
+        }),
       ).toBeOnTheScreen();
       expect(
         screen.getByRole('button', { name: 'Ana Kovač, ana@example.invalid' }),
@@ -2963,6 +2967,24 @@ describe('composing Drafts', () => {
     expect(
       screen.getByRole('button', { name: 'Save Draft' }),
     ).toBeOnTheScreen();
+    // While the question closes, a press the system still delivers to an answer does nothing.
+    jest.mocked(Animated.timing).mockReturnValueOnce({
+      start: () => undefined,
+      stop: () => undefined,
+      reset: () => undefined,
+    });
+    await press('Keep Editing');
+    const closing = screen.getByRole('button', {
+      name: 'Delete Draft',
+      includeHiddenElements: true,
+    });
+    await act(() => {
+      closing.props.onClick({ nativeEvent: {} });
+    });
+    expect(subjects()).toStrictEqual(['']);
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Asked');
+    // The next question opens and closes as before.
+    await press('Close');
     await press('Keep Editing');
     expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull();
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Asked');
@@ -3011,6 +3033,35 @@ describe('composing Drafts', () => {
     await press('Close');
     expect(screen.queryByLabelText('Subject')).toBeNull();
     expect(subjects()).toStrictEqual([]);
+  });
+
+  it('answers the Close question once when Keep Editing and an answer arrive together', async () => {
+    expect.hasAssertions();
+    const remove = jest.fn();
+    function Question() {
+      const [open, setOpen] = useState(true);
+      return (
+        <CloseQuestion
+          open={open}
+          anchor={{ current: null }}
+          onCancel={() => {
+            setOpen(false);
+          }}
+          onDelete={remove}
+          onSave={remove}
+        />
+      );
+    }
+    await render(<Question />);
+    const keepEditing = screen.getByRole('button', { name: 'Keep Editing' });
+    const deleteDraft = screen.getByRole('button', { name: 'Delete Draft' });
+    // One touch batch delivers both presses before React renders the closed question.
+    await act(() => {
+      keepEditing.props.onClick({ nativeEvent: {} });
+      deleteDraft.props.onClick({ nativeEvent: {} });
+    });
+    expect(screen.queryByRole('button', { name: 'Keep Editing' })).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   // The password repair opens Settings on Email Accounts; both name the window's Mail Profile.

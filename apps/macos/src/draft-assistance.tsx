@@ -31,12 +31,17 @@ import { useMailAssistanceLifetime } from './mail-assistance-lifetime.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
+  // The Rewrite Review card of the #806 frames: a fill without a rim.
   panel: {
-    gap: spacing.s,
-    padding: spacing.l,
-    borderRadius: radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: spacing.m,
+    borderRadius: radius.cardMac,
+    borderCurve: 'continuous',
   },
+  // Progress, a refusal or a failure keeps its quiet fill's rim.
+  quietPanel: { borderWidth: StyleSheet.hairlineWidth },
+  checks: { gap: spacing.s },
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -212,7 +217,7 @@ function Checks({ check }: { readonly check: DetailCheck }) {
           text: label,
         });
   return (
-    <>
+    <View style={styles.checks}>
       {check.changes.length > 0 ? (
         <>
           <View style={styles.note}>
@@ -299,7 +304,7 @@ function Checks({ check }: { readonly check: DetailCheck }) {
         </Note>
       ) : null}
       <Note icon="info.circle">{t('assistance.detailsOnly')}</Note>
-    </>
+    </View>
   );
 }
 
@@ -354,6 +359,7 @@ function Status({
     <OnDeviceMarker
       compact
       header
+      caption
       label={t('common.onDeviceMarker', {
         kind: t(`assistance.${purpose}Title`),
       })}
@@ -526,13 +532,15 @@ export function DraftAssistance({
       accessibilityLabel={t(`assistance.${purpose}Region`)}
       style={[
         styles.panel,
-        {
-          borderColor: colors.separator,
-          backgroundColor:
-            state.kind === 'ready' || clarification
-              ? colors.onDeviceSurface
-              : colors.fillQuiet,
-        },
+        state.kind === 'ready' || clarification
+          ? { backgroundColor: colors.onDeviceSurface }
+          : [
+              styles.quietPanel,
+              {
+                borderColor: colors.separator,
+                backgroundColor: colors.fillQuiet,
+              },
+            ],
       ]}>
       {input === undefined ? (
         <Refusal
@@ -597,15 +605,10 @@ export function DroppedAssistance({
   return (
     <View
       accessibilityLabel={t(`assistance.${purpose}Title`)}
-      style={[
-        styles.panel,
-        {
-          borderColor: colors.separator,
-          backgroundColor: colors.onDeviceSurface,
-        },
-      ]}>
+      style={[styles.panel, { backgroundColor: colors.onDeviceSurface }]}>
       <OnDeviceMarker
         compact
+        caption
         label={t('common.onDeviceMarker', {
           kind: t(`assistance.${purpose}Title`),
         })}

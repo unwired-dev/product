@@ -9,6 +9,12 @@ const categoriesInbox = () => {
   const graph = createSyntheticGraph();
   const answers: unknown[] = [];
   const requests: string[] = [];
+  const changeAnswers: unknown[] = [];
+  const changes: unknown[] = [];
+  const reply = (replies: unknown[]) => {
+    const next = replies.shift();
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+  };
   const inbox = createInboxStore(
     {
       ...graph.native,
@@ -17,15 +23,16 @@ const categoriesInbox = () => {
           return graph.native.graphRequest(url, owner);
         }
         requests.push(url);
-        const answer = answers.shift();
-        return answer instanceof Error
-          ? Promise.reject(answer)
-          : Promise.resolve(answer);
+        return reply(answers);
+      },
+      graphChangeCategory: (change) => {
+        changes.push(change);
+        return reply(changeAnswers);
       },
     },
     { provider: 'microsoft-graph' },
   );
-  return { inbox, answers, requests };
+  return { inbox, answers, requests, changeAnswers, changes };
 };
 
 const answer = (body: unknown, status = 200) => ({
@@ -47,10 +54,10 @@ describe("reading a Microsoft mailbox's Outlook category list", () => {
             displayName: 'Red category',
             color: 'preset0',
           },
-          { displayName: 'Receipts', color: 'preset24' },
+          { id: 'receipts', displayName: 'Receipts', color: 'preset24' },
           // Graph's own table spells the constants with a capital letter.
-          { displayName: 'Travel', color: 'None' },
-          { displayName: 'Family', color: 'Preset7' },
+          { id: 'travel', displayName: 'Travel', color: 'None' },
+          { id: 'family', displayName: 'Family', color: 'Preset7' },
         ],
       }),
       answer({ value: [] }),
@@ -59,10 +66,14 @@ describe("reading a Microsoft mailbox's Outlook category list", () => {
     await expect(inbox.outlookCategories()).resolves.toStrictEqual({
       kind: 'found',
       categories: [
-        { displayName: 'Red category', color: 'preset0' },
-        { displayName: 'Receipts', color: 'preset24' },
-        { displayName: 'Travel', color: 'none' },
-        { displayName: 'Family', color: 'preset7' },
+        {
+          id: '5a9a6aa8-b65f-4357-b1f9-60c6bf6330d8',
+          displayName: 'Red category',
+          color: 'preset0',
+        },
+        { id: 'receipts', displayName: 'Receipts', color: 'preset24' },
+        { id: 'travel', displayName: 'Travel', color: 'none' },
+        { id: 'family', displayName: 'Family', color: 'preset7' },
       ],
     });
     await expect(inbox.outlookCategories()).resolves.toStrictEqual({
@@ -83,9 +94,13 @@ describe("reading a Microsoft mailbox's Outlook category list", () => {
     const { inbox, answers } = categoriesInbox();
     await inbox.load();
     answers.push(
-      answer({ value: [{ displayName: 'Red category', color: 'preset25' }] }),
-      answer({ value: [{ displayName: 'Red category' }] }),
-      answer({ value: [{ color: 'preset0' }] }),
+      answer({
+        value: [{ id: 'red', displayName: 'Red category', color: 'preset25' }],
+      }),
+      answer({ value: [{ id: 'red', displayName: 'Red category' }] }),
+      answer({ value: [{ id: 'red', color: 'preset0' }] }),
+      // A category a change could not name.
+      answer({ value: [{ displayName: 'Red category', color: 'preset0' }] }),
       answer({ categories: [] }),
       answer({}, 503),
       new Error('The request never left this device.'),
@@ -93,6 +108,7 @@ describe("reading a Microsoft mailbox's Outlook category list", () => {
       answer({}, 500),
     );
     for (const reason of [
+      'offline',
       'offline',
       'offline',
       'offline',
@@ -150,5 +166,169 @@ describe("reading a Microsoft mailbox's Outlook category list", () => {
       await expect(reading).resolves.toBeUndefined();
     }
     expect(requests).toHaveLength(2);
+  });
+});
+
+// Creating, recolouring and deleting a category, when the connection holds
+// `MailboxSettings.ReadWrite` (#3292).
+describe("changing a Microsoft mailbox's Outlook category list", () => {
+  const stored = (category: Readonly<Record<string, string>>, status = 200) =>
+    answer(
+      {
+        '@odata.context':
+          'https://graph.microsoft.com/v1.0/$metadata#users/outlook/masterCategories/$entity',
+        ...category,
+      },
+      status,
+    );
+  const expenses = {
+    id: 'bac262b7-485d-4739-b436-e31467d64fac',
+    displayName: 'Project expenses',
+  };
+
+  it("creates, recolours and deletes a category, and Graph's answer is what it stored", async () => {
+    expect.hasAssertions();
+    const { inbox, requests, changeAnswers, changes } = categoriesInbox();
+    await inbox.load();
+    changeAnswers.push(
+      stored({ ...expenses, color: 'preset9' }, 201),
+      stored({ ...expenses, color: 'Preset15' }),
+      { status: 204, body: '' },
+    );
+
+    await expect(
+      inbox.changeOutlookCategory({
+        displayName: 'Project expenses',
+        color: 'preset9',
+      }),
+    ).resolves.toStrictEqual({
+      kind: 'saved',
+      category: { ...expenses, color: 'preset9' },
+    });
+    await expect(
+      inbox.changeOutlookCategory({ category: expenses.id, color: 'preset15' }),
+    ).resolves.toStrictEqual({
+      kind: 'saved',
+      category: { ...expenses, color: 'preset15' },
+    });
+    await expect(
+      inbox.changeOutlookCategory({ category: expenses.id }),
+    ).resolves.toStrictEqual({ kind: 'deleted' });
+    // Each change goes to Graph as it is, and nothing is read first.
+    expect(changes).toStrictEqual([
+      { displayName: 'Project expenses', color: 'preset9' },
+      { category: expenses.id, color: 'preset15' },
+      { category: expenses.id },
+    ]);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('changes one category after another', async () => {
+    expect.hasAssertions();
+    const { inbox, changeAnswers, changes } = categoriesInbox();
+    await inbox.load();
+    const first = Promise.withResolvers<unknown>();
+    changeAnswers.push(first.promise, { status: 204, body: '' });
+    const recolour = inbox.changeOutlookCategory({
+      category: expenses.id,
+      color: 'preset1',
+    });
+    const deletion = inbox.changeOutlookCategory({ category: expenses.id });
+    await vi.waitFor(() => {
+      expect(changes).toHaveLength(1);
+    });
+    first.resolve(stored({ ...expenses, color: 'preset1' }));
+    await expect(recolour).resolves.toMatchObject({ kind: 'saved' });
+    await expect(deletion).resolves.toStrictEqual({ kind: 'deleted' });
+    expect(changes).toHaveLength(2);
+  });
+
+  it('says why Graph did not change it, and asks for mail again only when mail is refused', async () => {
+    expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue();
+    const { inbox, changeAnswers, changes } = categoriesInbox();
+    await inbox.load();
+    changeAnswers.push(
+      // A grant without MailboxSettings.ReadWrite; mail itself still works.
+      answer({ error: { code: 'ErrorAccessDenied' } }, 403),
+      // Graph refuses the change, or the category is gone.
+      answer({ error: { code: 'ErrorInvalidRequest' } }, 400),
+      answer({}, 404),
+      answer({}, 503),
+      new Error('The request never left this device.'),
+      // A success Graph did not answer as documented, or a category it did not describe.
+      stored({ ...expenses, color: 'preset9' }),
+      stored({ displayName: 'Project expenses', color: 'preset9' }, 201),
+    );
+    for (const reason of [
+      'permission',
+      'failed',
+      'failed',
+      'offline',
+      'offline',
+      'offline',
+      'offline',
+    ]) {
+      await expect(
+        inbox.changeOutlookCategory({
+          displayName: 'Project expenses',
+          color: 'preset9',
+        }),
+      ).resolves.toStrictEqual({ kind: 'unavailable', reason });
+    }
+    // A deletion is answered only by 204.
+    changeAnswers.push(answer({}, 200));
+    await expect(
+      inbox.changeOutlookCategory({ category: expenses.id }),
+    ).resolves.toStrictEqual({ kind: 'unavailable', reason: 'offline' });
+    expect(changes).toHaveLength(8);
+    expect(inbox.getSnapshot()).toMatchObject({ sync: 'current' });
+
+    changeAnswers.push(answer({}, 401));
+    await expect(
+      inbox.changeOutlookCategory({ category: expenses.id }),
+    ).resolves.toStrictEqual({ kind: 'unavailable', reason: 'authentication' });
+    expect(inbox.getSnapshot()).toMatchObject({ sync: 'authentication' });
+  });
+
+  it('changes nothing before the Inbox opens, or for a Gmail mailbox', async () => {
+    expect.hasAssertions();
+    const { inbox, changes } = categoriesInbox();
+    await expect(
+      inbox.changeOutlookCategory({ category: expenses.id }),
+    ).resolves.toBeUndefined();
+    expect(changes).toHaveLength(0);
+
+    const gmail = createInboxStore(createSyntheticGmail().native);
+    await gmail.load();
+    await expect(
+      gmail.changeOutlookCategory({ category: expenses.id }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('drops an answer after the Inbox closed, and sends no change it closed before', async () => {
+    expect.hasAssertions();
+    const { inbox, changeAnswers, changes } = categoriesInbox();
+    for (const [index, late] of [
+      { status: 204, body: '' },
+      answer({}, 403),
+    ].entries()) {
+      await inbox.load();
+      const { promise, resolve } = Promise.withResolvers<unknown>();
+      changeAnswers.push(promise);
+      const changing = inbox.changeOutlookCategory({ category: expenses.id });
+      const queued = inbox.changeOutlookCategory({
+        category: expenses.id,
+        color: 'none',
+      });
+      await vi.waitFor(() => {
+        expect(changes).toHaveLength(index + 1);
+      });
+      inbox.forget();
+      resolve(late);
+      await expect(changing).resolves.toBeUndefined();
+      await expect(queued).resolves.toBeUndefined();
+    }
+    expect(changes).toHaveLength(2);
   });
 });

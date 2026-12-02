@@ -1224,7 +1224,9 @@ describe('connected Gmail Inbox', () => {
     gmail.fail({ code: 'unavailable' });
     await act(connected.store().load);
     const list = within(screen.getByTestId('list-column'));
-    expect(list.getByText('1 account needs attention')).toBeVisible();
+    expect(
+      list.getByRole('button', { name: '1 account needs attention' }),
+    ).toBeVisible();
     expect(list.getByRole('button', { name: 'Try Again' })).toBeVisible();
     expect(
       within(screen.getByTestId('window-bar')).getByLabelText(
@@ -1233,7 +1235,9 @@ describe('connected Gmail Inbox', () => {
     ).toBeVisible();
     await fireEvent.press(list.getByRole('button', { name: 'Try Again' }));
     await waitFor(() => {
-      expect(list.queryByText('1 account needs attention')).toBeNull();
+      expect(
+        list.queryByRole('button', { name: '1 account needs attention' }),
+      ).toBeNull();
     });
   });
 
@@ -1753,7 +1757,9 @@ describe('connected Gmail Inbox', () => {
     // A failure replaces the progress with Try Again, above the saved mail.
     gmail.fail({ code: 'unavailable' });
     await act(store.load);
-    expect(screen.getByText('1 account needs attention')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: '1 account needs attention' }),
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Updating/u })).toBeNull();
     expect(
       screen.getByRole('header', { name: 'Saturday, by the river?' }),
@@ -1761,7 +1767,9 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     });
-    expect(screen.queryByText('1 account needs attention')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '1 account needs attention' }),
+    ).toBeNull();
   });
 
   it('lists each connection’s sync status from the capsule, where it is authorized or tried again on its own', async () => {
@@ -1831,7 +1839,9 @@ describe('connected Gmail Inbox', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('sync-status-details')).toBeNull();
     });
-    expect(screen.queryByText('1 account needs attention')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '1 account needs attention' }),
+    ).toBeNull();
   });
 
   it('pauses a Gmail connection at its usage limit until Gmail’s time, then offers one attempt without a time', async () => {
@@ -1857,7 +1867,9 @@ describe('connected Gmail Inbox', () => {
     const capsule = await screen.findByRole('button', {
       name: /^Gmail paused, until \d{1,2}:\d{2}/u,
     });
-    expect(screen.queryByText('1 account needs attention')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '1 account needs attention' }),
+    ).toBeNull();
     // Paused is not offline: the heading keeps its unread count.
     expect(screen.queryByText('Offline')).toBeNull();
     expect(
@@ -2045,7 +2057,7 @@ describe('connected Gmail Inbox', () => {
     gmail.fail({ code: 'unavailable' });
     await pull();
     await expect(
-      screen.findByText('1 account needs attention'),
+      screen.findByRole('button', { name: '1 account needs attention' }),
     ).resolves.toBeVisible();
     expect(screen.getByText('Arrives with the pull')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Try Again' })).toBeVisible();
@@ -2077,7 +2089,9 @@ describe('connected Gmail Inbox', () => {
       const fail = async () => {
         imap.server.failure = 'offline';
         await act(inbox.load);
-        expect(screen.getByText('1 account needs attention')).toBeVisible();
+        expect(
+          screen.getByRole('button', { name: '1 account needs attention' }),
+        ).toBeVisible();
         imap.server.failure = undefined;
       };
 
@@ -2091,7 +2105,9 @@ describe('connected Gmail Inbox', () => {
         screen.findByText('Filed with the pull'),
       ).resolves.toBeVisible();
       await waitFor(() => {
-        expect(screen.queryByText('1 account needs attention')).toBeNull();
+        expect(
+          screen.queryByRole('button', { name: '1 account needs attention' }),
+        ).toBeNull();
       });
 
       await fail();
@@ -2105,7 +2121,9 @@ describe('connected Gmail Inbox', () => {
         screen.findByText('Filed after Try Again'),
       ).resolves.toBeVisible();
       await waitFor(() => {
-        expect(screen.queryByText('1 account needs attention')).toBeNull();
+        expect(
+          screen.queryByRole('button', { name: '1 account needs attention' }),
+        ).toBeNull();
       });
     } finally {
       await cleanup();
@@ -2871,14 +2889,14 @@ describe('connected Gmail Inbox', () => {
         { name: 'Updating 1 account · 79%' },
         { timeout: 3000 },
       ),
-    ).resolves.toHaveProp('accessibilityValue', { min: 0, max: 100, now: 79 });
+    ).resolves.toHaveProp('accessibilityValue', { text: '79%' });
     // The failed read pauses the download, so the capsule asks for attention instead of progress.
     await act(async () => {
       release();
       await Promise.resolve();
     });
     await expect(
-      screen.findByText('1 account needs attention'),
+      screen.findByRole('button', { name: '1 account needs attention' }),
     ).resolves.toBeVisible();
     expect(screen.queryByRole('button', { name: /^Updating/u })).toBeNull();
     await act(async () => {
@@ -2895,7 +2913,9 @@ describe('connected Gmail Inbox', () => {
       },
       { timeout: 3000 },
     );
-    expect(screen.queryByText('1 account needs attention')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '1 account needs attention' }),
+    ).toBeNull();
   });
 
   it('keeps a paused history download in Attention when metadata refresh loses authorization', async () => {
@@ -2907,10 +2927,12 @@ describe('connected Gmail Inbox', () => {
     gmail.deliver({ subject: 'Cached Inbox message' });
     gmail.failPage('200', { code: 'unavailable' });
     const connected = await renderConnected(gmail.native);
-    await screen.findByText('1 account needs attention');
+    await screen.findByRole('button', { name: '1 account needs attention' });
     gmail.fail({ status: 401 });
     await act(connected.store().load);
-    expect(screen.getByText('1 account needs attention')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: '1 account needs attention' }),
+    ).toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Allow Gmail Access' }),
     ).toBeVisible();
@@ -2918,7 +2940,9 @@ describe('connected Gmail Inbox', () => {
       screen.getByRole('button', { name: 'Allow Gmail Access' }),
     );
     await waitFor(() => {
-      expect(screen.queryByText('1 account needs attention')).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: '1 account needs attention' }),
+      ).toBeNull();
     });
     expect(screen.getByText('Cached Inbox message')).toBeVisible();
   });

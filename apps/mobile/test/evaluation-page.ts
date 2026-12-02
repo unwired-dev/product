@@ -2,7 +2,7 @@ import { ok } from 'node:assert/strict';
 
 import type {
   Asset,
-  SemanticDocument,
+  TableDocument,
 } from '@private-email/mail-core/semantic-document';
 
 import { commandScript } from '@private-email/draft-editor/messages';
@@ -89,9 +89,11 @@ export function simulatedPage(
       // An earlier revision, for a report WebKit delivers late.
       revision?: number;
       frozen?: boolean;
-      document?: SemanticDocument;
+      document?: TableDocument;
       attachments?: readonly Asset[];
       selection?: Readonly<{ start: number; end: number }>;
+      // The selection is in a table.
+      table?: true;
       marks?: readonly string[];
       kind?: string;
       indents?: Readonly<{ outdent: boolean; indent: boolean }>;

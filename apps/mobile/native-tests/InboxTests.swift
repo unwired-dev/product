@@ -819,7 +819,7 @@ final class InboxTests: XCTestCase {
         .completed)
       app.buttons["Reply"].tap()
       let actions = app.scrollViews.containing(.button, identifier: "Reply All").firstMatch
-      let move = actions.buttons["Folders"]
+      let move = actions.buttons["Move to…"]
       XCTAssertTrue(move.waitForExistence(timeout: 10))
       move.tap()
       XCTAssertTrue(
@@ -5521,6 +5521,12 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Delete Draft"].frame.intersects(closeFrame))
     XCTAssertFalse(app.textFields["Type a command"].exists)
     attachScreen("Composer sheet asks before closing", of: app, to: self)
+    // #3270: a swipe released early from an answer presses nothing and keeps the question.
+    let answer = settledFrame(of: save)
+    swipeReleasedEarly(
+      from: save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: save), answer)
+    XCTAssertTrue(app.buttons["Delete Draft"].isHittable)
     // Keep Editing, outside the question, keeps the sheet and its text.
     app.buttons["Keep Editing"].tap()
     XCTAssertTrue(save.waitForNonExistence(timeout: 10))
@@ -5782,6 +5788,67 @@ final class InboxTests: XCTestCase {
     waitUntil({ body.value as? String == nested }, timeout: 60)
   }
 
+  // #3282: the Recipient Suggestions rows are system buttons. A drag that starts on a row adds
+  // nobody, and in iPhone's sheet keeps the sheet; a tap adds the person and keeps To focused with
+  // the keyboard up. In the body, a tap on the @ menu's row writes the name.
+  func testRecipientSuggestions() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    app.buttons["New Message"].tap()
+    let composer = app.otherElements["composer-overlay"]
+    let to = app.textFields["To"]
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(to) { self.hasFocus(to) }
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    type("ro", into: to)
+    let rowan = app.buttons["Rowan Hale, rowan@example.invalid"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    attachScreen("Recipient Suggestions", of: app, to: self)
+    let added = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale")).firstMatch
+    let rest = settledFrame(of: composer)
+    swipeReleasedEarly(from: rowan.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), rest)
+    XCTAssertFalse(added.exists)
+    XCTAssertFalse(app.buttons["Save Draft"].exists)
+    XCTAssertEqual(to.value as? String, "ro")
+    XCTAssertTrue(rowan.waitForExistence(timeout: 10))
+    rowan.tap()
+    XCTAssertTrue(added.waitForExistence(timeout: 10))
+    XCTAssertFalse(rowan.exists)
+    XCTAssertTrue(keyboard.exists)
+    XCTAssertTrue(hasFocus(to))
+    attachScreen("Recipient Suggestion added", of: app, to: self)
+    // XCUITest cannot type into the multiline body; hardware key presses reach it. A key the field
+    // drops while it re-renders is pressed once more (#1510).
+    let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+      .firstMatch
+    focus(body) { !self.hasFocus(to) }
+    for key in "Hi @ro" {
+      let before = body.value as? String
+      let changed = NSPredicate { _, _ in body.value as? String != before }
+      for _ in 0..<2 where body.value as? String == before {
+        press(String(key), in: app)
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: 5)
+      }
+    }
+    let mention = app.buttons["Rowan Hale, rowan@example.invalid, in To"]
+    XCTAssertTrue(mention.waitForExistence(timeout: 30))
+    attachScreen("Body Recipient Suggestions", of: app, to: self)
+    mention.tap()
+    waitUntil({ !mention.exists && body.value as? String == "Hi Rowan Hale" }, timeout: 30)
+  }
+
   // #2656: a / first in a body block opens the Slash Command Menu's Basic Blocks; Escape closes it,
   // typing filters them, Down and Return apply a heading and one Undo restores the typed text.
   func testSlashMenu() throws {
@@ -5825,6 +5892,15 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(row(name).exists, name)
     }
     attachScreen("Slash Command Menu", of: app, to: self)
+    // #3286: the rows are system buttons. A drag that starts on one and is released early chooses
+    // nothing, and in iPhone's sheet keeps the sheet.
+    let composer = app.otherElements["composer-overlay"]
+    let rest = settledFrame(of: composer)
+    swipeReleasedEarly(
+      from: row("Heading 1").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+    XCTAssertEqual(settledFrame(of: composer), rest)
+    XCTAssertTrue(menu.exists)
+    XCTAssertEqual(body.value as? String, "Hi\n/")
     // Command-period reaches key commands as Escape on the simulator (#1396); it closes the menu
     // and keeps the /, and a / first on the next line opens it again. A synthesized Delete does not
     // edit the body, so deleting the / is left to Jest.
@@ -5837,8 +5913,13 @@ final class InboxTests: XCTestCase {
     attachScreen("Slash Command Menu filtered", of: app, to: self)
     app.typeKey(.downArrow, modifierFlags: [])
     waitUntil({ row("Heading 2").isSelected }, timeout: 60)
-    press("\n", in: app)
+    // A tap takes the row and leaves the body focused with the keyboard up (#3286).
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists)
+    row("Heading 2").tap()
     waitUntil({ !menu.exists && body.value as? String == "Hi\n/\n" }, timeout: 60)
+    XCTAssertTrue(hasFocus(body))
+    XCTAssertTrue(keyboard.exists)
     attachScreen("Heading 2 from the Slash Command Menu", of: app, to: self)
     formatControl("Undo", in: app).tap()
     waitUntil({ body.value as? String == "Hi\n/\n/he" }, timeout: 60)
@@ -5972,6 +6053,9 @@ final class InboxTests: XCTestCase {
     waitUntil({ !row("Text").exists && row("Heading 2").exists }, timeout: 60)
     row("Heading 2").tap()
     waitUntil({ !menu.exists && !self.webText("/he", in: app).exists }, timeout: 60)
+    // The body keeps focus and the keyboard after the tap (#3286).
+    XCTAssertTrue(hasFocus(body))
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
     formatControl("Undo", in: app).tap()
     XCTAssertTrue(webText("/he", in: app).waitForExistence(timeout: 60))
     XCTAssertFalse(menu.exists)

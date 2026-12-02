@@ -1516,6 +1516,8 @@
     "templates": {
       "menu": "Templates",
       "insert": "Insert Template",
+      "unavailable": "Templates unavailable",
+      "tryAgain": "Try Again",
       "subject": "Subject: {{subject}}",
       "bodyOnly": "No subject · body only",
       "newFromMessage": "New Template from This Message…",
@@ -1560,6 +1562,11 @@
     "notReturnedShort": "Couldn’t return the message to Drafts.",
     "tryAgain": "Try Again",
     "inSent": "{{subject}} is in Sent.",
+    "notice": {
+      "failed": "Message wasn’t sent",
+      "unknown": "Sending status unknown",
+      "view": "View in Outbox"
+    },
     "invitation": {
       "response": "Invitation response · {{choice}}",
       "waiting": "Undo available. Waiting to send.",

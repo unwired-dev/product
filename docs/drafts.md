@@ -474,13 +474,14 @@ numbered lists restart around it as around any other block.
 Drafts store tables between their blocks
 ([#2857](https://github.com/unwired-dev/product/issues/2857)), with header cells,
 merged cells and the formatting in cells, through encrypted save and reopen; a
-table cell holds no Inline Image. The composers do not show tables yet: they edit
-the Draft's text without its tables, and each table stays between the unchanged
-blocks around it, or after the edit that replaced them, so no edit removes one.
-Editing tables in the composers follows in later #1268 slices, as the
-[table-editing plan](architecture/draft-table-editing.md) orders them; the
-[Tiptap page](draft-editor-evaluation.md#formatting-and-history) edits them since
-[#2858](https://github.com/unwired-dev/product/issues/2858).
+table cell holds no Inline Image. The production composers do not show tables yet:
+they edit the Draft's text without its tables, and each table stays between the
+unchanged blocks around it, or after the edit that replaced them, so no edit
+removes one. The composers on the
+[Tiptap page](draft-editor-evaluation.md#formatting-and-history) open, edit and
+save them since [#3268](https://github.com/unwired-dev/product/issues/3268).
+Editing tables in the production composers follows in later #1268 slices, as the
+[table-editing plan](architecture/draft-table-editing.md) orders them.
 
 A Draft can carry a signature
 ([#2024](https://github.com/unwired-dev/product/issues/2024)): a Semantic Message
@@ -558,7 +559,11 @@ it by the rules above. New Template from This Message… asks for a name in a sh
 and saves the Draft's subject and body, without recipients or files, as a new
 template of the Draft's Profile; the Draft does not change. A blank name, a body
 with an Inline Image or a table, or a write storage refuses saves nothing, and a sheet says
-why. The composer reads the templates when it opens and after it saves one.
+why. The composer reads the templates when it opens and after it saves one. A read
+that fails keeps the Profile's last list; when there is none, as while storage is
+locked, the menu's heading says Templates unavailable and Try Again reads them again
+([#2048](https://github.com/unwired-dev/product/issues/2048)), so the Profile never
+looks as if it had no templates.
 
 On iPhone the Add files menu ends with Insert Template…, and on iPad the format
 bar ends with the Templates button

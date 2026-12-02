@@ -29,7 +29,11 @@ The page receives the opened body before its script runs and reports its revisio
 display selection, active marks, block kind and history availability after every
 transaction, including an initial ready update. It includes the whole body after
 each authored edit. The shared message decoder validates every update, including
-its optional body, against Effect Schema; a malformed message changes nothing. The page never receives encryption
+its optional body, against Effect Schema; a malformed message changes nothing. Its
+selection counts the Draft's text without its tables, as `textOf` gives it, and
+`table` says the selection is a table, is in cells or has an end in one, which those
+offsets cannot name. Host edits replace that text with `withText`, which keeps the
+tables in place. The page never receives encryption
 keys, account identifiers or other Drafts.
 
 Before Close, Save or Send inspects the Draft, the host makes the page read-only

@@ -5,13 +5,13 @@ import type { Asset, Link } from '@private-email/mail-core/semantic-document';
 import type { ReactNode, RefObject } from 'react';
 import type { ViewInstance } from 'react-native';
 
+import { linkAt } from '@private-email/draft-editor/messages';
 import {
   canRewrite,
   canSuggestReply,
 } from '@private-email/mail-core/assistance';
 import {
   clip,
-  editableLinkAt,
   selectedText,
   textOf,
 } from '@private-email/mail-core/semantic-document';
@@ -136,6 +136,7 @@ function WritingTools({
   const menu = (
     <MenuButton
       accessibilityLabel={t('drafts.writingTools')}
+      disabled={page.table === true}
       alignMenuToRowEnd={iphone && !popover}
       sections={[
         {
@@ -327,7 +328,7 @@ export function PadFormatBar({
           <LinkEditor
             state={linkEditor}
             disabled={false}
-            link={editableLinkAt(textOf(draft.body), page.selection)}
+            link={linkAt(draft.body, page)}
             popover
             {...(lists === undefined
               ? {}

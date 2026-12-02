@@ -239,6 +239,18 @@ and fails as that read does: a 403 answers unavailable with the reason
 `permission` and leaves the Inbox as it is. Gmail and IMAP mailboxes have no
 category list.
 
+The open Inbox's `changeOutlookCategory()` changes that list
+([#3292](https://github.com/unwired-dev/product/issues/3292)): it creates a
+category with a name and colour preset, gives one a new colour preset, or deletes
+one, each named by the ID the read answers. Graph can't rename a category, so
+nothing does. Each change waits for the one before it, nothing is read first, and
+the answer is the category as Microsoft stored it, or its deletion. Deleting a
+category writes only the list, not any message's categories. A change needs
+`MailboxSettings.ReadWrite`: a 403 answers unavailable with the reason
+`permission` and leaves the Inbox as it is. A change Microsoft refuses, or one
+for a category that's gone, answers unavailable. A change waiting when the
+Inbox closes isn't sent.
+
 Online search covers every folder of each Microsoft mailbox beside Gmail's.
 Microsoft orders its results by sent time and returns up to 1,000 matches; the
 Inbox lists all returned results newest first.

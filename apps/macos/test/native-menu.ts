@@ -9,6 +9,7 @@ interface Item {
   readonly symbol?: string;
   readonly checked?: boolean;
   readonly disabled?: boolean;
+  readonly header?: boolean;
   readonly destructive?: boolean;
   readonly monogram?: Readonly<{
     color: string;

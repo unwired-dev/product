@@ -470,6 +470,8 @@ export function createHost(
         native().gmailSaveVacation(vacation, mailbox),
       graphSaveAutomaticReplies: (automaticReplies, mailbox) =>
         native().graphSaveAutomaticReplies(automaticReplies, mailbox),
+      graphChangeCategory: (change, mailbox) =>
+        native().graphChangeCategory(change, mailbox),
       gmailSend: (message, mailbox) =>
         observe('send', 'send-failed', () =>
           native().gmailSend(message, mailbox),

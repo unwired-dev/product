@@ -82,6 +82,8 @@ export function syntheticConnections(
         automaticReplies,
         mailbox,
       ) ?? missing(),
+    graphChangeCategory: (change, mailbox) =>
+      of(mailbox.connection)?.graphChangeCategory(change, mailbox) ?? missing(),
     gmailSend: (message, mailbox) =>
       of(mailbox.connection)?.gmailSend(message, mailbox) ?? missing(),
     graphSend: (message, mailbox) =>

@@ -434,7 +434,7 @@ export const kindAt = ($position: ResolvedPos): BlockKind => {
 // Where each semantic line starts in the editor and in the composer's display text, and its text
 // length. The display text joins blocks with line breaks and shows list items after their marker
 // (`displayOf` in mail-core): nested items after their level's indent, numbered items counting
-// per level from one. Offsets inside a
+// per level from one. It leaves tables out, as `textOf` does. Offsets inside a
 // textblock count code units, and an Inline Image counts one, as its character does.
 export type Line = Readonly<{
   editor: number;
@@ -458,7 +458,7 @@ export const linesOfDocument = (doc: Node): Line[] => {
   > = [];
   doc.descendants((node, position) => {
     if (!node.isTextblock) {
-      return true;
+      return node.type.name !== 'table';
     }
     const $position = doc.resolve(position + 1);
     blocks.push({

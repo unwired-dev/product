@@ -50,6 +50,12 @@ import type {
   ViewStyle,
 } from 'react-native';
 
+import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  accessibilityAddTraits,
+  buttonStyle,
+  accessibilityLabel as spokenLabel,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   canRewrite,
   canSuggestReply,
@@ -162,6 +168,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -425,6 +432,8 @@ const styles = StyleSheet.create({
   // A docked reply's text starts 13.8pt beneath its format bar and its fields meet its footer.
   dockedContent: { paddingBottom: 0 },
   dockedBody: { paddingTop: spacing.m * ipadListScale },
+  // Its Writing tools card still sits 23pt beneath the format bar, 16.1pt above its text.
+  dockedReview: { marginBottom: (14 - spacing.m) * ipadListScale },
   dockedFormatBar: { height: 36 * ipadListScale },
   bar: {
     flexDirection: 'row',
@@ -435,7 +444,6 @@ const styles = StyleSheet.create({
   notice: { ...textStyles.subheadline },
   // Why Send waits for a file still importing, above the body.
   waiting: { ...textStyles.footnote },
-  review: { paddingHorizontal: fieldInset, paddingTop: spacing.m },
   body: {
     ...textStyles.body,
     minHeight: 160,
@@ -704,10 +712,19 @@ export const layoutStyles = {
     // inset, 8pt below From.
     assetProgress: { width: 144, marginTop: 2 },
     waiting: { marginHorizontal: inset - fieldInset, marginTop: 4 },
+    // A Writing tools card at the body's inset, 12pt beneath From with the notices' 8pt.
+    review: { paddingHorizontal: inset, paddingTop: spacing.xs },
   }),
   // The New Message card's text starts 23pt down and its fields end 6.9pt above its edge.
   regular: StyleSheet.create({
     content: { flexGrow: 1, paddingBottom: 6 * ipadListScale },
+    // A Writing tools card where the text starts, with the text 16.1pt beneath it, as the frames
+    // place the Mac's card at 1.15×.
+    review: {
+      paddingHorizontal: padInset,
+      paddingTop: 20 * ipadListScale,
+      marginBottom: (14 - 20) * ipadListScale,
+    },
     body: {
       flexGrow: 1,
       paddingTop: 20 * ipadListScale,
@@ -1172,6 +1189,9 @@ function SuggestionMenu({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
+  // A text size changed while the menu shows keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   const none = sections.recent.length + sections.contacts.length === 0;
   const Rows = scroll === undefined ? View : ScrollView;
   // Where each row of the scrolling menu ends, by query and address, so it scrolls as far as the
@@ -1265,16 +1285,13 @@ function SuggestionMenu({
                       : colors.accentFill,
                   };
                 }
+                // The system button, with the row as its label (#3282). SwiftUI runs the press,
+                // outside React Native's responder system; claiming the touch keeps the field
+                // focused in the composer's scroll view, as the shared Button does.
                 return (
-                  <Pressable
+                  <View
                     key={recipient.address}
-                    accessibilityLabel={
-                      role === undefined
-                        ? label
-                        : t('drafts.suggestions.inRole', { label, role })
-                    }
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: chosen }}
+                    onStartShouldSetResponder={() => true}
                     {...(scroll === undefined
                       ? {}
                       : {
@@ -1285,63 +1302,93 @@ function SuggestionMenu({
                               reveal(end);
                             }
                           },
-                        })}
-                    onPress={() => {
-                      onAccept(recipient);
-                    }}
-                    style={({ pressed }) => [
-                      styles.suggestion,
-                      sized.suggestion,
-                      monograms && styles.monogramSuggestion,
-                      pressed
-                        ? { backgroundColor: colors.accentSelectionSubtle }
-                        : null,
-                      highlight,
-                    ]}>
-                    {monograms ? (
-                      <Monogram name={recipient.name ?? recipient.address} />
-                    ) : (
-                      <SFSymbol
-                        name="person.fill"
-                        color={secondary}
-                        size={size === 'regular' ? 11 * ipadListScale : 13}
-                      />
-                    )}
-                    <View style={styles.suggestionText}>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.suggestionName,
-                          sized.suggestionName,
-                          { color: primary },
+                        })}>
+                    <Host
+                      key={fontScale}
+                      // The host's own safe area inset would narrow the button inside the row.
+                      ignoreSafeArea="all"
+                      matchContents={{ vertical: true }}>
+                      <SwiftUIButton
+                        onPress={() => {
+                          onAccept(recipient);
+                        }}
+                        modifiers={[
+                          buttonStyle('plain'),
+                          spokenLabel(
+                            role === undefined
+                              ? label
+                              : t('drafts.suggestions.inRole', { label, role }),
+                          ),
+                          ...(chosen
+                            ? [accessibilityAddTraits(['isSelected'])]
+                            : []),
                         ]}>
-                        {recipient.name ?? recipient.address}
-                      </Text>
-                      {recipient.name === undefined ? null : (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.suggestionAddress,
-                            sized.suggestionAddress,
-                            monograms && styles.monogramAddress,
-                            { color: secondary },
-                          ]}>
-                          {recipient.address}
-                        </Text>
-                      )}
-                    </View>
-                    {role === undefined ? null : (
-                      <Text
-                        style={[
-                          monograms
-                            ? styles.monogramAddress
-                            : [styles.suggestionName, sized.suggestionName],
-                          { color: secondary },
-                        ]}>
-                        {role}
-                      </Text>
-                    )}
-                  </Pressable>
+                        <RNHostView
+                          boundedByHost
+                          matchContents={{ vertical: true }}>
+                          <View
+                            accessibilityElementsHidden
+                            style={[
+                              styles.suggestion,
+                              sized.suggestion,
+                              monograms && styles.monogramSuggestion,
+                              highlight,
+                            ]}>
+                            {monograms ? (
+                              <Monogram
+                                name={recipient.name ?? recipient.address}
+                              />
+                            ) : (
+                              <SFSymbol
+                                name="person.fill"
+                                color={secondary}
+                                size={
+                                  size === 'regular' ? 11 * ipadListScale : 13
+                                }
+                              />
+                            )}
+                            <View style={styles.suggestionText}>
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.suggestionName,
+                                  sized.suggestionName,
+                                  { color: primary },
+                                ]}>
+                                {recipient.name ?? recipient.address}
+                              </Text>
+                              {recipient.name === undefined ? null : (
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.suggestionAddress,
+                                    sized.suggestionAddress,
+                                    monograms && styles.monogramAddress,
+                                    { color: secondary },
+                                  ]}>
+                                  {recipient.address}
+                                </Text>
+                              )}
+                            </View>
+                            {role === undefined ? null : (
+                              <Text
+                                style={[
+                                  monograms
+                                    ? styles.monogramAddress
+                                    : [
+                                        styles.suggestionName,
+                                        sized.suggestionName,
+                                      ],
+                                  { color: secondary },
+                                ]}>
+                                {role}
+                              </Text>
+                            )}
+                          </View>
+                        </RNHostView>
+                      </SwiftUIButton>
+                    </Host>
+                  </View>
                 );
               })}
             </Fragment>
@@ -2231,12 +2278,20 @@ export function DraftAssets({
   );
 }
 
-// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown.
-function QuotedText({ quoted }: { readonly quoted: SemanticDocument }) {
+// A reply's or forward's quoted correspondence, read-only beneath the authored body when shown;
+// nothing for a Draft without any.
+export function QuotedText({
+  quoted,
+}: {
+  readonly quoted: SemanticDocument | undefined;
+}) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [shown, setShown] = useState(false);
   const sized = layoutStyles[use(ComposerLayoutContext).size];
+  if (quoted === undefined) {
+    return null;
+  }
   return (
     <View style={[styles.quoted, sized.quoted]}>
       <Action
@@ -2578,6 +2633,53 @@ export function CloseButton({
   );
 }
 
+// One answer of the Close question: the system button, with the filled capsule as its label. A text
+// size or window width changed while it shows keeps the hosted label's old size; a fresh host
+// measures it again.
+function CloseChoice({
+  label,
+  destructive = false,
+  onPress,
+}: {
+  readonly label: string;
+  readonly destructive?: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { fontScale, width } = useWindowDimensions();
+  return (
+    <Host
+      key={`${fontScale} ${width}`}
+      ignoreSafeArea="all"
+      matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        role={destructive ? 'destructive' : 'default'}
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), spokenLabel(label)]}>
+        <RNHostView
+          boundedByHost
+          matchContents={{ vertical: true }}>
+          <View
+            accessibilityElementsHidden
+            style={[styles.closeChoice, { backgroundColor: colors.fillQuiet }]}>
+            <Text
+              style={[
+                styles.closeChoiceText,
+                {
+                  color: destructive
+                    ? colors.statusDestructive
+                    : colors.textPrimary,
+                },
+              ]}>
+              {label}
+            </Text>
+          </View>
+        </RNHostView>
+      </SwiftUIButton>
+    </Host>
+  );
+}
+
 // Delete Draft and Save Draft open over the header's Close (`anchor`) and grow out of it, as a
 // system menu does; a tap outside them (Keep Editing) keeps editing.
 export function CloseQuestion({
@@ -2594,12 +2696,17 @@ export function CloseQuestion({
   readonly onCancel: () => void;
 }) {
   const { t } = useLocalization();
-  const colors = usePalette();
   const layer = useRef<ViewInstance>(null);
+  const settled = useRef(false);
   const [at, setAt] = useState<Readonly<{ left: number; top: number }>>();
+  const [opened, setOpened] = useState(false);
+  if (opened && !open) {
+    setOpened(false);
+  }
   // Measured as it opens, so the panel covers Close wherever its header placed it.
   useLayoutEffect(() => {
     if (open) {
+      settled.current = false;
       anchor.current?.measureInWindow((x, y) => {
         layer.current?.measureInWindow((left, top) => {
           setAt({ left: x - left, top: y - top });
@@ -2607,36 +2714,21 @@ export function CloseQuestion({
       });
     }
   }, [anchor, open]);
-  const choice = (label: string, destructive: boolean, onPress: () => void) => (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.closeChoice,
-        {
-          // The selection tint lowers destructive text below AA contrast.
-          backgroundColor:
-            pressed && !destructive
-              ? colors.accentSelectionSubtle
-              : colors.fillQuiet,
-        },
-      ]}>
-      <Text
-        style={[
-          styles.closeChoiceText,
-          {
-            color: destructive ? colors.statusDestructive : colors.textPrimary,
-          },
-        ]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
+  // The first answer settles the question at once: a press delivered with it, or as it closes,
+  // does nothing.
+  const answer = (run: () => void) => {
+    if (open && !settled.current) {
+      settled.current = true;
+      run();
+    }
+  };
   return (
     <View
       ref={layer}
       accessibilityViewIsModal={open}
-      onAccessibilityEscape={onCancel}
+      onAccessibilityEscape={() => {
+        answer(onCancel);
+      }}
       pointerEvents={open ? 'auto' : 'none'}
       style={styles.closeQuestion}>
       {open ? (
@@ -2644,13 +2736,17 @@ export function CloseQuestion({
         <Pressable
           accessibilityLabel={t('drafts.keepEditing')}
           accessibilityRole="button"
-          onPress={onCancel}
+          onPress={() => {
+            answer(onCancel);
+          }}
           style={StyleSheet.absoluteFill}
         />
       ) : null}
       <View
         accessibilityRole="menu"
-        accessibilityElementsHidden={!open}
+        // SwiftUI keeps the frame accessibility first reads, and the panel's scale never updates it:
+        // read while it grows, Save Draft's would lie on Delete Draft.
+        accessibilityElementsHidden={!opened}
         pointerEvents="box-none"
         style={[styles.closeQuestionPlace, at]}>
         <GlassPanel
@@ -2659,9 +2755,23 @@ export function CloseQuestion({
           // Grows out of Close's centre, 22pt into the panel's corner.
           origin="22px 22px"
           from={0.2}
+          onOpened={() => {
+            setOpened(true);
+          }}
           style={styles.closeQuestionPanel}>
-          {choice(t('drafts.deleteDraft'), true, onDelete)}
-          {choice(t('drafts.saveDraft'), false, onSave)}
+          <CloseChoice
+            destructive
+            label={t('drafts.deleteDraft')}
+            onPress={() => {
+              answer(onDelete);
+            }}
+          />
+          <CloseChoice
+            label={t('drafts.saveDraft')}
+            onPress={() => {
+              answer(onSave);
+            }}
+          />
         </GlassPanel>
       </View>
     </View>
@@ -3116,8 +3226,13 @@ const titleStyles = {
   card: styles.regularTitle,
   docked: [styles.regularTitle, styles.leadingTitle],
 } as const;
-// A docked reply's tighter body, fields and format bar.
-const sharedParts = { content: null, body: null, formatBar: null } as const;
+// A docked reply's tighter body, fields, format bar and Writing tools card.
+const sharedParts = {
+  content: null,
+  body: null,
+  formatBar: null,
+  review: null,
+} as const;
 const partStyles = {
   compact: sharedParts,
   card: sharedParts,
@@ -3125,6 +3240,7 @@ const partStyles = {
     content: styles.dockedContent,
     body: styles.dockedBody,
     formatBar: styles.dockedFormatBar,
+    review: styles.dockedReview,
   },
 } as const;
 
@@ -4369,6 +4485,9 @@ export function SlashMenuPanel({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
+  // A text size changed while the menu shows keeps a hosted row's old height; a fresh host
+  // measures the row again.
+  const { fontScale } = useWindowDimensions();
   const list = useRef<ScrollViewInstance>(null);
   const rowEnds = useRef(new Map<SlashCommand, number>());
   // Scrolls as far as the highlighted row needs to show, as the highlight moves or its row lays out.
@@ -4465,61 +4584,82 @@ export function SlashMenuPanel({
                       : colors.accentFill,
                   };
                 }
+                // The system button, with the row as its label (#3286). SwiftUI runs the press,
+                // outside React Native's responder system; claiming the touch keeps the body
+                // focused in the composer's scroll view, as the shared Button does.
                 return (
-                  <Pressable
+                  <View
                     key={kind}
-                    accessibilityLabel={titleOf(kind)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: chosen }}
+                    onStartShouldSetResponder={() => true}
                     onLayout={({ nativeEvent: { layout } }) => {
                       const end = layout.y + layout.height;
                       rowEnds.current.set(kind, end);
                       if (kind === shown.active) {
                         reveal(end);
                       }
-                    }}
-                    onPress={() => {
-                      onChoose(kind);
-                    }}
-                    style={({ pressed }) => [
-                      styles.suggestion,
-                      styles.slashRow,
-                      pressed
-                        ? {
-                            backgroundColor: colors.accentSelectionSubtle,
-                          }
-                        : null,
-                      highlight,
-                    ]}>
-                    <View
-                      style={[
-                        styles.slashIcon,
-                        kind === 'translate' ? styles.slashTranslateIcon : null,
-                      ]}>
-                      {glyph ? (
-                        <Text style={[styles.slashGlyph, { color: ink }]}>
-                          {icon}
-                        </Text>
-                      ) : null}
-                      {glyph || icon === '' ? null : (
-                        <SFSymbol
-                          name={icon}
-                          color={ink}
-                          // The translate symbol is wide: this draws it as wide as the frames' symbols.
-                          size={kind === 'translate' ? 9.5 : 15}
-                        />
-                      )}
-                    </View>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.suggestionName,
-                        sized.suggestionName,
-                        { flex: 1, color: ink },
-                      ]}>
-                      {titleOf(kind)}
-                    </Text>
-                  </Pressable>
+                    }}>
+                    <Host
+                      key={fontScale}
+                      // The host's own safe area inset would narrow the button inside the row.
+                      ignoreSafeArea="all"
+                      matchContents={{ vertical: true }}>
+                      <SwiftUIButton
+                        onPress={() => {
+                          onChoose(kind);
+                        }}
+                        modifiers={[
+                          buttonStyle('plain'),
+                          spokenLabel(titleOf(kind)),
+                          ...(chosen
+                            ? [accessibilityAddTraits(['isSelected'])]
+                            : []),
+                        ]}>
+                        <RNHostView
+                          boundedByHost
+                          matchContents={{ vertical: true }}>
+                          <View
+                            accessibilityElementsHidden
+                            style={[
+                              styles.suggestion,
+                              styles.slashRow,
+                              highlight,
+                            ]}>
+                            <View
+                              style={[
+                                styles.slashIcon,
+                                kind === 'translate'
+                                  ? styles.slashTranslateIcon
+                                  : null,
+                              ]}>
+                              {glyph ? (
+                                <Text
+                                  style={[styles.slashGlyph, { color: ink }]}>
+                                  {icon}
+                                </Text>
+                              ) : null}
+                              {glyph || icon === '' ? null : (
+                                <SFSymbol
+                                  name={icon}
+                                  color={ink}
+                                  // The translate symbol is wide: this draws it as wide as the frames' symbols.
+                                  size={kind === 'translate' ? 9.5 : 15}
+                                />
+                              )}
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.suggestionName,
+                                sized.suggestionName,
+                                { flex: 1, color: ink },
+                              ]}>
+                              {titleOf(kind)}
+                            </Text>
+                          </View>
+                        </RNHostView>
+                      </SwiftUIButton>
+                    </Host>
+                  </View>
                 );
               })}
             </Fragment>
@@ -6183,7 +6323,7 @@ function Editor({
               }}
             />
             {captured === undefined ? null : (
-              <View style={styles.review}>
+              <View style={[sized.review, parts.review]}>
                 <CapturedAssistance
                   key={captured.id}
                   captured={captured}
@@ -6198,7 +6338,7 @@ function Editor({
               </View>
             )}
             {dropped === undefined ? null : (
-              <View style={styles.review}>
+              <View style={[sized.review, parts.review]}>
                 <DroppedAssistance
                   purpose={dropped}
                   rewritable={canRewrite(draft.body, selection)}
@@ -6339,9 +6479,7 @@ function Editor({
               reserve={menuReserve}
               onChoose={chooseBlock}
             />
-            {draft.quoted === undefined ? null : (
-              <QuotedText quoted={draft.quoted} />
-            )}
+            <QuotedText quoted={draft.quoted} />
             <View style={below.afterQuoted} />
             <DraftAssets
               draft={draft}

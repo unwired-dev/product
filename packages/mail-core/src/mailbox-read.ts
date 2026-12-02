@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-import type { GraphChange } from './microsoft-graph.ts';
+import type { GraphCategoryChange, GraphChange } from './microsoft-graph.ts';
 import type {
   DraftFile,
   MessageSegment,
@@ -104,6 +104,13 @@ export interface NativeGraphMailbox {
   // `PATCH me/mailboxSettings`. Graph keeps every field it is not sent.
   readonly graphSaveAutomaticReplies: (
     automaticReplies: Readonly<Record<string, unknown>>,
+    mailbox: Readonly<{ address: string; generation: string }>,
+  ) => Promise<unknown>;
+  // Resolves `{ status, body }` for one change to the mailbox's Outlook category list: native code
+  // POSTs a new category to `me/outlook/masterCategories`, or PATCHes the colour of, or DELETEs,
+  // the category that `category` names there.
+  readonly graphChangeCategory: (
+    change: GraphCategoryChange,
     mailbox: Readonly<{ address: string; generation: string }>,
   ) => Promise<unknown>;
   // Sends one message through Graph's sendMail as MIME, inserting each asset segment's verified
