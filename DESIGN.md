@@ -642,7 +642,11 @@ form accessories, keyboards, status bar).
 - **Draft assistance panels:** Rewrite, Translate and Suggest Reply show progress,
   Cancel, Keep Original and Replace Text, Replace Selection or Use Reply, per
   [Draft assistance](docs/draft-assistance.md#behavior) and
-  [Draft translation](docs/message-translation.md#behavior). The
+  [Draft translation](docs/message-translation.md#behavior). On iPhone a panel
+  is an `on-device/surface` card at the body's inset, 14pt padding, 10pt between
+  its parts and 18pt corners, without a rim, its message Body 17/22; on iPad it is
+  the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
+  and its message 17/25. The
   [Response Assistance](docs/domain/assistance.md) chooser's options and previews
   follow the
   [assistance requirements](docs/product/assistance.md#assistance-inputs-previews-and-acceptance).
@@ -769,6 +773,13 @@ These frame sizes differ from the device on purpose. Here the system wins:
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
+- **Writing tools card buttons:** on iPhone and iPad the card's actions, such as
+  Try Again and Close, are SwiftUI buttons at the system's size, shape and label
+  type: about 50pt tall with a regular 17pt label, where the iPhone frames draw
+  44pt capsules with 15/20 semibold labels and the iPad frames 32.2pt buttons
+  with 6.9pt corners. The card grows by the difference; its inset, padding and
+  gaps follow the frames
+  ([#3281](https://github.com/unwired-dev/product/issues/3281)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:

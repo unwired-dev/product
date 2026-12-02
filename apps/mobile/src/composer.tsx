@@ -425,11 +425,8 @@ const styles = StyleSheet.create({
   // A docked reply's text starts 13.8pt beneath its format bar and its fields meet its footer.
   dockedContent: { paddingBottom: 0 },
   dockedBody: { paddingTop: spacing.m * ipadListScale },
-  // Its Writing tools card starts where its text would, 16.1pt above it.
-  dockedReview: {
-    paddingTop: spacing.m * ipadListScale,
-    marginBottom: (14 - spacing.m) * ipadListScale,
-  },
+  // Its Writing tools card still sits 23pt beneath the format bar, 16.1pt above its text.
+  dockedReview: { marginBottom: (14 - spacing.m) * ipadListScale },
   dockedFormatBar: { height: 36 * ipadListScale },
   bar: {
     flexDirection: 'row',
