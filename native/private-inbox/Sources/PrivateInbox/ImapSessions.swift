@@ -168,14 +168,17 @@ enum ImapStoredFlag: String, Sendable {
         case .uids(let uids):
           let named = UIDSet(uids.map(UID.init))
           infos = try await server.fetchMessageInfosBulk(
-            using: named, options: .slim, limits: SwiftMailImap.limits(named.count))
+            using: named, options: .slim, headerFields: SwiftMailImap.threading,
+            limits: SwiftMailImap.envelopeLimits(named.count))
         case .from(let uid):
           infos = try await server.fetchMessageInfos(
-            uidRange: UID(uid)..., options: .slim, limits: SwiftMailImap.limits(200))
+            uidRange: UID(uid)..., options: .slim, headerFields: SwiftMailImap.threading,
+            limits: SwiftMailImap.envelopeLimits(200))
         case .newest(let count, let total):
           infos = try await server.fetchMessageInfos(
             sequenceRange: SequenceNumber(max(1, total - count + 1))...SequenceNumber(total),
-            options: .slim, limits: SwiftMailImap.limits(min(count, total)))
+            options: .slim, headerFields: SwiftMailImap.threading,
+            limits: SwiftMailImap.envelopeLimits(min(count, total)))
         }
         return infos.compactMap(SwiftMailImap.envelope)
       }

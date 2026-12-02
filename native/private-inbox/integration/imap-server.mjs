@@ -76,6 +76,9 @@ const uidNexts = { Large: 512, Sparse: 402 };
 const uidNextOf = (command) =>
   Object.entries(uidNexts).find(([folder]) => command.includes(folder))?.[1] ??
   12;
+// The controlled message's References field, folded over two lines.
+const references =
+  'References: <root@example.invalid>\r\n <parent@example.invalid>\r\n\r\n';
 // The metadata a FETCH asks for, for the message it names.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const metadataFields = (command, uid) => [
@@ -87,7 +90,12 @@ const metadataFields = (command, uid) => [
     : []),
   ...(command.includes('ENVELOPE')
     ? [
-        'ENVELOPE ("11 Oct 2026 09:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")) NIL NIL (("Chen, Maya" NIL "maya" "example.invalid")(NIL NIL "Friends" NIL)(NIL NIL "ben" "example.invalid")(NIL NIL NIL NIL)) ((NIL NIL "MAYA" "example.invalid")) ((NIL NIL "secret" "example.invalid")) NIL "<controlled@example.invalid>")',
+        'ENVELOPE ("11 Oct 2026 09:00:00 +0000" "Controlled IMAP" (("Synthetic Sender" NIL "sender" "example.invalid")) NIL NIL (("Chen, Maya" NIL "maya" "example.invalid")(NIL NIL "Friends" NIL)(NIL NIL "ben" "example.invalid")(NIL NIL NIL NIL)) ((NIL NIL "MAYA" "example.invalid")) ((NIL NIL "secret" "example.invalid")) "<parent@example.invalid>" "<controlled@example.invalid>")',
+      ]
+    : []),
+  ...(/BODY\.PEEK\[HEADER\.FIELDS \(REFERENCES\)\]/iu.test(command)
+    ? [
+        `BODY[HEADER.FIELDS (References)] {${references.length}}\r\n${references}`,
       ]
     : []),
 ];
@@ -408,13 +416,13 @@ const answerFetch = (socket, session, { tag, command }) => {
     'An unidentified folder must not fetch messages',
   );
   assert.ok(!command.includes('BODY['), 'Body reads must use PEEK');
-  const section = /BODY\.PEEK\[(?<fields>HEADER\.FIELDS \([^)]*\))\]/u.exec(
-    command,
-  )?.groups?.fields;
+  const section =
+    /BODY\.PEEK\[(?<fields>HEADER\.FIELDS \([^)]*CONTENT-TYPE[^)]*\))\]/iu.exec(
+      command,
+    )?.groups?.fields;
   if (section !== undefined) {
     // Prefetch's preflight names only MIME header fields: no body, size or structure.
     operations.add('mime-headers');
-    assert.match(section, /CONTENT-TYPE/iu);
     assert.doesNotMatch(
       command,
       /ENVELOPE|RFC822|BODYSTRUCTURE|BODY\.PEEK\[\]/u,

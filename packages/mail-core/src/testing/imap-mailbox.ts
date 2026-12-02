@@ -2,6 +2,7 @@
 import * as Arr from 'effect/Array';
 import * as Base64 from 'effect/encoding/Base64';
 import * as Order from 'effect/Order';
+import * as Struct from 'effect/Struct';
 
 import type { NativeImapMailbox } from '../imap-inbox.ts';
 
@@ -24,6 +25,10 @@ interface ServerMessage {
   sent?: number;
   // The addresses in its To, Cc and Bcc.
   recipients: readonly string[];
+  // Its Message-ID, In-Reply-To and first References id, where it names them.
+  messageId?: string;
+  inReplyTo?: string;
+  firstReference?: string;
   raw: string;
 }
 interface ServerFolder {
@@ -690,6 +695,9 @@ export function createSyntheticImap({
         flags?: string[];
         address?: string;
         recipients?: readonly string[];
+        messageId?: string;
+        inReplyTo?: string;
+        firstReference?: string;
       }>,
     ) => {
       const current = folder(name);
@@ -705,6 +713,7 @@ export function createSyntheticImap({
         address: message.address ?? 'sender@example.invalid',
         subject: message.subject,
         recipients: message.recipients ?? [],
+        ...Struct.pick(message, ['messageId', 'inReplyTo', 'firstReference']),
         raw: message.raw ?? syntheticRaw(message.subject, message.body ?? ''),
       });
       return uid;

@@ -15,7 +15,8 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
       uid: 11, flags: ["\\Seen"], received: 1_760_000_000_000,
       sent: 1_759_900_000_000, size: 120,
       sender: "Synthetic Sender", address: "sender@example.invalid", subject: "Synthetic",
-      recipients: ["alex@example.invalid"])
+      recipients: ["alex@example.invalid"], messageId: "<reply@example.invalid>",
+      firstReference: "<root@example.invalid>")
   ]
 
   func requests() -> [(String, String)] {
@@ -297,6 +298,10 @@ extension PrivateInboxTests {
     #expect(envelope?["uid"] as? Double == 11)
     #expect(envelope?["recipients"] as? [String] == ["alex@example.invalid"])
     #expect(envelope?["sent"] as? Double == 1_759_900_000_000)
+    // Each Thread id it names, and none it does not.
+    #expect(envelope?["messageId"] as? String == "<reply@example.invalid>")
+    #expect(envelope?["firstReference"] as? String == "<root@example.invalid>")
+    #expect(envelope?.keys.contains("inReplyTo") == false)
     let flags = try await store.imapFlags(
       connection: id, address: "alex@example.invalid", generation: generation, session: session,
       uids: [11])
@@ -756,7 +761,12 @@ extension PrivateInboxTests {
           "maya@example.invalid", "ben@example.invalid", "MAYA@example.invalid",
           "secret@example.invalid",
         ])
-      #expect(try await reading.envelopes(.uids([11])).map(\.uid) == [11])
+      // The ids mail-core reads the Thread from: References' first id, from its folded field.
+      #expect(
+        newest.map { [$0.messageId, $0.inReplyTo, $0.firstReference] } == [
+          ["<controlled@example.invalid>", "<parent@example.invalid>", "<root@example.invalid>"]
+        ])
+      #expect(try await reading.envelopes(.uids([11])).map(\.firstReference) == ["<root@example.invalid>"])
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])
       // A large folder whose UIDNEXT has not moved is read by its known flags alone.
       #expect(

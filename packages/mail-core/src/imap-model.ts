@@ -60,6 +60,9 @@ const ImapMessageSchema = Schema.Struct({
   sentAt: Schema.optionalKey(Schema.String),
   // The \Draft flag; absent from rows saved before it was kept.
   draft: Schema.optionalKey(Schema.Literal(true)),
+  // The Thread it belongs to, as an RFC Message-ID (`threadOf`); absent where its envelope names
+  // none and from rows saved before it was kept, which stay Threads of their own.
+  thread: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type ImapMessage = typeof ImapMessageSchema.Type;
 
@@ -299,6 +302,10 @@ const EnvelopeSchema = Schema.Struct({
   sent: Schema.optionalKey(Schema.Finite),
   // The addresses in its To, Cc and Bcc; dropped unless it is Sent mail.
   recipients: Schema.optionalKey(Schema.Array(Schema.String)),
+  // Its Message-ID, In-Reply-To and the first id of its References, where it names them.
+  messageId: Schema.optionalKey(Schema.String),
+  inReplyTo: Schema.optionalKey(Schema.String),
+  firstReference: Schema.optionalKey(Schema.String),
 });
 export type Envelope = typeof EnvelopeSchema.Type;
 // A searched folder's newest matches under its UIDVALIDITY, and how many matched in all.
@@ -432,6 +439,18 @@ const sentAt = ({ sent, received }: Envelope) =>
     sent !== undefined && sent >= 0 && sent <= lastSent ? sent : received,
   ).toISOString();
 
+// One `<local@domain>` Message-ID within a header line's 998 characters.
+const isMessageId = (id: string | undefined): id is string =>
+  id !== undefined && id.length <= 998 && /^<[^\s<>]+@[^\s<>]+>$/u.test(id);
+
+// The Thread a message belongs to, named by the Message-ID of the message that began it: the first
+// id of its References, else the one it replies to, else its own. A malformed id is passed over; a
+// message naming no id has no Thread. A subject never groups messages.
+const threadOf = ({ firstReference, inReplyTo, messageId: own }: Envelope) => {
+  const thread = [firstReference, inReplyTo, own].find(isMessageId);
+  return thread === undefined ? {} : { thread };
+};
+
 // A listed message from its envelope in the folder at that UIDVALIDITY.
 export const listedMessage = (
   folder: string,
@@ -448,6 +467,7 @@ export const listedMessage = (
   preview: '',
   receivedAt: new Date(message.received).toISOString(),
   ...flagsOf(message.flags),
+  ...threadOf(message),
   ...(message.recipients === undefined
     ? {}
     : {
