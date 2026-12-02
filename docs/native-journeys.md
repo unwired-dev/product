@@ -1135,8 +1135,8 @@ It turns Mail Assistance on in Privacy & Data, then in a New Message body a `/` 
 **Heading 1** and is released early chooses nothing and keeps the composer where it was.
 Command-period, the simulator's Escape, closes the menu and keeps the `/`. Typing `/he` on the next
 line filters the rows to the headings with Heading 1 selected; Down selects Heading 2, and a tap on
-it makes the block a Heading 2 without the typed text, leaving the body focused with the keyboard as
-it was. One **Undo** restores `/he`. On a new last line, nine Down presses reach **Insert Image…** under
+it makes the block a Heading 2 without the typed text, leaving the body focused with the keyboard
+up. One **Undo** restores `/he`. On a new last line, nine Down presses reach **Insert Image…** under
 Insert ([#2668](https://github.com/unwired-dev/product/issues/2668)) with both Insert rows in view,
 and typing `im` filters to it. On another new line, eighteen Down presses reach **Make More
 Neutral**, the last Writing tools row ([#2687](https://github.com/unwired-dev/product/issues/2687)),
@@ -1158,7 +1158,8 @@ other blocks are covered by Jest and the mail-core tests.
 After signing in and turning Mail Assistance on, a `/` typed on a New Message body's second line
 opens the menu with its Basic Blocks. Typing `heading 2` filters it to **Heading 2**, selected,
 and Return from the software keyboard makes the line a Heading 2 without the typed text. On the
-next line, a tap on **Heading 2** after `/he` does the same, and one **Undo** restores `/he`.
+next line, a tap on **Heading 2** after `/he` does the same and leaves the body focused with the
+keyboard up ([#3286](https://github.com/unwired-dev/product/issues/3286)), and one **Undo** restores `/he`.
 Typing `/sho` on a new line filters to **Shorten Text**, whose tap removes the query and opens the
 synthetic model's review panel. The captures "Draft editor page Slash Command Menu", "… filtered",
 "Heading 2 from the Draft editor page Slash Command Menu", "… Writing tools filtered" and "Shorten

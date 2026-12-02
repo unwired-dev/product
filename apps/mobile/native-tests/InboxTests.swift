@@ -5842,12 +5842,13 @@ final class InboxTests: XCTestCase {
     attachScreen("Slash Command Menu filtered", of: app, to: self)
     app.typeKey(.downArrow, modifierFlags: [])
     waitUntil({ row("Heading 2").isSelected }, timeout: 60)
-    // A tap takes the row and leaves the body focused, with the keyboard as it was (#3286).
-    let keyboardUp = app.keyboards.firstMatch.exists
+    // A tap takes the row and leaves the body focused with the keyboard up (#3286).
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.exists)
     row("Heading 2").tap()
     waitUntil({ !menu.exists && body.value as? String == "Hi\n/\n" }, timeout: 60)
     XCTAssertTrue(hasFocus(body))
-    XCTAssertEqual(app.keyboards.firstMatch.exists, keyboardUp)
+    XCTAssertTrue(keyboard.exists)
     attachScreen("Heading 2 from the Slash Command Menu", of: app, to: self)
     formatControl("Undo", in: app).tap()
     waitUntil({ body.value as? String == "Hi\n/\n/he" }, timeout: 60)
@@ -5981,6 +5982,9 @@ final class InboxTests: XCTestCase {
     waitUntil({ !row("Text").exists && row("Heading 2").exists }, timeout: 60)
     row("Heading 2").tap()
     waitUntil({ !menu.exists && !self.webText("/he", in: app).exists }, timeout: 60)
+    // The body keeps focus and the keyboard after the tap (#3286).
+    XCTAssertTrue(hasFocus(body))
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
     formatControl("Undo", in: app).tap()
     XCTAssertTrue(webText("/he", in: app).waitForExistence(timeout: 60))
     XCTAssertFalse(menu.exists)
