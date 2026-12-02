@@ -245,10 +245,13 @@ describe('browsing Gmail views other than the Inbox', () => {
     const gmail = createSyntheticGmail();
     const first = gmail.deliver({ subject: 'Plan', thread: 'a1' });
     const trashed = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    const alsoTrashed = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
     const spam = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
     const latest = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
     gmail.setLabel(trashed, 'INBOX', false);
     gmail.setLabel(trashed, 'TRASH', true);
+    gmail.setLabel(alsoTrashed, 'INBOX', false);
+    gmail.setLabel(alsoTrashed, 'TRASH', true);
     gmail.setLabel(spam, 'INBOX', false);
     gmail.setLabel(spam, 'SPAM', true);
     const inbox = createInboxStore(gmail.native);
@@ -258,7 +261,7 @@ describe('browsing Gmail views other than the Inbox', () => {
     const thread = (id: string) => ids(threadMessages(inbox.getSnapshot(), id));
 
     expect(thread(latest)).toStrictEqual([latest, first]);
-    expect(thread(trashed)).toStrictEqual([trashed]);
+    expect(thread(trashed)).toStrictEqual([alsoTrashed, trashed]);
     expect(thread(spam)).toStrictEqual([spam]);
   });
 
