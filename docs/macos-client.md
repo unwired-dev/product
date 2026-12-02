@@ -171,8 +171,8 @@ other message has a compact sender-and-date header above its body, with a separa
 between messages. The toolbar, Commands, Message Zoom and marking read still act on the opened
 message; the others draw at the stored Message zoom.
 Its body loads first, then the others by distance from it, and while bodies above it lay
-out the reader keeps it in view until the person scrolls. IMAP mail and a Thread of one
-show the single message.
+out, or a newer message arrives, the reader keeps in place whatever it shows. IMAP mail and a
+Thread of one show the single message.
 A window's one composer overlays the reader as described in
 [composing](drafts.md#composing); opening a Draft keeps the selected message
 behind it, whose toolbar stays usable above the overlay, selecting another
