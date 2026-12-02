@@ -763,23 +763,31 @@ function ThreadMessages({
     }
     return release;
   }, [inbox, ids, index]);
-  useEffect(
-    () =>
-      viewport?.subscribe(() => {
-        const at = pinned.current;
-        const { offset, height, extent } = viewport.get();
-        // AppKit stops a scroll past the content's end there.
-        if (
-          at !== undefined &&
-          at !== false &&
-          Math.abs(offset - at) > 1 &&
-          Math.abs(offset - Math.max(0, extent - height)) > 1
-        ) {
-          pinned.current = false;
-        }
-      }),
-    [viewport],
-  );
+  useEffect(() => {
+    if (viewport === undefined) {
+      return undefined;
+    }
+    let last = viewport.get().offset;
+    return viewport.subscribe(() => {
+      const at = pinned.current;
+      const { offset, height, extent } = viewport.get();
+      // Only a scroll moves the reader; a layout leaves it where it is.
+      if (offset === last) {
+        return;
+      }
+      last = offset;
+      // The reader's own scroll reports its request, then where AppKit stopped it: at the
+      // content's end when the request lies past it.
+      if (
+        at !== undefined &&
+        at !== false &&
+        Math.abs(offset - at) > 1 &&
+        Math.abs(offset - Math.min(at, Math.max(0, extent - height))) > 1
+      ) {
+        pinned.current = false;
+      }
+    });
+  }, [viewport]);
   return (
     <LinkConfirmationProvider
       inbox={inbox}

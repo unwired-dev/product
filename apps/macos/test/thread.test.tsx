@@ -238,21 +238,26 @@ describe('mac thread reader', () => {
         });
       });
     };
-    await act(async () => {
-      await fireEvent(reader, 'contentSizeChange', 600, 1500);
-    });
+    const grow = async (height: number) => {
+      await act(async () => {
+        await fireEvent(reader, 'contentSizeChange', 600, height);
+      });
+    };
+    await grow(1500);
     await layOut(480);
-    // AppKit stops the scroll at the content's end, which is not the person scrolling.
+    // AppKit stops the scroll at the content's end, which is not the person scrolling, nor is the
+    // content growing beneath it.
     await layOut(900);
     await scroll(800);
-    await layOut(1000);
-    // The person scrolls elsewhere; later layout leaves the reader where they put it.
-    await scroll(200);
+    await grow(3000);
+    await layOut(1100);
+    // The person scrolls to the end; later layout leaves the reader where they put it.
+    await scroll(2300);
     await layOut(1200);
     expect(scrollTo.mock.calls).toStrictEqual([
       [{ y: 480, animated: false }],
       [{ y: 900, animated: false }],
-      [{ y: 1000, animated: false }],
+      [{ y: 1100, animated: false }],
     ]);
     jest.restoreAllMocks();
   });
