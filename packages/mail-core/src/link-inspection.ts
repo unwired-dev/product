@@ -63,7 +63,7 @@ const site = (host: string) => host.replace(/^www\./u, '');
 // Text that reads as a web address: with a scheme, or a bare domain whose final label is letters
 // or punycode (xn--), an IPv4 address or a bracketed IPv6 address.
 const looksLikeAddress =
-  /^\s*(?:https?:\/\/\S+|(?:(?:[\p{L}\p{N}-]+\.)+(?:[\p{L}]{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?:[/:?#]\S*)?)\s*$/iu;
+  /^\s*(?:https?:[/\\]{2}\S+|(?:(?:[\p{L}\p{N}-]+\.)+(?:[\p{L}]{2,}|xn--[\da-z-]+)|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])(?:[/\\:?#]\S*)?)\s*$/iu;
 
 const numericHost =
   /^(?:\[[\da-f:.]+\]|(?:0x[\da-f]*|\d+)(?:\.(?:0x[\da-f]*|\d+)){0,3})$/iu;
@@ -163,14 +163,14 @@ const comparisonHost = (host: string) => {
   return ip === undefined ? site(normalized) : `ip:${ip}`;
 };
 
-// Another host than the expected one, or a web address that parsers could read as another host.
+// Another host than the expected one, or a web address that parsers could read as another host,
+// including one whose backslash leaves WebKit no host.
 const elsewhere = (address: string, expected: string) => {
   const target = parse(address);
-  return (
-    target !== undefined &&
-    (!unambiguousWeb.test(address.trim()) ||
-      comparisonHost(target.host) !== comparisonHost(expected))
-  );
+  return target === undefined
+    ? /^\s*https?:[^?#]*\\/iu.test(address)
+    : !unambiguousWeb.test(address.trim()) ||
+        comparisonHost(target.host) !== comparisonHost(expected);
 };
 
 // Another site named in the query string, as redirect links do.
@@ -209,7 +209,7 @@ export function inspectLink(
   if (
     looksLikeAddress.test(text) &&
     elsewhere(
-      /^\s*https?:\/\//iu.test(text) ? text : `https://${text.trim()}`,
+      /^\s*https?:/iu.test(text) ? text : `https://${text.trim()}`,
       address.host,
     )
   ) {

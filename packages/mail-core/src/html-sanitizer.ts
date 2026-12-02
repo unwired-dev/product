@@ -1579,6 +1579,13 @@ const remoteReference = (source: string) => {
   const authority = (matched[1] ?? '')
     .toLowerCase()
     .replace(/^(?<host>[^:[\]]+|\[[0-9a-f:.]+\]):443$/u, '$1');
+  // A bracket opens an IPv6 host that must close before an optional port.
+  if (
+    /[[\]]/u.test(authority) &&
+    !/^\[[0-9a-f:.]+\](?::\d*)?$/u.test(authority)
+  ) {
+    return undefined;
+  }
   const path = matched[2] ?? '';
   return `https://${authority}${path.startsWith('/') ? path : `/${path}`}`;
 };

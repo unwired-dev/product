@@ -2136,6 +2136,26 @@ describe('link inspection', () => {
       [linkWarnings.forwards],
     ],
     [
+      'https://tracker.invalid/r?u=https%3A%2F%2F%40%5Cother.invalid%2F',
+      'Read more',
+      [linkWarnings.forwards],
+    ],
+    [
+      'https://phish.invalid/',
+      String.raw`https:\\bank.invalid`,
+      [linkWarnings.text],
+    ],
+    [
+      'https://phish.invalid/',
+      String.raw`https:/\bank.invalid`,
+      [linkWarnings.text],
+    ],
+    [
+      'https://phish.invalid/',
+      String.raw`bank.invalid\@phish.invalid`,
+      [linkWarnings.text],
+    ],
+    [
       'https://tracker.invalid/r?u=https%3A%2F%2F%5B2001%3Adb8%3A%3A1',
       'Read more',
       [],

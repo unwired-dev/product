@@ -1126,6 +1126,7 @@ describe('rich-reader review regressions', () => {
     const result = sanitizeHtml(
       [
         String.raw`<img src="https://images.example\192.0.2.7/photo.png">`,
+        '<img src="https://[2001:db8::1/photo.png">',
         '<img src="https://images.example/photo.png">',
         String.raw`<a href="https://192.0.2.7\@bank.invalid/">Bank</a>`,
         '<a href="https://[2001:db8::1/">Unclosed</a>',

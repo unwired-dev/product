@@ -1187,7 +1187,8 @@ Equivalent percent-encoded host spellings and IPv4/IPv6 spellings compare as the
 both for displayed-address comparison and redirect-query warnings;
 the exact destination remains unchanged. Displayed addresses and redirect-query
 targets end their authority at a backslash, as WebKit does, and a target whose
-authority holds a backslash counts as another site. Ordinary version, time and date labels
+authority holds a backslash counts as another site, as does a displayed address
+written with backslashes for its scheme's slashes. Ordinary version, time and date labels
 and displayed addresses without a host do not produce an address-mismatch caution.
 An admitted image's description labels its link only when the link paints no text,
 so it cannot mask a painted address; placeholder descriptions are painted and
@@ -1203,7 +1204,7 @@ and inline CSS dimensions, including max dimensions and CSS overrides.
 
 [#763](https://github.com/unwired-dev/product/issues/763) loads remote images on
 request. Only a visible, non-tracking image whose source is printable-ASCII HTTPS
-without credentials or a backslash in its authority becomes a loadable reference; its exact source stays outside
+without credentials, a backslash in its authority or an unclosed IPv6 bracket becomes a loadable reference; its exact source stays outside
 the document. Other
 sources, including plain HTTP and internationalized host names, stay placeholders.
 
