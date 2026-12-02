@@ -888,6 +888,10 @@ app follows under the issue named:
 - **Thread view toolbar:** the Thread Long frames draw the reader toolbar over
   the Thread; the Thread view offers its actions once #846 tells message actions
   from Thread actions.
+- **Mac Thread recipients:** the Mac Thread Long frames draw a `To:` line under
+  each sender; the Mac reader names the mailbox there instead, with the
+  Thread's message count on the opened message ("In … · 6 messages"), because
+  mail-core keeps recipients only for Sent mail (#3322).
 - **Mac sidebar selected hover (Light):** the approved
   [2026-12-01 Mac hover frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)
   draws a 16% Light wash on a hovered selected sidebar item, while the exported

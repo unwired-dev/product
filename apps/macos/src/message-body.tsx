@@ -131,11 +131,12 @@ async function openLink(href: string) {
 export function LinkConfirmationProvider({
   children,
   inbox,
-  id,
+  ids,
 }: {
   readonly children: ReactNode;
   readonly inbox: object | undefined;
-  readonly id: string | undefined;
+  // The messages whose bodies the reader shows: the opened message, or each one of its Thread.
+  readonly ids: readonly string[];
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -146,7 +147,7 @@ export function LinkConfirmationProvider({
     () =>
       pending !== undefined &&
       pending.inbox === inbox &&
-      pending.id === id &&
+      ids.includes(pending.id) &&
       pending.current(),
   );
   const anchor = useRef<View>(null);
@@ -389,6 +390,7 @@ const ReaderViewportContext = createContext<ReaderViewport | undefined>(
 
 // Scrolls the reader back to its header; nothing outside a reader.
 export const useReaderTop = () => use(ReaderViewportContext)?.top;
+export const useReaderViewport = () => use(ReaderViewportContext);
 
 // The reader's scrolling content, reporting its visible range to the documents inside it.
 export function ReaderScrollView({

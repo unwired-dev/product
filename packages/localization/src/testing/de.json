@@ -45,6 +45,8 @@
     "markUnread": "Als ungelesen markieren",
     "count_one": "{{count}} Nachricht",
     "count_other": "{{count}} Nachrichten",
+    "inMailboxThread_one": "In {{mailbox}} · {{count}} Nachricht",
+    "inMailboxThread_other": "In {{mailbox}} · {{count}} Nachrichten",
     "back": "Zurück",
     "more": "Mehr",
     "today": "Heute, {{time}}",

@@ -1,4 +1,6 @@
 import type { CommandTarget } from '@private-email/mail-core/commands';
+import type { MenuItem } from '@private-email/mail-core/context-menu';
+import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
@@ -13,14 +15,19 @@ import {
   profileOf,
   sendingMailboxes,
 } from '@private-email/mail-core/drafts';
-import { listedMessage } from '@private-email/mail-core/inbox-store';
+import {
+  listedMessage,
+  threadMessages,
+} from '@private-email/mail-core/inbox-store';
 import { startResponse } from '@private-email/mail-core/responses';
 import { spacing } from '@private-email/mail-core/theme';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {
   createContext,
   use,
+  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -64,8 +71,10 @@ import {
 import {
   AssistanceRow,
   AttachContext,
+  LinkConfirmationProvider,
   MessageBody,
   ReaderScrollView,
+  useReaderViewport,
   DownloadsContext,
   SaveOutcomeContext,
 } from './message-body.tsx';
@@ -118,6 +127,15 @@ const styles = StyleSheet.create({
   address: { ...textStyles.body },
   secondary: { ...textStyles.subheadline },
   body: { ...textStyles.reading.body },
+  // A Thread's opened message spaces its header, notices and body as a lone message does; each
+  // other message puts its body 12pt under its compact header.
+  threadOpened: { gap: spacing.l },
+  threadMessage: { gap: spacing.m },
+  // Every message after the newest starts 16pt under a separator.
+  threadNext: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.l,
+  },
   empty: {
     flex: 1,
     alignItems: 'center',
@@ -609,6 +627,198 @@ function MessageMenu({
   );
 }
 
+// The sender, whose menu copies the address or blocks it, and the date beside it.
+function SenderLine({
+  message,
+  items,
+}: {
+  readonly message: Readonly<{
+    sender: string;
+    address: string;
+    receivedAt: string;
+  }>;
+  // Block Sender… and Block Domain… for the sender.
+  readonly items: MenuItem[];
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const dates = useMessageDateFormats();
+  const now = useNow();
+  const [stacked, setStacked] = useState(false);
+  return (
+    <View
+      onLayout={({ nativeEvent }) => {
+        setStacked(nativeEvent.layout.width < 400);
+      }}
+      style={stacked ? styles.fromStacked : styles.from}>
+      <ContextMenu
+        accessible
+        accessibilityRole="text"
+        accessibilityLabel={`${message.sender}, ${message.address}`}
+        accessibilityActions={[
+          { name: 'copy', label: t('contextMenu.copyAddress') },
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'copy') {
+            Clipboard.setString(message.address);
+          }
+        }}
+        style={stacked ? undefined : styles.fromText}
+        sections={[
+          {
+            items: [
+              {
+                key: `copy\n${message.address}`,
+                title: t('contextMenu.copyAddress'),
+                symbol: 'doc.on.doc',
+                run: () => {
+                  Clipboard.setString(message.address);
+                },
+              },
+            ],
+          },
+          { items },
+        ]}>
+        <Text style={{ color: colors.textSecondary }}>
+          <Text style={[styles.sender, { color: colors.textPrimary }]}>
+            {message.sender}
+          </Text>
+          <Text style={styles.address}>{`  ${message.address}`}</Text>
+        </Text>
+      </ContextMenu>
+      <View
+        accessible
+        accessibilityRole="text"
+        accessibilityLabel={dates.full.format(new Date(message.receivedAt))}>
+        <Text style={[styles.secondary, { color: colors.textSecondary }]}>
+          {dates.header(t, new Date(message.receivedAt), now)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+type ThreadEntry = ReturnType<typeof threadMessages>[number];
+
+// The opened message's Thread in one flat scroll, newest first: the opened message as `children`,
+// each other one under a compact header, a separator between them. Bodies load the opened message
+// first, then the others by distance from it. The reader keeps the opened message in view while the
+// messages above it lay out, until the person scrolls.
+function ThreadMessages({
+  inbox,
+  messages,
+  opened,
+  children,
+}: {
+  readonly inbox: GmailInbox;
+  readonly messages: readonly ThreadEntry[];
+  readonly opened: string;
+  readonly children: ReactNode;
+}) {
+  const viewport = useReaderViewport();
+  const colors = usePalette();
+  // The offset the reader last scrolled the opened message to; false once the person scrolls.
+  const pinned = useRef<number | false | undefined>(undefined);
+  const index = messages.findIndex(({ id }) => id === opened);
+  const ids = messages.map(({ id }) => id).join('\n');
+  // Requested in that order before each body's own reader asks, which then shares the read.
+  useLayoutEffect(() => {
+    const order = ids.split('\n');
+    const ranked = order
+      .flatMap((_, distance) => [
+        order[index - distance],
+        distance === 0 ? undefined : order[index + distance],
+      ])
+      .filter((id) => id !== undefined);
+    const release = inbox.rankBodies(ranked);
+    for (const id of ranked) {
+      void inbox.readMessage(id);
+    }
+    return release;
+  }, [inbox, ids, index]);
+  useEffect(
+    () =>
+      viewport?.subscribe(() => {
+        const at = pinned.current;
+        if (at !== undefined && at !== false && viewport.get().offset !== at) {
+          pinned.current = false;
+        }
+      }),
+    [viewport],
+  );
+  return (
+    <LinkConfirmationProvider
+      inbox={inbox}
+      ids={messages.map(({ id }) => id)}>
+      {messages.map((message, position) =>
+        message.id === opened ? (
+          <View
+            key={message.id}
+            onLayout={({ nativeEvent }) => {
+              if (position > 0 && pinned.current !== false) {
+                pinned.current = nativeEvent.layout.y;
+                viewport?.scrollTo(nativeEvent.layout.y);
+              }
+            }}
+            style={[
+              styles.threadOpened,
+              position > 0 && [
+                styles.threadNext,
+                { borderTopColor: colors.separator },
+              ],
+            ]}>
+            {children}
+          </View>
+        ) : (
+          <ThreadMessage
+            key={message.id}
+            inbox={inbox}
+            message={message}
+            next={position > 0}
+          />
+        ),
+      )}
+    </LinkConfirmationProvider>
+  );
+}
+
+// A Thread message besides the opened one: its compact header and its body.
+function ThreadMessage({
+  inbox,
+  message,
+  next,
+}: {
+  readonly inbox: GmailInbox;
+  readonly message: ThreadEntry;
+  // Below another message, after a separator.
+  readonly next: boolean;
+}) {
+  const colors = usePalette();
+  const connection = useMailbox()?.id;
+  const { anchor, items } = useBlockSender();
+  return (
+    <View
+      style={[
+        styles.threadMessage,
+        next && [styles.threadNext, { borderTopColor: colors.separator }],
+      ]}>
+      <View
+        ref={anchor}
+        collapsable={false}>
+        <SenderLine
+          message={message}
+          items={items(message, connection ?? '', message.id)}
+        />
+      </View>
+      <ReaderBody
+        inbox={inbox}
+        message={message}
+        connection={connection}
+      />
+    </View>
+  );
+}
+
 function MailboxMessage({
   id,
   folder,
@@ -625,17 +835,22 @@ function MailboxMessage({
   const mailbox = useMailbox();
   const address = mailbox?.address;
   const [responseStatus, setResponseStatus] = useState<ResponseStatus>();
-  const [stackedHeader, setStackedHeader] = useState(false);
   const { anchor: blockAnchor, items: blockItems } = useBlockSender();
   const colors = usePalette();
   const { t } = useLocalization();
-  const dates = useMessageDateFormats();
-  const now = useNow();
   // An IMAP message can come from any folder this mailbox has read, not only its Inbox.
   const folderMessage = useSyncExternalStore(actions.subscribe, () =>
     'openFolder' in actions ? actions.message(id) : undefined,
   );
   const message = folderMessage ?? shownMessage(state, id);
+  // The opened Gmail message's Thread as this device holds it, newest first.
+  const thread = useMemo(
+    () =>
+      state.kind === 'ready' && 'labels' in state
+        ? threadMessages(state, id)
+        : [],
+    [state, id],
+  );
   const connection = mailbox?.id;
   const saving = useSaveOutcome(id, readable(state, message));
   const downloads = useRememberedDownloads(use(AccountContext), useProfile());
@@ -675,6 +890,52 @@ function MailboxMessage({
       </View>
     );
   }
+
+  // The opened message's header, notices and body. In a Thread, its mailbox line also counts the
+  // Thread's messages.
+  const opened =
+    message === undefined ? null : (
+      <>
+        <MessageMenu target={commandTarget(connection, message)}>
+          <View
+            ref={blockAnchor}
+            collapsable={false}
+            style={[styles.metadata, { borderBottomColor: colors.separator }]}>
+            <SenderLine
+              message={message}
+              items={blockItems(message, connection ?? '', message.id)}
+            />
+            {address === undefined ? null : (
+              <Text style={[styles.secondary, { color: colors.textSecondary }]}>
+                {thread.length > 1
+                  ? t('message.inMailboxThread', {
+                      mailbox: address,
+                      count: thread.length,
+                    })
+                  : t('inbox.inMailbox', { mailbox: address })}
+              </Text>
+            )}
+            {labelNames.length === 0 ? null : (
+              <Text style={[styles.secondary, { color: colors.textSecondary }]}>
+                {t('message.labels', { labels: labelNames.join(', ') })}
+              </Text>
+            )}
+          </View>
+        </MessageMenu>
+        <SaveFailedNotice shown={saving.shown} />
+        <MessageActionsNotice id={message.id} />
+        <ResponseStatusNotice
+          status={responseStatus}
+          id={message.id}
+        />
+        <ReaderBody
+          key={message.id}
+          inbox={actions}
+          message={message}
+          connection={connection}
+        />
+      </>
+    );
 
   return (
     <ResponseStatusContext value={setResponseStatus}>
@@ -732,114 +993,18 @@ function MailboxMessage({
                 style={[styles.subject, { color: colors.textPrimary }]}>
                 {message.subject}
               </Text>
-              <MessageMenu target={commandTarget(connection, message)}>
-                <View
-                  ref={blockAnchor}
-                  collapsable={false}
-                  style={[
-                    styles.metadata,
-                    { borderBottomColor: colors.separator },
-                  ]}>
-                  <View
-                    onLayout={({ nativeEvent }) => {
-                      setStackedHeader(nativeEvent.layout.width < 400);
-                    }}
-                    style={stackedHeader ? styles.fromStacked : styles.from}>
-                    <ContextMenu
-                      accessible
-                      accessibilityRole="text"
-                      accessibilityLabel={`${message.sender}, ${message.address}`}
-                      accessibilityActions={[
-                        { name: 'copy', label: t('contextMenu.copyAddress') },
-                      ]}
-                      onAccessibilityAction={({ nativeEvent }) => {
-                        if (nativeEvent.actionName === 'copy') {
-                          Clipboard.setString(message.address);
-                        }
-                      }}
-                      style={stackedHeader ? undefined : styles.fromText}
-                      sections={[
-                        {
-                          items: [
-                            {
-                              key: `copy\n${message.address}`,
-                              title: t('contextMenu.copyAddress'),
-                              symbol: 'doc.on.doc',
-                              run: () => {
-                                Clipboard.setString(message.address);
-                              },
-                            },
-                          ],
-                        },
-                        {
-                          items: blockItems(
-                            message,
-                            connection ?? '',
-                            message.id,
-                          ),
-                        },
-                      ]}>
-                      <Text style={{ color: colors.textSecondary }}>
-                        <Text
-                          style={[
-                            styles.sender,
-                            { color: colors.textPrimary },
-                          ]}>
-                          {message.sender}
-                        </Text>
-                        <Text
-                          style={styles.address}>{`  ${message.address}`}</Text>
-                      </Text>
-                    </ContextMenu>
-                    <View
-                      accessible
-                      accessibilityRole="text"
-                      accessibilityLabel={dates.full.format(
-                        new Date(message.receivedAt),
-                      )}>
-                      <Text
-                        style={[
-                          styles.secondary,
-                          { color: colors.textSecondary },
-                        ]}>
-                        {dates.header(t, new Date(message.receivedAt), now)}
-                      </Text>
-                    </View>
-                  </View>
-                  {address === undefined ? null : (
-                    <Text
-                      style={[
-                        styles.secondary,
-                        { color: colors.textSecondary },
-                      ]}>
-                      {t('inbox.inMailbox', { mailbox: address })}
-                    </Text>
-                  )}
-                  {labelNames.length === 0 ? null : (
-                    <Text
-                      style={[
-                        styles.secondary,
-                        { color: colors.textSecondary },
-                      ]}>
-                      {t('message.labels', { labels: labelNames.join(', ') })}
-                    </Text>
-                  )}
-                </View>
-              </MessageMenu>
-              <SaveFailedNotice shown={saving.shown} />
-              <MessageActionsNotice id={message.id} />
-              <ResponseStatusNotice
-                status={responseStatus}
-                id={message.id}
-              />
               <SaveOutcomeContext value={saving.start}>
                 <DownloadsContext value={downloads}>
-                  <ReaderBody
-                    key={message.id}
-                    inbox={actions}
-                    message={message}
-                    connection={connection}
-                  />
+                  {thread.length > 1 && 'rankBodies' in actions ? (
+                    <ThreadMessages
+                      inbox={actions}
+                      messages={thread}
+                      opened={message.id}>
+                      {opened}
+                    </ThreadMessages>
+                  ) : (
+                    opened
+                  )}
                 </DownloadsContext>
               </SaveOutcomeContext>
             </ReaderScrollView>

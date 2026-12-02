@@ -4607,6 +4607,87 @@ final class WindowTests: XCTestCase {
   // #2808: More › Message Zoom… is dimmed for plain text and names the formatted message's zoom,
   // which View › Zoom In, Zoom Out and Actual Size change; its panel opens below More. The
   // captures are the More menu, the panel and the View menu of #2804's M1–M3 frames.
+  // #3322: the reader shows the opened message's whole Thread, newest first, and keeps an older
+  // opened message in view.
+  func testThreadReader() throws {
+    try threadReader(appearance: "Light")
+  }
+
+  func testThreadReaderDark() throws {
+    try threadReader(appearance: "Dark")
+  }
+
+  private func threadReader(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-thread")
+    let path = try XCTUnwrap(environment["UNWIRED_APP_PATH"])
+    let app = XCUIApplication(url: URL(fileURLWithPath: path))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.buttons["Continue"].waitForExistence(timeout: 30))
+    window.buttons["Continue"].click()
+    window.buttons["Sign in with Google"].click()
+    XCTAssertTrue(recoveryKey(in: window).waitForExistence(timeout: 15))
+    let presented = recoveryKey(in: window).value as? String ?? ""
+    window.buttons["Choose Another Google Mailbox"].click()
+    XCTAssertTrue(text("connected on this device", in: window).waitForExistence(timeout: 15))
+    let entry = window.textFields["Last four characters"]
+    entry.click()
+    entry.typeText(String(presented.suffix(4)))
+    window.buttons["Confirm Recovery Key"].click()
+    // The synthetic relay holds Crew 4's body until this notification.
+    let identifier = try XCTUnwrap(Bundle(url: URL(fileURLWithPath: path))?.bundleIdentifier)
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((identifier + ".thread-body-release") as CFString), nil, nil, true)
+    func row(_ crew: Int) -> XCUIElement {
+      window.buttons.matching(
+        NSPredicate(
+          format: "label CONTAINS %@ AND label CONTAINS %@", "Crew \(crew)", "Trail maintenance")
+      ).firstMatch
+    }
+    func header(_ crew: Int) -> XCUIElement {
+      text("Crew \(crew), crew\(crew)@example.invalid", in: window)
+    }
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    XCTAssertTrue(row(6).waitForExistence(timeout: 60))
+    // The frames' 1280×800 window.
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    // The newest message opens at the top, its mailbox line counting the Thread, the older ones
+    // below it, newest first.
+    row(6).click()
+    XCTAssertTrue(text("· 6 messages", in: window).waitForExistence(timeout: 20))
+    XCTAssertTrue(header(5).waitForExistence(timeout: 20))
+    XCTAssertTrue(window.frame.contains(header(6).frame))
+    XCTAssertLessThan(header(6).frame.minY, header(5).frame.minY)
+    XCTAssertLessThan(header(5).frame.minY, header(4).frame.minY)
+    attach("Thread opened at its newest message")
+    // An older message opens in view, below the newer ones.
+    row(3).click()
+    XCTAssertTrue(header(3).waitForExistence(timeout: 20))
+    waitUntil { window.frame.contains(header(3).frame) }
+    XCTAssertLessThan(header(4).frame.minY, header(3).frame.minY)
+    XCTAssertTrue(body("Crew 3, note 2.", in: window).waitForExistence(timeout: 20))
+    attach("Thread opened at an older message")
+  }
+
   func testMessageZoom() throws {
     try messageZoom(appearance: "Light")
   }

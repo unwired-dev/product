@@ -511,6 +511,14 @@ and **Actual Size** 100% again, which More then shows. The More menu, the panel
 and the View menu are kept as attachments.
 It sets Light; `testMessageZoomDark` runs it in Dark.
 
+`testThreadReader` needs a `registration-thread` build
+([#3322](https://github.com/unwired-dev/product/issues/3322)). It connects the
+synthetic Google mailbox, releases Crew 4's held body and sizes the window to
+the frames' 1280×800. Opening Crew 6 shows the Thread newest first, its mailbox
+line reading `· 6 messages`; opening Crew 3 keeps its header in view below
+Crew 4's. Both readers are kept as attachments. It sets Light;
+`testThreadReaderDark` runs it in Dark.
+
 On iPhone and iPad, the default Gmail registration journey
 ([#2166](https://github.com/unwired-dev/product/issues/2166)) long-presses the
 open message's sender, chooses **Block Sender…**, and confirms
