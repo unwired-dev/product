@@ -1496,6 +1496,7 @@ describe('mail profiles', () => {
     ]);
     // An unreadable mailbox descriptor does not hide which connection the record signs.
     device.record!.profiles = known;
+    forgetSignatures(device);
     const descriptors = new Map(sync.sealed);
     sync.sealed.clear();
     expect(signatures(await flow.refreshPrivateSync())).toStrictEqual([

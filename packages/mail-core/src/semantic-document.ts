@@ -389,20 +389,6 @@ const joinSpans = (...parts: ReadonlyArray<readonly Span[]>) => {
   return spans;
 };
 
-// The document with adjacent spans of the same formatting merged: two documents that read and send
-// the same compare equal.
-const joinedBlock = (block: Block): Block => ({
-  ...block,
-  spans: joinSpans(block.spans),
-});
-export const joinedSpans = ([
-  first,
-  ...rest
-]: SemanticDocument): SemanticDocument => [
-  joinedBlock(first),
-  ...rest.map((block) => joinedBlock(block)),
-];
-
 // Lists nest three levels deep.
 export const listLevels = 3;
 
@@ -417,6 +403,13 @@ const documentOf = (blocks: readonly Block[]): SemanticDocument => {
   );
   return first === undefined ? emptyDocument : [first, ...rest];
 };
+
+// The document as it reads and sends: adjacent spans of the same formatting merged and indentation
+// only on list items, so two documents that send the same compare equal.
+export const canonicalDocument = (document: SemanticDocument) =>
+  documentOf(
+    document.map((block) => ({ ...block, spans: joinSpans(block.spans) })),
+  );
 
 export type DisplayLine = Block & Readonly<{ marker: string }>;
 

@@ -82,7 +82,7 @@ import {
   displayOf,
   insertImage,
   marksAt,
-  joinedSpans,
+  canonicalDocument,
   plainText,
   replaceSelection,
   SemanticDocumentSchema,
@@ -767,7 +767,7 @@ const sameSignature = (
 ) =>
   left === undefined || right === undefined
     ? left === right
-    : equivalentDocument(joinedSpans(left), joinedSpans(right));
+    : equivalentDocument(canonicalDocument(left), canonicalDocument(right));
 
 // What changing From to `identity` offers for a signature the person edited in `draft`: putting in
 // the identity's signature, or removing the edited one when the identity has none. Nothing once

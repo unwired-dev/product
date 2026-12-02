@@ -1882,11 +1882,16 @@ describe('entering Draft recipients', () => {
     expect(
       signatureChoice(edited, { signature: typed(emptyDocument, 'Al') }),
     ).toBeUndefined();
-    // Nor when the identity's signature differs only in how its text is split into spans.
+    // Nor when the identity's signature differs only in how its text is split into spans, or in
+    // indentation that only a list item keeps.
     expect(
       signatureChoice(edited, {
         signature: [
-          { kind: 'paragraph', spans: [{ text: 'A' }, { text: 'l' }] },
+          {
+            kind: 'paragraph',
+            indent: 1,
+            spans: [{ text: 'A' }, { text: 'l' }],
+          },
         ],
       }),
     ).toBeUndefined();
