@@ -227,7 +227,7 @@ const isOffline = (cause: unknown): boolean =>
   rejectionCode(cause) === 'offline' ||
   (Predicate.hasProperty(cause, 'cause') && isOffline(cause.cause));
 
-// A refused Mail Profile change leaves the snapshot as it was, with the reason.
+// A refused Mail Profile change keeps the latest snapshot read, with the reason.
 const profileRefusal = (
   snapshot: RegistrationSnapshot,
   cause: unknown,
