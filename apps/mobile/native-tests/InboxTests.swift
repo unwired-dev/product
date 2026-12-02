@@ -5940,8 +5940,8 @@ final class InboxTests: XCTestCase {
     let rowan = app.buttons["Rowan Hale, rowan@example.invalid"]
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
     attachScreen("Recipient Suggestions", of: app, to: self)
-    let added = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale")).firstMatch
+    let added = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale"))
+      .firstMatch
     let rest = settledFrame(of: composer)
     swipeReleasedEarly(from: rowan.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
     XCTAssertEqual(settledFrame(of: composer), rest)
