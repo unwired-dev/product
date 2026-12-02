@@ -1,8 +1,11 @@
-import type { GmailInboxState } from '../src/inbox-store.ts';
+import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
-import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
-import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
-import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
+import {
+  createInboxStore,
+  threadMessages,
+} from '@private-email/mail-core/inbox-store';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 
 const ready = (state: GmailInboxState) => {
   if (state.kind !== 'ready') {
@@ -15,6 +18,16 @@ type Inbox = ReturnType<typeof createInboxStore>;
 
 const threadOf = (inbox: Inbox, id: string) =>
   threadMessages(inbox.getSnapshot(), id).map((message) => message.id);
+
+const notesOf = (inbox: Inbox, id: string) => {
+  const notes = inbox
+    .messageAttachments(id)
+    ?.find(({ name }) => name === 'notes.txt');
+  if (notes === undefined) {
+    throw new Error('Expected notes.txt');
+  }
+  return notes.locator;
+};
 
 const heldMessage = (inbox: Inbox, id: string) =>
   ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
@@ -127,6 +140,27 @@ describe('reading the rest of a Thread from its provider', () => {
     await inbox.findThread(opened);
 
     expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+  });
+
+  it('releases the downloaded files of a held reply the provider no longer has', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const reply = gmail.deliver({ thread: 'h8' });
+    const opened = gmail.deliver({ thread: 'h8' });
+    gmail.archive(reply);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(opened);
+    const close = inbox.retainMessage(reply);
+    await inbox.readMessage(reply);
+    await inbox.downloadAttachment(reply, notesOf(inbox, reply));
+    expect(gmail.savedFiles.size).toBe(1);
+
+    gmail.remove(reply);
+    await inbox.findThread(opened);
+
+    expect(gmail.savedFiles.size).toBe(0);
+    close();
   });
 
   it('holds nothing from a Thread read that answers after the Inbox closed', async () => {

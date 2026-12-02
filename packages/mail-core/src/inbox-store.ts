@@ -440,7 +440,7 @@ const hiddenLabels = new Set(['SPAM', 'TRASH']);
 // Holds a provider's read of a Thread among the found messages. A Thread never spans another
 // Thread identity, whatever the provider answers, and leaves out Spam and Trash, as search does,
 // also for a message held from before. A complete read also drops a held message the provider no
-// longer has.
+// longer has. Returns the messages it no longer holds.
 const holdThread = (
   found: Map<string, GmailMessage>,
   threadId: string,
@@ -448,16 +448,20 @@ const holdThread = (
 ) => {
   const answered = messages.filter((message) => message.threadId === threadId);
   const read = new Set(answered.map(({ id }) => id));
-  for (const held of found.values()) {
-    if (held.threadId === threadId && (complete || read.has(held.id))) {
-      found.delete(held.id);
-    }
+  const dropped = [...found.values()]
+    .filter(
+      (held) => held.threadId === threadId && (complete || read.has(held.id)),
+    )
+    .map(({ id }) => id);
+  for (const id of dropped) {
+    found.delete(id);
   }
   for (const message of answered) {
     if (!message.labels?.some((label) => hiddenLabels.has(label))) {
       found.set(message.id, message);
     }
   }
+  return dropped.filter((id) => !found.has(id));
 };
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
@@ -4580,7 +4584,12 @@ export function createInboxStore(
               ) {
                 return undefined;
               }
-              holdThread(found, threadId, read.value);
+              // A message no longer held or listed releases its body and files, as settling does.
+              for (const dropped of holdThread(found, threadId, read.value)) {
+                if (!listed(dropped)) {
+                  releaseBody(dropped);
+                }
+              }
               publish(render());
               return read.value.complete ? 'complete' : 'incomplete';
             }),
