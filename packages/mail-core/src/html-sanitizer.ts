@@ -1174,7 +1174,10 @@ const plainCSSIdentifier =
 // the identifier's other characters take the rest, and backtracking grows exponentially (#3329).
 const identEscape = cssEscape.source
   .replaceAll(/\(\?<[^>]+>/gu, '(?:')
-  .replace('[\\da-f]{1,6}', '(?:[\\da-f]{6}|[\\da-f]{1,5}(?![\\da-f]))');
+  .replace(
+    String.raw`[\da-f]{1,6}`,
+    String.raw`(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))`,
+  );
 const identStart = String.raw`(?:[a-z_\u0080-\u{10FFFF}]|${identEscape})`;
 const identRest = String.raw`(?:[\w\u0080-\u{10FFFF}-]|${identEscape})`;
 const identSource = `(?:--|-?${identStart})${identRest}*`;
@@ -3531,35 +3534,21 @@ const responsiveLayout = (
   };
 };
 
-// WebKit's HTML parser nests elements at most this deep (its `maximumHTMLParserDOMTreeDepth`
-// setting) and appends every deeper node to the element at the limit, so the reader never shows
-// deeper structure. Flattening the parsed tree the same way bounds the recursive passes below,
-// which would otherwise overflow the call stack (#3329).
+// Past WebKit's HTML parser depth (its `maximumHTMLParserDOMTreeDepth` setting) WebKit no longer
+// nests elements as this tree does, and the recursive passes below could overflow the call stack.
+// Such a message falls back to its readable text, as one past the table work limit does (#3329).
 const treeDepthLimit = 512;
-const flattenPastDepthLimit = (root: Element) => {
+const boundDepth = (root: Element) => {
   const pending: Array<readonly [Element, number]> = [[root, 1]];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const [element, depth] = next;
-    if (depth < treeDepthLimit) {
-      for (const child of element.childNodes) {
-        if (isElement(child)) {
-          pending.push([child, depth + 1]);
-        }
+    if (depth > treeDepthLimit) {
+      throw new RangeError('Message HTML exceeds its nesting limit');
+    }
+    for (const child of element.childNodes) {
+      if (isElement(child)) {
+        pending.push([child, depth + 1]);
       }
-    } else {
-      const flattened: DefaultTreeAdapterTypes.ChildNode[] = [];
-      const nodes = Arr.reverse(element.childNodes);
-      for (let node = nodes.pop(); node !== undefined; node = nodes.pop()) {
-        flattened.push(node);
-        node.parentNode = element;
-        if (isElement(node)) {
-          for (const child of Arr.reverse(node.childNodes)) {
-            nodes.push(child);
-          }
-          node.childNodes = [];
-        }
-      }
-      element.childNodes = flattened;
     }
   }
 };
@@ -3579,7 +3568,7 @@ export function sanitizeHtml(
   const document = parse(html);
   const root = document.childNodes.find(isElement);
   if (root !== undefined) {
-    flattenPastDepthLimit(root);
+    boundDepth(root);
   }
   const body = root?.childNodes.find(
     (node): node is Element => isElement(node) && node.tagName === 'body',
