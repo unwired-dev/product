@@ -121,6 +121,8 @@ export function DraftSignature({
   onUndo,
   onBack,
   input,
+  testID,
+  arrows,
 }: {
   readonly draft: Draft;
   // The latest Draft, ahead of rendering.
@@ -136,6 +138,10 @@ export function DraftSignature({
   // Shift-Tab in the signature, which returns to the body.
   readonly onBack: () => void;
   readonly input: RefObject<TextInput | null>;
+  // Names the signature for Down Arrow from the body's last line, while `arrows` are the body's
+  // own and no menu takes them (ComposerFormatting.m).
+  readonly testID: string;
+  readonly arrows: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -144,8 +150,12 @@ export function DraftSignature({
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
-  // The Try Again whose read adds the connection's signature, if the Draft still awaits one.
-  const wanted = useRef<{ readonly connection: string }>(undefined);
+  // The Try Again whose read adds the connection's signature, if the Draft still awaits one, and
+  // once read while the Draft was paused, the signature it read.
+  const wanted = useRef<{
+    readonly connection: string;
+    readonly signature?: MailboxConnection['signature'];
+  }>(undefined);
   const { choice, unread, shown } = signatureArea(draft, identity, offered);
   useEffect(() => {
     const latest = getDraft();
@@ -157,12 +167,13 @@ export function DraftSignature({
     ) {
       return;
     }
+    const signature = wanted.current.signature ?? identity.signature;
     if (editable) {
       wanted.current = undefined;
-      onChange(withIdentitySignature(latest, identity));
+      onChange(withIdentitySignature(latest, { signature }));
     } else {
       // Read while the Draft is paused: kept, past the attempt, until the Draft can change again.
-      wanted.current = { connection: latest.connection };
+      wanted.current = { connection: latest.connection, signature };
     }
   }, [identity, editable, getDraft, onChange]);
   // Reads the signatures again. Only this read adds one: the registration it publishes renders
@@ -208,6 +219,7 @@ export function DraftSignature({
           </View>
           <TextInput
             ref={input}
+            testID={arrows ? testID : undefined}
             accessibilityLabel={label}
             editable={editable}
             accessibilityState={{ disabled: !editable }}

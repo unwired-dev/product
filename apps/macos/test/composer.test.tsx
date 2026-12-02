@@ -1619,14 +1619,12 @@ describe('composing Drafts', () => {
       typedBody('Alex Morgan'),
     );
 
-    // Tab, and Down Arrow from the body's last line, move into the signature; Shift-Tab returns.
+    // Tab moves into the signature and Shift-Tab returns.
     const focus = jest.spyOn(TextInput.prototype, 'focus');
     const bodyField = screen.getByLabelText('Message body');
-    for (const key of ['Tab', 'ArrowDown']) {
-      expect(bodyField.props.keyDownEvents).toContainEqual(
-        expect.objectContaining({ key, shiftKey: false }),
-      );
-    }
+    expect(bodyField.props.keyDownEvents).toContainEqual(
+      expect.objectContaining({ key: 'Tab', shiftKey: false }),
+    );
     await fireEvent(bodyField, 'keyDown', { nativeEvent: { key: 'Tab' } });
     // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
     expect(focus).toHaveBeenCalledTimes(1);
@@ -1669,6 +1667,14 @@ describe('composing Drafts', () => {
     await changeFrom('alex@example.invalid', 'other@example.invalid');
     expect(screen.getByText(banner)).toBeOnTheScreen();
     await press('Replace Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    // Undo brings the edited signature back with its banner; Redo replaces it again.
+    await press('Undo');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    await press('Redo');
     expect(screen.queryByText(banner)).not.toBeOnTheScreen();
     expect(
       screen.getByLabelText('Signature for other@example.invalid'),

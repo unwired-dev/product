@@ -844,21 +844,16 @@ const bodyKeys = (recipientKeys: typeof choosingKeys, tabs: boolean) => [
   ...recipientKeys,
   ...(tabs ? listTabs : []),
 ];
-// Tab, and Down Arrow from the body's last line at `at`, which move into the Draft's signature after
-// the body, unless the body's `keys` already take Tab for a list or a menu.
+// Tab, which moves into the Draft's signature after the body, unless the body's `keys` already
+// take it for a list or a menu. Down Arrow from the body's last line moves there too, in
+// ComposerFormatting.m, which alone knows where the lines wrap.
 const toSignature = (
   keys: ReadonlyArray<{ readonly key: string }>,
   draft: Draft,
-  at: number,
 ) =>
   draft.signature === undefined || keys.some(({ key }) => key === 'Tab')
     ? []
-    : [
-        { key: 'Tab', ...plainKey },
-        ...(displayOf(textOf(draft.body)).text.slice(at).includes('\n')
-          ? []
-          : [{ key: 'ArrowDown', ...plainKey }]),
-      ];
+    : [{ key: 'Tab', ...plainKey }];
 
 // Where the text view leaves the selection, without reporting it, when JavaScript replaces its
 // text (RCTTextInputComponentView's _setAttributedString on macOS): a caret stays as far from the
@@ -4102,8 +4097,11 @@ function Editor({
     }
   }, [rebind, store]);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
-  // The connection a From change kept an edited signature for, whose banner offers its own.
+  // The connection a From change kept an edited signature for, whose banner offers its own, and
+  // the same for each Draft in history a From change or an answer to the banner made, so Undo and
+  // Redo bring the banner back with them.
   const [offered, setOffered] = useState<string>();
+  const offers = useRef(new WeakMap<Draft, string | undefined>());
   // Body text captured for an explicitly requested translation, rewrite or reply suggestion, until
   // its result is applied or the original kept.
   const profile = use(MailAssistanceProfileContext);
@@ -4463,6 +4461,9 @@ function Editor({
     commitHistory((current) => keepIdentity(step(current)));
     placeTyping(undefined);
     update(historyNow.current.present);
+    if (offers.current.has(historyNow.current.present)) {
+      setOffered(offers.current.get(historyNow.current.present));
+    }
     selectionNow.current = keptByTextView(
       selectionNow.current,
       before,
@@ -4935,7 +4936,7 @@ function Editor({
     blockKindAt(textOf(draft.body), selection.start),
   );
   const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
-  const toSignatureKeys = toSignature(keys, draft, selection.end);
+  const toSignatureKeys = toSignature(keys, draft);
   const keyDown = ({ nativeEvent }: KeyEvent) => {
     deletion.current = undefined;
     if (pausedNow.current) {
@@ -4955,12 +4956,11 @@ function Editor({
       indent(nativeEvent.shiftKey ? 'outdent' : 'indent');
       return;
     }
-    // Tab, or Down Arrow from the body's last line, moves into the signature, as the #850 Notes
-    // ask.
+    // Tab moves into the signature, as the #850 Notes ask.
     if (
-      toSignatureKeys.some(
-        ({ key }) => key === nativeEvent.key && plainEvent(nativeEvent),
-      )
+      toSignatureKeys.length > 0 &&
+      nativeEvent.key === 'Tab' &&
+      plainEvent(nativeEvent)
     ) {
       signatureInput.current?.focus();
       return;
@@ -5285,9 +5285,10 @@ function Editor({
           return;
         }
         change(next);
-        setOffered(
-          signatureChoice(next, mailbox) === undefined ? undefined : mailbox.id,
-        );
+        const offer =
+          signatureChoice(next, mailbox) === undefined ? undefined : mailbox.id;
+        offers.current.set(historyNow.current.present, offer);
+        setOffered(offer);
         if (
           next.signature !== undefined &&
           next.signature !== before.signature
@@ -5733,6 +5734,7 @@ function Editor({
             change(next, word, 'signature');
           }}
           onSettle={() => {
+            offers.current.set(historyNow.current.present, undefined);
             setOffered(undefined);
           }}
           onUndo={(again) => {
@@ -5742,6 +5744,8 @@ function Editor({
             bodyInput.current?.focus();
           }}
           input={signatureInput}
+          testID={bodyID.replace('composer-body', 'composer-signature')}
+          arrows={!keys.some(({ key }) => key === 'ArrowDown')}
         />
         <QuotedText quoted={draft.quoted} />
         <DraftAssets
