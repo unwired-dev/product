@@ -707,7 +707,7 @@ function WindowContents({
         </NativeSidebar>
         <LinkConfirmationProvider
           inbox={inbox}
-          id={selected?.id}>
+          ids={selected === undefined ? [] : [selected.id]}>
           <View
             ref={recoveryAnchor}
             style={[styles.window, { backgroundColor: colors.surfaceContent }]}>

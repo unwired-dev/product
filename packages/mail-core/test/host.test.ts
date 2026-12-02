@@ -2089,12 +2089,17 @@ describe('the host assembly', () => {
       },
       commitMailbox: (...args) => commitMailbox(...args),
     };
-    const kept = imap.deliver('INBOX', { subject: 'Kept' });
+    // A reply, whose Thread identity leaves its Pin on the message itself.
+    const kept = imap.deliver('INBOX', {
+      subject: 'Kept',
+      inReplyTo: '<kept@example.invalid>',
+    });
     const dropped = imap.deliver('INBOX', { subject: 'Dropped' });
     const conflicted = imap.deliver('INBOX', { subject: 'Conflicted' });
     await host.gmailMailboxes.load();
     const inbox = imapInbox(host);
     const listed = (uid: number) => listedImap(inbox, uid);
+    expect(listed(kept).thread).toBe('<kept@example.invalid>');
     const pinned = () => host.pins.pins([mailbox.id]);
     await host.pins.pin(mailbox.id, `7.${kept}.INBOX`);
     await host.pins.pin(mailbox.id, `7.${dropped}.INBOX`);
@@ -2119,6 +2124,7 @@ describe('the host assembly', () => {
         { connection: mailbox.id, thread: '7.4.INBOX', pinnedAt },
       ]);
     });
+    expect(listed(4).thread).toBe('<kept@example.invalid>');
 
     reported = () => ({});
     await inbox.organize(listed(dropped), {

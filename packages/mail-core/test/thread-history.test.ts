@@ -1,0 +1,318 @@
+import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
+
+import {
+  createInboxStore,
+  threadMessages,
+} from '@private-email/mail-core/inbox-store';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
+
+const ready = (state: GmailInboxState) => {
+  if (state.kind !== 'ready') {
+    throw new Error(`Expected a ready Inbox, received ${state.kind}`);
+  }
+  return state;
+};
+
+type Inbox = ReturnType<typeof createInboxStore>;
+
+const threadOf = (inbox: Inbox, id: string) =>
+  threadMessages(inbox.getSnapshot(), id).map((message) => message.id);
+
+const notesOf = (inbox: Inbox, id: string) => {
+  const notes = inbox
+    .messageAttachments(id)
+    ?.find(({ name }) => name === 'notes.txt');
+  if (notes === undefined) {
+    throw new Error('Expected notes.txt');
+  }
+  return notes.locator;
+};
+
+const heldMessage = (inbox: Inbox, id: string) =>
+  ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
+
+describe('reading the rest of a Thread from its provider', () => {
+  it('holds a Gmail Thread’s messages from outside the Inbox, Sent replies included', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const first = gmail.deliver({ subject: 'Plan', thread: 'a1' });
+    const reply = gmail.deliver({
+      from: 'Alex <alex@example.invalid>',
+      subject: 'Re: Plan',
+      unread: false,
+      thread: 'a1',
+      headers: { To: 'Maya Chen <maya@example.invalid>' },
+    });
+    const latest = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    const other = gmail.deliver({ subject: 'Plan' });
+    const trashed = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    const spam = gmail.deliver({ subject: 'Re: Plan', thread: 'a1' });
+    gmail.setLabel(trashed, 'INBOX', false);
+    gmail.setLabel(trashed, 'TRASH', true);
+    gmail.setLabel(spam, 'INBOX', false);
+    gmail.setLabel(spam, 'SPAM', true);
+    gmail.archive(first);
+    gmail.setLabel(reply, 'INBOX', false);
+    gmail.setLabel(reply, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(threadOf(inbox, latest)).toStrictEqual([latest]);
+
+    await expect(inbox.findThread(latest)).resolves.toBe('complete');
+
+    expect(threadOf(inbox, latest)).toStrictEqual([latest, reply, first]);
+    expect(heldMessage(inbox, reply)).toMatchObject({
+      threadId: 'a1',
+      labels: ['SENT'],
+      recipients: ['maya@example.invalid'],
+    });
+    // Another Thread with the same subject stays apart.
+    expect(threadOf(inbox, other)).toStrictEqual([other]);
+  });
+
+  it('keeps only messages of the asked Thread identity', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const opened = gmail.deliver({ thread: 'b2' });
+    const stranger = gmail.deliver({ thread: 'c3' });
+    gmail.archive(stranger);
+    const inbox = createInboxStore({
+      ...gmail.native,
+      // Gmail answering Thread b2 with Thread c3's messages.
+      gmailRequest: (path, query, request) =>
+        gmail.native.gmailRequest(
+          path.replace('threads/b2', 'threads/c3'),
+          query,
+          request,
+        ),
+    });
+    await inbox.load();
+
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+
+    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+    expect(heldMessage(inbox, stranger)).toBeUndefined();
+  });
+
+  it('reads nothing for a message it does not hold, and holds nothing when Gmail has no such Thread or fails', async () => {
+    expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const gmail = createSyntheticGmail();
+    const removed = gmail.deliver({ thread: 'd4' });
+    const kept = gmail.deliver({ thread: 'e5' });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const threadReads = () =>
+      gmail.requests.filter(({ path }) => path.startsWith('threads/')).length;
+
+    const unknown = await inbox.findThread('ffff');
+    const unknownReads = threadReads();
+    gmail.remove(removed);
+    const gone = await inbox.findThread(removed);
+    gmail.fail({ status: 503 });
+    const failed = await inbox.findThread(kept);
+
+    expect([unknown, gone, failed]).toStrictEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect([unknownReads, threadReads()]).toStrictEqual([0, 2]);
+    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+  });
+
+  it('drops a held message of the Thread that moved to Trash or was deleted', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const deleted = gmail.deliver({ thread: 'f6' });
+    const earlier = gmail.deliver({ thread: 'f6' });
+    const opened = gmail.deliver({ thread: 'f6' });
+    gmail.archive(deleted);
+    gmail.archive(earlier);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier, deleted]);
+
+    gmail.setLabel(earlier, 'TRASH', true);
+    gmail.remove(deleted);
+    await inbox.findThread(opened);
+
+    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+  });
+
+  it('releases the downloaded files of a held reply the provider no longer has', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const reply = gmail.deliver({ thread: 'h8' });
+    const opened = gmail.deliver({ thread: 'h8' });
+    gmail.archive(reply);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(opened);
+    const close = inbox.retainMessage(reply);
+    await inbox.readMessage(reply);
+    await inbox.downloadAttachment(reply, notesOf(inbox, reply));
+    expect(gmail.savedFiles.size).toBe(1);
+
+    gmail.remove(reply);
+    await inbox.findThread(opened);
+
+    expect(gmail.savedFiles.size).toBe(0);
+    close();
+  });
+
+  it('holds nothing from a Thread read that answers after the Inbox closed', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const earlier = gmail.deliver({ thread: 'g7' });
+    const opened = gmail.deliver({ thread: 'g7' });
+    gmail.archive(earlier);
+    const { promise: released, resolve: release } =
+      Promise.withResolvers<undefined>();
+    const inbox = createInboxStore({
+      ...gmail.native,
+      gmailRequest: async (path, query, request) => {
+        const answer = await gmail.native.gmailRequest(path, query, request);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Thread read waits.
+        if (path === 'threads/g7') {
+          await released;
+        }
+        return answer;
+      },
+    });
+    await inbox.load();
+
+    const reading = inbox.findThread(opened);
+    await vi.waitFor(() => {
+      expect(gmail.requests.map(({ path }) => path)).toContain('threads/g7');
+    });
+    inbox.forget();
+    release(undefined);
+
+    await expect(reading).resolves.toBeUndefined();
+  });
+
+  it('reads nothing of a Microsoft conversation Graph no longer has', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const opened = graph.deliver({ conversation: 'AAQk-z=' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    graph.purge(opened);
+
+    await expect(inbox.findThread(opened)).resolves.toBeUndefined();
+  });
+
+  it('reads no Microsoft conversation Graph named none for, and holds nothing when the read is gone or continues empty', async () => {
+    expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const unnamed = graph.deliver({ conversation: 'AAQk-n=' });
+    const gone = graph.deliver({ conversation: 'AAQk-g=' });
+    const continued = graph.deliver({ conversation: 'AAQk-c=' });
+    const inbox = createInboxStore(
+      {
+        ...graph.native,
+        graphRequest: async (url, owner) => {
+          const answer = await graph.native.graphRequest(url, owner);
+          const conversation = /conversationId eq '(?<id>[^']+)'/u.exec(
+            decodeURIComponent(url),
+          )?.groups?.id;
+          const answers: Record<string, typeof answer> = {
+            'AAQk-g=': { status: 410, body: '{}' },
+            'AAQk-c=': {
+              status: 200,
+              body: JSON.stringify({
+                value: [],
+                '@odata.nextLink':
+                  'https://graph.microsoft.com/v1.0/me/messages?$skiptoken=1',
+              }),
+            },
+          };
+          // A listing that names no conversation for one message.
+          return (
+            // oxlint-disable-next-line vitest/no-conditional-in-test -- Two conversations answer otherwise.
+            answers[conversation ?? ''] ?? {
+              ...answer,
+              body: answer.body.replaceAll(
+                /"conversationId":"AAQk-n=",?/gu,
+                '',
+              ),
+            }
+          );
+        },
+      },
+      { provider: 'microsoft-graph' },
+    );
+    await inbox.load();
+    const conversationReads = () =>
+      graph.requests.filter((url) =>
+        url.searchParams.get('$filter')?.startsWith('conversationId'),
+      );
+
+    const results = [
+      await inbox.findThread(unnamed),
+      await inbox.findThread(gone),
+      await inbox.findThread(continued),
+    ];
+
+    expect(results).toStrictEqual([undefined, undefined, 'incomplete']);
+    expect(conversationReads()).toHaveLength(2);
+    expect(threadOf(inbox, continued)).toStrictEqual([continued]);
+  });
+
+  it('holds a Microsoft conversation’s messages from every folder', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const archived = graph.deliver({
+      subject: 'Plan',
+      folder: 'archive',
+      conversation: 'AAQk-x=',
+    });
+    const sent = graph.deliver({
+      subject: 'Re: Plan',
+      folder: 'sentitems',
+      conversation: 'AAQk-x=',
+      recipients: { to: ['maya@example.invalid'] },
+    });
+    const latest = graph.deliver({
+      subject: 'Re: Plan',
+      conversation: 'AAQk-x=',
+    });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+
+    await expect(inbox.findThread(latest)).resolves.toBe('complete');
+
+    expect(threadOf(inbox, latest)).toStrictEqual([latest, sent, archived]);
+    expect(heldMessage(inbox, archived)?.labels).toContain('ARCHIVE');
+    expect(heldMessage(inbox, sent)).toMatchObject({
+      labels: expect.arrayContaining(['SENT']),
+      recipients: ['maya@example.invalid'],
+    });
+  });
+
+  it('says a Microsoft conversation is incomplete when Graph has more than it read', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    for (let index = 0; index < 100; index += 1) {
+      graph.deliver({ folder: 'archive', conversation: 'AAQk-y=' });
+    }
+    const latest = graph.deliver({ conversation: 'AAQk-y=' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+
+    await expect(inbox.findThread(latest)).resolves.toBe('incomplete');
+
+    // The 100 Graph answered and the listed message it left out.
+    expect(threadOf(inbox, latest)).toHaveLength(101);
+  });
+});

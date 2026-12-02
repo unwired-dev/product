@@ -37,7 +37,7 @@ const oldHref = 'https://phish.invalid/private?ticket=synthetic-secret';
 const view = (store: ReturnType<typeof createInboxStore>, id: string) => (
   <LinkConfirmationProvider
     inbox={store}
-    id={id}>
+    ids={[id]}>
     <MessageBody
       inbox={store}
       id={id}
@@ -241,7 +241,7 @@ describe('queued message link privacy', () => {
             await app.rerender(
               <LinkConfirmationProvider
                 inbox={store}
-                id={id}>
+                ids={[id]}>
                 {null}
               </LinkConfirmationProvider>,
             );
@@ -296,7 +296,7 @@ describe.each(['gmail', 'imap'] as const)(
         const app = await render(
           <LinkConfirmationProvider
             inbox={mailbox.store}
-            id={id}>
+            ids={[id]}>
             <View key="old">{reader(mailbox.store, id)}</View>
             <View key="replacement">
               {reader(replacement.store, replacement.id)}
@@ -315,7 +315,7 @@ describe.each(['gmail', 'imap'] as const)(
           await app.rerender(
             <LinkConfirmationProvider
               inbox={replacement.store}
-              id={replacement.id}>
+              ids={[replacement.id]}>
               <View key="replacement">
                 {reader(replacement.store, replacement.id)}
               </View>
@@ -368,7 +368,7 @@ describe.each(['gmail', 'imap'] as const)(
         const app = await render(
           <LinkConfirmationProvider
             inbox={store}
-            id={id}>
+            ids={[id]}>
             {reader(store, id)}
             <CommitProbe inspect={() => undefined} />
           </LinkConfirmationProvider>,
@@ -396,7 +396,7 @@ describe.each(['gmail', 'imap'] as const)(
           await app.rerender(
             <LinkConfirmationProvider
               inbox={replacement.store}
-              id={replacement.id}>
+              ids={[replacement.id]}>
               {reader(replacement.store, replacement.id)}
               <CommitProbe
                 inspect={() => {

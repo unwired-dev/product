@@ -39,6 +39,8 @@ export const styles = StyleSheet.create({
   rich: { width: '100%' },
   hidden: { opacity: 0 },
   fill: { flex: 1 },
+  // Outside the layout, so a parent's gap does not space it.
+  anchor: { position: 'absolute' },
   downloading: { gap: spacing.m },
   status: { flexDirection: 'row', alignItems: 'center', gap: spacing.s },
   placeholder: { height: 10, borderRadius: 5 },
