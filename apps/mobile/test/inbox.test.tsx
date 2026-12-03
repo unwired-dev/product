@@ -3074,6 +3074,26 @@ describe('connected Gmail Inbox', () => {
     ).toBeVisible();
   });
 
+  it('names a Microsoft row’s attachment but not an inline image', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
+    const file = { name: 'notes.txt', contentType: 'text/plain', bytes: [1] };
+    graph.deliver({ subject: 'Garden plans', attachments: [file] });
+    graph.deliver({
+      subject: 'Logo',
+      attachments: [{ ...file, isInline: true, contentId: 'logo@example' }],
+    });
+    await renderConnected(graph.native, 'microsoft-graph');
+    expect(
+      await screen.findByRole('button', {
+        name: 'Unread. Rowan Hale. Garden plans. Attachment',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Unread. Rowan Hale. Logo' }),
+    ).toBeVisible();
+  });
+
   it('runs only the action chosen from More, which opens no panel', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ address: 'casey@example.invalid' });

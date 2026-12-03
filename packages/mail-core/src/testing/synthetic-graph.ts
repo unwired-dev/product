@@ -70,7 +70,7 @@ const folderID = (name: string) =>
 
 // The `registration-performance` mailbox adds older Inbox messages, each its own conversation and
 // read until a write marks it unread, for the warm-cache performance journey; Outlook update 001
-// is the newest.
+// is the newest. Every third, from 001, reports an attachment, which Graph lists none of.
 const performance = new Map(
   Array.from({ length: syntheticPerformanceCount }, (_, index) => {
     const number = String(index + 1).padStart(3, '0');
@@ -89,6 +89,7 @@ const performance = new Map(
           subject: `Outlook update ${number}`,
           bodyPreview: `Outlook update ${number} preview.`,
           isRead: true,
+          hasAttachments: index % 3 === 0,
           from: {
             emailAddress: {
               name: `Colleague ${number}`,
@@ -239,7 +240,7 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
                 ? extraPlacement(id)
                 : {
                     id,
-                    hasAttachments: false,
+                    hasAttachments: extra.get(id)?.listed.hasAttachments,
                     body: { contentType: 'text', content: extra.get(id)?.text },
                     from: extra.get(id)?.listed.from,
                     toRecipients: [

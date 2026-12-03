@@ -255,7 +255,10 @@ export function createSyntheticGraph({
     from: { emailAddress: from },
     categories,
   });
-  // A listed message with what else of Sent mail `url` selects; Graph names each only when asked.
+  // Graph does not count inline attachments.
+  const hasAttachments = ({ attachments }: SyntheticGraphMessage) =>
+    attachments.some(({ isInline }) => isInline !== true);
+  // A listed message with what else `url` selects; Graph names each only when asked.
   const selected = (url: URL, message: SyntheticGraphMessage) => {
     const fields = url.searchParams.get('$select')?.split(',') ?? [];
     return {
@@ -280,6 +283,9 @@ export function createSyntheticGraph({
         : {}),
       ...(fields.includes('isDraft')
         ? { isDraft: message.isDraft ?? false }
+        : {}),
+      ...(fields.includes('hasAttachments')
+        ? { hasAttachments: hasAttachments(message) }
         : {}),
     };
   };
@@ -403,10 +409,7 @@ export function createSyntheticGraph({
         replyTo: [],
         internetMessageId: found.internetMessageId ?? `<${id}@example.invalid>`,
         internetMessageHeaders: found.headers,
-        // Graph does not count inline attachments.
-        hasAttachments: found.attachments.some(
-          ({ isInline }) => isInline !== true,
-        ),
+        hasAttachments: hasAttachments(found),
       });
     }
     if (path.length === 1) {

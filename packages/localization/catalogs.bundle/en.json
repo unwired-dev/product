@@ -9,6 +9,8 @@
     "footer": "Sample messages · Encrypted on this device",
     "row": "{{sender}}. {{subject}}",
     "unreadRow": "Unread. {{sender}}. {{subject}}",
+    "row_attachment": "{{sender}}. {{subject}}. Attachment",
+    "unreadRow_attachment": "Unread. {{sender}}. {{subject}}. Attachment",
     "gmail": "Gmail",
     "allInboxes": "All Inboxes",
     "unifiedTitle": "All Inboxes",

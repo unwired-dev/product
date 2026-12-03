@@ -70,6 +70,7 @@ export function MessageRow({
   const [focused, setFocused] = useState(false);
   const previewLines = usePreviewLines(useProfile());
   const inset = sidebarInset();
+  const attachment = 'attachment' in message && message.attachment === true;
   const label = t('inbox.rowLabel', {
     context: [
       pinned ? 'pinned' : undefined,
@@ -79,6 +80,7 @@ export function MessageRow({
       .filter((part) => part !== undefined)
       .join('_'),
     row: t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
+      ...(attachment ? { context: 'attachment' } : {}),
       sender: message.sender,
       subject: message.subject,
     }),
@@ -137,6 +139,13 @@ export function MessageRow({
                   name="pin.fill"
                   size={11}
                   color={selected ? colors.accentOnFill : colors.statusWarning}
+                />
+              ) : null}
+              {attachment ? (
+                <SFSymbol
+                  name="paperclip"
+                  size={styles.date.fontSize}
+                  color={secondaryColor}
                 />
               ) : null}
               <Text
