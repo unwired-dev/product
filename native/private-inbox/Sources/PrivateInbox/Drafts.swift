@@ -21,7 +21,7 @@ extension RegistrationStore {
     guard store.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
     let value: Value
     do {
-      value = try await Task.detached(priority: .userInitiated) { try work(store, owner) }.value
+      value = try await store.perform { try work($0, owner) }
     } catch {
       guard store.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
       throw error
@@ -189,9 +189,7 @@ extension RegistrationStore {
   // Needs no key, so it also runs while the device is locked.
   func removeComposerRecovery(id: String) async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) {
-      try mailCache.removeComposerRecovery(id: id)
-    }.value
+    try await mailCache.perform { try $0.removeComposerRecovery(id: id) }
   }
 
   // Files the system pickers copied for this process; launch removes any left behind.
@@ -372,8 +370,6 @@ extension RegistrationStore {
   // Removes bytes no stored Draft names; needs no key, so it also runs while the device is locked.
   func discardDraftAsset(id: String) async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) {
-      try mailCache.discardDraftAsset(id: id)
-    }.value
+    try await mailCache.perform { try $0.discardDraftAsset(id: id) }
   }
 }

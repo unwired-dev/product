@@ -110,8 +110,8 @@ extension PrivateInboxTests {
     }
     threads.unlock()
     // Reopening reconciles a write that completed before its acknowledgement was refused.
-    #expect(try store.openMailbox(connection)["revision"] as? Int == 2)
-    #expect(try store.openMailbox(connection)["document"] as? String == "stored-before-lock")
+    #expect(try await store.openMailbox(connection)["revision"] as? Int == 2)
+    #expect(try await store.openMailbox(connection)["document"] as? String == "stored-before-lock")
 
     // Exercise the defensive post-work fence independently of the bridge's registration gate.
     threads.onWorker = {
@@ -130,8 +130,8 @@ extension PrivateInboxTests {
     }
     threads.onWorker = nil
     generation = store.generation(google.subject)
-    #expect(try store.openMailbox(connection)["revision"] as? Int == 3)
-    #expect(try store.openMailbox(connection)["document"] as? String == "stored-before-invalidation")
+    #expect(try await store.openMailbox(connection)["revision"] as? Int == 3)
+    #expect(try await store.openMailbox(connection)["document"] as? String == "stored-before-invalidation")
 
     // Even direct callers without the bridge gate cannot both replace the revision they read.
     func competing(_ document: String) async throws -> Bool {
@@ -148,14 +148,93 @@ extension PrivateInboxTests {
     let secondWon = try await second.value
     #expect(firstWon != secondWon)
     let winner = firstWon ? "first" : "second"
-    #expect(try store.openMailbox(connection)["revision"] as? Int == 4)
-    #expect(try store.openMailbox(connection)["document"] as? String == winner)
+    #expect(try await store.openMailbox(connection)["revision"] as? Int == 4)
+    #expect(try await store.openMailbox(connection)["document"] as? String == winner)
     #expect(
       try await store.openMailboxSegment(connection: connection, name: winner, generation: generation)["document"]
         as? String == winner)
     #expect(
       try FileManager.default.contentsOfDirectory(
         atPath: directory.appendingPathComponent("mailboxes/\(connection)/history").path) == [winner + ".enc"])
+  }
+
+  // Another process can hold the store lock through a full sync. Opening and committing wait for
+  // it on the store's queue while the main actor keeps running, and a signal that interrupts a
+  // wait for the lock does not fail the transaction.
+  @Test @MainActor func mailboxWorkWaitsForTheStoreLockOffTheMainActor() async throws {
+    let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let keys = DeviceKeychain(service: service)
+    defer {
+      try? keys.remove("registration")
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let threads = StoreThreads()
+    let cache = PrivateInboxStore(
+      directory: directory, service: service, protectedDataAvailable: { threads.check() })
+    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in false })
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let connection = MailboxConnection.id(subject: google.subject)
+    let generation = store.generation(google.subject)
+    _ = try await store.commitMailbox(
+      connection: connection, address: google.address, expectedRevision: 0, document: "initial",
+      generation: generation)
+
+    let held = Darwin.open(directory.appendingPathComponent("store.lock").path, O_RDWR)
+    #expect(held >= 0)
+    defer { close(held) }
+    #expect(flock(held, LOCK_EX) == 0)
+    let queued = LockWaiter()
+    threads.onWorker = { queued.record() }
+    let opening = Task { @MainActor in
+      let opened = try await store.openMailbox(connection)
+      return (opened["revision"] as? Int, opened["document"] as? String)
+    }
+    // The main actor runs this loop while the open waits for the lock; the commit queues behind it.
+    for _ in 0..<500 where !queued.started { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(queued.started)
+    threads.onWorker = nil
+    let committing = Task { @MainActor in
+      try await store.commitMailbox(
+        connection: connection, address: google.address, expectedRevision: 1, document: "waited",
+        generation: generation)["revision"] as? Int
+    }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(flock(held, LOCK_UN) == 0)
+    let opened = try await opening.value
+    #expect(opened.0 == 1)
+    #expect(opened.1 == "initial")
+    #expect(try await committing.value == 2)
+
+    // Dispatch threads refuse pthread_kill, so a thread of the test's own waits for the lock.
+    var interrupt = sigaction()
+    interrupt.__sigaction_u.__sa_handler = { _ in }
+    var previous = sigaction()
+    #expect(sigaction(SIGUSR1, &interrupt, &previous) == 0)
+    defer { sigaction(SIGUSR1, &previous, nil) }
+    #expect(flock(held, LOCK_EX) == 0)
+    let interrupted = LockWaiter()
+    let (address, subject) = (google.address, google.subject)
+    Thread {
+      interrupted.record()
+      interrupted.finish(
+        Result {
+          try cache.openMailbox(connection: connection, address: address, subject: subject)[
+            "document"] as? String
+        })
+    }.start()
+    for _ in 0..<500 where !interrupted.started { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<5 {
+      try await Task.sleep(for: .milliseconds(20))
+      #expect(interrupted.interrupt() == 0)
+    }
+    #expect(flock(held, LOCK_UN) == 0)
+    for _ in 0..<500 where interrupted.result == nil { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try interrupted.result?.get() == "waited")
   }
 
   // TypeScript names only a connection's own Gmail resources; its cache belongs to that connection,
@@ -235,7 +314,7 @@ extension PrivateInboxTests {
         generation: store.generation(firstSubject))
     }
 
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try store.openMailbox(first) }
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(first) }
     _ = try await store.authorizeGmail()
 
     for path in [
@@ -433,7 +512,7 @@ extension PrivateInboxTests {
     #expect(google.gmailRequests.count == writesBeforeFailure)
     validationUnavailable = false
 
-    let empty = try store.openMailbox(first)
+    let empty = try await store.openMailbox(first)
     #expect(empty["revision"] as? Int == 0)
     #expect(empty["address"] as? String == "same@example.invalid")
     #expect(empty["document"] is NSNull)
@@ -454,7 +533,7 @@ extension PrivateInboxTests {
         connection: first, address: "other@example.invalid", expectedRevision: 1, document: "{}",
         generation: store.generation(firstSubject))
     }
-    #expect(try store.openMailbox(first)["document"] as? String == document)
+    #expect(try await store.openMailbox(first)["document"] as? String == document)
 
     // History segments commit with the document, encrypted and sealed to their names, and a
     // history commit removes the segments its document no longer keeps.
@@ -494,7 +573,7 @@ extension PrivateInboxTests {
       connection: first, address: "same@example.invalid", expectedRevision: 3, document: document,
       generation: store.generation(firstSubject), history: ([:], ["newer"]))
     #expect(pruned["revision"] as? Int == 4)
-    #expect(try store.openMailbox(first)["revision"] as? Int == 4)
+    #expect(try await store.openMailbox(first)["revision"] as? Int == 4)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stuck.path)
     _ = try await store.commitMailbox(
       connection: first, address: "same@example.invalid", expectedRevision: 4, document: document,
@@ -508,8 +587,8 @@ extension PrivateInboxTests {
     // Reauthorizing a connection cannot silently switch it to another Google account.
     #expect(try await store.authorizeGmail(connection: first)["kind"] == "mailbox-needed")
     #expect(FileManager.default.fileExists(atPath: file(firstSubject).path))
-    #expect(try store.openMailbox(first)["document"] as? String == document)
-    #expect(try store.openMailbox(first)["address"] as? String == "same@example.invalid")
+    #expect(try await store.openMailbox(first)["document"] as? String == document)
+    #expect(try await store.openMailbox(first)["address"] as? String == "same@example.invalid")
     // Adding another mailbox keeps this one, its cache and its pending document.
     let second = MailboxConnection.id(subject: google.subject)
     let added = try await store.authorizeGmail(chooseAccount: true)
@@ -520,8 +599,8 @@ extension PrivateInboxTests {
           (firstSubject, "same@example.invalid", "connected"),
           ("synthetic-other-mailbox", "other@example.invalid", "connected"),
         ]))
-    #expect(try store.openMailbox(first)["document"] as? String == document)
-    let other = try store.openMailbox(second)
+    #expect(try await store.openMailbox(first)["document"] as? String == document)
+    let other = try await store.openMailbox(second)
     #expect(other["address"] as? String == "other@example.invalid")
     #expect(other["document"] is NSNull)
     _ = try await store.commitMailbox(
@@ -539,7 +618,7 @@ extension PrivateInboxTests {
     let recycled = MailboxConnection.id(subject: google.subject)
     _ = try await store.authorizeGmail(chooseAccount: true)
     #expect(try store.load()?.connections.count == 3)
-    #expect(try store.openMailbox(recycled)["document"] is NSNull)
+    #expect(try await store.openMailbox(recycled)["document"] is NSNull)
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.commitMailbox(
         connection: recycled, address: "other@example.invalid", expectedRevision: 0,
@@ -579,7 +658,7 @@ extension PrivateInboxTests {
           (firstSubject, "same@example.invalid", "connected"),
           ("synthetic-recycled-mailbox", "other@example.invalid", "connected"),
         ]))
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try store.openMailbox(second) }
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(second) }
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.gmail(
         path: "profile", query: [], connection: second, address: "other@example.invalid",
@@ -605,8 +684,8 @@ extension PrivateInboxTests {
       generation: store.generation(currentSubject), history: (["offline": "[]"], ["offline"]))
     google.refreshFailure = URLError(.notConnectedToInternet)
     #expect(try await store.restore()["kind"] == "cached")
-    #expect(try store.openMailbox(current)["document"] as? String == document)
-    #expect(try store.openMailbox(current)["availability"] as? String == "retry")
+    #expect(try await store.openMailbox(current)["document"] as? String == document)
+    #expect(try await store.openMailbox(current)["availability"] as? String == "retry")
     // The segment primitive stays local and works through the cache-only gate too.
     let queriesBeforeSegments = revocationQueries
     let requestsBeforeSegments = google.gmailRequests.count
@@ -631,18 +710,18 @@ extension PrivateInboxTests {
     // While a restore verifies a valid connection again its access is pending, never refused.
     let pending = store.generation(currentSubject)
     store.forgetMailboxAccess()
-    #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try store.openMailbox(current) }
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) { _ = try await store.openMailbox(current) }
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.openMessageBody(
         connection: current, address: google.address, generation: pending, id: "a")
     }
     #expect(try await store.restore()["kind"] == "connected")
-    #expect(try store.openMailbox(current)["document"] as? String == document)
+    #expect(try await store.openMailbox(current)["document"] as? String == document)
     // A connection Gmail paused keeps this process's access and work while a restore forgets the rest.
     let kept = store.generation(currentSubject)
     store.forgetMailboxAccess(keeping: [current])
     #expect(store.generation(currentSubject) == kept)
-    #expect(try store.openMailbox(current)["availability"] == nil)
+    #expect(try await store.openMailbox(current)["availability"] == nil)
     google.verificationFailure = URLError(.timedOut)
     #expect(try await store.restore()["kind"] == "cached")
     google.verificationFailure = RegistrationError.gmailUnavailable
@@ -652,11 +731,11 @@ extension PrivateInboxTests {
     #expect(
       try mailboxDisplay(refused["mailboxes"])
         == mailboxList([(currentSubject, google.address, "authorization")]))
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try store.openMailbox(current) }
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(current) }
     // A refused grant stays refused while Gmail is unreachable, then verifies again by itself.
     google.verificationFailure = URLError(.timedOut)
     #expect(try await store.restore()["kind"] == "mailbox-needed")
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try store.openMailbox(current) }
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(current) }
     google.verificationFailure = nil
     #expect(try await store.restore()["kind"] == "connected")
 
@@ -1232,6 +1311,18 @@ extension PrivateInboxTests {
 }
 
 // Which threads the store's protected-data checks ran on, as its transactions run them.
+// The thread that waits for the store lock, so a test can interrupt its wait with a signal.
+private final class LockWaiter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var thread: pthread_t?
+  private var outcome: Result<String?, any Error>?
+  func record() { lock.withLock { if thread == nil { thread = pthread_self() } } }
+  var started: Bool { lock.withLock { thread != nil } }
+  func interrupt() -> Int32 { lock.withLock { thread.map { pthread_kill($0, SIGUSR1) } ?? ESRCH } }
+  func finish(_ result: Result<String?, any Error>) { lock.withLock { outcome = result } }
+  var result: Result<String?, any Error>? { lock.withLock { outcome } }
+}
+
 private final class StoreThreads: @unchecked Sendable {
   private let lock = NSLock()
   private var offMain = false

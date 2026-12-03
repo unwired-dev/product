@@ -3,8 +3,6 @@ import React
 
 @objc(UnwiredPrivateInbox)
 final class UnwiredPrivateInbox: NSObject {
-  private static let queue = DispatchQueue(label: "dev.unwired.private-inbox")
-
   @objc static func requiresMainQueueSetup() -> Bool { false }
 
   private func perform(
@@ -17,7 +15,7 @@ final class UnwiredPrivateInbox: NSObject {
         let storage = try Self.store()
         guard storage.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
         let result: Result<String, any Error> = await withCheckedContinuation { continuation in
-          Self.queue.async {
+          PrivateInboxStore.queue.async {
             continuation.resume(returning: Result { try operation(storage) })
           }
         }
