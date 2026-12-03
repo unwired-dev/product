@@ -3109,7 +3109,7 @@ const templateId = () => {
 };
 
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
-// when the composer opens and after it saves one, and saving the Draft as `getDraft` gives it, when
+// when the composer opens, after it saves one and on Try Again when they could not be, and saving the Draft as `getDraft` gives it, when
 // chosen, as a new template under the name asked for. The Draft itself does not change.
 export function useTemplateItems({
   connection,
@@ -3123,10 +3123,10 @@ export function useTemplateItems({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
-  const [templates, setTemplates] = useState<{
-    readonly profile: string;
-    readonly list: readonly StoredMailTemplate[];
-  }>();
+  // Each Profile's templates read, undefined when they could not be.
+  const [templates, setTemplates] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
   const mounted = useRef(true);
@@ -3142,8 +3142,13 @@ export function useTemplateItems({
       reads.current += 1;
       const at = reads.current;
       const list = await store.templates(owner).catch(() => undefined);
-      if (at === reads.current && list !== undefined) {
-        setTemplates({ profile: owner, list });
+      if (at === reads.current) {
+        // A failed read keeps the Profile's last list.
+        setTemplates((last) =>
+          list === undefined && last.get(owner) !== undefined
+            ? last
+            : new Map(last).set(owner, list),
+        );
       }
     },
     [store],
@@ -3207,21 +3212,43 @@ export function useTemplateItems({
       'plain-text',
     );
   };
+  // None show until the first read settles.
+  const list = templates.has(profile) ? templates.get(profile) : [];
+  const heading = (title: string) => ({
+    key: 'heading',
+    title,
+    symbol: '',
+    disabled: true,
+    run: () => undefined,
+  });
   return {
-    templates: (templates?.profile === profile ? templates.list : []).map(
-      (template) => ({
-        key: `template-${template.id}`,
-        title: template.name,
-        symbol: 'doc.on.doc',
-        subtitle:
-          template.subject.trim() === ''
-            ? t('drafts.templates.bodyOnly')
-            : t('drafts.templates.subject', { subject: template.subject }),
-        run: () => {
-          onInsert(template);
-        },
-      }),
-    ),
+    // iPad's menu starts with Insert Template; an unreadable list's own heading says so instead.
+    heading: list === undefined ? [] : [heading(t('drafts.templates.insert'))],
+    templates:
+      list === undefined
+        ? [
+            heading(t('drafts.templates.unavailable')),
+            {
+              key: 'try-again',
+              title: t('drafts.templates.tryAgain'),
+              symbol: 'arrow.clockwise',
+              run: () => {
+                void read(profile);
+              },
+            },
+          ]
+        : list.map((template) => ({
+            key: `template-${template.id}`,
+            title: template.name,
+            symbol: 'doc.on.doc',
+            subtitle:
+              template.subject.trim() === ''
+                ? t('drafts.templates.bodyOnly')
+                : t('drafts.templates.subject', { subject: template.subject }),
+            run: () => {
+              onInsert(template);
+            },
+          })),
     save: {
       key: 'new-template',
       title: t('drafts.templates.newFromMessage'),
@@ -6124,16 +6151,7 @@ function Editor({
   }));
   const templateSections = [
     {
-      items: [
-        {
-          key: 'heading',
-          title: t('drafts.templates.insert'),
-          symbol: '',
-          disabled: true,
-          run: () => undefined,
-        },
-        ...templates.templates,
-      ],
+      items: [...templates.heading, ...templates.templates],
     },
     { items: [templates.save] },
   ];

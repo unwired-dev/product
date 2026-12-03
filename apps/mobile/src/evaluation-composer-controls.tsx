@@ -304,16 +304,7 @@ export function PadFormatBar({
   }));
   const templateSections = [
     {
-      items: [
-        {
-          key: 'heading',
-          title: t('drafts.templates.insert'),
-          symbol: '',
-          disabled: true,
-          run: () => undefined,
-        },
-        ...templateItems(templates, page),
-      ],
+      items: [...templates.heading, ...templateItems(templates, page)],
     },
     { items: [templates.save] },
   ];
