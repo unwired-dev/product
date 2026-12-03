@@ -76,21 +76,23 @@ diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponen
 index d229217..6174c30 100644
 --- a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
-@@ -484,7 +484,13 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -484,7 +484,15 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
  
    if (_mostRecentEventCount == _state->getData().mostRecentEventCount) {
      _comingFromJS = YES;
++    BOOL hadText = _backedTextInputView.attributedText.length > 0;
      [self _setAttributedString:RCTNSAttributedStringFromAttributedStringBox(data.attributedStringBox)];
 +    // Text JS set reaches this state after Fabric measured the previous text, so report the text
-+    // view's own text, and the input is measured as shown. A non-empty report is an opaque box.
++    // view's own text, and the input is measured as shown. A non-empty report is an opaque box;
++    // an empty one is reported only when JS cleared the text.
 +    if (data.attributedStringBox.getMode() == AttributedStringBox::Mode::Value &&
-+        !data.attributedStringBox.getValue().isEmpty()) {
++        (!data.attributedStringBox.getValue().isEmpty() || (hadText && _backedTextInputView.attributedText.length == 0))) {
 +      [self _updateState];
 +    }
      _comingFromJS = NO;
    }
  }
-@@ -1203,7 +1209,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -1203,7 +1211,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
    if (!_state) {
      return;
    }
@@ -101,7 +103,7 @@ index d229217..6174c30 100644
    auto data = _state->getData();
    _lastStringStateWasUpdatedWith = attributedString;
    data.attributedStringBox = RCTAttributedStringBoxFromNSAttributedString(attributedString);
-@@ -1297,6 +1305,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -1297,6 +1307,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
      NSInteger newOffset = _backedTextInputView.attributedText.length - offsetFromEnd;
      [_backedTextInputView setSelectedTextRange:NSMakeRange(newOffset, 0)
                                        notifyDelegate:YES];
