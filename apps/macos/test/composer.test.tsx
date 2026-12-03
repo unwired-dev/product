@@ -1976,6 +1976,64 @@ describe('composing Drafts', () => {
     ).not.toBeOnTheScreen();
   });
 
+  it('brings the signature banner back with Undo after the editor moves to a conflicting copy', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    const banner = 'You edited this signature, so it wasn’t replaced.';
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    await press('Replace Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    // Another window's edit moves this editor's history to a conflicting copy.
+    const [shown] = draftsOf(drafts.getSnapshot());
+    ok(shown);
+    await act(async () => {
+      await drafts.update({ ...shown, subject: 'Other window' }, shown);
+    });
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'This window');
+    // While storage refuses the save, the editor stays open on its conflicting copy.
+    storage.setLocked(true);
+    await saveAndClose();
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'This window');
+    // Undo past the subject edit and Replace brings the banner back.
+    await press('Undo');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    await press('Undo');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+  });
+
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

@@ -4028,19 +4028,40 @@ function Editor({
   const offers = useRef(
     new WeakMap<Draft, string | undefined>([[opening, undefined]]),
   );
+  // The connection a From change kept an edited signature for, whose banner offers its own; Undo
+  // and Redo bring back each Draft's from `offers`.
+  const [offered, setOffered] = useState<string>();
+  const signatureInput = useRef<TextInput>(null);
   // `to`, remade from `from`, shows the same banner.
-  const carryOffer = useCallback((from: Draft, to: Draft) => {
-    if (!offers.current.has(to) && offers.current.has(from)) {
+  const carryOffer = useCallback((from: Draft | undefined, to: Draft) => {
+    if (
+      from !== undefined &&
+      !offers.current.has(to) &&
+      offers.current.has(from)
+    ) {
       offers.current.set(to, offers.current.get(from));
     }
     return to;
   }, []);
   const commitHistory = useCallback(
     (step: (current: typeof history) => typeof history) => {
-      const previous = historyNow.current.present;
-      historyNow.current = step(historyNow.current);
+      const previous = historyNow.current;
+      historyNow.current = step(previous);
+      const { past, present, future } = historyNow.current;
+      // A history remade in place, by a rebind or an import, keeps each Draft's banner.
+      if (
+        past.length === previous.past.length &&
+        future.length === previous.future.length
+      ) {
+        for (const [index, each] of past.entries()) {
+          carryOffer(previous.past[index], each);
+        }
+        for (const [index, each] of future.entries()) {
+          carryOffer(previous.future[index], each);
+        }
+      }
       // An edit's Draft keeps the banner of the one it followed.
-      carryOffer(previous, historyNow.current.present);
+      carryOffer(previous.present, present);
       setHistory(historyNow.current);
     },
     [carryOffer],
@@ -4077,8 +4098,7 @@ function Editor({
   // One callback for this editor's lifetime, released when the editor and its operations finish.
   const rebind = useCallback(
     (id: string) => {
-      const bound = (each: Draft): Draft =>
-        carryOffer(each, { ...each, id, conflict: true });
+      const bound = (each: Draft): Draft => ({ ...each, id, conflict: true });
       const previous = authored.current;
       authored.current = bound(previous);
       stored.current =
@@ -4093,7 +4113,7 @@ function Editor({
         onRebindNow.current(id);
       }
     },
-    [carryOffer, commitHistory],
+    [commitHistory],
   );
   useLayoutEffect(() => {
     const { current } = lifetime;
@@ -4114,9 +4134,6 @@ function Editor({
     }
   }, [rebind, store]);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
-  // The connection a From change kept an edited signature for, whose banner offers its own; Undo
-  // and Redo bring back each Draft's from `offers`.
-  const [offered, setOffered] = useState<string>();
   // Body text captured for an explicitly requested translation, rewrite or reply suggestion, until
   // its result is applied or the original kept.
   const profile = use(MailAssistanceProfileContext);
@@ -4153,7 +4170,6 @@ function Editor({
     }
   };
   const bodyInput = useRef<TextInput>(null);
-  const signatureInput = useRef<TextInput>(null);
   // The Link Editor's fields take focus from the body, which then drops its selection; the
   // selection is kept, and Escape, Apply or Remove Link put it back with focus.
   const linking = useRef(false);
@@ -4354,7 +4370,7 @@ function Editor({
           const patched = withAsset(each, id, next);
           const body = bodies.get(each.body) ?? patched.body;
           bodies.set(each.body, body);
-          return carryOffer(each, { ...patched, body });
+          return { ...patched, body };
         };
         const previous = authored.current;
         authored.current = patch(previous);
@@ -4371,7 +4387,7 @@ function Editor({
         const { past, present, future } = historyNow.current;
         return [...past, present, ...future];
       }),
-    [carryOffer, commitHistory, store],
+    [commitHistory, store],
   );
   // Files become attachments; images placed inline go at the caret or at `at`, replacing any
   // selection.

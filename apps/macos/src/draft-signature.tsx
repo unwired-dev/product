@@ -13,19 +13,12 @@ import {
   applyText,
   displayOf,
   emptyDocument,
-  formatStyleOf,
 } from '@private-email/mail-core/semantic-document';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { use, useEffect, useRef, useState } from 'react';
-import {
-  StyleSheet,
-  Text,
-  TextInput,
-  useColorScheme,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { kindStyles, markStyle } from './composer-controls.tsx';
+import { DisplayLines } from './composer-controls.tsx';
 import { Button, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { AccountContext } from './registration-gate.tsx';
@@ -129,6 +122,7 @@ export const useSignatureShown = (draft: Draft, offered: string | undefined) =>
 // naming whose signature it is, or that it was edited here. After a From change that kept an edited
 // signature (`offered`, the connection From changed to), a banner offers the identity's signature
 // instead; when the identity's signature cannot be read, a warning banner offers Try Again.
+// fallow-ignore-next-line complexity -- The signature, its From-change banner and its warning each show from one Draft.
 export function DraftSignature({
   draft,
   getDraft,
@@ -163,7 +157,6 @@ export function DraftSignature({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
   const account = use(AccountContext);
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
@@ -295,29 +288,7 @@ export function DraftSignature({
             scrollEnabled={false}
             selection={placed}
             style={[styles.text, { color: colors.textPrimary }]}>
-            {display.lines.map((line, index) => (
-              <Text
-                // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
-                key={index}
-                style={[
-                  kindStyles[line.kind],
-                  line.align === undefined ? null : { textAlign: line.align },
-                ]}>
-                {line.marker}
-                {line.spans.map((span, at) => (
-                  <Text
-                    // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
-                    key={at}
-                    style={[
-                      markStyle(span.marks, 'link' in span),
-                      formatStyleOf(span, appearance),
-                    ]}>
-                    {span.text}
-                  </Text>
-                ))}
-                {index < display.lines.length - 1 ? '\n' : ''}
-              </Text>
-            ))}
+            <DisplayLines lines={display.lines} />
           </TextInput>
         </View>
       )}
