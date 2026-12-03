@@ -276,7 +276,7 @@ describe('evaluation composer lifetime', () => {
       await simulatedPage().typed('Written before the account changed');
       // A locked device refuses to open Drafts until it is unlocked.
       for (const code of refusals) {
-        open.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+        open.mockRejectedValue(Object.assign(new Error(code), { code }));
       }
       // Another Product Account signs in on this device while the editor is open.
       productAccount = 'next-product-account';
@@ -292,8 +292,9 @@ describe('evaluation composer lifetime', () => {
       });
       expect(drafts.getSnapshot()).toMatchObject({ kind });
       expect(screen.queryByTestId('message-webview')).toBeNull();
-      await act(() => drafts.load());
       // Unlocking shows the new account's Drafts, never the editor's version.
+      open.mockRestore();
+      await act(() => drafts.load());
       expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
       expect(
         screen.getByText('This Draft is not available.'),

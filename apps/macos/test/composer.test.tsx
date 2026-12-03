@@ -967,7 +967,7 @@ describe('composing Drafts', () => {
       await fireEvent.changeText(screen.getByLabelText('Subject'), 'Before');
       // A locked device refuses to open Drafts until it is unlocked.
       for (const code of refusals) {
-        open.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+        open.mockRejectedValue(Object.assign(new Error(code), { code }));
       }
       owner = 'next-product-account';
       await act(async () => {
@@ -980,6 +980,7 @@ describe('composing Drafts', () => {
       expect(drafts.getSnapshot()).toMatchObject({ kind });
       expect(screen.queryByLabelText('Subject')).toBeNull();
       // Unlocking shows the new account's Drafts, never the editor's version.
+      open.mockRestore();
       await act(() => drafts.load());
       expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
       expect(screen.queryByLabelText('Subject')).toBeNull();
