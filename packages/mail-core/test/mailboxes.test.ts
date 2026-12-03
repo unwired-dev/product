@@ -678,8 +678,11 @@ describe('mailbox connections and the unified Inbox', () => {
       closed.forget();
       typed.subscribe(() => undefined);
       await vi.advanceTimersByTimeAsync(450);
-      // A space typed after the query leaves it unchanged but restarts the pause.
-      typed.typed();
+      // A keystroke that changes the query cancels the pause at once.
+      typed.typed('invoic');
+      await vi.advanceTimersByTimeAsync(100);
+      // Typing the query again, with a trailing space, starts the pause again.
+      typed.typed('invoice ');
       await vi.advanceTimersByTimeAsync(499);
       expect(asked()).toStrictEqual([]);
       await vi.advanceTimersByTimeAsync(1);

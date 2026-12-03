@@ -1131,9 +1131,7 @@ export function Inbox({
     results,
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
-  // The mail servers are asked for the field's current text, not the deferred one, so a slow render
-  // never asks for an earlier prefix.
-  const online = useGmailSearch(shown, query.trim(), scoped, query);
+  const online = useGmailSearch(shown, searched, scoped);
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(
@@ -1595,7 +1593,10 @@ export function Inbox({
         hidden={composeSearch.hidden}
         search={search}
         onCompose={onCompose}
-        onQuery={setQuery}
+        onQuery={(text) => {
+          online.typed(text);
+          setQuery(text);
+        }}
         query={query}
         ready={ready}
         scope={scope}

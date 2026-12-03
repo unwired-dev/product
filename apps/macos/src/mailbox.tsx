@@ -326,8 +326,6 @@ export function useGmailSearch(
   shown: readonly InboxMailbox[],
   query: string,
   scope: ViewScope,
-  // The field's text as typed, whose every edit restarts the pause before the mail servers are asked.
-  typed: string,
 ) {
   const [search, setSearch] = useState(() =>
     createGmailSearch(shown, query, scope),
@@ -337,13 +335,11 @@ export function useGmailSearch(
   }
   const state = useSyncExternalStore(search.subscribe, search.getSnapshot);
   useEffect(() => search.forget, [search]);
-  useEffect(() => {
-    search.typed();
-  }, [search, typed]);
   return {
     ...state,
     available: search.available,
     search: search.search,
     more: search.more,
+    typed: search.typed,
   };
 }

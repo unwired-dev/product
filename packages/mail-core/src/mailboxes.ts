@@ -1433,10 +1433,6 @@ export function createGmailSearch<
     clearTimeout(pause);
     pause = undefined;
   };
-  const pauseThenAsk = () => {
-    clearTimeout(pause);
-    pause = setTimeout(() => void run(), onlineSearchPause);
-  };
   const run = async (previous?: OnlineSearch<M & Searchable>) => {
     wait();
     request += 1;
@@ -1447,6 +1443,10 @@ export function createGmailSearch<
     if (asking === request) {
       publish({ searching: false, found });
     }
+  };
+  const pauseThenAsk = () => {
+    clearTimeout(pause);
+    pause = setTimeout(() => void run(), onlineSearchPause);
   };
   return {
     getSnapshot: () => state,
@@ -1488,9 +1488,12 @@ export function createGmailSearch<
             imapSearchScope(next[index]?.inbox.getSnapshot().folders),
       ),
     available,
-    // A keystroke that leaves the query unchanged, such as a space, still restarts a pending pause.
-    typed: () => {
-      if (pause !== undefined) {
+    // Each keystroke settles the pause at once, before React replaces this store: other text
+    // cancels it, and the same query, such as after a trailing space, starts it again.
+    typed: (text: string) => {
+      if (text.trim() !== query) {
+        wait();
+      } else if (request === 0 && state.searching && listeners.size > 0) {
         pauseThenAsk();
       }
     },
