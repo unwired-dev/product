@@ -365,6 +365,16 @@ function PageSlashMenu({
   );
 }
 
+// Whether Close has changes to save or delete, including ones a save left `keeping` until storage
+// reports `saved`.
+const changed = (
+  shown: Draft,
+  kept: Draft,
+  { keeping, saved }: Readonly<{ keeping: boolean; saved: boolean }>,
+) =>
+  !(isEmptyDraft(shown) && isEmptyDraft(kept)) &&
+  ((keeping && !saved) || !sameContent(shown, kept));
+
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save Draft on Close, as in Mail; Delete Draft removes the Draft.
@@ -406,6 +416,8 @@ function EvaluationEditor({
   // Whether storage may not hold the stored version yet, because its save is pending or failed.
   // Another Draft's failed save does not make this editor's version unsaved.
   const unsaved = useRef(false);
+  // `unsaved` as last rendered.
+  const [keeping, setKeeping] = useState(false);
   const saved = savedOf(state);
   useLayoutEffect(() => {
     if (saved) {
@@ -439,6 +451,8 @@ function EvaluationEditor({
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
   const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
+  // Answers the open Save question; one question at a time, and none once the editor is gone.
+  const asking = useRef<((answer: undefined) => void) | undefined>(undefined);
   const [stopped, setStopped] = useState(false);
   // The editor's visible area, which the Slash Command Menu stays inside.
   // The body's visible area, which bounds the Slash Command Menu, and its placement.
@@ -488,6 +502,7 @@ function EvaluationEditor({
     return () => {
       mounted.current = false;
       paused.current?.(false);
+      asking.current?.(undefined);
       if (!busy.current) {
         store.release(rebind);
       }
@@ -976,6 +991,7 @@ function EvaluationEditor({
         stored.current = authored.current;
         setShownStored(stored.current);
         unsaved.current = true;
+        setKeeping(true);
       }
       if (!(await store.save())) {
         return false;
@@ -1015,6 +1031,7 @@ function EvaluationEditor({
         stored.current = authored.current;
         setShownStored(stored.current);
         unsaved.current = true;
+        setKeeping(true);
       }
       const refusal = await outbox.send(() => ({
         ...shown,
@@ -1028,27 +1045,29 @@ function EvaluationEditor({
       // goes once that is saved.
       if ((await store.save()) && kept) {
         unsaved.current = false;
+        setKeeping(false);
         journalNow();
       }
       setClosing(undefined);
       setRefused(refusal);
       return false;
     });
-  // Whether Close has changes to save or delete, including ones a failed Save Draft left unsaved.
-  const changed = (shown: Draft, kept: Draft) =>
-    !(isEmptyDraft(shown) && isEmptyDraft(kept)) &&
-    !(shown === kept && state.kind === 'ready' && state.save === 'saved');
+  const changedNow = () =>
+    changed(authored.current, stored.current, {
+      keeping: unsaved.current,
+      saved: false,
+    });
   // An empty Draft is removed and an unchanged one closes; changes made after Close showed no menu,
   // or before leaving for another destination, are asked about in a system alert.
   const close = async () => {
-    if (busy.current) {
+    if (busy.current || asking.current !== undefined) {
       return false;
     }
     // A WebKit edit queued before Close can still arrive while the page freezes.
     let late = false;
-    if (!changed(authored.current, stored.current)) {
+    if (!changedNow()) {
       const closed = await finishing(async () => {
-        if (changed(authored.current, stored.current)) {
+        if (changedNow()) {
           late = true;
           setClosing(undefined);
           return false;
@@ -1067,6 +1086,7 @@ function EvaluationEditor({
     // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
     const answer = await new Promise<'save' | 'delete' | undefined>(
       (resolve) => {
+        asking.current = resolve;
         SystemAlert.alert(
           t('drafts.saveQuestion'),
           t('drafts.saveQuestionDetail'),
@@ -1101,6 +1121,7 @@ function EvaluationEditor({
         );
       },
     );
+    asking.current = undefined;
     if (answer === undefined || !mounted.current) {
       return false;
     }
@@ -1149,7 +1170,7 @@ function EvaluationEditor({
             subject={draft.subject}
             busy={closing === 'saving'}
             waiting={addingAsset(draft, running)}
-            asks={changed(draft, shownStored)}
+            asks={changed(draft, shownStored, { keeping, saved })}
             closeItems={[
               {
                 key: 'delete',

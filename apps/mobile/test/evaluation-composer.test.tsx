@@ -247,7 +247,15 @@ describe('the Tiptap evaluation composer', () => {
       screen.getByTestId('message-webview').props
         .injectedJavaScriptBeforeContentLoaded,
     ).toContain('"spans":[{"text":"Hello from Tiptap, again"}]');
-    // An unchanged Draft closes without asking.
+    // An unchanged Draft closes without asking, also after an edit is undone by hand.
+    const subject: unknown = screen.getByLabelText('Subject').props.value;
+    ok(typeof subject === 'string', 'Expected the Subject');
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Subject'), 'Temporary');
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Subject'), subject);
+    });
     await press('Close');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(reopened.getSnapshot())).toHaveLength(1);
@@ -280,31 +288,42 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
-  it('asks in a system alert to save a queued edit instead of discarding an apparently empty Draft', async () => {
-    expect.hasAssertions();
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await render(<App drafts={drafts} />);
-    await press('New Message');
-    const page = simulatedPage();
-    await page.report({});
-    const alert = answerAlert('Delete Draft');
-    await press('Close', false);
-    await page.typed('Queued before Close');
-    await page.report({ frozen: true });
-    // Delete Draft freezes the page again before deleting.
-    await page.report({ frozen: true });
-    await waitFor(() => {
-      expect(screen.queryByTestId('message-webview')).toBeNull();
-    });
-    expect(alert).toHaveBeenCalledWith(
-      'Do you want to save this message as a draft?',
-      'If you don’t save, this draft is deleted.',
-      expect.any(Array),
-      expect.any(Object),
-    );
-    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-  });
+  it.each([
+    ['Delete Draft', []],
+    [
+      'Save Draft',
+      [[{ kind: 'paragraph', spans: [{ text: 'Queued before Close' }] }]],
+    ],
+  ] as const)(
+    'asks in a system alert about a queued edit instead of discarding an apparently empty Draft, then chooses %s',
+    async (answer, bodies) => {
+      expect.hasAssertions();
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await render(<App drafts={drafts} />);
+      await press('New Message');
+      const page = simulatedPage();
+      await page.report({});
+      const alert = answerAlert(answer);
+      await press('Close', false);
+      await page.typed('Queued before Close');
+      await page.report({ frozen: true });
+      // The answer freezes the page again before it finishes.
+      await page.report({ frozen: true });
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      expect(alert).toHaveBeenCalledWith(
+        'Do you want to save this message as a draft?',
+        'If you don’t save, this draft is deleted.',
+        expect.any(Array),
+        expect.any(Object),
+      );
+      expect(
+        draftsOf(drafts.getSnapshot()).map(({ body }) => body),
+      ).toStrictEqual(bodies);
+    },
+  );
 
   it.each([
     ['save', ['Edited after import']],

@@ -17,7 +17,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { Animated } from 'react-native';
+import { Alert, Animated } from 'react-native';
 
 import type { useComposerNavigation } from '../src/mailbox.tsx';
 
@@ -25,7 +25,7 @@ import { ComposerLayoutContext } from '../src/composer.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
 import { chooseClose, press, simulatedPage } from './evaluation-page.ts';
-import { answerAlert } from './system-menu.tsx';
+import { answerAlert, systemMenu } from './system-menu.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
 jest.mock('react-native-screens/experimental', () => ({
@@ -332,6 +332,43 @@ describe('evaluation composer lifetime', () => {
     expect(screen.queryByTestId('message-webview')).toBeNull();
   });
 
+  it('refuses a navigation whose question is open when the composer unmounts, and asks once at a time', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const navigation: {
+      current: ReturnType<typeof useComposerNavigation> | undefined;
+    } = { current: undefined };
+    const app = await render(
+      <App
+        drafts={drafts}
+        onNavigation={(value) => {
+          navigation.current = value;
+        }}
+      />,
+    );
+    await press('New Message');
+    await simulatedPage().typed('Keep this Draft');
+    ok(navigation.current, 'Expected navigation');
+    const leaving = navigation.current.leave;
+    // The question stays open: the alert is never answered.
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    const answers: boolean[] = [];
+    await act(async () => {
+      void leaving().then((result) => answers.push(result));
+      void leaving().then((result) => answers.push(result));
+    });
+    await waitFor(() => {
+      expect(answers).toStrictEqual([false]);
+    });
+    expect(alert).toHaveBeenCalledTimes(1);
+    await app.unmount();
+    await waitFor(() => {
+      expect(answers).toStrictEqual([false, false]);
+    });
+    alert.mockRestore();
+  });
+
   it('finishes deleting its conflict copy after the composer unmounts', async () => {
     expect.hasAssertions();
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -479,6 +516,14 @@ describe('evaluation composer lifetime', () => {
             }),
           ).toBeNull();
         }
+        // Close is the only Draft menu: Delete Draft and Save Draft, with no Compose actions.
+        expect(systemMenu('Close').map(({ title }) => title)).toStrictEqual([
+          'Delete Draft',
+          'Save Draft',
+        ]);
+        expect(
+          screen.queryByRole('button', { name: 'Compose actions' }),
+        ).toBeNull();
         // Header finishing must retain the containing controls as well as the panel itself.
         for (const trigger of finishing.opens) {
           await press(trigger);
