@@ -1874,6 +1874,59 @@ describe('composing Drafts', () => {
     ).not.toBeOnTheScreen();
   });
 
+  it('asks for no signature after Keep Edited Signature, even from an unreadable one', async () => {
+    expect.hasAssertions();
+    const signed = (alexSignature: object): RegistrationSnapshot => ({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          ...alexSignature,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const registration = account(
+      signed({ signature: typedBody('Alex Morgan') }),
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      '',
+    );
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    await press('Keep Edited Signature');
+    await act(async () => {
+      registration.change(signed({ signatureUnreadable: true }));
+      await Promise.resolve();
+    });
+    await press('Send from other@example.invalid');
+    await chooseMenuItem('alex@example.invalid');
+    expect(
+      screen.queryByText(
+        'Your signature couldn’t be read, so it wasn’t added.',
+      ),
+    ).not.toBeOnTheScreen();
+  });
+
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

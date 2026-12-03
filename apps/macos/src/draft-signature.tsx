@@ -90,10 +90,12 @@ const awaitsSignature = (draft: Draft) =>
   (draft.signatureEdit === undefined || draft.signatureEdit === 'unedited');
 
 // Whether Try Again would add `draft`'s identity signature: it awaits one, or From just changed to
-// `offered` and the Draft has none, even after its own was deleted.
+// `offered` and the Draft has none, even after its own was deleted, unless the person kept it so.
 const wantsSignature = (draft: Draft, offered: string | undefined) =>
   awaitsSignature(draft) ||
-  (offered === draft.connection && draft.signature === undefined);
+  (offered === draft.connection &&
+    draft.signature === undefined &&
+    draft.signatureEdit !== 'kept');
 
 // What the signature area shows for `draft` from `identity`: the banner choice after a From change
 // to `offered`, whether the signature could not be read, and whether anything shows at all.
