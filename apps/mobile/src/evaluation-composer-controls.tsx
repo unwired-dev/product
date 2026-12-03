@@ -16,6 +16,7 @@ import type {
   GeneratePromptState,
   LinkEditorState,
 } from './composer-controls.tsx';
+import type { useTemplateItems } from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { CommandInput, InSheet, usePaletteHeader } from './command-palette.tsx';
@@ -34,6 +35,7 @@ import {
 import {
   GlassGroup,
   MenuButton,
+  scaledToolbar,
   SFSymbol,
   ToolbarButton,
   useMenuMotion,
@@ -70,6 +72,14 @@ export type Open = 'close' | 'format';
 type Add = (source: PickSource, inline: boolean) => void;
 type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
+type Templates = ReturnType<typeof useTemplateItems>;
+
+// The current composer's template rows, unavailable while the page's selection is in a table.
+const templateItems = (templates: Templates, page: PageState) =>
+  templates.templates.map((item) => ({
+    ...item,
+    disabled: page.table === true,
+  }));
 
 // The current composer's Writing tools, on the selection the page reports; unavailable while it is
 // in a table.
@@ -150,6 +160,7 @@ export function PhoneControls({
   run,
   onOpen,
   prompt,
+  templates,
   onAdd,
   onCapture,
   onGenerate,
@@ -159,6 +170,7 @@ export function PhoneControls({
   readonly open: Open | undefined;
   readonly run: (command: Command) => void;
   readonly prompt: GeneratePromptState;
+  readonly templates: Templates;
   readonly onOpen: (open: Open | undefined) => void;
   readonly onAdd: Add;
   readonly onCapture: Capture;
@@ -195,6 +207,18 @@ export function PhoneControls({
                 },
               })),
             },
+            {
+              items: [
+                {
+                  title: t('drafts.assets.insertTemplate'),
+                  symbol: 'doc.on.doc',
+                  sections: [
+                    { items: templateItems(templates, page) },
+                    { items: [templates.save] },
+                  ],
+                },
+              ],
+            },
           ]}
           style={s.menuControl}>
           <SFSymbol
@@ -223,6 +247,7 @@ export function PadFormatBar({
   page,
   run,
   prompt,
+  templates,
   onAdd,
   onCapture,
   onGenerate,
@@ -233,6 +258,7 @@ export function PadFormatBar({
   readonly page: PageState;
   readonly run: (command: Command) => void;
   readonly prompt: GeneratePromptState;
+  readonly templates: Templates;
   readonly onAdd: Add;
   readonly onCapture: Capture;
   readonly onGenerate: (prompt: string) => void;
@@ -269,6 +295,21 @@ export function PadFormatBar({
       onAdd(from, inline);
     },
   }));
+  const templateSections = [
+    {
+      items: [
+        {
+          key: 'heading',
+          title: t('drafts.templates.insert'),
+          symbol: '',
+          disabled: true,
+          run: () => undefined,
+        },
+        ...templateItems(templates, page),
+      ],
+    },
+    { items: [templates.save] },
+  ];
   return (
     <FormatBar
       active={page.marks}
@@ -345,11 +386,33 @@ export function PadFormatBar({
               }}
             />
           ))}
-          {lists === undefined ? null : (
+          {lists === undefined ? (
+            <MenuButton
+              accessibilityLabel={t('drafts.templates.menu')}
+              sections={templateSections}
+              style={s.menuControl}>
+              <SFSymbol
+                name="doc.on.doc"
+                size={scaledToolbar.symbol}
+                color={colors.textPrimary}
+              />
+            </MenuButton>
+          ) : (
             <OverflowMenu
-              accessibilityLabel={t('drafts.moreFileActions')}
+              accessibilityLabel={t('drafts.moreFiles')}
               disabled={false}
-              sections={[{ items: assets.slice(1) }]}
+              sections={[
+                { items: assets.slice(1) },
+                {
+                  items: [
+                    {
+                      title: t('drafts.templates.menu'),
+                      symbol: 'doc.on.doc',
+                      sections: templateSections,
+                    },
+                  ],
+                },
+              ]}
             />
           )}
         </>
