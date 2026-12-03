@@ -4,7 +4,15 @@ import type { View } from 'react-native';
 
 import { labelImagePlaceholders } from '@private-email/mail-core/message-body';
 import { palette } from '@private-email/mail-core/theme';
-import { createContext, use, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { PopUpItem } from './composer-controls.tsx';
 
@@ -94,7 +102,7 @@ export function MessagePrintScope({
   const window = useWindowIdentifier();
   const [printable, setPrintable] = useState<Printable>();
   const printing = useRef(false);
-  const print = () => {
+  const print = useCallback(() => {
     const host = windowHost();
     if (
       printable === undefined ||
@@ -124,7 +132,7 @@ export function MessagePrintScope({
       }
       printing.current = false;
     })();
-  };
+  }, [printable, t, window]);
   const offered = printable !== undefined;
   useEffect(() => {
     if (!offered) {
@@ -136,11 +144,11 @@ export function MessagePrintScope({
     };
   }, [window, offered]);
   useMenuCommand('print', print);
-  return (
-    <OneMessagePrint value={{ printable: offered, print, setPrintable }}>
-      {children}
-    </OneMessagePrint>
+  const value = useMemo(
+    () => ({ printable: offered, print, setPrintable }),
+    [offered, print],
   );
+  return <OneMessagePrint value={value}>{children}</OneMessagePrint>;
 }
 
 // A Thread's other messages, which the reader does not print.
