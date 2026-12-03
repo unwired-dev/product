@@ -234,7 +234,9 @@ mail server** for a reviewed provider, **The mail server** for any other.
   ([#2462](https://github.com/unwired-dev/product/issues/2462)).
 - **Accepted** (or the other choice) names the mail server's acceptance time and
   checks the chosen button; another choice changes it. **Not sent** says the mail
-  server refused the response and leaves every choice. **Delivery unknown** offers
+  server refused the response and leaves every choice; a response to an organizer
+  address the [Outbox](outbox.md) could not send to is refused the same way before
+  anything is sent. **Delivery unknown** offers
   no choice, only **View in Outbox**.
 - When the mail server refused the password, the card reads **{provider} needs
   you to sign in again** · _{address} can’t send responses until you sign in.
