@@ -41,29 +41,28 @@ export function useContactAddresses(
     if (!reading || (ask && asked.current)) {
       return;
     }
-    if (ask) {
-      asked.current = true;
-    }
+    asked.current ||= ask;
     // A read still running when `reading` turns false or a newer attempt starts is dropped without asking.
     let current = true;
-    const keep = (next: Readonly<typeof read>) => {
-      if (current || ask) {
-        setRead(next);
-      }
-    };
-    void (async () => {
+    const readAll = async () => {
       try {
-        keep({
+        return {
           addresses:
             await TurboModuleRegistry.getEnforcing<ContactsModule>(
               'UnwiredContacts',
             ).addresses(ask),
           failed: false,
           attempt,
-        });
+        };
       } catch {
         // Unreadable contacts leave recent correspondents as the only suggestions.
-        keep({ addresses: [], failed: true, attempt });
+        return { addresses: [], failed: true, attempt };
+      }
+    };
+    void (async () => {
+      const next = await readAll();
+      if (current || ask) {
+        setRead(next);
       }
     })();
     return () => {
