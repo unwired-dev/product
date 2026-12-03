@@ -648,7 +648,7 @@ describe('the Tiptap evaluation page', () => {
     expect(textBodyOf(page)).toStrictEqual(paragraphs('@anz', ''));
   });
 
-  it('tells the host which edits its replacement and Undo made, so neither opens its menu', async () => {
+  it('tells the host which edits its replacement, Undo and Redo made, so none opens its menu', async () => {
     expect.hasAssertions();
     const page = await open(paragraphs('Hi'));
     const { editor } = page;
@@ -668,6 +668,15 @@ describe('the Tiptap evaluation page', () => {
       restored: true,
       document: paragraphs('Hi/'),
     });
+    expect(page.posted.at(-1)).not.toHaveProperty('redone');
+    // A Redo says so, for the host to tell it from an Undo.
+    page.command({ type: 'redo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      redone: true,
+      document: paragraphs('Hi'),
+    });
+    page.command({ type: 'undo' });
     // A replacement computed from an earlier revision makes no edit to acknowledge.
     const posted = page.posted.length;
     page.command({

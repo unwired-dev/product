@@ -802,11 +802,11 @@ function EvaluationEditor({
     });
   };
   // Once the page reports a choice's edit, its person joins To unless already on the Draft. The
-  // page's Undo back to the body before the latest applied choice removes the person it added,
-  // and its Redo back to the body after the earliest undone one adds them again unless already
-  // on the Draft.
+  // page's Undo back to the body before the latest applied choice removes the To entry it added,
+  // and its Redo back to the body after the earliest undone one adds the person again unless
+  // already on the Draft.
   const afterRecipient = (
-    next: Readonly<{ replaced?: number; restored?: true }>,
+    next: Readonly<{ replaced?: number; restored?: true; redone?: true }>,
   ) => {
     const pending = recipientNext.current;
     recipientNext.current = undefined;
@@ -844,19 +844,22 @@ function EvaluationEditor({
     const first = edits.findIndex(({ applied }) => !applied);
     const redone = edits[first];
     const undone = edits[(first === -1 ? edits.length : first) - 1];
-    if (undone !== undefined && now === undone.before) {
+    if (next.redone !== true && undone !== undefined && now === undone.before) {
       undone.applied = false;
       if (undone.inserted) {
         undone.inserted = false;
-        const address = undone.recipient.address.toLowerCase();
+        // Only the entry the choice added, not the same person added again by hand.
+        const { recipient } = undone;
         change({
           ...latest,
-          to: latest.to.filter(
-            (each) => each.address.toLowerCase() !== address,
-          ),
+          to: latest.to.filter((each) => each !== recipient),
         });
       }
-    } else if (redone !== undefined && now === redone.after) {
+    } else if (
+      next.redone === true &&
+      redone !== undefined &&
+      now === redone.after
+    ) {
       redone.applied = true;
       redone.inserted =
         recipientRole(latest, redone.recipient.address) === undefined;

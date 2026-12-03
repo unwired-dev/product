@@ -35,7 +35,11 @@ import Strike from '@tiptap/extension-strike';
 import Text from '@tiptap/extension-text';
 import Underline from '@tiptap/extension-underline';
 import { UndoRedo } from '@tiptap/extensions';
-import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
+import {
+  closeHistory,
+  isHistoryTransaction,
+  redoDepth,
+} from '@tiptap/pm/history';
 import { Fragment, Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
 import {
   NodeSelection,
@@ -1420,6 +1424,13 @@ const caretLine = (editor: TiptapEditor, at: number, slash: number) => {
   return { top, bottom, left: editor.view.coordsAtPos(slash, 1).left };
 };
 
+// The line of the character after `at`, such as an @, and its left edge.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const atLine = (editor: TiptapEditor, at: number) => {
+  const { top, bottom, left } = editor.view.coordsAtPos(at, 1);
+  return { top, bottom, left };
+};
+
 // The identifiers of the document's Attachments.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
 const attachmentsOf = ({ doc }: EditorState | Transaction): string[] => {
@@ -1440,6 +1451,21 @@ if (draftEditor !== undefined && element !== null) {
     }
   }
   let revision = 0;
+  // How many edits Redo could restore at the last report: an Undo adds one, a Redo takes one.
+  let redos = 0;
+  // An Undo or Redo's edit, which the page tells apart for the host.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
+  const restoredBy = (state: EditorState, transaction: Transaction) => {
+    const depth = Number(redoDepth(state));
+    const redid = depth < redos;
+    redos = depth;
+    if (!isHistoryTransaction(transaction)) {
+      return {};
+    }
+    return redid
+      ? { restored: true as const, redone: true as const }
+      : { restored: true as const };
+  };
   const post = (
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
     editor: TiptapEditor,
@@ -1470,7 +1496,7 @@ if (draftEditor !== undefined && element !== null) {
       type: 'update',
       revision,
       ...(frozen ? { frozen: true as const } : {}),
-      ...(isHistoryTransaction(transaction) ? { restored: true as const } : {}),
+      ...restoredBy(editor.state, transaction),
       ...(typeof replaced === 'number' ? { replaced } : {}),
       ...(transaction.docChanged || frozen
         ? {
@@ -1492,16 +1518,10 @@ if (draftEditor !== undefined && element !== null) {
       undo: editor.can().undo(),
       redo: editor.can().redo(),
       indents: indentsAt(editor),
-      // The @'s own line, measured just after it, even when its query wraps.
+      // The @'s own line, even when its query wraps.
       ...(atQuery === undefined
         ? {}
-        : {
-            caret: caretLine(
-              editor,
-              $from.start() + atQuery + 1,
-              $from.start() + atQuery,
-            ),
-          }),
+        : { caret: atLine(editor, $from.start() + atQuery) }),
       ...(slashLine === undefined
         ? {}
         : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),

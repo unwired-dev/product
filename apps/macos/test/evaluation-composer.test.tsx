@@ -1200,6 +1200,7 @@ describe('the Tiptap evaluation composer', () => {
         document: greeted,
         selection: { start: 9, end: 9 },
         restored: true,
+        redone: true,
       });
       expect(to()).toBeOnTheScreen();
 
@@ -1231,6 +1232,14 @@ describe('the Tiptap evaluation composer', () => {
         restored: true,
       });
       expect(anders()).toBeNull();
+      expect(to()).toBeOnTheScreen();
+      // A Redo of another edit back to that body removes nobody.
+      await report({
+        document: typed,
+        selection: { start: 3, end: 3 },
+        restored: true,
+        redone: true,
+      });
       expect(to()).toBeOnTheScreen();
 
       // A choice the page refused as stale changes nothing.

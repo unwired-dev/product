@@ -52,6 +52,8 @@ const PageMessageSchema = Schema.fromJsonString(
       }),
       // An Undo or Redo made this edit, not typing.
       restored: Schema.optionalKey(Schema.Literal(true)),
+      // A Redo, not an Undo, made this restored edit.
+      redone: Schema.optionalKey(Schema.Literal(true)),
       // The host's replacement computed from this revision made this edit.
       replaced: Schema.optionalKey(Offset),
       // The caret's line in the page's viewport, while the text before the caret ends in an @
