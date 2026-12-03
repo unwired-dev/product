@@ -63,6 +63,7 @@ import type { MailboxList } from '../src/private-storage.ts';
 
 import RootLayout from '../app/_layout.tsx';
 import { InboxPreferencesContext } from '../src/list-density.tsx';
+import { windowPlaces } from '../src/profile-choices.ts';
 import { AccountContext } from '../src/registration-gate.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Observe only the external animation boundary; the shell, Inbox and stores stay real.
@@ -251,7 +252,15 @@ function showMail(profile: string) {
     subject: 'River plan',
     content: { text: 'Synthetic river body.' },
   });
-  const original = singleMailbox(createInboxStore(gmail.native), 'garden');
+  showMailboxes(
+    singleMailbox(createInboxStore(gmail.native), 'garden'),
+    profile,
+  );
+  return id;
+}
+
+// The device's mailboxes, each owned by `profile`.
+function showMailboxes(original: MailboxList, profile: string) {
   let previous: ReturnType<typeof original.getSnapshot> | undefined = undefined;
   let snapshot: ReturnType<MailboxList['getSnapshot']> = [];
   const mailboxes: MailboxList = {
@@ -270,7 +279,6 @@ function showMail(profile: string) {
     'mailboxes',
     mailboxes,
   );
-  return id;
 }
 
 // The Inbox bar's New Message, which renders before the reader toolbar's own New Message.
@@ -2403,6 +2411,124 @@ describe('the mobile Profile Switcher', () => {
       expect(screen.getByLabelText('Profile, Work')).toBeVisible();
     } finally {
       jest.restoreAllMocks();
+    }
+  });
+  /* oxlint-enable vitest/max-expects */
+
+  /* oxlint-disable vitest/max-expects -- One scene relaunches with its place, with a message that has gone and with a link. */
+  it('restores the scene’s view and message in its Mail Profile after relaunch (#3406)', async () => {
+    expect.hasAssertions();
+    const account = 'synthetic-product-account';
+    // The window places this device keeps encrypted for the signed-in Product Account.
+    const stored = { revision: 0, document: null as string | null };
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      openWindowPlaces: () => Promise.resolve({ owner: account, ...stored }),
+      commitWindowPlaces: (owner: string, expected: number, next: string) => {
+        Object.assign(stored, { revision: expected + 1, document: next });
+        return Promise.resolve({ owner, revision: stored.revision });
+      },
+    });
+    const gmail = createSyntheticGmail();
+    const travel = gmail.createLabel('Travel');
+    const flight = gmail.deliver({
+      subject: 'Flight to Zagreb',
+      content: { text: 'Synthetic boarding pass.' },
+    });
+    gmail.setLabel(flight, travel, true);
+    gmail.deliver({ subject: 'Garden plan' });
+    const launch = () => {
+      showMailboxes(
+        singleMailbox(createInboxStore(gmail.native), 'garden'),
+        'work',
+      );
+    };
+    try {
+      savedPreferences(new Map([['window-profile', 'work']]));
+      launch();
+      route.setParams({});
+      const first = await render(view());
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Travel. In garden' }),
+      );
+      await fireEvent.press(
+        await screen.findByRole('button', { name: /Flight to Zagreb/u }),
+      );
+      await expect(
+        screen.findByText('Synthetic boarding pass.'),
+      ).resolves.toBeVisible();
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({
+          profile: 'work',
+          view: { mailbox: 'garden', folder: travel },
+          selected: { mailbox: 'garden', id: flight, folder: travel },
+        });
+      });
+      await first.unmount();
+      // The relaunch's Gmail requests never answer, so the place shows from this device's mail.
+      // oxlint-disable-next-line promise/avoid-new -- Holds every Gmail request the relaunch makes.
+      const unanswered = new Promise<never>(() => {
+        // Never settles.
+      });
+      jest.spyOn(gmail.native, 'gmailRequest').mockReturnValue(unanswered);
+      launch();
+      route.setParams({});
+      const relaunched = await render(view());
+      await expect(
+        screen.findByText('Synthetic boarding pass.'),
+      ).resolves.toBeVisible();
+      expect(
+        screen.getByRole('button', { name: 'Travel. In garden' }),
+      ).toBeSelected();
+      expect(route.params()).toStrictEqual({
+        mailbox: 'garden',
+        id: flight,
+        folder: travel,
+        profileId: 'work',
+      });
+      await relaunched.unmount();
+      // A saved message that has gone leaves nothing selected.
+      await windowPlaces.save(account, 'scene\nwork', {
+        profile: 'work',
+        view: {},
+        selected: { mailbox: 'garden', id: 'gone' },
+      });
+      launch();
+      route.setParams({});
+      const gone = await render(view());
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
+      expect(route.params()).toStrictEqual({ profileId: 'work' });
+      expect(
+        screen.getByRole('button', { name: 'All Inboxes' }),
+      ).toBeSelected();
+      await gone.unmount();
+      // A launch with a link shows it instead of the saved place.
+      await windowPlaces.save(account, 'scene\nwork', {
+        profile: 'work',
+        view: { mailbox: 'garden', folder: travel },
+      });
+      launch();
+      route.setParams({ profileId: 'work' });
+      await render(view());
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      expect(
+        screen.getByRole('button', { name: 'All Inboxes' }),
+      ).toBeSelected();
+    } finally {
+      jest.restoreAllMocks();
+      for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
     }
   });
   /* oxlint-enable vitest/max-expects */

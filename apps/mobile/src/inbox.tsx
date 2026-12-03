@@ -160,6 +160,9 @@ interface InboxProps {
     | undefined;
   // Closes the reader when a row action takes its message out of the Inbox.
   readonly onClose?: (() => void) | undefined;
+  // Told, once the list has read this device's mail, whether it lists the selected message the
+  // scene restored.
+  readonly onRestoredSelection?: ((listed: boolean) => void) | undefined;
   // iPhone's single column, whose navigation bar shows the title and returns to Mailboxes.
   readonly bar?: boolean;
   // Opens a Draft in the composer; without it the Inbox offers no Drafts.
@@ -981,6 +984,7 @@ export function Inbox({
   onSelect,
   onSelectBehindComposer,
   onClose,
+  onRestoredSelection,
   bar,
   onCompose,
   composing,
@@ -1083,6 +1087,16 @@ export function Inbox({
     folderOf: listedFolder,
     showOlder,
   } = useListedMailbox(searchedMailboxes, inboxListed, { view, onView });
+  useEffect(() => {
+    if (onRestoredSelection !== undefined && !unlisted && shown.length > 0) {
+      onRestoredSelection(
+        listed.some(
+          ({ mailbox, message }) =>
+            mailbox.id === selected?.mailbox && message.id === selected.id,
+        ),
+      );
+    }
+  }, [onRestoredSelection, unlisted, shown, listed, selected]);
   const searchState = useInboxSearch(search, {
     mailboxes: unhidden,
     shown: searchedMailboxes,

@@ -1,5 +1,6 @@
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { NativeQualification } from '@private-email/mail-core/assistance-qualification';
+import type { WindowPlace } from '@private-email/mail-core/profile-windows';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
 import type { ComponentProps, ReactNode } from 'react';
 import type { TurboModule } from 'react-native';
@@ -17,7 +18,14 @@ import { previewInbox } from '@private-email/mail-core/registration-mode';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { router, Slot, useGlobalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Keyboard,
   Linking,
@@ -70,6 +78,7 @@ import { createWindowProfileChoices } from '../src/profile-choices.ts';
 import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
+import { useKeptPlace, useScenePlace } from '../src/scene-place.ts';
 import {
   SidebarToggleContext,
   useSidebarToggle,
@@ -356,8 +365,30 @@ function ListColumn({
   );
 }
 
-// Presentation choices live below WindowProfileScope, which retires them with the Profile.
-function MailShell() {
+// The shell waits for the place the launch restores, then keeps its place whenever it changes.
+function RestoringMailShell(props: Parameters<typeof useScenePlace>[0]) {
+  const { reading, initialPlace, onPlace } = useScenePlace(props);
+  return reading ? null : (
+    <MailShell
+      initialPlace={initialPlace}
+      initialView={initialPlace?.view ?? {}}
+      onPlace={onPlace}
+    />
+  );
+}
+
+// Presentation choices live below WindowProfileScope, which retires them with the Profile. The
+// view and message the scene showed when the app last ran show again; a restored message stays
+// selected only if the list, read from this device, still has it.
+function MailShell({
+  initialPlace,
+  initialView,
+  onPlace,
+}: Readonly<{
+  initialPlace: WindowPlace | undefined;
+  initialView: MailboxView;
+  onPlace: (place: WindowPlace) => void;
+}>) {
   const splitView = useRef<SplitHostCommands>(null);
   const leave = useLeaveComposer();
   const { width, height: windowHeight } = useWindowDimensions();
@@ -456,7 +487,7 @@ function MailShell() {
   const reading = showsReader(id, overlay, collapsed);
   const [inboxVisible, setInboxVisible] = useState(false);
   // The Mailboxes column's choice, which the message list column shows.
-  const [view, setView] = useState<MailboxView>({});
+  const [view, setView] = useState(initialView);
   // Set each time View in Outbox or Mailboxes shows the Outbox, which ends a search that would list
   // mail instead.
   const [outboxShown, setOutboxShown] = useState<object>();
@@ -541,6 +572,14 @@ function MailShell() {
     // On iPhone the list returns over the reader, or over Mailboxes for the palette.
     splitView.current?.show('supplementary');
   }
+
+  const onRestoredSelection = useKeptPlace({
+    initialPlace,
+    onPlace,
+    view,
+    reader: { id, mailbox, folder },
+    onUnlisted: closeReader,
+  });
 
   // A collapsed split view pops the reader by its system Back or edge swipe, and the column beneath
   // appears; a cancelled swipe never does. The route then leaves the reader too.
@@ -697,6 +736,7 @@ function MailShell() {
                           visible={inboxVisible}
                           composing={draft}
                           onClose={closeReader}
+                          onRestoredSelection={onRestoredSelection}
                           bar={bar}
                           onCompose={compose}
                           onSelect={selectMessage}
@@ -801,6 +841,11 @@ function MailShell() {
 
 export default function RootLayout() {
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
+  // The launch restores the scene's place once, above the gate.
+  const [restoring, setRestoring] = useState(true);
+  const restored = useCallback(() => {
+    setRestoring(false);
+  }, []);
   const params = useGlobalSearchParams<{
     id?: string;
     profileId?: string | string[];
@@ -823,6 +868,8 @@ export default function RootLayout() {
       subscription.remove();
     };
   }, []);
+  const link =
+    profileId === undefined && id !== undefined ? defaultProfile : profileId;
   return (
     // Frame-by-frame keyboard tracking for the Inbox's keyboard avoidance.
     <KeyboardProvider>
@@ -842,12 +889,12 @@ export default function RootLayout() {
               onRouteAccount={(account) => {
                 setRouteAccount({ params, account });
               }}
-              link={
-                profileId === undefined && id !== undefined
-                  ? defaultProfile
-                  : profileId
-              }>
-              <MailShell />
+              link={link}>
+              <RestoringMailShell
+                restoring={restoring}
+                linked={link !== undefined}
+                onRestored={restored}
+              />
             </WindowProfileScope>
           </CommandPaletteProvider>
         </InboxProvider>

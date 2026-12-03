@@ -1,0 +1,171 @@
+import type { WindowPlace } from '@private-email/mail-core/profile-windows';
+
+import { inboxFolder } from '@private-email/mail-core/imap-inbox';
+import { listedFolder } from '@private-email/mail-core/mailboxes';
+import { router } from 'expo-router';
+import { use, useCallback, useEffect, useRef, useState } from 'react';
+
+import type { MailboxView } from './sidebar.tsx';
+
+import { useMailboxes, useProfile } from './mailbox.tsx';
+import { windowPlaces } from './profile-choices.ts';
+import { AccountContext } from './registration-gate.tsx';
+
+// The app's one scene keeps a place in each Mail Profile, under that Profile's token.
+const sceneToken = (profile: string) => `scene\n${profile}`;
+
+/**
+ * The scene's place in the shown Mail Profile: its chosen view and selected
+ * message. A launch without a link reads it once and selects its message; the
+ * shell waits while `reading`.
+ *
+ * @param {object} options When the launch restores.
+ * @param {boolean} options.restoring Whether the launch has not yet restored.
+ * @param {boolean} options.linked Whether the route targets a Profile or
+ *   message.
+ * @param {Function} options.onRestored Ends restoring for this launch.
+ * @returns {object} The restored place, and saving the current one.
+ */
+export function useScenePlace({
+  restoring,
+  linked,
+  onRestored,
+}: Readonly<{ restoring: boolean; linked: boolean; onRestored: () => void }>) {
+  const account = use(AccountContext)?.account ?? '';
+  const profile = useProfile();
+  const reads = restoring && !linked && account !== '';
+  const [saved, setSaved] = useState<
+    Readonly<{
+      account: string;
+      profile: string;
+      place: WindowPlace | undefined;
+    }>
+  >();
+  useEffect(() => {
+    if (!reads) {
+      return undefined;
+    }
+    let current = true;
+    const read = async () => {
+      const place = await windowPlaces.read(account, sceneToken(profile));
+      if (!current) {
+        return;
+      }
+      if (place?.profile === profile && place.selected !== undefined) {
+        router.replace({
+          pathname: '/message/[id]',
+          params: { ...place.selected, profileId: profile },
+        });
+      }
+      setSaved({ account, profile, place });
+    };
+    void read();
+    return () => {
+      current = false;
+    };
+  }, [reads, account, profile]);
+  const read = saved?.account === account && saved.profile === profile;
+  const reading = reads && !read;
+  useEffect(() => {
+    if (restoring && !reading) {
+      onRestored();
+    }
+  }, [restoring, reading, onRestored]);
+  const onPlace = useCallback(
+    (place: WindowPlace) => {
+      if (account !== '') {
+        void windowPlaces.save(account, sceneToken(place.profile), place);
+      }
+    },
+    [account],
+  );
+  return {
+    reading,
+    // Its own message route links the launch, so the place applies until the shell mounts.
+    initialPlace:
+      restoring && read && saved.place?.profile === profile
+        ? saved.place
+        : undefined,
+    onPlace,
+  };
+}
+
+/**
+ * Keeps the scene's place whenever it changes. A restored IMAP folder is read
+ * again once its mailbox opens, as choosing it in Mailboxes does, and a
+ * restored message stays selected only if the list, read from this device,
+ * still has it.
+ *
+ * @param {object} options The shell's place.
+ * @param {WindowPlace | undefined} options.initialPlace The place the launch
+ *   restored.
+ * @param {Function} options.onPlace Saves the place.
+ * @param {MailboxView} options.view The chosen view.
+ * @param {object} options.reader The route's selected message.
+ * @param {Function} options.onUnlisted Closes the reader.
+ * @returns {Function | undefined} The Inbox's check of the restored message.
+ */
+export function useKeptPlace({
+  initialPlace,
+  onPlace,
+  view,
+  reader: { id, mailbox, folder },
+  onUnlisted,
+}: Readonly<{
+  initialPlace: WindowPlace | undefined;
+  onPlace: (place: WindowPlace) => void;
+  view: MailboxView;
+  reader: Readonly<{
+    id: string | undefined;
+    mailbox: string | undefined;
+    folder: string | undefined;
+  }>;
+  onUnlisted: () => void;
+}>) {
+  const profile = useProfile();
+  const mailboxes = useMailboxes();
+  useEffect(() => {
+    onPlace({
+      profile,
+      view,
+      ...(id === undefined || mailbox === undefined
+        ? {}
+        : {
+            selected: {
+              mailbox,
+              id,
+              ...(folder === undefined ? {} : { folder }),
+            },
+          }),
+    });
+  }, [onPlace, profile, view, id, mailbox, folder]);
+  const reopening = useRef(initialPlace?.view);
+  useEffect(() => {
+    const restored = reopening.current;
+    const opened = mailboxes.find((item) => item.id === restored?.mailbox);
+    if (restored === undefined || opened?.state.kind !== 'ready') {
+      return;
+    }
+    reopening.current = undefined;
+    const listed = listedFolder([opened], restored);
+    if (
+      !listed.dropped &&
+      listed.folder !== inboxFolder &&
+      'openFolder' in opened.inbox
+    ) {
+      void opened.inbox.openFolder(listed.folder);
+    }
+  }, [mailboxes]);
+  // The restored message, until the list says whether it still has it.
+  const [restored, setRestored] = useState(initialPlace?.selected);
+  return restored !== undefined &&
+    restored.id === id &&
+    restored.mailbox === mailbox
+    ? (listed: boolean) => {
+        setRestored(undefined);
+        if (!listed) {
+          onUnlisted();
+        }
+      }
+    : undefined;
+}
