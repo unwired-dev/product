@@ -102,11 +102,6 @@ const refresher = () =>
   jest.fn<ReturnType<Refresh>, Parameters<Refresh>>((load) => load());
 
 describe('activation with several Mac windows (#3456)', () => {
-  // oxlint-disable-next-line vitest/no-hooks -- Each case replaces AppState's listeners.
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
   it('verifies registration through an Inbox window opened after Settings, and only Settings loads directly', async () => {
     expect.hasAssertions();
     const { load, window, change } = app();
@@ -127,6 +122,7 @@ describe('activation with several Mac windows (#3456)', () => {
       await expect(activations()).resolves.toStrictEqual([0, 1]);
     } finally {
       await settings.unmount();
+      jest.restoreAllMocks();
     }
   });
 
@@ -142,6 +138,7 @@ describe('activation with several Mac windows (#3456)', () => {
     } finally {
       await settings.unmount();
       await inbox.unmount();
+      jest.restoreAllMocks();
     }
   });
 
@@ -184,6 +181,7 @@ describe('activation with several Mac windows (#3456)', () => {
     } finally {
       await one.unmount();
       await two.unmount();
+      jest.restoreAllMocks();
     }
     // The last window to close removes both.
     expect(listeners.size).toBe(0);

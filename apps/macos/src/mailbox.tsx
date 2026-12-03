@@ -114,13 +114,6 @@ export function InboxProvider({
   const refreshInbox = use(AccountContext)?.refreshInbox;
   const navigation = useMemo(() => createComposerNavigation(), []);
   useEffect(() => {
-    void drafts.load();
-    void mailTemplates.synchronize();
-    void blockedSenders.synchronize();
-    void sendReminders.synchronize();
-    void inboxPreferences.load();
-    void inboxPreferences.synchronize();
-    void readingPreferences.synchronize();
     // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder and Inbox
     // preference changes; leaving publishes this device's.
     const sync = () => {
@@ -131,6 +124,13 @@ export function InboxProvider({
       void inboxPreferences.synchronize();
       void readingPreferences.synchronize();
     };
+    void drafts.load();
+    void mailTemplates.synchronize();
+    void blockedSenders.synchronize();
+    void sendReminders.synchronize();
+    void inboxPreferences.load();
+    void inboxPreferences.synchronize();
+    void readingPreferences.synchronize();
     return followOnce(drafts, sync, (latest) => {
       const subscription = AppState.addEventListener('change', (state) => {
         if (state === 'active' || state === 'background') {
