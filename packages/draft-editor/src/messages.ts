@@ -134,14 +134,16 @@ const freezeLimit = 5000;
 
 // Sends the page `editable: false` through `run` and resolves whether it confirmed in time.
 // `hold` receives the answer, which the host calls when the page reports `frozen`, stops or goes
-// away.
+// away; `expired` learns that this request's reply is still owed.
 export const frozenPage = (
   hold: (answer: (confirmed: boolean) => void) => void,
   run: (command: Command) => void,
+  expired: () => void,
 ) =>
   // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
   new Promise<boolean>((resolve) => {
     const limit = setTimeout(() => {
+      expired();
       resolve(false);
     }, freezeLimit);
     hold((confirmed) => {

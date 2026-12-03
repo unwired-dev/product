@@ -211,13 +211,15 @@ describe('evaluation composer lifetime', () => {
       commandScript({ type: 'focus' }),
     ]);
     expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-    // A page that answers lets the next Close finish.
+    // A page that answers lets the next Close finish, on its own reply rather than the late one.
     await act(async () => {
       void leaving().then((result) => {
         results.push(result);
         return result;
       });
     });
+    await simulatedPage().report({ frozen: true });
+    expect(results).toStrictEqual([false]);
     await simulatedPage().report({ frozen: true });
     await waitFor(() => {
       expect(results).toStrictEqual([false, true]);

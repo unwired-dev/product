@@ -279,7 +279,20 @@ function EvaluationEditor({
   const [sending, setSending] = useState(false);
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
   const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
+  // Replies still owed for freezes whose wait ran out. The page answers in order, so these come
+  // before the reply a later wait expects.
+  const owed = useRef(0);
+  // The page confirmed the oldest freeze it was sent.
+  const confirmed = () => {
+    if (owed.current > 0) {
+      owed.current -= 1;
+    } else {
+      paused.current?.(true);
+    }
+  };
+  // fallow-ignore-end code-duplication
   const leaving = useRef<((allowed: boolean) => void) | undefined>(undefined);
   // Whether the current finishing operation opened its question rather than failing.
   const asked = useRef(false);
@@ -797,9 +810,15 @@ function EvaluationEditor({
         pageStopped.current ||
         pageNow.current === undefined ||
         (view.current !== null &&
-          (await frozenPage((answer) => {
-            paused.current = answer;
-          }, run)));
+          (await frozenPage(
+            (answer) => {
+              paused.current = answer;
+            },
+            run,
+            () => {
+              owed.current += 1;
+            },
+          )));
       paused.current = undefined;
       closed = pageReady && (await finish());
       // fallow-ignore-end code-duplication
@@ -1245,9 +1264,10 @@ function EvaluationEditor({
                 slashMenu.moved(was, next, reported !== undefined);
                 pageNow.current = next;
                 setPageState(next);
+                // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this report handling.
                 if (reported === undefined || flushed) {
                   if (frozen) {
-                    paused.current?.(true);
+                    confirmed();
                   }
                   return;
                 }
@@ -1276,8 +1296,9 @@ function EvaluationEditor({
                 afterSlash(next.replaced);
                 afterTemplate(next.replaced);
                 if (frozen) {
-                  paused.current?.(true);
+                  confirmed();
                 }
+                // fallow-ignore-end code-duplication
               }}
               // Only the page itself loads; every navigation it could start is cancelled.
               onShouldStartLoadWithRequest={({ url, navigationType }) =>

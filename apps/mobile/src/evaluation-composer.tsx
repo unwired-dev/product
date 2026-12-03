@@ -457,6 +457,17 @@ function EvaluationEditor({
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
   const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
+  // Replies still owed for freezes whose wait ran out. The page answers in order, so these come
+  // before the reply a later wait expects.
+  const owed = useRef(0);
+  // The page confirmed the oldest freeze it was sent.
+  const confirmed = () => {
+    if (owed.current > 0) {
+      owed.current -= 1;
+    } else {
+      paused.current?.(true);
+    }
+  };
   // Answers the open Save question; one question at a time, and none once the editor is gone.
   const asking = useRef<((answer: undefined) => void) | undefined>(undefined);
   const [stopped, setStopped] = useState(false);
@@ -952,9 +963,15 @@ function EvaluationEditor({
         pageStopped.current ||
         pageNow.current === undefined ||
         (view.current !== null &&
-          (await frozenPage((answer) => {
-            paused.current = answer;
-          }, run)));
+          (await frozenPage(
+            (answer) => {
+              paused.current = answer;
+            },
+            run,
+            () => {
+              owed.current += 1;
+            },
+          )));
       paused.current = undefined;
       closed = pageReady && (await finish());
     } catch {
@@ -1324,7 +1341,7 @@ function EvaluationEditor({
                       setPageState(next);
                       if (reported === undefined || flushed) {
                         if (frozen) {
-                          paused.current?.(true);
+                          confirmed();
                         }
                         return;
                       }
@@ -1351,7 +1368,7 @@ function EvaluationEditor({
                       afterSlash(next.replaced);
                       afterTemplate(next.replaced);
                       if (frozen) {
-                        paused.current?.(true);
+                        confirmed();
                       }
                     }}
                     // Only the page itself loads; every navigation it could start is cancelled.
