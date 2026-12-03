@@ -34,6 +34,7 @@ Claim an issue with `scripts/issue-claim claim <issue>` when implementation
 starts, and release it with `scripts/issue-claim release <issue> --outcome <outcome>`
 when that work ends, delivered or not. Skip issues claimed by other work unless
 asked to take one over (`--takeover`). Of two claims made at once, the later
-withdraws and fails, and a claim retires an unlabelled earlier claim only once
-that claim is 10 minutes old. Partial delivery claims only the sub-issue it
-implements.
+withdraws and fails unless it is `--parallel`; rerun a parallel claim with
+`--parallel` too. Without `--takeover`, a claim retires an unlabelled earlier
+claim only once that claim is 10 minutes old. Partial delivery claims only the
+sub-issue it implements.

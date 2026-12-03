@@ -88,9 +88,8 @@ case $command in
     # after someone cleared the label retires them. Without a takeover, an
     # unlabelled claim under 10 minutes old may be a concurrent claim still
     # adding its label, which takes seconds.
-    kept=$others retired=false
+    retired=false
     if [[ $mode == takeover || ( $mode != parallel && $mine == false ) ]]; then
-      kept=''
       [[ $mode == takeover || -z $others ]] || times=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp)
       while IFS= read -r previous; do
         [[ -n $previous ]] || continue
@@ -115,17 +114,12 @@ case $command in
     fi
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
-    # Of concurrent claims the first posted wins: a later one, unless parallel,
-    # withdraws before adding the label. Only claims it kept are settled.
+    # Of concurrent claims the first posted wins: unless parallel, a claim that
+    # is not the earliest active one withdraws before adding the label.
     if [[ $mode != parallel ]]; then
-      lost=false
       posted=$(comments "$repo#$issue")
-      claimants=$(active_claims "$posted")
-      while IFS= read -r claimant; do
-        [[ $claimant != "$owner" ]] || break
-        grep -qxF -- "$claimant" <<<"$kept" || { lost=true; break; }
-      done <<<"$claimants"
-      if [[ $lost == true ]]; then
+      first=$(active_claims "$posted" | head -n 1)
+      if [[ $first != "$owner" ]]; then
         post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"
         fail "#$issue was claimed concurrently by other work"
       fi

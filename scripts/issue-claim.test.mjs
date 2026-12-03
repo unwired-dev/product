@@ -410,7 +410,7 @@ test('rerunning a parallel claim keeps the other owner', (t) => {
     7: open({ labels: ['in progress'], comments: [marker('claim', other)] }),
   };
   const claim = run(repo, { issues }, 'claim', '7', '--parallel');
-  const rerun = run(repo, { issues: claim.issues }, 'claim', '7');
+  const rerun = run(repo, { issues: claim.issues }, 'claim', '7', '--parallel');
   assert.equal(rerun.status, 0, rerun.stderr);
   const result = run(
     repo,
@@ -571,4 +571,21 @@ test('a claim that retired a stale one restores nothing once another claim won',
   );
   assert.equal(result.status, 1);
   assert.ok(result.issues[7].comments.at(-1).includes(marker('claim', third)));
+});
+
+test('a rerun of a claim that lost the race still withdraws', (t) => {
+  const repo = checkout(t);
+  // This claim's withdrawal comment failed after the other claim won.
+  const issues = {
+    7: open({
+      labels: ['in progress'],
+      comments: [marker('claim', other), marker('claim', repo.owner)],
+    }),
+  };
+  const result = run(repo, { issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.ok(
+    result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
+  );
 });
