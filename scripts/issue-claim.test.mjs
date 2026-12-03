@@ -63,13 +63,18 @@ else if (args[0] === 'api') {
     else if (args.includes('--slurp')) out(pages);
     else process.exit(1);
   }
-  else out({
+  else {
+    // From read store.labelledFromRead on, another claim has added the label.
+    store.issueReads = (store.issueReads ?? 0) + 1;
+    if (store.issueReads === store.labelledFromRead) it.labels.push('in progress');
+    out({
     state: it.state,
     labels: it.labels.map((name) => ({ name })),
     parent_issue_url: it.parent
       ? 'https://api.github.com/repos/' + (store.issues[it.parent].repo ?? 'owner/repo') + '/issues/' + it.parent
       : null,
   });
+  }
 } else if (args[0] === 'issue' && args[1] === 'edit') {
   const it = issue(args[2], flag('--repo'));
   if (args.includes('--add-label') && !store.dropLabels && !it.labels.includes(flag('--add-label'))) it.labels.push(flag('--add-label'));
@@ -475,4 +480,22 @@ test('a recent unlabelled claim may still be adding its label', (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claimed concurrently/u);
   assert.deepEqual(result.issues[7], claimed);
+});
+
+test('a stale marker whose owner retries in the meantime wins', (t) => {
+  const repo = checkout(t);
+  // This claim reads the old marker as stale, then the marker's owner adds the
+  // label before this claim's readback.
+  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const result = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', labelledFromRead: 2, issues },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.ok(
+    result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
+  );
 });

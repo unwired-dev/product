@@ -104,15 +104,21 @@ case $command in
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
     # Of concurrent claims the first posted wins: a later one, unless parallel,
     # withdraws before adding the label. Claims seen before posting are settled.
+    # A label that appeared since a new claim's first read is another claim's,
+    # such as the owner of a retired marker retrying.
     if [[ $mode != parallel ]]; then
+      lost=false
+      [[ $mine == true || $labelled == true ]] || [[ $(read_issue | cut -d'|' -f3) == false ]] || lost=true
       posted=$(comments "$repo#$issue")
       claimants=$(active_claims "$posted")
       while IFS= read -r claimant; do
         [[ $claimant != "$owner" ]] || break
-        grep -qxF -- "$claimant" <<<"$others" && continue
+        grep -qxF -- "$claimant" <<<"$others" || { lost=true; break; }
+      done <<<"$claimants"
+      if [[ $lost == true ]]; then
         post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"
         fail "#$issue was claimed concurrently by other work"
-      done <<<"$claimants"
+      fi
     fi
     gh issue edit "$issue" --repo "$repo" --add-label "in progress" >/dev/null
     [[ -z $parent ]] || post_once "$parent" "Sub-issue $repo#$issue is in progress on branch \`$branch\` in worktree \`$worktree\`." \
