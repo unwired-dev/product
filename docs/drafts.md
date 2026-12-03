@@ -506,8 +506,8 @@ mail-core keeps the rules for the From identity's signature in a Draft
 composer uses them ([#3366](https://github.com/unwired-dev/product/issues/3366)).
 The iPhone and iPad composers do not show signatures yet
 ([#850](https://github.com/unwired-dev/product/issues/850)), but a From change
-there swaps an unedited signature, so a Draft the Mac signed never sends another
-identity's. A
+there swaps an unedited signature the Mac put in and adds none to a Draft without
+one, so a Draft never sends another identity's signature or one it never showed. A
 Draft records whether its signature is unedited, was edited in it, or was kept
 with Keep Edited Signature; storage and Product Sync keep that. A Draft without
 the record, such as one saved by a client predating it, counts as edited, so

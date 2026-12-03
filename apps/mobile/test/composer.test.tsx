@@ -1049,7 +1049,7 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.connection).toBe(other);
   });
 
-  it('swaps a signed Draft’s unedited signature with its From, as the Mac signs it', async () => {
+  it('swaps a signed Draft’s unedited signature with its From, as the Mac signs it, and adds none to an unsigned one', async () => {
     expect.hasAssertions();
     const registration = account({
       ...connected([]),
@@ -1089,6 +1089,28 @@ describe('composing Drafts', () => {
       connection: other,
       signature: typedBody('Other Person'),
     });
+    // A Draft started here has no signature, and a From change adds none it would not show.
+    const unsigned = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    await render(
+      <App
+        drafts={unsigned}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Plans');
+    await choose(
+      'Send from alex@example.invalid',
+      'Send from other@example.invalid',
+    );
+    await saveDraft();
+    expect(draftsOf(unsigned.getSnapshot())[0]).toMatchObject({
+      connection: other,
+    });
+    expect(draftsOf(unsigned.getSnapshot())[0]?.signature).toBeUndefined();
   });
 
   it('asks for sign-in under From on iPhone while the Draft’s mailbox cannot send', async () => {

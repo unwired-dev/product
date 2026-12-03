@@ -188,11 +188,13 @@ export function DraftSignature({
     if (editable) {
       wanted.current = undefined;
       onChange(withIdentitySignature(latest, { signature }));
+      // The added signature answers the From change, so later edits raise no banner.
+      onSettle();
     } else {
       // Read while the Draft is paused: kept, past the attempt, until the Draft can change again.
       wanted.current = { connection: latest.connection, signature };
     }
-  }, [identity, editable, getDraft, onChange, offered]);
+  }, [identity, editable, getDraft, onChange, onSettle, offered]);
   // Reads the signatures again. Only this read adds one: the registration it publishes renders
   // before the next task, so a signature changed later in Settings never reaches this Draft.
   const retry = async () => {

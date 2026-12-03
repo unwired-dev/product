@@ -1864,6 +1864,14 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByLabelText('Signature for other@example.invalid'),
     ).resolves.toBeOnTheScreen();
+    // The read settles the From change: editing the added signature raises no banner.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other P.',
+    );
+    expect(
+      screen.queryByText('You edited this signature, so it wasn’t replaced.'),
+    ).not.toBeOnTheScreen();
   });
 
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
