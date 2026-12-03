@@ -2937,7 +2937,7 @@ SPEC CHECKSUMS:
   React-utils: d746909bc0cb9c24df6faeabda5aaf2d0223a510
   React-webperformancenativemodule: ef36ae923ea5566da8b53f23c3da15f6bb711387
   ReactAppDependencyProvider: e5ee9dacba91da0b41dc2400eb372befd6154b90
-  ReactCodegen: 5dedb07bdf973b6d280f9ea9b77db8513c812b42
+  ReactCodegen: c1e0990a17a28b355fe90cad91c050960c8387f5
   ReactCommon: 3881e4fd3f27847a43e36f1c87ad85aeec9cf87d
   RNCClipboard: 962296f7af77f6c039b683e21c2e2255af9c05df
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748

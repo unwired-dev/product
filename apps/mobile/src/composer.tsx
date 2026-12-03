@@ -98,7 +98,7 @@ import {
   slashQuery,
   prepareFiles,
   withAsset,
-  withSender,
+  withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
@@ -5949,7 +5949,7 @@ function Editor({
       draft={draft}
       editable={!sending}
       onChange={(mailbox) => {
-        change(withSender(authored.current, mailbox));
+        change(withSignedSender(authored.current, mailbox));
       }}
     />
   );

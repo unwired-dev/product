@@ -24,6 +24,7 @@ import {
   defaultProfile,
   mailboxesOf,
 } from '@private-email/mail-core/registration';
+import { typedBody } from '@private-email/mail-core/responses';
 import {
   imageCharacter,
   imagesOf,
@@ -1046,6 +1047,48 @@ describe('composing Drafts', () => {
       }),
     ).resolves.toBeOnTheScreen();
     expect(draftsOf(drafts.getSnapshot())[0]?.connection).toBe(other);
+  });
+
+  it('swaps a signed Draft’s unedited signature with its From, as the Mac signs it', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Plans');
+    await choose(
+      'Send from alex@example.invalid',
+      'Send from other@example.invalid',
+    );
+    await saveDraft();
+    expect(draftsOf(drafts.getSnapshot())[0]).toMatchObject({
+      connection: other,
+      signature: typedBody('Other Person'),
+    });
   });
 
   it('asks for sign-in under From on iPhone while the Draft’s mailbox cannot send', async () => {

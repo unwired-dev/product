@@ -5299,8 +5299,13 @@ function Editor({
           return;
         }
         change(next);
+        // The banner's choice, or the warning when the signature cannot be read and the Draft has
+        // none.
         const offer =
-          signatureChoice(next, mailbox) === undefined ? undefined : mailbox.id;
+          signatureChoice(next, mailbox) !== undefined ||
+          (mailbox.signatureUnreadable === true && next.signature === undefined)
+            ? mailbox.id
+            : undefined;
         offers.current.set(historyNow.current.present, offer);
         setOffered(offer);
         if (

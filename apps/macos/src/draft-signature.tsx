@@ -89,6 +89,12 @@ const awaitsSignature = (draft: Draft) =>
   draft.signature === undefined &&
   (draft.signatureEdit === undefined || draft.signatureEdit === 'unedited');
 
+// Whether Try Again would add `draft`'s identity signature: it awaits one, or From just changed to
+// `offered` and the Draft has none, even after its own was deleted.
+const wantsSignature = (draft: Draft, offered: string | undefined) =>
+  awaitsSignature(draft) ||
+  (offered === draft.connection && draft.signature === undefined);
+
 // What the signature area shows for `draft` from `identity`: the banner choice after a From change
 // to `offered`, whether the signature could not be read, and whether anything shows at all.
 const signatureArea = (
@@ -101,7 +107,7 @@ const signatureArea = (
       ? signatureChoice(draft, identity)
       : undefined;
   const unread =
-    identity?.signatureUnreadable === true && awaitsSignature(draft);
+    identity?.signatureUnreadable === true && wantsSignature(draft, offered);
   return {
     choice,
     unread,
@@ -175,7 +181,7 @@ export function DraftSignature({
       wanted.current?.connection !== latest.connection ||
       signature === undefined ||
       latest.connection !== identity?.id ||
-      !awaitsSignature(latest)
+      !wantsSignature(latest, offered)
     ) {
       return;
     }
@@ -186,7 +192,7 @@ export function DraftSignature({
       // Read while the Draft is paused: kept, past the attempt, until the Draft can change again.
       wanted.current = { connection: latest.connection, signature };
     }
-  }, [identity, editable, getDraft, onChange]);
+  }, [identity, editable, getDraft, onChange, offered]);
   // Reads the signatures again. Only this read adds one: the registration it publishes renders
   // before the next task, so a signature changed later in Settings never reaches this Draft.
   const retry = async () => {

@@ -52,7 +52,8 @@ journey=${2:-testIndependentWindowsCloseReopenAndQuit}
 # audits and relaunches; the German strings journey relaunches after signing in and opens four
 # screens; the composer recovery journey relaunches three
 # times and waits out each journal write; the typing response journey connects the performance
-# mailboxes first.
+# mailboxes first; the composer signature journey types two signatures and opens Settings four
+# times.
 allowance=120
 [[ "$journey" == testWarmCachePerformance ]] && allowance=1200
 [[ "$journey" == testTypingResponse ]] && allowance=600
@@ -67,6 +68,7 @@ allowance=120
 [[ "$journey" == testReaderMoveToSpam* ]] && allowance=600
 [[ "$journey" == testComposerRecoveryAfterForceQuit ]] && allowance=300
 [[ "$journey" == testSlashCommandMenu* ]] && allowance=300
+[[ "$journey" == testComposerSignature* ]] && allowance=300
 [[ "$journey" == testComposerOpening ]] && allowance=600
 [[ "$journey" == testLaunchAndFirstComposer ]] && allowance=600
 [[ "$journey" == testSelectionChangeLatency ]] && allowance=600

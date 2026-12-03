@@ -264,8 +264,9 @@ wrapper around it, so VoiceOver names the field it focuses, as for the composer
 signature (#3366). Fabric measures a `TextInput` by the text in its shadow state, which
 can be older than the text JavaScript sets, so Undo of a From change left the
 restored two-line signature one line tall (#3366). The patch makes the text view
-report its own text after it applies text from JavaScript, which queues one more
-layout that measures what it shows. A multiline `TextInput` also
+report its own text after it applies text from JavaScript, or clears its text
+for JavaScript, which queues one more layout that measures what it shows, such as
+a Settings signature editor that another device emptied. A multiline `TextInput` also
 insets its text by the smaller of its top and bottom padding, on both sides.
 
 Edit › Undo (Command-Z) does what the key Inbox window's Undo toast does after
