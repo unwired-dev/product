@@ -3389,10 +3389,16 @@ describe('gmail push relay', () => {
       const missingToken = await t.fetch('/gmail/push', { method: 'POST' });
       expect(missingToken.status).toBe(401);
 
-      const wrongToken = await t.fetch('/gmail/push?token=wrong', {
-        method: 'POST',
-      });
-      expect(wrongToken.status).toBe(401);
+      const wrongTokenStatuses = await Promise.all(
+        ['wrong', 'push-secre', 'push-secret-extra', ''].map(async (token) => {
+          const response = await t.fetch(`/gmail/push?token=${token}`, {
+            body: JSON.stringify({ message: { data: metadata } }),
+            method: 'POST',
+          });
+          return response.status;
+        }),
+      );
+      expect(wrongTokenStatuses).toStrictEqual([401, 401, 401, 401]);
 
       const malformed = await t.fetch('/gmail/push?token=push-secret', {
         body: JSON.stringify({ message: { data: 'not-base64-json' } }),
@@ -3433,6 +3439,33 @@ describe('gmail push relay', () => {
         method: 'POST',
       });
       expect(accepted.status).toBe(204);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses every Gmail push while no verification token is configured', async () => {
+    expect.assertions(1);
+
+    vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', '');
+    try {
+      const t = convexTest(schema, modules);
+      const metadata = btoa(
+        JSON.stringify({
+          emailAddress: 'matching@example.com',
+          historyId: 'history-123',
+        }),
+      );
+      const statuses = await Promise.all(
+        ['/gmail/push', '/gmail/push?token='].map(async (path) => {
+          const response = await t.fetch(path, {
+            body: JSON.stringify({ message: { data: metadata } }),
+            method: 'POST',
+          });
+          return response.status;
+        }),
+      );
+      expect(statuses).toStrictEqual([401, 401]);
     } finally {
       vi.unstubAllEnvs();
     }
