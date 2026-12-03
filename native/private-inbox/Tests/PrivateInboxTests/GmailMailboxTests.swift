@@ -188,6 +188,16 @@ extension PrivateInboxTests {
     #expect(held >= 0)
     defer { close(held) }
     #expect(flock(held, LOCK_EX) == 0)
+    let unlock = DispatchSemaphore(value: 0)
+    defer { unlock.signal() }
+    // The timeout only releases a broken synchronous open so the test can fail; a passing run
+    // releases the lock after observing main-actor progress.
+    let releaseLock: @Sendable () -> Bool = {
+      let progressed = unlock.wait(timeout: .now() + 10) == .success
+      flock(held, LOCK_UN)
+      return progressed
+    }
+    let release = Task.detached(operation: releaseLock)
     let queued = LockWaiter()
     threads.onWorker = { queued.record() }
     let opening = Task { @MainActor in
@@ -198,13 +208,19 @@ extension PrivateInboxTests {
     for _ in 0..<500 where !queued.started { try await Task.sleep(for: .milliseconds(10)) }
     #expect(queued.started)
     threads.onWorker = nil
+    let checked = threads.mainChecks
     let committing = Task { @MainActor in
       try await store.commitMailbox(
         connection: connection, address: google.address, expectedRevision: 1, document: "waited",
         generation: generation)["revision"] as? Int
     }
+    // The commit's last main-actor check comes just before it dispatches its work.
+    for _ in 0..<500 where threads.mainChecks == checked {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     try await Task.sleep(for: .milliseconds(50))
-    #expect(flock(held, LOCK_UN) == 0)
+    unlock.signal()
+    #expect(await release.value)
     let opened = try await opening.value
     #expect(opened.0 == 1)
     #expect(opened.1 == "initial")
@@ -227,10 +243,11 @@ extension PrivateInboxTests {
             "document"] as? String
         })
     }.start()
-    for _ in 0..<500 where !interrupted.started { try await Task.sleep(for: .milliseconds(10)) }
-    for _ in 0..<5 {
-      try await Task.sleep(for: .milliseconds(20))
+    // Each signal arrives while the thread is blocked, which after it starts is the lock wait.
+    for _ in 0..<3 where interrupted.result == nil {
+      for _ in 0..<500 where !interrupted.waiting { try await Task.sleep(for: .milliseconds(10)) }
       #expect(interrupted.interrupt() == 0)
+      try await Task.sleep(for: .milliseconds(10))
     }
     #expect(flock(held, LOCK_UN) == 0)
     for _ in 0..<500 where interrupted.result == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -1318,6 +1335,20 @@ private final class LockWaiter: @unchecked Sendable {
   private var outcome: Result<String?, any Error>?
   func record() { lock.withLock { if thread == nil { thread = pthread_self() } } }
   var started: Bool { lock.withLock { thread != nil } }
+  var waiting: Bool {
+    lock.withLock {
+      guard let thread else { return false }
+      var info = thread_basic_info()
+      var count = mach_msg_type_number_t(
+        MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+      let status = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+          thread_info(pthread_mach_thread_np(thread), thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+        }
+      }
+      return status == KERN_SUCCESS && info.run_state == TH_STATE_WAITING
+    }
+  }
   func interrupt() -> Int32 { lock.withLock { thread.map { pthread_kill($0, SIGUSR1) } ?? ESRCH } }
   func finish(_ result: Result<String?, any Error>) { lock.withLock { outcome = result } }
   var result: Result<String?, any Error>? { lock.withLock { outcome } }
@@ -1326,6 +1357,7 @@ private final class LockWaiter: @unchecked Sendable {
 private final class StoreThreads: @unchecked Sendable {
   private let lock = NSLock()
   private var offMain = false
+  private var onMain = 0
   private var locked = false
   private var lockOnWorker = false
   private var worker: (@Sendable () -> Void)?
@@ -1338,6 +1370,7 @@ private final class StoreThreads: @unchecked Sendable {
     if !main { onWorker?() }
     return lock.withLock {
       offMain = offMain || !main
+      if main { onMain += 1 }
       if !main && lockOnWorker { locked = true }
       return !main || !locked
     }
@@ -1350,4 +1383,5 @@ private final class StoreThreads: @unchecked Sendable {
     }
   }
   var ranOffMain: Bool { lock.withLock { offMain } }
+  var mainChecks: Int { lock.withLock { onMain } }
 }

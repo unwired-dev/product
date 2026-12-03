@@ -104,6 +104,15 @@ extension RegistrationStore {
         opened[id] = .failure(error)
       }
     }
+    // Each open suspends, so an earlier one is published only while it is still current.
+    let available = mailCache?.isProtectedDataAvailable() == true
+    for (id, generation) in generations
+    where !available || generation != mailboxGeneration(id) {
+      if case .success = opened[id] {
+        opened[id] = .failure(
+          available ? PrivateInboxError.mailboxInvalidated : PrivateInboxError.locked)
+      }
+    }
     return opened
   }
 
