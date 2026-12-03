@@ -18,7 +18,12 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { draftSummary, profileDrafts } from '@private-email/mail-core/drafts';
 import { invitationChoiceKeys } from '@private-email/mail-core/invitations';
-import { outboxCopy } from '@private-email/mail-core/outbox';
+import {
+  noOutboxNotices,
+  outboxCopy,
+  outboxNotices,
+  outboxStanding,
+} from '@private-email/mail-core/outbox';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { use, useEffect, useRef, useState } from 'react';
 import {
@@ -31,6 +36,7 @@ import {
 
 import { Action } from './action.tsx';
 import { SFSymbol, Toast } from './design.tsx';
+import { ShowOutboxContext } from './invitation.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import {
   useDrafts,
@@ -616,6 +622,41 @@ export function useProfileOutbox() {
   const account = use(AccountContext);
   const profile = useProfile();
   return profileDrafts({ drafts: [], outbox, account, profile }).outbox;
+}
+
+const outcomes = ['failed', 'unknown'] as const;
+
+// A toast for each outcome, refused or unknown, that a send of the shown Mail Profile reaches
+// while the list shows something else, with View in Outbox. A send first seen that way, such as
+// when the list opens, shows nothing. A toast stays while a send it told of still stands there,
+// until the Outbox is listed, as View in Outbox does.
+export function useOutboxNotice({
+  canCompose,
+  listed,
+}: Readonly<{ canCompose: boolean; listed: boolean }>) {
+  const outbox = useProfileOutbox();
+  const showOutbox = use(ShowOutboxContext);
+  const { t } = useLocalization();
+  const seen = useRef<ReturnType<typeof outboxStanding>>(undefined);
+  const [notices, setNotices] = useState(noOutboxNotices);
+  useEffect(() => {
+    const before = seen.current;
+    const now = outboxStanding(outbox);
+    seen.current = now;
+    setNotices((current) => outboxNotices(current, before, now, listed));
+  }, [outbox, listed]);
+  return canCompose && showOutbox !== undefined
+    ? outcomes.map((outcome) => (
+        <Toast
+          key={outcome}
+          symbol="exclamationmark.triangle.fill"
+          message={t(`outbox.notice.${outcome}`)}
+          open={notices[outcome].length > 0}
+          action={t('outbox.notice.view')}
+          onAction={showOutbox}
+        />
+      ))
+    : null;
 }
 
 // The Outbox list's subtitle: how many messages wait, and how many were not sent.

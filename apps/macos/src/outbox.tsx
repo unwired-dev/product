@@ -3,7 +3,12 @@ import type { OutboxSnapshotEntry } from '@private-email/mail-core/outbox';
 
 import { draftSummary, profileDrafts } from '@private-email/mail-core/drafts';
 import { invitationChoiceKeys } from '@private-email/mail-core/invitations';
-import { outboxCopy } from '@private-email/mail-core/outbox';
+import {
+  noOutboxNotices,
+  outboxCopy,
+  outboxNotices,
+  outboxStanding,
+} from '@private-email/mail-core/outbox';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { use, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
@@ -487,7 +492,6 @@ export function useProfileOutbox() {
 }
 
 const outcomes = ['failed', 'unknown'] as const;
-type Outcome = (typeof outcomes)[number];
 
 // A toast for each outcome, refused or unknown, that a send of the window's Mail Profile reaches
 // while the window lists something else, with View in Outbox. A send first seen that way, such as
@@ -501,36 +505,13 @@ export function useOutboxNotice({
 }: Readonly<{ canCompose: boolean; listed: boolean; onView: () => void }>) {
   const outbox = useProfileOutbox();
   const { t } = useLocalization();
-  const seen =
-    useRef<ReadonlyMap<string, OutboxSnapshotEntry['state']>>(undefined);
-  const [notices, setNotices] = useState<
-    Readonly<Record<Outcome, readonly string[]>>
-  >({ failed: [], unknown: [] });
+  const seen = useRef<ReturnType<typeof outboxStanding>>(undefined);
+  const [notices, setNotices] = useState(noOutboxNotices);
   useEffect(() => {
     const before = seen.current;
-    const now = new Map(outbox.map((entry) => [sendOf(entry), entry.state]));
+    const now = outboxStanding(outbox);
     seen.current = now;
-    const next = (outcome: Outcome, sends: readonly string[]) => {
-      const fresh = outbox
-        .filter(
-          (entry) =>
-            entry.state === outcome &&
-            before?.has(sendOf(entry)) === true &&
-            before.get(sendOf(entry)) !== outcome,
-        )
-        .map(sendOf);
-      const kept = listed
-        ? []
-        : [...fresh, ...sends.filter((send) => now.get(send) === outcome)];
-      return fresh.length === 0 && kept.length === sends.length ? sends : kept;
-    };
-    setNotices((current) => {
-      const failed = next('failed', current.failed);
-      const unknown = next('unknown', current.unknown);
-      return failed === current.failed && unknown === current.unknown
-        ? current
-        : { failed, unknown };
-    });
+    setNotices((current) => outboxNotices(current, before, now, listed));
   }, [outbox, listed]);
   return canCompose
     ? outcomes.map((outcome) => (
