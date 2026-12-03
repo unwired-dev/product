@@ -1,6 +1,7 @@
 import { ok } from 'node:assert/strict';
 
 import type { CommandRegistry } from '@private-email/mail-core/commands';
+import type { WindowPlace } from '@private-email/mail-core/profile-windows';
 import type { router as ExpoRouter } from 'expo-router';
 import type {
   createContext as ReactCreateContext,
@@ -64,6 +65,8 @@ import type { MailboxList } from '../src/private-storage.ts';
 import RootLayout from '../app/_layout.tsx';
 import { InboxPreferencesContext } from '../src/list-density.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
+import { inboxPreferences } from '../src/registration.ts';
+import { windowPlaces } from '../src/scene-place.ts';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Observe only the external animation boundary; the shell, Inbox and stores stay real.
 jest.mock('react-native-reanimated', () => {
@@ -251,7 +254,15 @@ function showMail(profile: string) {
     subject: 'River plan',
     content: { text: 'Synthetic river body.' },
   });
-  const original = singleMailbox(createInboxStore(gmail.native), 'garden');
+  showMailboxes(
+    singleMailbox(createInboxStore(gmail.native), 'garden'),
+    profile,
+  );
+  return id;
+}
+
+// The device's mailboxes, each owned by `profile`.
+function showMailboxes(original: MailboxList, profile: string) {
   let previous: ReturnType<typeof original.getSnapshot> | undefined = undefined;
   let snapshot: ReturnType<MailboxList['getSnapshot']> = [];
   const mailboxes: MailboxList = {
@@ -270,7 +281,6 @@ function showMail(profile: string) {
     'mailboxes',
     mailboxes,
   );
-  return id;
 }
 
 // The Inbox bar's New Message, which renders before the reader toolbar's own New Message.
@@ -1608,10 +1618,11 @@ describe('the mobile Profile Switcher', () => {
     ) => Promise<'upgrade-required' | undefined> = () =>
       Promise.resolve(undefined),
     account = 'synthetic-product-account',
+    state: 'connected' | 'authorization' = 'connected',
   ) => (
     <AccountContext
       value={{
-        mailboxes: [garden],
+        mailboxes: [{ ...garden, state }],
         openAccount: () => undefined,
         authorizeMailbox: () => Promise.resolve(),
         refreshInbox: (load) => load(),
@@ -2403,6 +2414,260 @@ describe('the mobile Profile Switcher', () => {
       expect(screen.getByLabelText('Profile, Work')).toBeVisible();
     } finally {
       jest.restoreAllMocks();
+    }
+  });
+  /* oxlint-enable vitest/max-expects */
+
+  /* oxlint-disable vitest/max-expects -- One scene relaunches with its place, with a message that has gone and with a link. */
+  it('restores the scene’s view and message in its Mail Profile after relaunch (#3406)', async () => {
+    expect.hasAssertions();
+    const account = 'synthetic-product-account';
+    // The window places this device keeps encrypted for the signed-in Product Account.
+    const stored = { revision: 0, document: null as string | null };
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      openWindowPlaces: () => Promise.resolve({ owner: account, ...stored }),
+      commitWindowPlaces: (owner: string, expected: number, next: string) => {
+        Object.assign(stored, { revision: expected + 1, document: next });
+        return Promise.resolve({ owner, revision: stored.revision });
+      },
+    });
+    const gmail = createSyntheticGmail();
+    const travel = gmail.createLabel('Travel');
+    const flight = gmail.deliver({
+      subject: 'Flight to Zagreb',
+      content: { text: 'Synthetic boarding pass.' },
+    });
+    gmail.setLabel(flight, travel, true);
+    gmail.deliver({ subject: 'Garden plan' });
+    const launch = () => {
+      showMailboxes(
+        singleMailbox(createInboxStore(gmail.native), 'garden'),
+        'work',
+      );
+    };
+    try {
+      savedPreferences(new Map([['window-profile', 'work']]));
+      launch();
+      route.setParams({});
+      const first = await render(view());
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Travel. In garden' }),
+      );
+      await fireEvent.press(
+        await screen.findByRole('button', { name: /Flight to Zagreb/u }),
+      );
+      await expect(
+        screen.findByText('Synthetic boarding pass.'),
+      ).resolves.toBeVisible();
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({
+          profile: 'work',
+          view: { mailbox: 'garden', folder: travel },
+          selected: { mailbox: 'garden', id: flight, folder: travel },
+        });
+      });
+      await first.unmount();
+      // The relaunch's Gmail requests never answer, so the place shows from this device's mail.
+      // oxlint-disable-next-line promise/avoid-new -- Holds every Gmail request the relaunch makes.
+      const unanswered = new Promise<never>(() => {
+        // Never settles.
+      });
+      jest.spyOn(gmail.native, 'gmailRequest').mockReturnValue(unanswered);
+      launch();
+      route.setParams({});
+      const relaunched = await render(view());
+      await expect(
+        screen.findByText('Synthetic boarding pass.'),
+      ).resolves.toBeVisible();
+      expect(
+        screen.getByRole('button', { name: 'Travel. In garden' }),
+      ).toBeSelected();
+      expect(route.params()).toStrictEqual({
+        mailbox: 'garden',
+        id: flight,
+        folder: travel,
+        profileId: 'work',
+      });
+      await relaunched.unmount();
+      // A saved message that has gone leaves nothing selected.
+      await windowPlaces.save(account, 'scene\nwork', {
+        profile: 'work',
+        view: {},
+        selected: { mailbox: 'garden', id: 'gone' },
+      });
+      launch();
+      route.setParams({});
+      const gone = await render(view());
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
+      expect(route.params()).toStrictEqual({ profileId: 'work' });
+      expect(
+        screen.getByRole('button', { name: 'All Inboxes' }),
+      ).toBeSelected();
+      await gone.unmount();
+      // A launch with a link shows it instead of the saved place.
+      await windowPlaces.save(account, 'scene\nwork', {
+        profile: 'work',
+        view: { mailbox: 'garden', folder: travel },
+      });
+      launch();
+      route.setParams({ profileId: 'work' });
+      await render(view());
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      expect(
+        screen.getByRole('button', { name: 'All Inboxes' }),
+      ).toBeSelected();
+    } finally {
+      jest.restoreAllMocks();
+      for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
+    }
+  });
+  /* oxlint-enable vitest/max-expects */
+
+  /* oxlint-disable vitest/max-expects -- One relaunch per way a restored message is kept or goes. */
+  it('keeps a restored message until the list can tell, and lets a link opened meanwhile win (#3406)', async () => {
+    expect.hasAssertions();
+    const account = 'synthetic-product-account';
+    const stored = { revision: 0, document: null as string | null };
+    // While set, runs as the relaunch's read of the saved place answers.
+    let answering: (() => void) | undefined = undefined;
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      openWindowPlaces: () => {
+        answering?.();
+        return Promise.resolve({ owner: account, ...stored });
+      },
+      commitWindowPlaces: (owner: string, expected: number, next: string) => {
+        Object.assign(stored, { revision: expected + 1, document: next });
+        return Promise.resolve({ owner, revision: stored.revision });
+      },
+    });
+    const gmail = createSyntheticGmail();
+    const garden = gmail.deliver({ subject: 'Garden plan' });
+    // Saves the Profile's place, then shows the mailbox store in `holder`.
+    const launch = async (
+      profile: string,
+      {
+        mailbox = 'garden',
+        holder = 'work',
+        saved = {},
+      }: Readonly<{
+        mailbox?: string;
+        holder?: string;
+        saved?: WindowPlace['view'];
+      }> = {},
+    ) => {
+      await windowPlaces.save(account, `scene\n${profile}`, {
+        profile,
+        view: saved,
+        selected: { mailbox, id: garden },
+      });
+      showMailboxes(
+        singleMailbox(createInboxStore(gmail.native), 'garden'),
+        holder,
+      );
+      route.setParams({});
+    };
+    try {
+      jest
+        .spyOn(Linking, 'addEventListener')
+        .mockImplementation((type, listener) =>
+          DeviceEventEmitter.addListener(type, listener),
+        );
+      savedPreferences(new Map([['window-profile', 'work']]));
+      // A link that arrives while the place is read wins, though its route has not landed yet.
+      await launch('work');
+      answering = () => {
+        DeviceEventEmitter.emit('url', {
+          url: 'unwired-mail://?profileId=work',
+        });
+      };
+      const linked = await render(view());
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      expect(route.params()).not.toHaveProperty('id');
+      await linked.unmount();
+      answering = undefined;
+      // All Inboxes lists nothing until the Profile's preferences are read, which removes nothing.
+      const unread = jest
+        .spyOn(inboxPreferences, 'sections')
+        .mockReturnValue(undefined);
+      await launch('work');
+      const reading = await render(view());
+      await expect(
+        screen.findByRole('header', { name: 'Garden plan' }),
+      ).resolves.toBeVisible();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(route.params()).toMatchObject({ id: garden });
+      unread.mockRestore();
+      await reading.unmount();
+      // A Profile that lost its last mailbox has no message left to show.
+      savedPreferences(new Map([['window-profile', defaultProfile]]));
+      await launch(defaultProfile);
+      await render(view());
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, `scene\n${defaultProfile}`),
+        ).resolves.toStrictEqual({ profile: defaultProfile, view: {} });
+      });
+      expect(route.params()).not.toHaveProperty('id');
+      // A removed mailbox's message goes, while the Profile's only connection has no Inbox yet.
+      savedPreferences(new Map([['window-profile', 'work']]));
+      await launch('work', { mailbox: 'removed', holder: 'elsewhere' });
+      await render(view());
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
+      expect(route.params()).not.toHaveProperty('id');
+      // A message whose mailbox awaits authorization, so opens no Inbox, goes as well.
+      await launch('work', { holder: 'elsewhere' });
+      await render(view(undefined, undefined, 'authorization'));
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
+      // A launch that opens a Draft keeps it over the saved message, and keeps the saved view.
+      await launch('work', { saved: { mailbox: 'garden' } });
+      // Its link names no Profile.
+      route.setParams({ draft: 'synthetic-draft' });
+      await render(view());
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      expect(route.params()).toMatchObject({ draft: 'synthetic-draft' });
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({
+          profile: 'work',
+          view: { mailbox: 'garden' },
+        });
+      });
+    } finally {
+      jest.restoreAllMocks();
+      for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
     }
   });
   /* oxlint-enable vitest/max-expects */

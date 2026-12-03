@@ -1,7 +1,7 @@
 import { ok } from 'node:assert/strict';
 
 import type { MailboxConnection } from '@private-email/mail-core/registration';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { AppStateStatus, TurboModule } from 'react-native';
 
 import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
@@ -113,6 +113,9 @@ jest.mock('../src/registration.ts', () => ({
 }));
 
 const alex = syntheticMailboxes['alex@example.invalid'];
+const noConnections: NonNullable<
+  ComponentProps<typeof AccountContext>['value']
+>['mailboxes'] = [];
 const connectedMailboxes = JSON.stringify([
   { id: alex, address: 'alex@example.invalid', state: 'connected' },
 ]);
@@ -4205,14 +4208,16 @@ describe('mac windows of different Mail Profiles', () => {
   function WithWork({
     children,
     account = 'synthetic-product-account',
+    mailboxes: connections = noConnections,
   }: {
     readonly children: ReactNode;
     readonly account?: string;
+    readonly mailboxes?: typeof noConnections;
   }) {
     return (
       <AccountContext
         value={{
-          mailboxes: [],
+          mailboxes: connections,
           openAccount: () => undefined,
           authorizeMailbox: () => Promise.resolve(),
           refreshInbox: (load) => load(),
@@ -4434,7 +4439,7 @@ describe('mac windows of different Mail Profiles', () => {
     }
   });
 
-  /* oxlint-disable vitest/max-expects -- Three restored windows cover each way a saved place applies. */
+  /* oxlint-disable vitest/max-expects -- Restored windows cover each way a saved place applies. */
   it('restores each window’s view and message for the Profile it was saved for (#3369)', async () => {
     expect.hasAssertions();
     const account = 'synthetic-product-account';
@@ -4504,6 +4509,18 @@ describe('mac windows of different Mail Profiles', () => {
       });
       const retired = { profile: 'retired', view: { mailbox: alex } };
       await windowPlaces.save(account, 'retired', retired);
+      // And one saved in a Profile that no longer connects its mailbox.
+      await windowPlaces.save(account, 'emptied', {
+        profile: 'work',
+        view: {},
+        selected: { mailbox: alex, id: 'INBOX:1:1' },
+      });
+      // And one whose own mailbox awaits authorization.
+      await windowPlaces.save(account, 'reauthorize', {
+        profile: 'work',
+        view: {},
+        selected: { mailbox: 'waiting', id: 'synthetic-message' },
+      });
       // A relaunch's provider requests never answer here.
       // oxlint-disable-next-line promise/avoid-new -- Holds every IMAP session the relaunch opens.
       const unanswered = new Promise(() => {
@@ -4512,7 +4529,24 @@ describe('mac windows of different Mail Profiles', () => {
       jest.spyOn(imap.native, 'imapOpen').mockReturnValue(unanswered);
       showMailboxes(singleMailbox(createImapInbox(imap.native), alex));
       const app = await render(
-        <WithWork>
+        <WithWork
+          mailboxes={[
+            {
+              id: alex,
+              address: 'alex@example.invalid',
+              state: 'connected',
+              profile: defaultProfile,
+              provider: 'imap',
+            },
+            // Work's only connection, which opens no Inbox until it is authorized again.
+            {
+              id: 'waiting',
+              address: 'sam@example.invalid',
+              state: 'authorization',
+              profile: 'work',
+              provider: 'gmail',
+            },
+          ]}>
           <View>
             <InboxWindow
               windowId="restored"
@@ -4533,6 +4567,16 @@ describe('mac windows of different Mail Profiles', () => {
               windowId="other"
               profile="retired"
               place="retired"
+            />
+            <InboxWindow
+              windowId="emptied"
+              profile="work"
+              place="emptied"
+            />
+            <InboxWindow
+              windowId="reauthorize"
+              profile="work"
+              place="reauthorize"
             />
           </View>
         </WithWork>,
@@ -4568,6 +4612,15 @@ describe('mac windows of different Mail Profiles', () => {
       await expect(
         windowPlaces.read(account, 'retired'),
       ).resolves.toStrictEqual(retired);
+      // Neither Work window has a message left to select, though Work still has a connection.
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'emptied'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+        await expect(
+          windowPlaces.read(account, 'reauthorize'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
       await app.unmount();
     } finally {
       jest.restoreAllMocks();

@@ -231,7 +231,10 @@ describe('mailbox connections and the unified Inbox', () => {
       ['alex@example.invalid', 'Alex, oldest'],
     ]);
     // Grouping preserves connection identity and tie order, and advances at midnight in the given time zone.
-    const sections = messageDateSections(unified, at(4), 'UTC');
+    const sections = messageDateSections(unified, at(4), {
+      timeZone: 'UTC',
+      locale: 'en',
+    });
     expect(
       sections.map(({ key, data }) => [
         key,
@@ -243,11 +246,32 @@ describe('mailbox connections and the unified Inbox', () => {
       ['saved\nlastWeek', ['Other, middle', 'Alex, oldest']],
     ]);
     expect(sections.flatMap(({ data }) => data)).toStrictEqual(unified);
-    expect(messageDateSections(unified, at(5), 'UTC')[0]?.key).toBe(
+    expect(
+      messageDateSections(unified, at(5), { timeZone: 'UTC', locale: 'en' })[0]
+        ?.key,
+    ).toBe('saved\nyesterday');
+    expect(
+      messageDateSections([], at(4), { timeZone: 'UTC', locale: 'en' }),
+    ).toStrictEqual([{ key: 'saved', data: [] }]);
+    // A malformed arrival sorts first as a string but follows the dated sections, undated.
+    const [newest] = unified;
+    expect(
+      messageDateSections(
+        [
+          {
+            ...newest,
+            message: { ...newest?.message, receivedAt: '99-02-01' },
+          },
+          ...unified,
+        ],
+        at(4),
+        { timeZone: 'UTC', locale: 'en' },
+      ).map(({ key }) => key),
+    ).toStrictEqual([
+      'saved\ntoday',
       'saved\nyesterday',
-    );
-    expect(messageDateSections([], at(4), 'UTC')).toStrictEqual([
-      { key: 'saved', data: [] },
+      'saved\nlastWeek',
+      'saved\n',
     ]);
     // The same order holds on every render, and each connection can be shown alone.
     expect(inboxMessages(mailboxes.getSnapshot(), everything)).toStrictEqual(

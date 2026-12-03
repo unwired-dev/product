@@ -66,7 +66,7 @@ export function createRecoveryJournal(
       return;
     }
     journaled.set(kept.version.id, {});
-    void drafts.journal(kept.version, kept.base);
+    void drafts.journal(kept.version, kept.base, editor);
   };
   return {
     adopt: () => {

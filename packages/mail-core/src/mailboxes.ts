@@ -1123,34 +1123,46 @@ export function inboxMessages<L extends Listing>(
 
 /**
  * Group an already newest-first metadata list into date sections of the
- * device's time zone, retaining each entry's mailbox identity and relative
- * order. An empty list keeps a section for the host's empty state.
+ * device's time zone and display calendar, retaining each entry's mailbox
+ * identity and relative order. An empty list keeps a section for the host's
+ * empty state.
  *
  * @example
- *   messageDateSections(inboxMessages(mailboxes, scope), now, timeZone);
+ *   messageDateSections(inboxMessages(mailboxes, scope), now, settings);
  *
  * @param {readonly M[]} messages - Validated metadata in newest-first order.
  * @param {number} now - The device's current time in milliseconds since the
  *   Unix epoch.
- * @param {string} timeZone - The device's IANA time zone, whose calendar days
- *   the sections follow.
+ * @param {{ timeZone: string; locale: string }} settings - The device's IANA
+ *   time zone, whose calendar days the sections follow, and the display locale,
+ *   whose calendar's months the earlier sections follow, as their dividers do.
  * @returns {{ key: string; data: readonly M[] }[]} Date sections in arrival
  *   order, or one empty saved section.
  */
 export function messageDateSections<
   M extends Readonly<{ message: Readonly<{ receivedAt: string }> }>,
->(messages: readonly M[], now: number, timeZone: string) {
+>(
+  messages: readonly M[],
+  now: number,
+  { timeZone, locale }: Readonly<{ timeZone: string; locale: string }>,
+) {
   const groups = new Map<string, M[]>();
   for (const entry of messages) {
     const { receivedAt } = entry.message;
     const day = messageDay(receivedAt, now, timeZone);
-    const key = `saved\n${day === 'earlier' ? messageMonth(receivedAt, timeZone) : day}`;
+    const key = `saved\n${day === 'earlier' ? messageMonth(receivedAt, timeZone, locale) : day}`;
     const group = groups.get(key);
     if (group === undefined) {
       groups.set(key, [entry]);
     } else {
       group.push(entry);
     }
+  }
+  // A malformed arrival sorts above every date; its undated section follows the dated ones.
+  const undated = groups.get('saved\n');
+  if (undated !== undefined) {
+    groups.delete('saved\n');
+    groups.set('saved\n', undated);
   }
   return groups.size === 0
     ? [{ key: 'saved', data: messages }]

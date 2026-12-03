@@ -1110,16 +1110,25 @@ export function Inbox({
     folderOf,
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
+  // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
+  // holds no message to restore.
+  const connected = connections.some(
+    ({ id, state }) => id === selected?.mailbox && state !== 'authorization',
+  );
   useEffect(() => {
-    if (onRestoredSelection !== undefined && !unlisted && shown.length > 0) {
+    if (
+      onRestoredSelection !== undefined &&
+      (!connected || (!unlisted && shown.length > 0))
+    ) {
       onRestoredSelection(
-        listed.some(
-          ({ mailbox, message }) =>
-            mailbox.id === selected?.mailbox && message.id === selected.id,
-        ),
+        connected &&
+          listed.some(
+            ({ mailbox, message }) =>
+              mailbox.id === selected?.mailbox && message.id === selected.id,
+          ),
       );
     }
-  }, [onRestoredSelection, unlisted, shown, listed, selected]);
+  }, [onRestoredSelection, connected, unlisted, shown, listed, selected]);
   // A message chosen outside the Inbox names its folder, which its actions can take it out of.
   const selectionOf = (mailbox: string, id: string) => {
     const listedIn = folderOf(mailbox, id);
@@ -1139,8 +1148,8 @@ export function Inbox({
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(
-    () => messageDateSections(messages, now, settings.timeZone),
-    [messages, now, settings.timeZone],
+    () => messageDateSections(messages, now, settings),
+    [messages, now, settings],
   );
   const outboxView = useOutboxView({
     chosen: view.outbox === true,
