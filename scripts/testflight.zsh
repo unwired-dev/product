@@ -194,7 +194,7 @@ upload() {
   if [[ -n ${RUNNER_TEMP:-} ]]; then
     print -r -- "$artifacts" > "$RUNNER_TEMP/current-testflight-evidence"
   fi
-  ruby "$root/scripts/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
+  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
   print -r -- "Test notes updated: $host" >> "$artifacts/status.txt"
   print "Uploaded $host $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app[1]/$info") ($UNWIRED_BUILD_NUMBER) from $UNWIRED_COMMIT"
 }
