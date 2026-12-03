@@ -2635,7 +2635,8 @@ describe('mac windows over a connected Gmail mailbox', () => {
       for (const action of ['archive', 'trash', 'pin']) {
         await choose('inbox-window-first', action);
       }
-      expect(modified()).toStrictEqual([]);
+      // The Gmail changes and Pins after each step.
+      const steps = [modified()];
       await fireEvent.press(
         first.getByRole('button', { name: /Lunch on Friday/u }),
       );
@@ -2643,36 +2644,43 @@ describe('mac windows over a connected Gmail mailbox', () => {
       // Chosen in another window, Archive leaves this window's open message alone.
       await choose('inbox-window-second', 'archive');
       await choose('inbox-window-other', 'archive');
-      expect(modified()).toStrictEqual([]);
+      steps.push(modified());
       await choose('inbox-window-first', 'archive');
-      await expect(
-        first.findByLabelText('Archived: “Lunch on Friday”.'),
-      ).resolves.toBeVisible();
-      expect(modified()).toStrictEqual([[[], ['INBOX']]]);
+      await first.findByLabelText('Archived: “Lunch on Friday”.');
+      steps.push(modified());
       await fireEvent.press(
         first.getByRole('button', { name: /Dinner on Saturday/u }),
       );
       await first.findByRole('button', { name: 'Delete' });
       await choose('inbox-window-first', 'trash');
       await first.findByText('No Thread Selected');
-      expect(modified()).toStrictEqual([
-        [[], ['INBOX']],
-        [['TRASH'], ['INBOX']],
-      ]);
+      steps.push(modified());
       // Pin pins the open message's Thread, and pins it no more when chosen again.
       const breakfast = /Breakfast on Sunday/u;
       await fireEvent.press(first.getByRole('button', { name: breakfast }));
       await first.findByRole('button', { name: 'Pin' });
       await choose('inbox-window-first', 'pin');
-      await expect(
-        first.findByRole('button', { name: 'Unpin' }),
-      ).resolves.toBeVisible();
-      await expect(pins.pins([alex])).resolves.toHaveLength(1);
+      await first.findByRole('button', { name: 'Unpin' });
+      const pinned = await pins.pins([alex]);
       await choose('inbox-window-first', 'pin');
-      await expect(
-        first.findByRole('button', { name: 'Pin' }),
-      ).resolves.toBeVisible();
-      await expect(pins.pins([alex])).resolves.toStrictEqual([]);
+      await first.findByRole('button', { name: 'Pin' });
+      expect({
+        steps,
+        pinned,
+        unpinned: await pins.pins([alex]),
+      }).toStrictEqual({
+        steps: [
+          [],
+          [],
+          [[[], ['INBOX']]],
+          [
+            [[], ['INBOX']],
+            [['TRASH'], ['INBOX']],
+          ],
+        ],
+        pinned: [expect.objectContaining({ connection: alex })],
+        unpinned: [],
+      });
     } finally {
       await app.unmount();
       module.mockRestore();
