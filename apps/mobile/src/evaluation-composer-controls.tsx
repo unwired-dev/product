@@ -506,7 +506,8 @@ export function DraftFields({
 
 // The current composer's header: the glass Close, the title, which opens the Command Palette by a
 // downward swipe as other screens' do, the window's expand control and Send. On iPad,
-// From stays beside Send; that pair wraps together when the reading pane is narrow.
+// From stays beside Send; that pair wraps together when the reading pane is narrow. A compact
+// window puts the Compose actions menu before Send, as the current composer does.
 export function EditorHeader({
   subject,
   busy,
@@ -514,6 +515,7 @@ export function EditorHeader({
   closeOpen,
   closeAnchor,
   sender,
+  actions,
   expanded = false,
   onExpand,
   onClose,
@@ -527,6 +529,7 @@ export function EditorHeader({
   readonly closeOpen: boolean;
   readonly closeAnchor: RefObject<ViewInstance | null>;
   readonly sender: ReactNode;
+  readonly actions: ReactNode;
   readonly expanded?: boolean | undefined;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
@@ -585,7 +588,7 @@ export function EditorHeader({
           )}
         </View>
         <View style={styles.headerTrailing}>
-          {regular ? <View style={styles.sender}>{sender}</View> : null}
+          {regular ? <View style={styles.sender}>{sender}</View> : actions}
           <SendButton
             disabled={busy || waiting !== undefined}
             hint={

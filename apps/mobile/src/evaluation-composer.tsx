@@ -77,6 +77,7 @@ import type { Closing, Recovered } from './composer.tsx';
 import type { Open, PageState } from './evaluation-composer-controls.tsx';
 
 import {
+  ComposerActions,
   FormatPanel,
   useGeneratePrompt,
   useLinkEditor,
@@ -1128,6 +1129,16 @@ function EvaluationEditor({
                 editable={closing !== 'saving' && !sending}
                 onChange={(mailbox) => {
                   change(withSender(authored.current, mailbox));
+                }}
+              />
+            }
+            actions={
+              <ComposerActions
+                disabled={closing === 'saving'}
+                onDiscard={() => {
+                  if (!busy.current) {
+                    setClosing('discard');
+                  }
                 }}
               />
             }

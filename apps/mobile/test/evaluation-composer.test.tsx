@@ -347,6 +347,25 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
+  it('discards from the Compose actions menu after asking, and keeps editing when told to', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(<App drafts={drafts} />);
+    await press('New Message');
+    await simulatedPage().typed('Never mind');
+    await chooseFrom('Compose actions', 'Discard');
+    await press('Keep Editing');
+    expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Discard Draft' })).toBeNull();
+    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
+
+    await chooseFrom('Compose actions', 'Discard');
+    await press('Discard Draft');
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
+  });
+
   it('retires a reviewed rewrite on a Profile change without losing the page’s unsaved body', async () => {
     expect.hasAssertions();
     const mock = createMockMailSession('open-read-relaunch');
