@@ -532,7 +532,8 @@ change leaves an edited signature, a banner offers Replace Signature or Remove
 Signature, and Keep Edited Signature; it closes once answered and is not raised
 by later signature edits. When the From identity's signature cannot be read and
 the Draft has none, a warning with Try Again stands where the signature would
-be; Try Again adds the signature once it reads, and Send stays available.
+be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
+signature once it reads, and Send stays available.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
