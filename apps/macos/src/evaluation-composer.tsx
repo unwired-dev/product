@@ -99,7 +99,11 @@ import {
   useSlashMenu,
 } from './composer.tsx';
 import { askInSheet, Button, MenuPresence, ToolbarButton } from './design.tsx';
-import { PageFormatBar, DraftFields } from './evaluation-composer-controls.tsx';
+import {
+  copiesShown,
+  PageFormatBar,
+  DraftFields,
+} from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
   DraftSenderContext,
@@ -214,6 +218,10 @@ function usePageIndentMenu(
     run({ type: 'indent', direction });
   });
 }
+
+// A Command Palette handler while its control is available.
+const offered = (available: boolean, run: () => void) =>
+  available ? run : undefined;
 
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
@@ -852,6 +860,7 @@ function EvaluationEditor({
     finishing(storeAndSave, () => {
       onExpand?.(authored.current.id);
     });
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this Discard.
   // Any failure, including a stopped page or a storage rejection, offers to try discarding again.
   const deleteDraft = async () => {
     const deleted = await finishing(() =>
@@ -866,6 +875,7 @@ function EvaluationEditor({
     }
     return deleted;
   };
+  // fallow-ignore-end code-duplication
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
   // keeps it open.
   const send = () =>
@@ -1054,28 +1064,19 @@ function EvaluationEditor({
             t,
             { id: draft.id, subject: draft.subject },
             {
-              send:
-                closing === 'saving'
-                  ? undefined
-                  : () => {
-                      void send();
-                    },
-              attach:
-                shown === undefined
-                  ? undefined
-                  : () => {
-                      void add('files', false);
-                    },
-              copies:
-                closing === 'saving' ||
-                sending ||
-                draft.copies === true ||
-                draft.cc.length + draft.bcc.length > 0
-                  ? undefined
-                  : () => {
-                      change({ ...authored.current, copies: true });
-                    },
-              discard: closing === 'saving' ? undefined : askDiscard,
+              send: offered(closing !== 'saving', () => {
+                void send();
+              }),
+              attach: offered(shown !== undefined, () => {
+                void add('files', false);
+              }),
+              copies: offered(
+                !(closing === 'saving' || sending || copiesShown(draft)),
+                () => {
+                  change({ ...authored.current, copies: true });
+                },
+              ),
+              discard: offered(closing !== 'saving', askDiscard),
             },
           )
         }

@@ -139,6 +139,10 @@ export function PageFormatBar({
   );
 }
 
+// Once Cc or Bcc is shown or holds a recipient, both stay shown for the Draft.
+export const copiesShown = (draft: Draft) =>
+  draft.copies === true || draft.cc.length + draft.bcc.length > 0;
+
 // Subject, To, and Cc and Bcc once shown, below the body.
 export function DraftFields({
   draft,
@@ -155,9 +159,6 @@ export function DraftFields({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  // Once Cc or Bcc is shown or holds a recipient, both stay shown for the Draft.
-  const copiesShown =
-    draft.copies === true || draft.cc.length + draft.bcc.length > 0;
   const recipients = (field: 'to' | 'cc' | 'bcc', trailing?: ReactNode) => (
     <Recipients
       draft={draft}
@@ -190,7 +191,7 @@ export function DraftFields({
       </View>
       {recipients(
         'to',
-        copiesShown ? undefined : (
+        copiesShown(draft) ? undefined : (
           <Action
             variant="composer"
             disabled={!editable}
@@ -202,7 +203,7 @@ export function DraftFields({
           />
         ),
       )}
-      {copiesShown ? (
+      {copiesShown(draft) ? (
         <>
           {recipients('cc')}
           {recipients('bcc')}
