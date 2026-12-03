@@ -170,15 +170,13 @@ export const outboxStanding = (outbox: readonly OutboxSnapshotEntry[]) =>
 
 // The notices once the Outbox stands as `now` after `before`. A send seen reaching an outcome joins
 // its notice; one first seen there, as when the list opens, joins none. A notice keeps the sends
-// still at its outcome, and listing the Outbox clears every notice. Unchanged notices come back as
-// they were.
+// still at its outcome. Unchanged notices come back as they were.
 export function outboxNotices(
   notices: OutboxNotices,
   before: ReadonlyMap<string, OutboxSnapshotEntry['state']> | undefined,
   now: ReadonlyMap<string, OutboxSnapshotEntry['state']>,
-  listed: boolean,
 ): OutboxNotices {
-  const next = (outcome: keyof OutboxNotices) => {
+  const sendsAt = (outcome: keyof OutboxNotices) => {
     const sends = notices[outcome];
     const fresh = [...now]
       .filter(
@@ -188,13 +186,14 @@ export function outboxNotices(
           before.get(send) !== outcome,
       )
       .map(([send]) => send);
-    const kept = listed
-      ? []
-      : [...fresh, ...sends.filter((send) => now.get(send) === outcome)];
+    const kept = [
+      ...fresh,
+      ...sends.filter((send) => now.get(send) === outcome),
+    ];
     return fresh.length === 0 && kept.length === sends.length ? sends : kept;
   };
-  const failed = next('failed');
-  const unknown = next('unknown');
+  const failed = sendsAt('failed');
+  const unknown = sendsAt('unknown');
   return failed === notices.failed && unknown === notices.unknown
     ? notices
     : { failed, unknown };

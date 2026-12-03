@@ -624,6 +624,7 @@ export function useProfileOutbox() {
   return profileDrafts({ drafts: [], outbox, account, profile }).outbox;
 }
 
+// fallow-ignore-start code-duplication -- The Mac's useOutboxNotice is this toast for its window: the apps share no UI package.
 const outcomes = ['failed', 'unknown'] as const;
 
 // A toast for each outcome, refused or unknown, that a send of the shown Mail Profile reaches
@@ -643,7 +644,9 @@ export function useOutboxNotice({
     const before = seen.current;
     const now = outboxStanding(outbox);
     seen.current = now;
-    setNotices((current) => outboxNotices(current, before, now, listed));
+    setNotices((current) =>
+      listed ? noOutboxNotices : outboxNotices(current, before, now),
+    );
   }, [outbox, listed]);
   return canCompose && showOutbox !== undefined
     ? outcomes.map((outcome) => (
@@ -658,6 +661,7 @@ export function useOutboxNotice({
       ))
     : null;
 }
+// fallow-ignore-end code-duplication
 
 // The Outbox list's subtitle: how many messages wait, and how many were not sent.
 const outboxSubtitle = (

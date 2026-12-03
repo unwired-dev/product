@@ -511,7 +511,9 @@ export function useOutboxNotice({
     const before = seen.current;
     const now = outboxStanding(outbox);
     seen.current = now;
-    setNotices((current) => outboxNotices(current, before, now, listed));
+    setNotices((current) =>
+      listed ? noOutboxNotices : outboxNotices(current, before, now),
+    );
   }, [outbox, listed]);
   return canCompose
     ? outcomes.map((outcome) => (
