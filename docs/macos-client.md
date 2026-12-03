@@ -198,6 +198,8 @@ Inbox window does.
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
+| Command-F                              | Focus the Inbox's search field                      |
+| Command-1                              | Show All Inboxes in the Inbox                       |
 | V                                      | Choose a folder to move the open message to         |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
@@ -244,6 +246,13 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+Command-1 shows All Inboxes in the key Inbox window, as its sidebar row does,
+even when Favorites is collapsed. Command-F focuses the key Inbox window's search field, as the Command
+Palette's Search Mail command does: a Draft that hides the field reveals it
+first, and it does nothing until the Inbox can search. Both work only in an
+Inbox window with no open sheet. Their Edit and View menu items are hidden, as
+the approved menu frames draw neither; the Keyboard Shortcuts sheet will list
+them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
 V opens the key Inbox window's Command Palette at its Move to… folder choice
 for the open message, exactly as the palette's Move to… command does, and does
 nothing while the reader offers no Move to…
