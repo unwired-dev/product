@@ -73,21 +73,25 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
     expect(
       screen.getByRole('alert', { name: discardQuestion }),
     ).toBeOnTheScreen();
-    // Keep Editing leaves the Draft open as it was.
-    await press('Keep Editing');
-    expect(screen.queryByRole('alert', { name: discardQuestion })).toBeNull();
-    expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-    await press('Compose actions');
-    await chooseMenuItem('Discard');
     await press('Discard Draft');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
 
-  it('offers the Draft’s commands in the Command Palette with its controls’ handlers', async () => {
+  it('keeps the Draft open when Discard’s question is answered with Keep Editing', async () => {
     expect.hasAssertions();
-    const { storage, drafts } = await compose();
-    // The Draft's commands come first, under its Draft section.
+    const { drafts } = await compose();
+    await press('Compose actions');
+    await chooseMenuItem('Discard');
+    await press('Keep Editing');
+    expect(screen.queryByRole('alert', { name: discardQuestion })).toBeNull();
+    expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
+    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
+  });
+
+  it('lists the Draft’s commands first in the Command Palette and offers Add Cc and Bcc until they show', async () => {
+    expect.hasAssertions();
+    await compose();
     let palette = await openPalette();
     expect(
       palette
@@ -100,8 +104,6 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
       'Add Cc and Bcc',
       'Discard Draft',
     ]);
-
-    // Add Cc and Bcc shows them, and is no longer offered.
     expect(screen.queryByLabelText('Cc')).toBeNull();
     await run(palette, 'Add Cc and Bcc');
     expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
@@ -111,22 +113,24 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
       'Attach File…',
       'Discard Draft',
     ]);
+  });
 
+  it('attaches and sends from the Command Palette with the controls’ handlers', async () => {
+    expect.hasAssertions();
+    const { storage, drafts } = await compose();
     // Attach File… adds the chosen file as an Attachment through the page.
     storage.addFile('file:///plan.pdf', 'plan');
     storage.pickNext('files', [
       { uri: 'file:///plan.pdf', name: 'plan.pdf', type: 'application/pdf' },
     ]);
-    await run(palette, 'Attach File…');
+    await run(await openPalette(), 'Attach File…');
     expect(lastAdded()).toMatchObject({
       images: [],
       attachments: [{ name: 'plan.pdf' }],
     });
-
     // Send refuses without recipients, as the Send button does, and stores the shown version.
     await simulatedPage().typed('Hello');
-    palette = await openPalette();
-    await run(palette, 'Send');
+    await run(await openPalette(), 'Send');
     await simulatedPage().report({ frozen: true, undo: false });
     await expect(
       screen.findByText('Add a recipient before sending.'),
@@ -134,10 +138,12 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Hello' }] },
     ]);
+  });
 
-    // Discard Draft asks first, as the Compose actions menu's Discard does.
-    palette = await openPalette();
-    await run(palette, 'Discard Draft');
+  it('asks before Discard Draft from the Command Palette deletes the Draft', async () => {
+    expect.hasAssertions();
+    const { drafts } = await compose();
+    await run(await openPalette(), 'Discard Draft');
     expect(
       screen.getByRole('alert', { name: discardQuestion }),
     ).toBeOnTheScreen();
