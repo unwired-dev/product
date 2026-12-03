@@ -852,18 +852,20 @@ function EvaluationEditor({
     finishing(storeAndSave, () => {
       onExpand?.(authored.current.id);
     });
-  const deleteDraft = () =>
-    finishing(async () => {
-      if (
-        await store.discard(() => authored.current.id, {
-          expected: () => stored.current,
-        })
-      ) {
-        return true;
-      }
-      setClosing('discard-blocked');
-      return false;
-    });
+  // Any failure, including a stopped page or a storage rejection, offers to try discarding again.
+  const deleteDraft = async () => {
+    const deleted = await finishing(() =>
+      store.discard(() => authored.current.id, {
+        expected: () => stored.current,
+      }),
+    );
+    if (!deleted) {
+      setClosing((current) =>
+        current === 'blocked' ? 'discard-blocked' : current,
+      );
+    }
+    return deleted;
+  };
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
   // keeps it open.
   const send = () =>

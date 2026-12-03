@@ -151,4 +151,23 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
+
+  it('offers to try discarding again when storage rejects the confirmed Discard', async () => {
+    expect.hasAssertions();
+    const { drafts } = await compose();
+    jest
+      .spyOn(drafts, 'discard')
+      .mockRejectedValueOnce(new Error('Storage refused'));
+    await press('Compose actions');
+    await chooseMenuItem('Discard');
+    await press('Discard Draft');
+    expect(
+      screen.getByText(
+        'This Draft wasn’t discarded, so it stays open. Choose Try again to discard it, or keep editing.',
+      ),
+    ).toBeOnTheScreen();
+    await press('Try Again');
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
+  });
 });
