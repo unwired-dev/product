@@ -71,9 +71,11 @@ post_once() {
 $3" >/dev/null
 }
 
+# Comments first: a label read after them covers any claim they show released
+# whose owner had already labelled the issue.
+before=$(comments "$repo#$issue")
 state=$(read_issue)
 IFS='|' read -r issue_state parent labelled <<<"$state"
-before=$(comments "$repo#$issue")
 claims=$(active_claims "$before")
 mine=false
 grep -qxF "$owner" <<<"$claims" && mine=true

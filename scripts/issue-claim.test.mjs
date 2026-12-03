@@ -49,6 +49,11 @@ else if (args[0] === 'api') {
   const it = issue(number, owner + '/' + name);
   // One comment per page, so a marker past the first page needs --paginate.
   let bodies = it.comments;
+  // store.labelOnCommentsRead: another claim adds the label right after the first comment read.
+  if (comments && store.labelOnCommentsRead) {
+    it.labels.push('in progress');
+    delete store.labelOnCommentsRead;
+  }
   if (comments && store.hideLastCommentReads > 0) {
     store.hideLastCommentReads -= 1;
     bodies = bodies.slice(0, -1);
@@ -614,4 +619,15 @@ test('a claim that is no longer the earliest at the final readback withdraws', (
   assert.ok(
     result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
   );
+});
+
+test('a claim reads the label after the comments that show a stale release', (t) => {
+  const repo = checkout(t);
+  // The released owner had already finished its retry and labelled the issue.
+  const issues = {
+    7: open({ comments: [marker('claim', other), marker('release', other)] }),
+  };
+  const result = run(repo, { labelOnCommentsRead: true, issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed by other work/u);
 });
