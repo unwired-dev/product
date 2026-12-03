@@ -71,6 +71,13 @@ their controls stop accepting input and leave VoiceOver immediately.
   text becomes recipients on **Save Draft**; an invalid address keeps the editor open.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
   no recipients, keeps the editor open with its reason; the Draft stays stored.
+  On Mac, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
+  ([#3424](https://github.com/unwired-dev/product/issues/3424)): **Send Now** sends
+  without the Undo Send Window, and **Remind Me to Send…** saves the Draft as
+  **Save** does, keeping the editor open, then stores its Send Reminder. The editor
+  shows the reminder in the current composer's banner with **Change** and
+  **Remove Reminder**, and sending, **Don’t Save** or closing an empty Draft removes
+  it.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the

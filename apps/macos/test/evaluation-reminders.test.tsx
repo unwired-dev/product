@@ -1,0 +1,182 @@
+import { ok } from 'node:assert/strict';
+
+import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
+import { createMailboxes } from '@private-email/mail-core/mailboxes';
+import { createOutbox } from '@private-email/mail-core/outbox';
+import { defaultProfile } from '@private-email/mail-core/registration';
+import { createSendReminders } from '@private-email/mail-core/send-reminders';
+import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
+import {
+  createSyntheticGmail,
+  syntheticConnections,
+} from '@private-email/mail-core/testing/gmail-mailbox';
+import { act, render, screen, waitFor } from '@testing-library/react-native';
+
+import { App, alex, registration } from './evaluation-app.tsx';
+import { answer, press, simulatedPage } from './evaluation-page.ts';
+import { chooseMenuItem } from './native-menu.ts';
+import { remindFromSendMenu, sendMenuItem } from './send-menu.tsx';
+
+// What a `registration-draft-editor` build substitutes; the page itself runs only in WebKit.
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
+jest.mock('@private-email/draft-editor/page', () => ({
+  editorPage: '<!doctype html><title>Tiptap evaluation page</title>',
+}));
+
+const account = 'synthetic-product-account';
+const paragraph = (text: string) => ({
+  kind: 'paragraph' as const,
+  spans: [{ text }],
+});
+
+// A stored Draft to Sam, this device's Outbox and its Send Reminder storage, which accepts every
+// write.
+const device = async () => {
+  const storage = createSyntheticDrafts(() => account);
+  const drafts = createDrafts(storage.native, registration);
+  await drafts.load();
+  await drafts.create({ id: alex, address: 'alex@example.invalid' });
+  const [created] = draftsOf(drafts.getSnapshot());
+  ok(created, 'Expected the created Draft');
+  await drafts.update(
+    { ...created, to: [{ address: 'sam@example.invalid' }] },
+    created,
+  );
+  const mailboxes = createMailboxes(
+    syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+    registration,
+  );
+  await mailboxes.load();
+  const outbox = createOutbox({
+    drafts,
+    mailboxes,
+    registration: { ...registration, resume: () => Promise.resolve() },
+    claims: storage.delivery,
+  });
+  const saved = { revision: 0, document: null as string | null };
+  const reminders = createSendReminders(
+    {
+      openSendReminders: () => Promise.resolve({ owner: account, ...saved }),
+      commitSendReminders: (owner, revision, document) => {
+        Object.assign(saved, { revision: revision + 1, document });
+        return Promise.resolve({ owner, revision: saved.revision });
+      },
+    },
+    registration,
+  );
+  return { drafts, outbox, reminders, id: created.id };
+};
+
+// Opens the stored Draft in the page composer and waits until its page is ready.
+const open = async (sender: Awaited<ReturnType<typeof device>>) => {
+  await render(
+    <App
+      drafts={sender.drafts}
+      outbox={sender.outbox}
+      sendReminders={sender.reminders}
+    />,
+  );
+  await press(/^Draft\./u);
+  await simulatedPage().report({});
+};
+
+// The page acknowledges the freeze a Save, Send or reminder starts with.
+const acknowledge = async () => {
+  await simulatedPage().report({ frozen: true, undo: false });
+};
+
+// Chooses Remind Me to Send… › Tomorrow Morning and waits for its banner.
+const remindTomorrow = async () => {
+  await remindFromSendMenu();
+  await chooseMenuItem('Tomorrow Morning');
+  await acknowledge();
+  await screen.findByText(/^Reminder for tomorrow/u);
+};
+
+describe('the Tiptap evaluation composer’s Send menu', () => {
+  it('sends at once with Send Now, without the Undo Send Window', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    try {
+      await open(sender);
+      await sendMenuItem('sendNow').choose();
+      await acknowledge();
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      expect(sender.drafts.getOutbox()).toStrictEqual([
+        expect.objectContaining({ id: sender.id, state: 'queued' }),
+      ]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('saves the page’s edits with a reminder, shows it and removes it', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    try {
+      await open(sender);
+      await simulatedPage().typed('Keys');
+      await remindTomorrow();
+      // The reminder saved the page's edits and keeps the editor open.
+      expect(draftsOf(sender.drafts.getSnapshot())[0]?.body).toStrictEqual([
+        paragraph('Keys'),
+      ]);
+      expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
+      await expect(
+        sender.reminders.reminders(defaultProfile),
+      ).resolves.toStrictEqual([
+        expect.objectContaining({ draft: sender.id, profile: defaultProfile }),
+      ]);
+
+      await press('Remove Reminder', false);
+      await waitFor(() => {
+        expect(screen.queryByText(/^Reminder for/u)).toBeNull();
+      });
+      await expect(
+        sender.reminders.reminders(defaultProfile),
+      ).resolves.toStrictEqual([]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it.each([
+    {
+      how: 'Send',
+      leave: async () => {
+        await press('Send');
+      },
+    },
+    {
+      how: 'Don’t Save',
+      leave: async () => {
+        await simulatedPage().typed('Never mind');
+        await press('Close');
+        await answer('Don’t Save');
+      },
+    },
+  ])(
+    'removes the reminder of a Draft it removes with $how',
+    async ({ leave }) => {
+      expect.hasAssertions();
+      const sender = await device();
+      try {
+        await open(sender);
+        await remindTomorrow();
+        await leave();
+        await waitFor(() => {
+          expect(screen.queryByTestId('message-webview')).toBeNull();
+        });
+        await act(async () => {
+          await expect(
+            sender.reminders.reminders(defaultProfile),
+          ).resolves.toStrictEqual([]);
+        });
+      } finally {
+        sender.outbox.dispose();
+      }
+    },
+  );
+});
