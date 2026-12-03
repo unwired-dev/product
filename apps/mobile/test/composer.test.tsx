@@ -280,6 +280,8 @@ const discardOutcome =
   };
 
 const authorized = () => Promise.resolve();
+// Reads the Inbox at once, as a test's refresh does.
+const refreshAtOnce = (load: () => Promise<void>) => load();
 
 // The app's composition: the Inbox column and the detail column, which shows the composer.
 function App({
@@ -298,6 +300,7 @@ function App({
   outbox,
   authorizeMailbox = authorized,
   expandable = false,
+  refreshInbox = refreshAtOnce,
 }: {
   readonly mailboxes?: MailboxList;
   // The Outbox Send admits to; without one, Send waits as for a mailbox this device cannot use.
@@ -316,6 +319,7 @@ function App({
   readonly sendReminders?: ReturnType<typeof createSendReminders>;
   // Offers the window-level Expand, as a regular-width iPad window does.
   readonly expandable?: boolean;
+  readonly refreshInbox?: (load: () => Promise<void>) => Promise<void>;
 }) {
   const { snapshot } = useSyncExternalStore(
     registration.subscribe,
@@ -351,7 +355,7 @@ function App({
           mailboxes: mailboxesOf(snapshot),
           openAccount,
           authorizeMailbox,
-          refreshInbox: (load) => load(),
+          refreshInbox,
           account: 'synthetic-product-account',
           profiles: [],
           createProfile: () => Promise.resolve(undefined),
@@ -768,6 +772,39 @@ const chooseMessage = async () => {
   });
 };
 
+// Two sending mailboxes, each with the signature fields given.
+const signedMailboxes = (
+  signatures: Readonly<{ alex: object; other: object }>,
+): RegistrationSnapshot => ({
+  ...connected([]),
+  mailboxes: JSON.stringify([
+    {
+      id: alex,
+      address: 'alex@example.invalid',
+      state: 'connected',
+      ...signatures.alex,
+    },
+    {
+      id: other,
+      address: 'other@example.invalid',
+      state: 'connected',
+      ...signatures.other,
+    },
+  ]),
+});
+// Drafts that start with their From identity's signature, as the app's host makes them.
+const signedDrafts = (registration: ReturnType<typeof account>) =>
+  createDrafts(
+    createSyntheticDrafts(() => 'synthetic-product-account').native,
+    registration,
+    undefined,
+    { signed: true },
+  );
+const changeFrom = async (from: string, to: string) =>
+  choose(`Send from ${from}`, `Send from ${to}`);
+const signatureKept = 'You edited this signature, so it wasn’t replaced.';
+const signatureUnread = 'Your signature couldn’t be read, so it wasn’t added.';
+
 describe('composing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one composer path end to end. */
   it('does not substitute a sender for the selected receive-only mailbox', async () => {
@@ -980,68 +1017,293 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.connection).toBe(other);
   });
 
-  it('swaps a signed Draft’s unedited signature with its From, as the Mac signs it, and adds none to an unsigned one', async () => {
+  it("starts a Draft with its From identity's signature and follows From changes", async () => {
     expect.hasAssertions();
-    const registration = account({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          signature: typedBody('Alex Morgan'),
-        },
-        {
-          id: other,
-          address: 'other@example.invalid',
-          state: 'connected',
-          signature: typedBody('Other Person'),
-        },
-      ]),
-    });
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
+    const registration = account(
+      signedMailboxes({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signature: typedBody('Other Person') },
+      }),
+    );
+    const drafts = signedDrafts(registration);
+    const announce = jest.spyOn(
+      AccessibilityInfo,
+      'announceForAccessibilityWithOptions',
+    );
     await render(
       <App
         drafts={drafts}
         registration={registration}
       />,
     );
+    // S1: the signature follows the body under a caption naming its identity.
     await press('New Message');
-    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Plans');
-    await choose(
-      'Send from alex@example.invalid',
-      'Send from other@example.invalid',
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
+    expect(draftsOf(drafts.getSnapshot())[0]?.signature).toStrictEqual(
+      typedBody('Alex Morgan'),
     );
+
+    // S2: changing From swaps an unedited signature and says so, and one Undo restores both.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toHaveTextContent('Other Person');
+    expect(announce).toHaveBeenCalledWith(
+      'Signature changed to the one for other@example.invalid.',
+      { queue: true },
+    );
+    announce.mockRestore();
+    // Editing the swapped signature offers nothing until From changes again.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other',
+    );
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    await press('Undo');
+    await press('Undo');
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toHaveTextContent('Alex Morgan');
+
+    // S3: an edited signature stays through a From change, which offers the identity's instead.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.getByText(signatureKept)).toBeOnTheScreen();
+    // The banner stays through a body edit, and Undo past the answer brings it back.
+    await fireEvent.changeText(screen.getByLabelText('Message body'), 'Hi');
+    expect(screen.getByText(signatureKept)).toBeOnTheScreen();
+    await press('Replace Signature');
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    await press('Undo');
+    expect(screen.getByText(signatureKept)).toBeOnTheScreen();
+    await press('Redo');
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other',
+    );
+    await changeFrom('other@example.invalid', 'alex@example.invalid');
+    await press('Keep Edited Signature');
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    // Keep holds for the rest of the Draft.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Edited signature')).toHaveTextContent(
+      'Other',
+    );
+    // Deleting all its text removes the signature, which the saved Draft leaves out.
+    await fireEvent.changeText(screen.getByLabelText('Edited signature'), '');
+    expect(screen.queryByLabelText('Edited signature')).not.toBeOnTheScreen();
     await saveDraft();
-    expect(draftsOf(drafts.getSnapshot())[0]).toMatchObject({
-      connection: other,
-      signature: typedBody('Other Person'),
-    });
-    // A Draft started here has no signature, and a From change adds none it would not show.
-    const unsigned = createDrafts(
-      createSyntheticDrafts(() => 'synthetic-product-account').native,
-      registration,
+    expect(draftsOf(drafts.getSnapshot())[0]?.signature).toBeUndefined();
+  });
+
+  it('moves between the body and its signature with an iPad hardware keyboard, where Command-Z undoes a From change with its signature swap', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const registration = account(
+        signedMailboxes({
+          alex: { signature: typedBody('Alex Morgan') },
+          other: { signature: typedBody('Other Person') },
+        }),
+      );
+      await render(
+        <ComposerLayoutContext
+          value={{ size: 'compact', avoidKeyboard: true, top: 0 }}>
+          <App
+            drafts={signedDrafts(registration)}
+            registration={registration}
+          />
+        </ComposerLayoutContext>,
+      );
+      await press('New Message');
+      const body = screen.getByLabelText('Message body');
+      const signature = () =>
+        screen.getByLabelText('Signature for alex@example.invalid');
+      // Tab outside a list and Down Arrow from the body's last line move into the signature, and
+      // Shift-Tab moves back; the keyboard keeps the other direction.
+      expect(arrowKeysAround(body).props).toMatchObject({
+        tabs: false,
+        forwardTab: true,
+        backTab: false,
+        down: true,
+      });
+      expect(arrowKeysAround(signature()).props).toMatchObject({
+        tabs: false,
+        forwardTab: false,
+        backTab: true,
+      });
+      const focus = jest.spyOn(TextInput.prototype, 'focus');
+      await act(async () => {
+        arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+        arrowKeysAround(body).props.onDown();
+        arrowKeysAround(signature()).props.onTab({
+          nativeEvent: { shift: true },
+        });
+      });
+      expect(
+        focus.mock.contexts.map(
+          (field: { props: { accessibilityLabel?: string } }) =>
+            field.props.accessibilityLabel,
+        ),
+      ).toStrictEqual([
+        'Signature for alex@example.invalid',
+        'Signature for alex@example.invalid',
+        'Message body',
+      ]);
+      focus.mockRestore();
+      // The signature holds no Inline Image, until it loses the caret or its last character.
+      const insertImage = (disabled: boolean) => [
+        'Insert Image',
+        'photo.on.rectangle',
+        disabled,
+      ];
+      const shownInsertImage = () => menuGroups('Add files')?.[0]?.[2];
+      await fireEvent(signature(), 'focus');
+      expect(shownInsertImage()).toStrictEqual(insertImage(true));
+      await fireEvent(signature(), 'blur');
+      expect(shownInsertImage()).toStrictEqual(insertImage(false));
+      await fireEvent(signature(), 'focus');
+      await fireEvent.changeText(signature(), '');
+      expect(screen.queryByLabelText('Edited signature')).not.toBeOnTheScreen();
+      expect(shownInsertImage()).toStrictEqual(insertImage(false));
+      // Command-Z undoes a step, here the deletion and then a From change with its signature swap;
+      // Shift-Command-Z redoes it.
+      await act(async () => {
+        arrowKeysAround(body).props.onUndo({ nativeEvent: { redo: false } });
+      });
+      expect(signature()).toHaveTextContent('Alex Morgan');
+      await changeFrom('alex@example.invalid', 'other@example.invalid');
+      await act(async () => {
+        arrowKeysAround(body).props.onUndo({ nativeEvent: { redo: false } });
+      });
+      expect(signature()).toHaveTextContent('Alex Morgan');
+      expect(
+        screen.getByLabelText('Send from alex@example.invalid'),
+      ).toBeOnTheScreen();
+      await act(async () => {
+        arrowKeysAround(signature()).props.onUndo({
+          nativeEvent: { redo: true },
+        });
+      });
+      expect(
+        screen.getByLabelText('Signature for other@example.invalid'),
+      ).toHaveTextContent('Other Person');
+    } finally {
+      platform.restore();
+    }
+  });
+
+  it('announces each From change that keeps an edited signature', async () => {
+    expect.hasAssertions();
+    const registration = account(
+      signedMailboxes({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signature: typedBody('Other Person') },
+      }),
     );
     await render(
       <App
-        drafts={unsigned}
+        drafts={signedDrafts(registration)}
         registration={registration}
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Plans');
-    await choose(
-      'Send from alex@example.invalid',
-      'Send from other@example.invalid',
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
     );
-    await saveDraft();
-    expect(draftsOf(unsigned.getSnapshot())[0]).toMatchObject({
-      connection: other,
-    });
-    expect(draftsOf(unsigned.getSnapshot())[0]?.signature).toBeUndefined();
+    const announce = jest.spyOn(
+      AccessibilityInfo,
+      'announceForAccessibilityWithOptions',
+    );
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    await changeFrom('other@example.invalid', 'alex@example.invalid');
+    expect(
+      announce.mock.calls.filter(([words]) => words === signatureKept),
+    ).toHaveLength(2);
+    announce.mockRestore();
+  });
+
+  it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
+    expect.hasAssertions();
+    const registration = account(
+      signedMailboxes({ alex: { signatureUnreadable: true }, other: {} }),
+    );
+    await render(
+      <App
+        drafts={signedDrafts(registration)}
+        registration={registration}
+        refreshInbox={async (load) => {
+          registration.change(
+            signedMailboxes({
+              alex: { signature: typedBody('Alex Morgan') },
+              other: {},
+            }),
+          );
+          await load();
+        }}
+      />,
+    );
+    await press('New Message');
+    // S5: a warning where the signature would be.
+    expect(screen.getByText(signatureUnread)).toBeOnTheScreen();
+    // S4: an identity without a signature shows nothing.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(signatureUnread)).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
+    await press('Undo');
+    await press('Try Again to add your signature');
+    await expect(
+      screen.findByLabelText('Signature for alex@example.invalid'),
+    ).resolves.toHaveTextContent('Alex Morgan');
+    expect(screen.queryByText(signatureUnread)).not.toBeOnTheScreen();
+  });
+
+  it('warns after a From change to an unreadable signature, even once the Draft’s was deleted, and not after Keep', async () => {
+    expect.hasAssertions();
+    const registration = account(
+      signedMailboxes({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signatureUnreadable: true },
+      }),
+    );
+    await render(
+      <App
+        drafts={signedDrafts(registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      '',
+    );
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.getByText(signatureUnread)).toBeOnTheScreen();
+    // Send stays available while it warns.
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    // Keep Edited Signature asks for none later, even from an unreadable one.
+    await changeFrom('other@example.invalid', 'alex@example.invalid');
+    expect(screen.queryByText(signatureUnread)).not.toBeOnTheScreen();
+    await press('Keep Edited Signature');
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(signatureUnread)).not.toBeOnTheScreen();
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
   });
 
   it('asks for sign-in under From on iPhone while the Draft’s mailbox cannot send', async () => {
@@ -4459,10 +4721,10 @@ describe('composing Drafts', () => {
     expect(screen.queryByRole('button', { name: 'Bold' })).toBeNull();
     expect(menuGroups('Add files')).toStrictEqual([
       [
-        ['Attach File', 'doc', undefined],
-        ['Attach Photo', 'photo', undefined],
-        ['Insert Image', 'photo.on.rectangle', undefined],
-        ['Paste Image', 'doc.on.doc', undefined],
+        ['Attach File', 'doc', false],
+        ['Attach Photo', 'photo', false],
+        ['Insert Image', 'photo.on.rectangle', false],
+        ['Paste Image', 'doc.on.doc', false],
       ],
       [['Insert Template…', 'doc.on.doc', undefined]],
     ]);

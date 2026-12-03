@@ -173,7 +173,7 @@ export function DisplayLines({
   readonly linkColor?: ColorValue | undefined;
 }) {
   const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
-  // fallow-ignore-next-line code-duplication -- Mobile Settings keeps its own copy: the apps share no UI package.
+  // fallow-ignore-next-line code-duplication -- Mobile keeps its own copy: the apps share no UI package.
   return lines.map((line, index) => (
     <Text
       // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
