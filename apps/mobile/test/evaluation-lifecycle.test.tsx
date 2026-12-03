@@ -359,7 +359,8 @@ describe('evaluation composer lifetime', () => {
     await press('Close', false);
     await page.typed('Queued before Close');
     await page.report({ frozen: true });
-    expect(alert.mock.calls).toHaveLength(1);
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(alert).toHaveBeenCalledTimes(1);
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
     const answers: boolean[] = [];
@@ -369,7 +370,8 @@ describe('evaluation composer lifetime', () => {
     await waitFor(() => {
       expect(answers).toStrictEqual([false]);
     });
-    expect(alert.mock.calls).toHaveLength(1);
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(alert).toHaveBeenCalledTimes(1);
     // Cancel keeps the composer; leaving then asks too, and the composer going away refuses it.
     await act(async () => {
       alert.mock.calls[0]?.[2]
@@ -381,7 +383,7 @@ describe('evaluation composer lifetime', () => {
     });
     await page.report({ frozen: true });
     await waitFor(() => {
-      expect(alert.mock.calls).toHaveLength(2);
+      expect(alert).toHaveBeenCalledTimes(2);
     });
     expect(answers).toStrictEqual([false]);
     await app.unmount();
