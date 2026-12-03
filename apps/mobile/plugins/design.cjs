@@ -11,7 +11,11 @@ module.exports = function design(config) {
       'Design',
     );
     fs.mkdirSync(destination, { recursive: true });
-    for (const name of ['UnwiredDesign.m', 'UnwiredTextStorageObservers.m']) {
+    for (const name of [
+      'UnwiredBridgeValues.h',
+      'UnwiredDesign.m',
+      'UnwiredTextStorageObservers.m',
+    ]) {
       fs.copyFileSync(
         path.resolve(
           result.modRequest.projectRoot,
@@ -21,7 +25,8 @@ module.exports = function design(config) {
         path.join(destination, name),
       );
       const relative = `Design/${name}`;
-      if (!project.hasFile(relative)) {
+      // UnwiredDesign.m imports the header beside it.
+      if (!name.endsWith('.h') && !project.hasFile(relative)) {
         project.addSourceFile(
           relative,
           { target: project.getFirstTarget().uuid },

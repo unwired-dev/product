@@ -1,9 +1,12 @@
+#import <stdlib.h>
+
 #import "UnwiredLanguagePreferences.h"
 
 static NSDictionary *snapshot(void)
 {
   return @{@"settings": UnwiredLanguageSettings(),
-    @"showInbox": UnwiredNativeText(@"showInbox"), @"hide": UnwiredNativeText(@"hide")};
+    @"showInbox": UnwiredNativeText(@"showInbox"), @"hide": UnwiredNativeText(@"hide"),
+    @"missing": UnwiredNativeText(@"missingKey")};
 }
 
 int main(int argc, const char *argv[])
@@ -32,6 +35,13 @@ int main(int argc, const char *argv[])
         [snapshots addObject:snapshot()];
       }
       result = snapshots;
+    }
+    if ([arguments containsObject:@"--change-time-zone"]) {
+      // The system time zone changes after a settings read; native text lookups leave it cached.
+      setenv("TZ", "America/St_Johns", 1);
+      for (int lookup = 0; lookup < 3; lookup++) UnwiredNativeText(@"showInbox");
+      NSString *afterText = NSTimeZone.systemTimeZone.name;
+      result = @{@"afterText": afterText, @"afterSettings": UnwiredLanguageSettings()[@"timeZone"]};
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
     [NSFileHandle.fileHandleWithStandardOutput writeData:data];
