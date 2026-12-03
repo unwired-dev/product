@@ -1289,10 +1289,13 @@ export function DraftComposer(props: ComposerProps) {
   const mailboxes = use(AccountContext)?.mailboxes ?? [];
   // The sender the open editor shows, which outlives the Draft's removal elsewhere.
   const [shown, setShown] = useState<string>();
+  const sender = mailboxes.find(
+    ({ id }) => id === (shown ?? draft?.connection),
+  );
   // Assistance for a Draft follows the consent of the Mail Profile that owns its sender.
   return (
     <ProfileMailAssistanceGate
-      profile={profileOf(shown ?? draft?.connection, mailboxes)}>
+      profile={sender && profileOf(sender.id, mailboxes)}>
       <DraftSenderContext value={setShown}>
         {editorPage === undefined ? (
           <Composer {...props} />

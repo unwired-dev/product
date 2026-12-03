@@ -7136,7 +7136,8 @@ describe('composing Drafts', () => {
     };
     const owner = 'synthetic-product-account';
     const enablement = createMailAssistanceEnablement({
-      mailAssistance: () => Promise.resolve({ owner, profiles: ['personal'] }),
+      mailAssistance: () =>
+        Promise.resolve({ owner, profiles: ['default', 'personal'] }),
       setMailAssistance: (account, profiles) =>
         Promise.resolve({ owner: account, profiles }),
     });
@@ -7176,6 +7177,21 @@ describe('composing Drafts', () => {
       registration.change(owned('work', 'personal'));
     });
     await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
+    // Removing the shown sender's mailbox leaves no Profile, so not the Default one's consent.
+    await act(async () => {
+      registration.change({
+        ...connected(['alex@example.invalid']),
+        mailboxes: JSON.stringify([
+          {
+            id: alex,
+            address: 'alex@example.invalid',
+            state: 'connected',
+            profile: 'work',
+          },
+        ]),
+      });
+    });
+    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
   });
 
   it('answers to the next opened Draft’s sender Profile after the last one is removed', async () => {
