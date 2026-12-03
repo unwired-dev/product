@@ -191,6 +191,7 @@ Inbox window does.
 | File > New Message, Command-N          | Start a Draft in an Inbox window                    |
 | File > New Window, Option-Command-N    | Open an independent Inbox                           |
 | File > Close Window, Command-W         | Close the focused window                            |
+| File > Print…, Command-P               | Print the Inbox's open message                      |
 | Window > Show Inbox, Shift-Command-0   | Focus the first Inbox, or create one if none remain |
 | Window > Next Window, Command-backtick | Cycle through Inbox windows                         |
 | Window > Inbox number                  | Focus that window                                   |
@@ -198,6 +199,8 @@ Inbox window does.
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
+| Command-F                              | Focus the Inbox's search field                      |
+| Command-1                              | Show All Inboxes in the Inbox                       |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -243,6 +246,13 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+Command-1 shows All Inboxes in the key Inbox window, as its sidebar row does,
+even when Favorites is collapsed. Command-F focuses the key Inbox window's search field, as the Command
+Palette's Search Mail command does: a Draft that hides the field reveals it
+first, and it does nothing until the Inbox can search. Both work only in an
+Inbox window with no open sheet. Their Edit and View menu items are hidden, as
+the approved menu frames draw neither; the Keyboard Shortcuts sheet will list
+them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
