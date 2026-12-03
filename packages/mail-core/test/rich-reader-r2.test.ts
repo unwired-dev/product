@@ -1121,6 +1121,26 @@ describe('rich-reader review regressions', () => {
     },
   );
 
+  it('drops remote sources and links whose authority a backslash or open bracket would change', () => {
+    expect.hasAssertions();
+    const result = sanitizeHtml(
+      [
+        String.raw`<img src="https://images.example\192.0.2.7/photo.png">`,
+        '<img src="https://[2001:db8::1/photo.png">',
+        '<img src="https://images.example/photo.png">',
+        String.raw`<a href="https://192.0.2.7\@bank.invalid/">Bank</a>`,
+        '<a href="https://[2001:db8::1/">Unclosed</a>',
+        '<a href="https://bank.invalid/">Bank</a>',
+      ].join(''),
+    );
+    expect(result.remoteImages).toStrictEqual([
+      'https://images.example/photo.png',
+    ]);
+    expect(result.links).toStrictEqual([
+      { href: 'https://bank.invalid/', text: 'Bank' },
+    ]);
+  });
+
   it('keeps encoded reserved remote paths and exact query bytes distinct', () => {
     expect.hasAssertions();
     const sources = [
