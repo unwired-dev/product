@@ -102,15 +102,16 @@ case $command in
         fi
         post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
       done <<<"$others"
+      # A label added since the first read is a retired owner retrying.
+      [[ $retired == false || $(read_issue | cut -d'|' -f3) == false ]] ||
+        fail "#$issue is being claimed concurrently by other work"
     fi
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
     # Of concurrent claims the first posted wins: a later one, unless parallel,
-    # withdraws before adding the label. Only claims it kept are settled. After
-    # retiring an unlabelled claim, a label that appeared is its owner retrying.
+    # withdraws before adding the label. Only claims it kept are settled.
     if [[ $mode != parallel ]]; then
       lost=false
-      [[ $retired == false || $(read_issue | cut -d'|' -f3) == false ]] || lost=true
       posted=$(comments "$repo#$issue")
       claimants=$(active_claims "$posted")
       while IFS= read -r claimant; do

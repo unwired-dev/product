@@ -82,6 +82,8 @@ else if (args[0] === 'api') {
 } else if (args[0] === 'issue' && args[1] === 'comment') {
   const it = issue(args[2], flag('--repo'));
   it.comments.push(flag('--body'));
+  // store.labelOnClaim: a later parallel claim adds the label right after this claim posts.
+  if (store.labelOnClaim && flag('--body').startsWith('Claimed on branch')) it.labels.push('in progress');
   // store.reclaim is a retired owner's claim marker, reposted right after it is retired.
   if (store.reclaim && flag('--body').includes('issue-release')) {
     it.comments.push(store.reclaim);
@@ -504,7 +506,9 @@ test('a stale marker whose owner retries in the meantime wins', (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claimed concurrently/u);
   assert.ok(
-    result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
+    !result.issues[7].comments.some((body) =>
+      body.includes(marker('claim', repo.owner)),
+    ),
   );
 });
 
@@ -531,6 +535,18 @@ test('a label from a later parallel claim does not withdraw a new claim', (t) =>
   const result = run(
     repo,
     { labelledFromRead: 2, issues: { 7: open() } },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('a label from a later parallel claim does not withdraw a claim that retired a stale one', (t) => {
+  const repo = checkout(t);
+  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const result = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', labelOnClaim: true, issues },
     'claim',
     '7',
   );
