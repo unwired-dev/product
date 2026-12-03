@@ -36,7 +36,7 @@ const font = 'font-family:-apple-system,system-ui,sans-serif';
 
 // The printed page: the subject, the sender's name and address, the date, then the body as the
 // reader shows it. Formatted mail keeps its sanitized document and policy, so only the remote
-// images the reader already shows, held as data, appear; plain text loads nothing at all.
+// images the reader has already loaded, held as data, appear; plain text loads nothing at all.
 function printDocument(
   message: PrintedMessage,
   imageNotLoaded: string,

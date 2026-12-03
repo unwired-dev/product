@@ -547,7 +547,7 @@ are dimmed until its body has loaded; File's item also while a sheet is open on 
 and in other windows. The system print panel opens as a sheet on the window, and a second
 Print… while it is open starts nothing. The page carries the subject, the sender's name and
 address and the full date, then the body as the reader shows it: formatted mail as its
-sanitized document, with only the remote images the reader already shows, and plain text as
+sanitized document, with only the remote images the reader has already loaded, and plain text as
 text. An offscreen WebKit view lays the page out with no page JavaScript, no stored data and
 no navigation; the page's own policy loads nothing, and the print settings add no header or
 footer. A page that cannot be laid out is explained in a sheet. Printing other messages of a

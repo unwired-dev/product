@@ -536,7 +536,7 @@ describe('remote message content in the reader', () => {
       });
       const html = String(printMessage.mock.lastCall?.[1]);
       expect(html).toContain(`src="data:image/png;base64,${photo}"`);
-      expect(html).toContain('Image not loaded');
+      expect(html).toContain('class="blocked-image" data-remote="1"');
       expect(html).not.toContain('images.example');
       expect(gmail.remoteFetches).toStrictEqual([source]);
     } finally {

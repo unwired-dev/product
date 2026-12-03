@@ -4011,7 +4011,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(formatted.html).toContain('<strong>Mara Novak</strong>');
       expect(formatted.html).toContain('mara@example.invalid');
       expect(formatted.html).toContain('48 000 CZK');
-      expect(formatted.html).toContain('Image not loaded');
+      expect(formatted.html).toContain('class="blocked-image" data-remote="0"');
       expect(formatted.html).not.toContain('https://images.example.invalid');
       expect(formatted.html).toContain("default-src 'none'");
       expect(formatted.html.indexOf('</header>')).toBeLessThan(
