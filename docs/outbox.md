@@ -98,7 +98,10 @@ it.
   - has no recipient;
   - has text that is not a valid address;
   - has a sender or recipient address that is not plain ASCII, which native code
-    cannot send;
+    cannot send, or that is not a single plain address (an RFC 5322 addr-spec of
+    dot-atoms): one `@`, no empty part between dots, and no space, control
+    character, comma, semicolon, colon, quote, backslash, angle bracket,
+    parenthesis or square bracket;
   - sends from a mailbox that cannot send, or whose address changed since the Draft
     chose it;
   - has a file that is still importing, failed, or does not verify on this device;

@@ -1,5 +1,7 @@
 import * as Schema from 'effect/Schema';
 
+import { sendableAddress } from './outgoing-message.ts';
+
 // How an SMTP session reaches TLS: from the first byte, or by STARTTLS before authentication.
 export type SmtpSecurity = 'tls' | 'starttls';
 
@@ -344,7 +346,7 @@ export function imapSetup(
   fields: ImapFields,
 ): ImapSetup | undefined {
   const address = fields.address.trim();
-  if (!/^[^\s@]+@[^\s@]+$/u.test(address) || fields.password === '') {
+  if (!sendableAddress(address) || fields.password === '') {
     return undefined;
   }
   if (provider !== 'other') {
