@@ -69,7 +69,14 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Alert as SystemAlert,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { WebView } from 'react-native-webview';
@@ -84,7 +91,6 @@ import {
 } from './composer-controls.tsx';
 import {
   CapturedAssistance,
-  CloseQuestion,
   Composer,
   ComposerLayoutContext,
   ComposerNotices,
@@ -367,6 +373,21 @@ function PageSlashMenu({
   );
 }
 
+// Whether Close has changes to save or delete, including ones whose save is still pending or failed.
+const changed = (shown: Draft, kept: Draft, unsaved: boolean) =>
+  !(isEmptyDraft(shown) && isEmptyDraft(kept)) &&
+  (unsaved || !sameContent(shown, kept));
+
+// Whether this editor's save is still pending or failed, as last rendered; storage reporting every
+// Draft `saved` clears it, as it clears `unsaved`.
+function useKeeping(saved: boolean) {
+  const [keeping, setKeeping] = useState(false);
+  if (saved && keeping) {
+    setKeeping(false);
+  }
+  return [keeping, setKeeping] as const;
+}
+
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save Draft on Close, as in Mail; Delete Draft removes the Draft.
@@ -452,10 +473,14 @@ function EvaluationEditor({
   // The version the store holds: the Draft as opened, or the version a restored record's edits
   // started from, until Save Draft or Send stores this one.
   const stored = useRef(initial);
+  // The stored version as last rendered, which decides whether Close shows its menu.
+  const [shownStored, setShownStored] = useState(initial);
   // Whether storage may not hold the stored version yet, because its save is pending or failed.
   // Another Draft's failed save does not make this editor's version unsaved.
   const unsaved = useRef(false);
   const saved = savedOf(state);
+  // `unsaved` as last rendered.
+  const [keeping, setKeeping] = useKeeping(saved);
   useLayoutEffect(() => {
     if (saved) {
       unsaved.current = false;
@@ -484,7 +509,6 @@ function EvaluationEditor({
   const view = useRef<WebView<object>>(null);
   const pageStopped = useRef(false);
   const [open, setOpen] = useState<Open>();
-  const closeAnchor = useRef<ViewInstance>(null);
   const hide = useCallback(() => {
     setOpen(undefined);
   }, []);
@@ -501,14 +525,8 @@ function EvaluationEditor({
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
   const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
-  const leaving = useRef<((allowed: boolean) => void) | undefined>(undefined);
-  // Whether the last Close opened its question rather than finishing or failing.
-  const asked = useRef(false);
-  const answerLeave = useCallback((allowed: boolean) => {
-    const answer = leaving.current;
-    leaving.current = undefined;
-    answer?.(allowed);
-  }, []);
+  // Answers the open Save question; one question at a time, and none once the editor is gone.
+  const asking = useRef<((answer: undefined) => void) | undefined>(undefined);
   const [stopped, setStopped] = useState(false);
   // The editor's visible area, which the Slash Command Menu stays inside.
   // The body's visible area, which bounds the Slash Command Menu, and its placement.
@@ -528,6 +546,7 @@ function EvaluationEditor({
         : { ...stored.current, id, conflict: true };
     if (mounted.current) {
       setDraft(authored.current);
+      setShownStored(stored.current);
       onRebindNow.current(id);
     }
   }, []);
@@ -557,7 +576,7 @@ function EvaluationEditor({
     return () => {
       mounted.current = false;
       paused.current?.(false);
-      leaving.current?.(false);
+      asking.current?.(undefined);
       if (!busy.current) {
         store.release(rebind);
       }
@@ -644,6 +663,7 @@ function EvaluationEditor({
             : withAsset(stored.current, id, next);
         if (mounted.current) {
           setDraft(authored.current);
+          setShownStored(stored.current);
         }
         return [
           authored.current,
@@ -1017,7 +1037,6 @@ function EvaluationEditor({
       store.release(rebind);
     }
     setSending(false);
-    answerLeave(closed);
     if (!closed) {
       run({ type: 'editable', editable: true });
     }
@@ -1044,7 +1063,9 @@ function EvaluationEditor({
       }
       void store.update(authored.current, stored.current, rebind);
       stored.current = authored.current;
+      setShownStored(stored.current);
       unsaved.current = true;
+      setKeeping(true);
     }
     if (!(await store.save())) {
       return false;
@@ -1109,7 +1130,9 @@ function EvaluationEditor({
       if (shown !== stored.current && kept) {
         void store.update(shown, stored.current, rebind);
         stored.current = authored.current;
+        setShownStored(stored.current);
         unsaved.current = true;
+        setKeeping(true);
       }
       const cleanup = reminderCleanup();
       const refusal = await outbox
@@ -1130,58 +1153,85 @@ function EvaluationEditor({
       // goes once that is saved.
       if ((await store.save()) && kept) {
         unsaved.current = false;
+        setKeeping(false);
         journalNow();
       }
       setClosing(undefined);
       setRefused(refusal);
       return false;
     });
-  // Close asks to save or delete changes, including ones a failed Save Draft left unsaved; an
-  // empty Draft is removed and an unchanged one closes.
+  // An empty Draft is removed and an unchanged one closes. Changes, including WebKit edits that
+  // arrive while the page freezes, are asked about in a system alert: after Close showed no menu,
+  // or before leaving for another destination.
   const close = async () => {
-    if (busy.current) {
+    if (busy.current || asking.current !== undefined) {
       return false;
     }
-    return finishing(async () => {
-      if (isEmptyDraft(authored.current) && isEmptyDraft(stored.current)) {
-        return removeDraft(true);
+    let changes = false;
+    const closed = await finishing(async () => {
+      if (changed(authored.current, stored.current, unsaved.current)) {
+        changes = true;
+        setClosing(undefined);
+        return false;
       }
-      if (
-        authored.current === stored.current &&
-        state.kind === 'ready' &&
-        state.save === 'saved'
-      ) {
-        return true;
-      }
-      setClosing(undefined);
-      setOpen('close');
-      asked.current = true;
-      return false;
+      return isEmptyDraft(authored.current) && isEmptyDraft(stored.current)
+        ? removeDraft(true)
+        : true;
     });
+    if (!changes) {
+      return closed;
+    }
+    // An editor that went away while the page froze asks nothing.
+    if (!mounted.current) {
+      return false;
+    }
+    // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
+    const answer = await new Promise<'save' | 'delete' | undefined>(
+      (resolve) => {
+        asking.current = resolve;
+        SystemAlert.alert(
+          t('drafts.saveQuestion'),
+          t('drafts.saveQuestionDetail'),
+          [
+            {
+              text: t('drafts.deleteDraft'),
+              style: 'destructive',
+              onPress: () => {
+                resolve('delete');
+              },
+            },
+            {
+              text: t('drafts.saveDraft'),
+              isPreferred: true,
+              onPress: () => {
+                resolve('save');
+              },
+            },
+            {
+              text: t('common.cancel'),
+              style: 'cancel',
+              onPress: () => {
+                resolve(undefined);
+              },
+            },
+          ],
+          {
+            onDismiss: () => {
+              resolve(undefined);
+            },
+          },
+        );
+      },
+    );
+    asking.current = undefined;
+    if (answer === undefined || !mounted.current) {
+      return false;
+    }
+    return answer === 'save' ? saveDraft() : deleteDraft();
   };
   // Leaving for another destination asks the same question first.
   const navigation = useComposerNavigation();
-  useLayoutEffect(() =>
-    navigation.register(async () => {
-      asked.current = false;
-      if (await close()) {
-        return true;
-      }
-      // Only an open question can still answer; a refused Close leaves at once.
-      if (!asked.current || busy.current || !mounted.current) {
-        return false;
-      }
-      // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
-      return new Promise<boolean>((resolve) => {
-        leaving.current = resolve;
-      });
-    }),
-  );
-  useEffect(() => {
-    if (open !== 'close' && !busy.current) {
-      answerLeave(false);
-    }
-  }, [answerLeave, open]);
+  useLayoutEffect(() => navigation.register(close));
   // Quoted correspondence and its images stay as the Draft has them, shown only as text.
   const { quoted: _quoted, ...owned } = draft;
   const controls = {
@@ -1221,8 +1271,26 @@ function EvaluationEditor({
           <EditorHeader
             subject={draft.subject}
             busy={closing === 'saving'}
-            closeOpen={open === 'close'}
-            closeAnchor={closeAnchor}
+            asks={changed(draft, shownStored, keeping)}
+            closeItems={[
+              {
+                key: 'delete',
+                title: t('drafts.deleteDraft'),
+                symbol: 'trash',
+                destructive: true,
+                run: () => {
+                  void deleteDraft();
+                },
+              },
+              {
+                key: 'save',
+                title: t('drafts.saveDraft'),
+                symbol: 'square.and.arrow.down',
+                run: () => {
+                  void saveDraft();
+                },
+              },
+            ]}
             sender={
               <SendingMailbox
                 draft={draft}
@@ -1235,11 +1303,7 @@ function EvaluationEditor({
             expanded={expanded}
             onExpand={onExpand}
             onClose={() => {
-              if (open === 'close') {
-                setOpen(undefined);
-              } else {
-                void close();
-              }
+              void close();
             }}
             send={
               <PageSend
@@ -1252,19 +1316,6 @@ function EvaluationEditor({
                 onRemind={remind}
               />
             }
-          />
-          <CloseQuestion
-            open={open === 'close'}
-            anchor={closeAnchor}
-            onDelete={() => {
-              void deleteDraft();
-            }}
-            onSave={() => {
-              void saveDraft();
-            }}
-            onCancel={() => {
-              setOpen(undefined);
-            }}
           />
           {retained.pad === undefined ? null : (
             <View

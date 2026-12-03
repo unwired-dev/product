@@ -1,9 +1,9 @@
 import type { Command, Update } from '@private-email/draft-editor/messages';
 import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
+import type { MenuSection } from '@private-email/mail-core/context-menu';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
 import type { Link } from '@private-email/mail-core/semantic-document';
-import type { ReactNode, RefObject } from 'react';
-import type { ViewInstance } from 'react-native';
+import type { ReactNode } from 'react';
 
 import { linkAt } from '@private-email/draft-editor/messages';
 import { canSuggestReply } from '@private-email/mail-core/assistance';
@@ -32,6 +32,7 @@ import {
   WritingTools,
 } from './composer.tsx';
 import {
+  Glass,
   GlassGroup,
   MenuButton,
   scaledToolbar,
@@ -63,11 +64,17 @@ const styles = StyleSheet.create({
     marginLeft: 'auto',
   },
   sender: { flexShrink: 1 },
+  close: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
 
 export type PageState = Omit<Update, 'type' | 'document' | 'attachments'>;
-// The Close question, or on iPhone the Format panel in place of the keyboard.
-export type Open = 'close' | 'format';
+// On iPhone, the Format panel in place of the keyboard.
+export type Open = 'format';
 type Add = (source: PickSource, inline: boolean) => void;
 type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
@@ -505,12 +512,13 @@ export function DraftFields({
 
 // The current composer's header: the glass Close, the title, which opens the Command Palette by a
 // downward swipe as other screens' do, the window's expand control and Send. On iPad,
-// From stays beside Send; that pair wraps together when the reading pane is narrow.
+// From stays beside Send; that pair wraps together when the reading pane is narrow. Close opens
+// the system menu of `closeItems` when it `asks`, and otherwise closes at once.
 export function EditorHeader({
   subject,
   busy,
-  closeOpen,
-  closeAnchor,
+  asks,
+  closeItems,
   sender,
   send,
   expanded = false,
@@ -520,8 +528,9 @@ export function EditorHeader({
   readonly subject: string;
   // Save Draft, Delete Draft or Send is running.
   readonly busy: boolean;
-  readonly closeOpen: boolean;
-  readonly closeAnchor: RefObject<ViewInstance | null>;
+  // Whether the Draft has changes to keep or delete, which Close's menu of `closeItems` offers.
+  readonly asks: boolean;
+  readonly closeItems: MenuSection['items'];
   readonly sender: ReactNode;
   // The Send control.
   readonly send: ReactNode;
@@ -554,12 +563,26 @@ export function EditorHeader({
             styles.headerLeading,
             regular ? styles.regularHeaderLeading : null,
           ]}>
-          <CloseButton
-            disabled={busy}
-            expanded={closeOpen}
-            anchor={closeAnchor}
-            onPress={onClose}
-          />
+          {asks ? (
+            <MenuButton
+              accessibilityLabel={t('drafts.close')}
+              disabled={busy}
+              sections={[{ items: closeItems }]}>
+              <Glass
+                cornerRadius={22}
+                style={[styles.close, { boxShadow: colors.smallGlassShadow }]}>
+                <SFSymbol
+                  name="xmark"
+                  color={colors.textPrimary}
+                />
+              </Glass>
+            </MenuButton>
+          ) : (
+            <CloseButton
+              disabled={busy}
+              onPress={onClose}
+            />
+          )}
           <Text
             accessibilityLabel={titleLabel}
             accessibilityRole="header"

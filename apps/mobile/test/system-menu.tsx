@@ -2,6 +2,7 @@ import { ok } from 'node:assert/strict';
 
 import { act, screen } from '@testing-library/react-native';
 import * as Predicate from 'effect/Predicate';
+import { Alert } from 'react-native';
 
 interface SystemMenu {
   readonly sections: ReadonlyArray<{
@@ -60,3 +61,11 @@ export const choose = async (
     select();
   });
 };
+
+// Answers the next system alert, as Close's question about late changes, with `button`.
+export const answerAlert = (button: string) =>
+  jest
+    .spyOn(Alert, 'alert')
+    .mockImplementationOnce((_title, _message, buttons) => {
+      buttons?.find(({ text }) => text === button)?.onPress?.();
+    });

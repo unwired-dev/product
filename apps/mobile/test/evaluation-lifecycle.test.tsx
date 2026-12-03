@@ -17,14 +17,15 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { Animated } from 'react-native';
+import { Alert, Animated } from 'react-native';
 
 import type { useComposerNavigation } from '../src/mailbox.tsx';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
-import { press, simulatedPage } from './evaluation-page.ts';
+import { chooseClose, press, simulatedPage } from './evaluation-page.ts';
+import { answerAlert, systemMenu } from './system-menu.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
 jest.mock('react-native-screens/experimental', () => ({
@@ -183,8 +184,7 @@ describe('evaluation composer lifetime', () => {
     );
     // Close asks to save them, and Save Draft stores them and removes the record.
     await simulatedPage().report({});
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await waitFor(() => {
       expect(storage.recoveryRecords().size).toBe(0);
     });
@@ -261,8 +261,7 @@ describe('evaluation composer lifetime', () => {
       (draft) => draft.subject === 'Stored locally',
     );
     ok(copy?.conflict);
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await waitFor(() => {
       expect(screen.queryByTestId('message-webview')).toBeNull();
     });
@@ -300,6 +299,26 @@ describe('evaluation composer lifetime', () => {
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
     let allowed: boolean | undefined = undefined;
+    // Leaving asks in a system alert once the page froze; Cancel stays.
+    const alert = answerAlert('Cancel');
+    await act(async () => {
+      void leaving().then((result) => {
+        allowed = result;
+        return result;
+      });
+    });
+    await simulatedPage().report({ frozen: true });
+    await waitFor(() => {
+      expect({ allowed }).toStrictEqual({ allowed: false });
+    });
+    expect(alert).toHaveBeenCalledWith(
+      'Do you want to save this message as a draft?',
+      'If you don’t save, this draft is deleted.',
+      expect.any(Array),
+      expect.any(Object),
+    );
+    allowed = undefined;
+    answerAlert('Save Draft');
     await act(async () => {
       void leaving().then((result) => {
         allowed = result;
@@ -308,23 +327,114 @@ describe('evaluation composer lifetime', () => {
     });
     expect(allowed).toBeUndefined();
     await simulatedPage().report({ frozen: true });
-    await press('Keep Editing');
+    // Save Draft freezes the page again before storing its final version.
+    expect(allowed).toBeUndefined();
+    await simulatedPage().report({ frozen: true });
     await waitFor(() => {
-      expect({ allowed }).toStrictEqual({ allowed: false });
+      expect(allowed).toBe(true);
     });
-    allowed = undefined;
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+  });
+
+  it('refuses navigation while Close asks, and when the composer unmounts with its question open', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const navigation: {
+      current: ReturnType<typeof useComposerNavigation> | undefined;
+    } = { current: undefined };
+    const app = await render(
+      <App
+        drafts={drafts}
+        onNavigation={(value) => {
+          navigation.current = value;
+        }}
+      />,
+    );
+    await press('New Message');
+    const page = simulatedPage();
+    await page.report({});
+    // A WebKit edit queued before Close makes it ask; the question stays open, never answered.
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    await press('Close', false);
+    await page.typed('Queued before Close');
+    await page.report({ frozen: true });
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(alert).toHaveBeenCalledTimes(1);
+    ok(navigation.current, 'Expected navigation');
+    const leaving = navigation.current.leave;
+    const answers: boolean[] = [];
+    await act(async () => {
+      void leaving().then((result) => answers.push(result));
+    });
+    await waitFor(() => {
+      expect(answers).toStrictEqual([false]);
+    });
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(alert).toHaveBeenCalledTimes(1);
+    // Cancel keeps the composer; leaving then asks too, and the composer going away refuses it.
+    await act(async () => {
+      alert.mock.calls[0]?.[2]
+        ?.find(({ text }) => text === 'Cancel')
+        ?.onPress?.();
+    });
+    await act(async () => {
+      void leaving().then((result) => answers.push(result));
+    });
+    await page.report({ frozen: true });
+    await waitFor(() => {
+      expect(alert).toHaveBeenCalledTimes(2);
+    });
+    expect(answers).toStrictEqual([false]);
+    await app.unmount();
+    await waitFor(() => {
+      expect(answers).toStrictEqual([false, false]);
+    });
+    alert.mockRestore();
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+  });
+
+  it('leaves at once when the edit WebKit delivers as it freezes restores the stored Draft', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const navigation: {
+      current: ReturnType<typeof useComposerNavigation> | undefined;
+    } = { current: undefined };
+    await render(
+      <App
+        drafts={drafts}
+        onNavigation={(value) => {
+          navigation.current = value;
+        }}
+      />,
+    );
+    await press('New Message');
+    await simulatedPage().typed('Saved');
+    await chooseClose('Save Draft');
+    await press(/^Draft\./u);
+    const page = simulatedPage();
+    await page.typed('Changed');
+    ok(navigation.current, 'Expected navigation');
+    const leaving = navigation.current.leave;
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    let allowed: boolean | undefined = undefined;
     await act(async () => {
       void leaving().then((result) => {
         allowed = result;
         return result;
       });
     });
-    await simulatedPage().report({ frozen: true });
-    await press('Save Draft');
+    // An Undo back to the stored body arrives with the freeze.
+    await page.report({
+      frozen: true,
+      document: [{ kind: 'paragraph', spans: [{ text: 'Saved' }] }],
+    });
     await waitFor(() => {
       expect(allowed).toBe(true);
     });
-    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect(alert).not.toHaveBeenCalled();
+    alert.mockRestore();
   });
 
   it('finishes deleting its conflict copy after the composer unmounts', async () => {
@@ -340,14 +450,12 @@ describe('evaluation composer lifetime', () => {
     await simulatedPage().report({});
     await fireEvent.changeText(screen.getByLabelText('Subject'), 'Discard me');
     storage.setLocked(true);
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await screen.findByText(/This Draft could not be saved/u);
     storage.setLocked(false);
     await other.update({ ...before, subject: 'Other writer' }, before);
     storage.hold();
-    await press('Close');
-    await press('Delete Draft');
+    await chooseClose('Delete Draft');
     await app.unmount();
     await act(async () => {
       storage.release();
@@ -431,16 +539,13 @@ describe('evaluation composer lifetime', () => {
   it.each([
     {
       size: 'compact',
-      menus: [
-        ['Close', 'Save Draft', 'Keep Editing'],
-        ['Format', 'Close Format', 'Close Format'],
-      ],
+      menus: [['Format', 'Close Format', 'Close Format']],
       // The Format panel stays open as the header finishes.
       finishing: { opens: ['Format'], control: 'Close Format' },
     },
     {
       size: 'regular',
-      menus: [['Close', 'Save Draft', 'Keep Editing']],
+      menus: [],
       finishing: { opens: [], control: 'Italic' },
     },
   ] as const)(
@@ -479,11 +584,19 @@ describe('evaluation composer lifetime', () => {
             }),
           ).toBeNull();
         }
+        // Close is the only Draft menu: Delete Draft and Save Draft, with no Compose actions.
+        expect(systemMenu('Close').map(({ title }) => title)).toStrictEqual([
+          'Delete Draft',
+          'Save Draft',
+        ]);
+        expect(
+          screen.queryByRole('button', { name: 'Compose actions' }),
+        ).toBeNull();
         // Header finishing must retain the containing controls as well as the panel itself.
         for (const trigger of finishing.opens) {
           await press(trigger);
         }
-        await press('Close', false);
+        await chooseClose('Save Draft', false);
         expectRetiringControl(finishing.control);
         await motion.finish();
         expect(
@@ -493,12 +606,9 @@ describe('evaluation composer lifetime', () => {
           }),
         ).toBeNull();
         await page.report({ frozen: true });
-        // Accessibility reaches the answers once the panel has grown to their place (#3270).
-        expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull();
-        await motion.finish();
-        expect(
-          screen.getByRole('button', { name: 'Save Draft' }),
-        ).toBeOnTheScreen();
+        await waitFor(() => {
+          expect(screen.queryByTestId('message-webview')).toBeNull();
+        });
       } finally {
         motion.restore();
       }

@@ -21,7 +21,12 @@ import {
 } from '@testing-library/react-native';
 
 import { App, alex, registration } from './evaluation-app.tsx';
-import { lastCommand, press, simulatedPage } from './evaluation-page.ts';
+import {
+  chooseClose,
+  lastCommand,
+  press,
+  simulatedPage,
+} from './evaluation-page.ts';
 import { remindFromSendMenu, sendMenuItem } from './send-menu.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -310,8 +315,7 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       how: 'Delete Draft',
       leave: async () => {
         await simulatedPage().typed('Never mind');
-        await press('Close');
-        await press('Delete Draft');
+        await chooseClose('Delete Draft');
       },
     },
   ])(
