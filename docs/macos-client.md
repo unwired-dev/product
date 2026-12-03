@@ -246,8 +246,8 @@ available. While a sheet is open on either window, answer it first.
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
-Command-P is kept for Print
-([#854](https://github.com/unwired-dev/product/issues/854)). Native menus use AppKit accessibility. Message buttons expose labels and selected
+File › Print… (Command-P) prints the key Inbox window's open message, as More's Print… does.
+Native menus use AppKit accessibility. Message buttons expose labels and selected
 state, support keyboard focus, and show a focus border. React Native macOS 0.83.0 does
 not expose plain nonselectable `Text` to accessibility: wrap it in an accessible view carrying
 its label, or make it selectable so it becomes a native text view. Recycling a selectable
@@ -540,6 +540,19 @@ which keeps that level as Message zoom. View › Zoom In (Command-+), Zoom Out
 Message zoom level at a time, also while the panel is open. For plain text, View
 keeps them listed and dimmed, and the Command Palette leaves them out. The message's own zoom lives in the reader, so opening
 another message drops it. Show Inbox moved to Shift-Command-0 for Actual Size.
+
+**More › Print…**, the first item in its own group, and **File › Print…** (Command-P)
+print the open message ([#3449](https://github.com/unwired-dev/product/issues/3449)). Both
+are dimmed until its body has loaded; File's item also while a sheet is open on the window
+and in other windows. The system print panel opens as a sheet on the window, and a second
+Print… while it is open starts nothing. The page carries the subject, the sender's name and
+address and the full date, then the body as the reader shows it: formatted mail as its
+sanitized document, with only the remote images the reader already shows, and plain text as
+text. An offscreen WebKit view lays the page out with no page JavaScript, no stored data and
+no navigation; the page's own policy loads nothing, and the print settings add no header or
+footer. A page that cannot be laid out is explained in a sheet. Printing other messages of a
+Thread, Export as PDF and Share are later slices of
+[#854](https://github.com/unwired-dev/product/issues/854).
 
 ## Settings
 

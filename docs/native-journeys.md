@@ -511,6 +511,16 @@ and **Actual Size** 100% again, which More then shows. The More menu, the panel
 and the View menu are kept as attachments.
 It sets Light; `testMessageZoomDark` runs it in Dark.
 
+`testMessagePrint` uses the same build and sign-in
+([#3449](https://github.com/unwired-dev/product/issues/3449)). With no message open,
+**File › Print…** is dimmed. In formatted Gmail update 002, **More › Print…** opens the
+system print panel as a sheet on the Inbox window; the panel looks for printers, so the
+journey declines the system's local network prompt. While the panel is open File's
+Print… is dimmed; **Cancel** closes it, and Command-P opens it again. The More menu and
+both panels, whose preview shows the reader's header above the body, are kept as
+attachments. The journey does not print. It sets Light; `testMessagePrintDark` runs it
+in Dark.
+
 `testThreadReader` needs a `registration-thread` build
 ([#3322](https://github.com/unwired-dev/product/issues/3322)). It connects the
 synthetic Google mailbox and sizes the window to the frames' 1280×800. Opening

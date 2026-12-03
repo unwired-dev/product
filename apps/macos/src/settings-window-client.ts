@@ -79,6 +79,17 @@ interface WindowHost extends TurboModule {
   // Offers View's zoom items while `window`'s reader shows formatted mail; their choice arrives as a
   // `zoom` event naming the window and the direction.
   readonly setMessageZoomable: (window: string, zoomable: boolean) => void;
+  // Offers File › Print… while `window`'s reader can print its open message; its choice arrives
+  // as a `print` event naming the window.
+  readonly setMessagePrintable: (window: string, printable: boolean) => void;
+  // Opens the system print panel as a sheet on `window` for `html`, a self-contained page that
+  // loads nothing, as the job `title`. Resolves once the panel closes, printed or cancelled, and
+  // at once without a panel while another sheet is open; rejects when the page cannot be prepared.
+  readonly printMessage: (
+    window: string,
+    html: string,
+    title: string,
+  ) => Promise<unknown>;
   // Where the body shows the character at `index`, in its own coordinates from its top left;
   // null once that body or character is gone.
   readonly composerCharacterFrame: (

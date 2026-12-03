@@ -127,7 +127,10 @@
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",
     "actualSize": "Actual Size",
-    "zoomAll": "Use {{value}}% for All Messages"
+    "zoomAll": "Use {{value}}% for All Messages",
+    "print": "Print…",
+    "printFailed": "This message couldn’t be printed",
+    "printFailedDetail": "The print panel didn’t open. Try again."
   },
   "markRead": {
     "profile": "Mark as Read for {{name}}",
@@ -171,6 +174,7 @@
     "newMessage": "New Message",
     "newWindow": "New Window",
     "closeWindow": "Close Window",
+    "print": "Print…",
     "edit": "Edit",
     "undo": "Undo",
     "cut": "Cut",
