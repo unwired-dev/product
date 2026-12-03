@@ -1526,6 +1526,12 @@ Nothing was changed.** on iPad, with "the mail server" for IMAP:
 - **Gmail needs your permission again to download this message.**
 - **This message is no longer in Gmail.** This one has no **Try Again**.
 - Locked or unreadable storage shows the storage message, as the Inbox does.
+- **This message didn’t open. Your saved mail has been kept. Choose Try Again to
+  open it again.** This one also replaces a body that fails while it is drawn,
+  on every host and for IMAP too, leaving the header and a Thread's other
+  messages in place. The failure goes to opt-in
+  [error reporting](telemetry.md), and **Try Again** draws the body again
+  ([#3475](https://github.com/unwired-dev/product/issues/3475)).
 
 Packaged keyboard, VoiceOver, native WebKit isolation and real Gmail qualification
 remain required under the protected checks below. The earlier structured-text

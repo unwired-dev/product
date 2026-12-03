@@ -13,6 +13,7 @@ import {
 } from '@testing-library/react-native';
 import { ScrollView, TurboModuleRegistry } from 'react-native';
 
+import { errorReporting } from '../src/host.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { sheetShown } from './native-alert.ts';
@@ -117,7 +118,31 @@ async function threadMailbox() {
       await store.load();
     });
   };
-  return { ids, started, answerAll, open, arrive };
+  return { ids, started, answerAll, open, arrive, store };
+}
+
+// Makes the store's body read for one message throw, as a body that fails while it is drawn
+// does, until healed.
+function failBody(
+  store: ReturnType<typeof createInboxStore>,
+  failing: string | undefined,
+) {
+  const fault = new TypeError('Cannot read properties of undefined');
+  const { messageBody } = store;
+  const read = jest
+    .spyOn(store, 'messageBody')
+    .mockImplementation((id, reader) => {
+      if (id === failing) {
+        throw fault;
+      }
+      return messageBody(id, reader);
+    });
+  return {
+    fault,
+    heal: () => {
+      read.mockRestore();
+    },
+  };
 }
 
 // The reader, and the opened message's section in it: the outermost view under the reader's
@@ -186,6 +211,39 @@ describe('mac thread reader', () => {
       bodies: ['Body 0', 'Body 1', 'Body 2', 'Body 4', 'Body 5'],
       mailbox: 'In alex@example.invalid · 6 messages',
     });
+  });
+
+  it('shows Try Again in place of a body that fails to render, reports it, and renders it again', async () => {
+    expect.hasAssertions();
+    const { answerAll, open, ids, store } = await threadMailbox();
+    const { fault, heal } = failBody(store, ids[1]);
+    const capture = jest
+      .spyOn(errorReporting, 'capture')
+      .mockReturnValue(undefined);
+    jest.spyOn(console, 'error').mockReturnValue(undefined);
+    await open(0);
+    await waitFor(async () => {
+      await answerAll();
+      expect(screen.getAllByText(/^Body \d$/u)).toHaveLength(4);
+    });
+    expect(
+      screen.getByText(
+        'This message didn’t open. Your saved mail has been kept. Choose Try Again to open it again.',
+      ),
+    ).toBeOnTheScreen();
+    expect(capture).toHaveBeenCalledWith(fault);
+    // The Thread's other messages, and the failing message's sender, stay.
+    expect(senders()).toHaveLength(6);
+
+    heal();
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    });
+    await waitFor(async () => {
+      await answerAll();
+      expect(screen.getByText('Body 1')).toBeOnTheScreen();
+    });
+    expect(screen.queryByText(/This message didn’t open/u)).toBeNull();
   });
 
   it('shows a message without other Thread messages alone, as before', async () => {

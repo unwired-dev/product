@@ -1,8 +1,12 @@
 import type { Translate } from '@private-email/localization';
 import type { MenuSection } from '@private-email/mail-core/context-menu';
-import type { ImapInbox } from '@private-email/mail-core/imap-inbox';
+import type {
+  ImapBodyState,
+  ImapInbox,
+} from '@private-email/mail-core/imap-inbox';
 import type {
   GmailInbox,
+  MessageBodyState,
   ReceivedAttachment,
   SavedCopy,
 } from '@private-email/mail-core/inbox-store';
@@ -1294,6 +1298,41 @@ export function ReceivedAttachments({
 // The opened Gmail or IMAP message's body, from this device or downloaded on demand. Remote
 // Message Content follows the connection's policy, attachments download on request, and links
 // open only after the person confirms the destination shown here.
+// A body that cannot be shown: the reason's sentence, and Try Again unless the message is gone.
+export function BodyUnavailable({
+  reason,
+  provider,
+  onTryAgain,
+}: {
+  readonly reason: Extract<
+    MessageBodyState | ImapBodyState,
+    { kind: 'unavailable' }
+  >['reason'];
+  readonly provider: string | undefined;
+  readonly onTryAgain: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  // A download that could not happen says "this Mac", as the frame does.
+  const sentence =
+    reason === 'download' || reason === 'imap-download'
+      ? t(`messageBody.${reason}`, { provider, context: 'mac' })
+      : t(`messageBody.${reason}`, { provider });
+  return (
+    <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
+      <AnnouncedAlert style={[styles.secondary, { color: colors.textPrimary }]}>
+        {sentence}
+      </AnnouncedAlert>
+      {reason === 'missing' || reason === 'imap-missing' ? null : (
+        <Button
+          label={t('common.retry')}
+          onPress={onTryAgain}
+        />
+      )}
+    </View>
+  );
+}
+
 export function MessageBody({
   inbox,
   id,
@@ -1384,26 +1423,14 @@ export function MessageBody({
   }
 
   if (body.kind === 'unavailable') {
-    // A download that could not happen says "this Mac", as the frame does.
-    const reason =
-      body.reason === 'download' || body.reason === 'imap-download'
-        ? t(`messageBody.${body.reason}`, { provider, context: 'mac' })
-        : t(`messageBody.${body.reason}`, { provider });
     return (
-      <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
-        <AnnouncedAlert
-          style={[styles.secondary, { color: colors.textPrimary }]}>
-          {reason}
-        </AnnouncedAlert>
-        {body.reason === 'missing' || body.reason === 'imap-missing' ? null : (
-          <Button
-            label={t('common.retry')}
-            onPress={() => {
-              void inbox.readMessage(id);
-            }}
-          />
-        )}
-      </View>
+      <BodyUnavailable
+        reason={body.reason}
+        provider={provider}
+        onTryAgain={() => {
+          void inbox.readMessage(id);
+        }}
+      />
     );
   }
 
