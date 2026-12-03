@@ -103,9 +103,10 @@ case $command in
         post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
       done <<<"$others"
       # A label added since the first read is a retired owner retrying, so
-      # this claim restores the claims it retired and fails.
+      # this claim fails, restoring the claims it retired unless another won.
       if [[ $retired == true && $(read_issue | cut -d'|' -f3) != false ]]; then
-        while IFS= read -r previous; do
+        current=$(comments "$repo#$issue")
+        [[ -n $(active_claims "$current") ]] || while IFS= read -r previous; do
           post_once "$repo#$issue" "Claim restored." "<!-- issue-claim $previous -->" "<!-- issue-release $previous -->"
         done <<<"$others"
         fail "#$issue is being claimed concurrently by other work"
