@@ -252,6 +252,14 @@ test('dismisses a stale CodeRabbit change request after two quiet hours', () => 
   assert.deepEqual(calls[1], merge);
 });
 
+// A review by a person, submitted before the PR went quiet.
+const review = (databaseId, state) => ({
+  databaseId,
+  author: { login: 'rajzik' },
+  state,
+  submittedAt: hoursAgo(3),
+});
+
 const blocked = [
   [
     'a bot author',
@@ -318,6 +326,19 @@ const blocked = [
     },
   ],
   ['no CodeRabbit review', (pr) => (pr.reviews.nodes = [])],
+  [
+    'a reviewer requesting changes',
+    (pr) => pr.reviews.nodes.push(review(44, 'CHANGES_REQUESTED')),
+  ],
+  [
+    'a reviewer requesting changes after approving',
+    (pr) =>
+      pr.reviews.nodes.push(
+        review(44, 'APPROVED'),
+        review(45, 'CHANGES_REQUESTED'),
+        review(46, 'COMMENTED'),
+      ),
+  ],
   [
     'an unresolved review thread',
     (pr) => (pr.reviewThreads.nodes[0].isResolved = false),
@@ -398,6 +419,20 @@ for (const [name, change] of blocked) {
     const { output, calls } = run(pr);
     assert.match(output, /^#7: (?:wait|skip): /u);
     assert.deepEqual(calls, []);
+  });
+}
+
+for (const [name, reviews] of [
+  [
+    'is superseded by an approval',
+    [review(44, 'CHANGES_REQUESTED'), review(45, 'APPROVED')],
+  ],
+  ['is dismissed', [review(44, 'DISMISSED')]],
+]) {
+  test(`merges once a reviewer's change request ${name}`, () => {
+    const pr = cleared();
+    pr.reviews.nodes.push(...reviews);
+    assert.deepEqual(run(pr), { output: '#7: merge', calls: [merge] });
   });
 }
 
