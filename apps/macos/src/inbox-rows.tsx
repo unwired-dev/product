@@ -292,12 +292,11 @@ export function DownloadingOlder({
   const formats = useMessageDateFormats();
   const colors = usePalette();
   const title = t('inbox.downloadingOlder');
+  // A malformed arrival names no month, so the detail is left out.
+  const month =
+    oldest === undefined ? '' : formats.month(oldest.message.receivedAt, now);
   const detail =
-    oldest === undefined
-      ? undefined
-      : t('inbox.downloadingOlderDetail', {
-          month: formats.month(oldest.message.receivedAt, now),
-        });
+    month === '' ? undefined : t('inbox.downloadingOlderDetail', { month });
   return (
     <View
       accessible
