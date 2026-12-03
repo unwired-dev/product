@@ -317,7 +317,7 @@ function EvaluationEditor({
         ? { version: authored.current }
         : { version: authored.current, base: stored.current };
     }, []),
-    rebind,
+    { editor: rebind, pendingRef: unsaved },
   );
   useLayoutEffect(() => {
     mounted.current = true;

@@ -3652,6 +3652,7 @@ describe('composing Drafts', () => {
         expect(journal).toHaveBeenCalledWith(
           expect.objectContaining({ subject: 'Newer plan' }),
           expect.objectContaining({ subject: 'Unsaved plan' }),
+          expect.any(Function),
         );
       },
       { timeout: 4000 },

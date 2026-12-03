@@ -273,6 +273,40 @@ describe('the Tiptap evaluation composer', () => {
     expect(draftsOf(reopened.getSnapshot())).toHaveLength(1);
   });
 
+  it('removes the recovery record and closes without asking once Save Drafts stores the version a refused Save kept open (#3409)', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(<App drafts={drafts} />);
+    await press('New Message');
+    const { typed } = simulatedPage();
+    await typed('Unsaved plan');
+    await waitFor(
+      () => {
+        expect(storage.recoveryRecords().size).toBe(1);
+      },
+      { timeout: 4000 },
+    );
+    await press('Close');
+    storage.setLocked(true);
+    await answer('Save');
+    expect(screen.getByText(saveBlocked)).toBeOnTheScreen();
+    // Save Drafts in the Inbox stores the version while the editor stays open.
+    storage.setLocked(false);
+    await act(async () => {
+      await drafts.save();
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(0);
+    });
+    // Storage holds the version shown, so Close asks nothing.
+    await press('Close');
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
+      { kind: 'paragraph', spans: [{ text: 'Unsaved plan' }] },
+    ]);
+  });
+
   it('saves unsaved page edits on Expand and hands the Draft to its own window', async () => {
     expect.hasAssertions();
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');

@@ -2609,6 +2609,164 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
 
+  it('removes the recovery record and closes without asking once Save Drafts stores the version a refused Save kept open (#3409)', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      await screen.findByLabelText('Subject'),
+      'Unsaved plan',
+    );
+    await waitFor(
+      () => {
+        expect(storage.recoveryRecords().size).toBe(1);
+      },
+      { timeout: 4000 },
+    );
+    storage.setLocked(true);
+    await saveAndClose();
+    expect(
+      screen.getByText(
+        'This Draft could not be saved, so it stays open. Try again, or discard it.',
+      ),
+    ).toBeOnTheScreen();
+    // Save Drafts in the Inbox stores the version while the composer stays open.
+    storage.setLocked(false);
+    await act(async () => {
+      await drafts.save();
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(0);
+    });
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Unsaved plan',
+    );
+    // Storage holds the version shown, so Close asks nothing.
+    await press('Close');
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
+    });
+    expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+      { subject: 'Unsaved plan' },
+    ]);
+  });
+
+  it('keeps the other window’s recovery record when Save Drafts moves both windows to a conflicting copy (#3409)', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    let refusing = false;
+    // Storage refuses every commit while armed, as an unavailable store does.
+    const drafts = createDrafts(
+      {
+        ...storage.native,
+        commitDrafts: async (...args) => {
+          // oxlint-disable-next-line vitest/no-conditional-in-test -- Storage refuses only while armed.
+          if (refusing) {
+            throw Object.assign(new Error('unavailable'), {
+              code: 'unavailable',
+            });
+          }
+          return storage.native.commitDrafts(...args);
+        },
+      },
+      registration,
+    );
+    await drafts.load();
+    const id = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(id);
+    const [opened] = draftsOf(drafts.getSnapshot());
+    ok(opened);
+    await drafts.update({ ...opened, subject: 'Initial' }, opened);
+    const [initial] = draftsOf(drafts.getSnapshot());
+    ok(initial);
+    const otherWriter = createDrafts(storage.native, registration);
+    await otherWriter.load();
+    const moves: string[] = [];
+    const editor = (name: string) => (
+      <View testID={name}>
+        <App
+          drafts={drafts}
+          registration={registration}
+          initialDraft={id}
+          onRebind={(copy) => {
+            moves.push(copy);
+          }}
+        />
+      </View>
+    );
+    await render(
+      <>
+        {editor('first')}
+        {editor('second')}
+      </>,
+    );
+    const first = within(screen.getByTestId('first'));
+    const second = within(screen.getByTestId('second'));
+    const journaled = (subject: string) =>
+      [...storage.recoveryRecords().values()].some(({ document }) =>
+        document.includes(subject),
+      );
+    await fireEvent.changeText(first.getByLabelText('Subject'), 'First');
+    await waitFor(
+      () => {
+        expect(journaled('First')).toBe(true);
+      },
+      { timeout: 4000 },
+    );
+    refusing = true;
+    await fireEvent.press(first.getByRole('button', { name: 'Close' }));
+    await answer('Save');
+    expect(
+      first.getByText(
+        'This Draft could not be saved, so it stays open. Try again, or discard it.',
+      ),
+    ).toBeOnTheScreen();
+    await fireEvent.changeText(second.getByLabelText('Subject'), 'Second');
+    await waitFor(
+      () => {
+        expect(journaled('Second')).toBe(true);
+      },
+      { timeout: 4000 },
+    );
+    await otherWriter.update({ ...initial, subject: 'Other writer' }, initial);
+    await fireEvent.changeText(
+      second.getByLabelText('Subject'),
+      'Second, edited later',
+    );
+    // Save Drafts in the Inbox stores the first window's version as a conflicting copy, and both
+    // windows move to it.
+    refusing = false;
+    await act(async () => {
+      await drafts.save();
+    });
+    const [copy] = moves;
+    ok(copy);
+    expect(moves).toStrictEqual([copy, copy]);
+    expect(draftsOf(drafts.getSnapshot())).toStrictEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id, subject: 'Other writer' }),
+        expect.objectContaining({ id: copy, subject: 'First' }),
+      ]),
+    );
+    await act(async () => {
+      await drafts.save();
+    });
+    expect(journaled('Second')).toBe(true);
+  });
+
   it('tries a refused recovery record removal again while the composer stays open, after an earlier one it replaced', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -5912,10 +6070,11 @@ describe('composing Drafts', () => {
     await press('New Message');
     await answer('Save');
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Kept');
-    // The next attempt is not blocked by the failed one; it asks again, and saving now closes.
+    // The next attempt is not blocked by the failed one: storage holds the shown version by now.
     await press('New Message');
-    await answer('Save');
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    await waitFor(() => {
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    });
     expect(draftsOf(drafts.getSnapshot())).toMatchObject([
       { subject: '' },
       { subject: 'Kept' },

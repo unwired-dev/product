@@ -42,7 +42,7 @@ import type {
   NativeTranslation,
   TranslationLanguage,
 } from '@private-email/mail-core/translation';
-import type { ComponentProps, ReactNode, Ref } from 'react';
+import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
 import type {
   KeyEvent,
   StyleProp,
@@ -2750,17 +2750,34 @@ export function DraftTemplates({
 // through the shared journal (ADR 0077): a few seconds after each `edited` change and when the app
 // returns to the foreground. The first returned function closes the journal on Draft `id` the
 // editor closes on and resolves once its records are gone, so Quit waits for them. The
-// second journals at once, as after a save that keeps the editor open.
+// second journals at once, as after a save that keeps the editor open. Once the store holds every
+// edit, as after Save Drafts in the Inbox, it clears the editor's `pendingRef` save and journals
+// at once too, unless unsaved edits have a write scheduled.
 export function useRecoveryJournal(
   edited: unknown,
   unsaved: () => Recovery | undefined,
-  editor: (id: string) => void,
+  {
+    editor,
+    pendingRef,
+  }: {
+    readonly editor: (id: string) => void;
+    // Whether storage may not hold the editor's stored version yet.
+    readonly pendingRef: RefObject<boolean>;
+  },
 ) {
   const store = useDraftStore();
   const journal = useMemo(
     () => createRecoveryJournal(store, unsaved, editor),
     [editor, store, unsaved],
   );
+  const drafts = useDrafts();
+  const saved = drafts.kind === 'ready' && drafts.save === 'saved';
+  useLayoutEffect(() => {
+    if (saved) {
+      pendingRef.current = false;
+      journal.settle();
+    }
+  }, [journal, pendingRef, saved]);
   useEffect(() => {
     journal.adopt();
   }, [journal]);
@@ -4247,7 +4264,7 @@ function Editor({
         ? { version: authored.current }
         : { version: authored.current, base: stored.current };
     }, []),
-    rebind,
+    { editor: rebind, pendingRef: unsaved },
   );
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
@@ -4319,11 +4336,12 @@ function Editor({
   }, [rebind, store]);
   const storeAndSave = useCallback(async () => {
     const kept = storeShown();
-    const saved = await store.save();
+    // A version the store declined stays unstored, so Close keeps its recovery record.
+    const saved = (await store.save()) && kept;
     if (saved) {
       unsaved.current = false;
     }
-    return saved && kept;
+    return saved;
   }, [store, storeShown]);
   const change = (next: Draft, word = false, field?: string) => {
     if (pausedNow.current) {
