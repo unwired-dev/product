@@ -31,6 +31,7 @@ import {
   sameDraftAssistanceSource,
   wholeBody,
 } from '@private-email/mail-core/assistance';
+import { draftCommands } from '@private-email/mail-core/commands';
 import {
   addRecipients,
   draftOf,
@@ -76,7 +77,8 @@ import type {
   PageState,
 } from './evaluation-composer-controls.tsx';
 
-import { useCloseGuard } from './command-palette.tsx';
+import { RegisterCommands, useCloseGuard } from './command-palette.tsx';
+import { ComposerActions } from './composer-controls.tsx';
 import {
   BodySlashMenu,
   CapturedAssistance,
@@ -97,7 +99,11 @@ import {
   useSlashMenu,
 } from './composer.tsx';
 import { askInSheet, Button, MenuPresence, ToolbarButton } from './design.tsx';
-import { PageFormatBar, DraftFields } from './evaluation-composer-controls.tsx';
+import {
+  copiesShown,
+  PageFormatBar,
+  DraftFields,
+} from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
   DraftSenderContext,
@@ -212,6 +218,10 @@ function usePageIndentMenu(
     run({ type: 'indent', direction });
   });
 }
+
+// A Command Palette handler while its control is available.
+const offered = (available: boolean, run: () => void) =>
+  available ? run : undefined;
 
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
@@ -850,18 +860,22 @@ function EvaluationEditor({
     finishing(storeAndSave, () => {
       onExpand?.(authored.current.id);
     });
-  const deleteDraft = () =>
-    finishing(async () => {
-      if (
-        await store.discard(() => authored.current.id, {
-          expected: () => stored.current,
-        })
-      ) {
-        return true;
-      }
-      setClosing('discard-blocked');
-      return false;
-    });
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this Discard.
+  // Any failure, including a stopped page or a storage rejection, offers to try discarding again.
+  const deleteDraft = async () => {
+    const deleted = await finishing(() =>
+      store.discard(() => authored.current.id, {
+        expected: () => stored.current,
+      }),
+    );
+    if (!deleted) {
+      setClosing((current) =>
+        current === 'blocked' ? 'discard-blocked' : current,
+      );
+    }
+    return deleted;
+  };
+  // fallow-ignore-end code-duplication
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
   // keeps it open.
   const send = () =>
@@ -1016,6 +1030,18 @@ function EvaluationEditor({
       }}
     />
   );
+  // Discard asks first, from the actions menu and the Command Palette alike.
+  const askDiscard = () => {
+    if (!busy.current) {
+      setClosing('discard');
+    }
+  };
+  const actions = (
+    <ComposerActions
+      disabled={closing === 'saving'}
+      onDiscard={askDiscard}
+    />
+  );
   const sendButton = (
     <Button
       disabled={closing === 'saving'}
@@ -1031,6 +1057,30 @@ function EvaluationEditor({
       ref={root}
       collapsable={false}
       style={[s.fill, { backgroundColor: colors.surfaceContent }]}>
+      {/* The palette offers each Draft control while it is available, with the same handler. */}
+      <RegisterCommands
+        offer={() =>
+          draftCommands(
+            t,
+            { id: draft.id, subject: draft.subject },
+            {
+              send: offered(closing !== 'saving', () => {
+                void send();
+              }),
+              attach: offered(shown !== undefined, () => {
+                void add('files', false);
+              }),
+              copies: offered(
+                !(closing === 'saving' || sending || copiesShown(draft)),
+                () => {
+                  change({ ...authored.current, copies: true });
+                },
+              ),
+              discard: offered(closing !== 'saving', askDiscard),
+            },
+          )
+        }
+      />
       {renderToolbar === undefined ? (
         <View style={s.header}>
           <ToolbarButton
@@ -1062,9 +1112,16 @@ function EvaluationEditor({
               }}
             />
           )}
+          {actions}
         </View>
       ) : (
-        renderToolbar(sender, sendButton)
+        renderToolbar(
+          sender,
+          <>
+            {actions}
+            {sendButton}
+          </>,
+        )
       )}
       <MenuPresence
         open={shown !== undefined}
