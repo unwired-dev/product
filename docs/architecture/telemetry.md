@@ -101,7 +101,8 @@ durable worker polls person deletion status, backing off from one minute to one
 hour, and verifies the profile's absence only after a completed, verified
 deletion record. While no profile has appeared, background polling stops after
 about a day; an absent profile never proves deletion, so the request stays
-pending and the client's status requests keep checking.
+pending and the client's status requests keep checking. Finding the profile, in
+either path, starts background verification polls.
 
 ## Backend health budget
 

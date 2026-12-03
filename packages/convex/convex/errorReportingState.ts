@@ -188,6 +188,7 @@ async function deleteReports({
   if (state.kind === 'pending') {
     await ctx.scheduler.runAfter(5000, internal.errorReporting.pollDeletion, {
       installationId: args.installationId,
+      verifying: false,
     });
   }
   return { status: 200, state };
@@ -288,6 +289,15 @@ export const advanceDeletion = internalMutation({
     if (state !== undefined) {
       await ctx.db.patch('errorReportingInstallations', record._id, { state });
     }
+    // Verification runs in the background even when a status request found the
+    // profile after pending polls stopped.
+    if (state?.kind === 'verifying') {
+      await ctx.scheduler.runAfter(
+        60_000,
+        internal.errorReporting.pollDeletion,
+        { installationId: args.installationId, verifying: true },
+      );
+    }
   },
 });
 
@@ -296,20 +306,39 @@ export const advanceDeletion = internalMutation({
 // still advance it, because an absent profile never proves reports were deleted.
 const pendingPolls = 30;
 
+// The pending chain ends when deletion leaves pending: advanceDeletion starts
+// the verifying chain. A chain scheduled before chains were marked continues.
+function continues(
+  kind: Installation['state']['kind'] | undefined,
+  verifying: boolean | undefined,
+  attempt: number,
+) {
+  if (kind === 'verifying') {
+    return verifying !== false;
+  }
+  return kind === 'pending' && verifying !== true && attempt < pendingPolls;
+}
+
 export const rescheduleDeletion = internalMutation({
-  args: { installationId: v.string(), attempt: v.optional(v.number()) },
+  args: {
+    installationId: v.string(),
+    attempt: v.optional(v.number()),
+    verifying: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const record = await installation(ctx, args.installationId);
     await liveDelivery(ctx, args.installationId);
     const attempt = args.attempt ?? 0;
-    if (
-      record?.state.kind === 'verifying' ||
-      (record?.state.kind === 'pending' && attempt < pendingPolls)
-    ) {
+    const kind = record?.state.kind;
+    if (continues(kind, args.verifying, attempt)) {
       await ctx.scheduler.runAfter(
         Math.min(60_000 * 2 ** attempt, 3_600_000),
         internal.errorReporting.pollDeletion,
-        { installationId: args.installationId, attempt: attempt + 1 },
+        {
+          installationId: args.installationId,
+          attempt: attempt + 1,
+          verifying: kind === 'verifying',
+        },
       );
     }
   },

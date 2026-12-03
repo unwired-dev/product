@@ -343,7 +343,11 @@ async function progressDeletion(
 }
 
 export const pollDeletion = internalAction({
-  args: { installationId: v.string(), attempt: v.optional(v.number()) },
+  args: {
+    installationId: v.string(),
+    attempt: v.optional(v.number()),
+    verifying: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     await progressDeletion(ctx, args.installationId);
     await ctx.runMutation(

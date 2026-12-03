@@ -178,15 +178,12 @@ function evictedCapture(
   };
 }
 
-// Capture fails before the vendor creates a profile, and none ever appears.
-function profileNeverAppears(lookups: string[]) {
-  return async (input: string) => {
-    if (input.includes('/batch/')) {
-      return new Response(null, { status: 503 });
-    }
-    lookups.push(input);
-    return Response.json({ results: [], next: null });
-  };
+// Capture fails before the vendor creates a profile.
+function failedCapture(downstream: ReturnType<typeof provider>) {
+  return async (input: string, init?: RequestInit) =>
+    input.includes('/batch/')
+      ? new Response(null, { status: 503 })
+      : downstream(input, init);
 }
 
 /* oxlint-disable vitest/max-expects -- Each HTTP journey proves a complete privacy or consent transition. */
@@ -469,12 +466,18 @@ describe('anonymous error reporting HTTP capability', () => {
     ).resolves.toHaveLength(0);
   });
 
-  it('stops background deletion polling when a failed first capture never creates a vendor profile', async () => {
+  it('stops background deletion polling without a vendor profile, then verifies one that appears later', async () => {
     expect.hasAssertions();
     configure();
     vi.useFakeTimers();
-    const lookups: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(profileNeverAppears(lookups)));
+    const outbound: string[] = [];
+    const state = {
+      visible: false,
+      deleted: false,
+      verified: false,
+      failDelete: false,
+    };
+    vi.stubGlobal('fetch', vi.fn(failedCapture(provider(state, outbound))));
     const t = createReportingTest(modules);
     await post(t, 'enable');
     await expect(
@@ -485,11 +488,24 @@ describe('anonymous error reporting HTTP capability', () => {
     });
     // Background polls end on their own; before #3334 this loop never finished.
     await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
-    expect(lookups.length).toBeLessThanOrEqual(33);
+    expect(outbound.length).toBeLessThanOrEqual(33);
     // An absent profile never proves deletion, so the request stays pending.
     await expect(body(t, 'status', { generation: 2 })).resolves.toMatchObject({
       status: 'pending',
     });
+    state.visible = true;
+    await expect(body(t, 'status', { generation: 2 })).resolves.toMatchObject({
+      status: 'pending',
+    });
+    expect(state.deleted).toBe(true);
+    state.verified = true;
+    // Verification finishes in the background, without another status request.
+    await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
+    await expect(
+      t.backend.run((ctx) =>
+        ctx.db.query('errorReportingInstallations').first(),
+      ),
+    ).resolves.toMatchObject({ state: { kind: 'complete' } });
   });
 
   it('bounds requests and fails closed without server configuration', async () => {
