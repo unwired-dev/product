@@ -70,7 +70,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 - (NSWindow *)openWindowWithProfile:(NSString *)profile;
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft;
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
-    place:(NSString *)place;
+    place:(NSString *)place link:(NSString *)link;
 @end
 
 @implementation AppDelegate
@@ -96,13 +96,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   self.composerWindows = [NSMutableArray new];
   self.sheets = [NSMutableDictionary new];
   self.sheetParents = [NSMutableDictionary new];
+  // Here, so a link that launches the application arrives too.
+  [[NSAppleEventManager sharedAppleEventManager] setEventHandler:self
+      andSelector:@selector(handleURL:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
   [(Class<UnwiredErrorReporting>)NSClassFromString(@"UnwiredErrorReporting") start];
-  [[NSAppleEventManager sharedAppleEventManager] setEventHandler:self
-      andSelector:@selector(handleGoogleURL:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
   [self installMenus];
   UnwiredInstallComposerFormatting();
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateLanguage:)
@@ -148,9 +149,17 @@ extern "C" void UnwiredInstallComposerFormatting(void);
       complete:^(NSString *result) {}];
 }
 
-- (void)handleGoogleURL:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply
+// A `mailto:` link opens a new Inbox window of the Startup Profile, as File › New Message does with
+// no Inbox window open, and its New Message holds the link's fields; any other URL is a Google
+// sign-in callback.
+- (void)handleURL:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply
 {
   NSString *value = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
+  if ([value.lowercaseString hasPrefix:@"mailto:"]) {
+    [self openWindowWithProfile:nil newMessage:NO draft:nil place:nil link:value];
+    [NSApp activateIgnoringOtherApps:YES];
+    return;
+  }
   NSURL *url = value ? [NSURL URLWithString:value] : nil;
   if (url) [[GIDSignIn sharedInstance] handleURL:url];
 }
@@ -183,7 +192,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   NSString *profile = [state decodeObjectOfClass:NSString.class forKey:@"profile"];
   NSString *place = [state decodeObjectOfClass:NSString.class forKey:@"place"];
   completionHandler(
-      [(AppDelegate *)NSApp.delegate openWindowWithProfile:profile newMessage:NO draft:nil place:place], nil);
+      [(AppDelegate *)NSApp.delegate openWindowWithProfile:profile newMessage:NO draft:nil place:place link:nil], nil);
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app
@@ -221,12 +230,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // opens that Draft.
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
 {
-  return [self openWindowWithProfile:profile newMessage:newMessage draft:draft place:nil];
+  return [self openWindowWithProfile:profile newMessage:newMessage draft:draft place:nil link:nil];
 }
 
-// A restored window keeps the place token AppKit saved; any other gets a new one.
+// A restored window keeps the place token AppKit saved; any other gets a new one. With `link`, a
+// `mailto:` link, its JavaScript starts a Draft holding the link's fields.
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
-    place:(NSString *)place
+    place:(NSString *)place link:(NSString *)link
 {
   self.nextWindowNumber += 1;
   NSString *windowID = [NSString stringWithFormat:@"%lu", (unsigned long)self.nextWindowNumber];
@@ -254,6 +264,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   if (profile != nil) properties[@"profile"] = profile;
   if (newMessage) properties[@"newMessage"] = @YES;
   if (draft != nil) properties[@"draft"] = draft;
+  if (link != nil) properties[@"link"] = link;
   NSView *rootView = [self.reactFactory.rootViewFactory viewWithModuleName:@"UnwiredMail"
       initialProperties:properties];
   NSViewController *content = [NSViewController new];

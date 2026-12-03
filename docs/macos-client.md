@@ -243,6 +243,11 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+The app registers `mailto:`. Opening a `mailto:` link opens a new Inbox window
+of the Startup Profile, whose New Message starts a Draft from the
+[Default Sending Identity](domain/messages-and-delivery.md) holding the link's To, Cc, Bcc,
+Subject and Body; other fields, such as `from`, are ignored, and nothing is
+sent ([#1943](https://github.com/unwired-dev/product/issues/1943)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.

@@ -8,6 +8,7 @@ import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
 import {
   createDrafts,
   draftOf,
+  draftsOf,
   ownerOf,
 } from '@private-email/mail-core/drafts';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -4680,6 +4681,73 @@ describe('mac windows of different Mail Profiles', () => {
       prompt.mockRestore();
       read.mockRestore();
       replaced.restore();
+    }
+  });
+
+  it('starts a Draft from a mailto link in a new window of the Startup Profile (#3438)', async () => {
+    expect.hasAssertions();
+    const { vault, work } = await createTwoProfileRegistration();
+    const store = createRegistration({
+      ...vault,
+      registration: () => vault.registration(),
+    });
+    await store.restore();
+    const { snapshot } = store.getSnapshot();
+    ok(snapshot.kind !== 'signed-out');
+    const owner = snapshot.productAccountId;
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => owner).native,
+      store,
+    );
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      drafts: typeof drafts;
+    }>('../src/registration.ts');
+    jest.replaceProperty(registrationModule, 'registration', store);
+    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    showMailboxes(singleMailbox(inbox, alex));
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
+      Promise.resolve({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Startup Profile is saved.
+        value: key === `startup-profile:${owner}` ? work : null,
+      }),
+    );
+    try {
+      const app = await render(
+        <RegisteredWindow
+          windowId="link"
+          link="mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon"
+        />,
+      );
+      // The Startup Profile's Default Sending Identity sends it, changeable in From.
+      await expect(
+        app.findByRole('button', { name: 'Send from other@example.invalid' }),
+      ).resolves.toBeEnabled();
+      expect(app.getByLabelText('Profile, Work')).toBeVisible();
+      await act(async () => {
+        await drafts.save();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        {
+          from: 'other@example.invalid',
+          to: [{ address: 'maya@example.com' }],
+          cc: [{ address: 'ana@example.com' }],
+          bcc: [],
+          subject: 'Garden plan',
+          body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
+        },
+      ]);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      // The shared store keeps the last choices it read; read the device's again.
+      await act(async () => {
+        await profileChoices.load(owner);
+      });
     }
   });
 

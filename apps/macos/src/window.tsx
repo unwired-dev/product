@@ -54,7 +54,11 @@ import {
 } from './design.tsx';
 import { DraftComposer } from './evaluation-composer.tsx';
 import { FolderChoiceSheet } from './folder-choice.tsx';
-import { BarOffsetContext, createBarOffset } from './inbox-bar.tsx';
+import {
+  BarOffsetContext,
+  createBarOffset,
+  MailLinkContext,
+} from './inbox-bar.tsx';
 import { listWidth } from './inbox-styles.ts';
 import { Inbox } from './inbox.tsx';
 import { OpenMessageContext, ShowOutboxContext } from './invitation.tsx';
@@ -160,6 +164,8 @@ type WindowProps = Readonly<{
   place?: string;
   // Opened by File › New Message, so it starts a Draft once it can.
   newMessage?: boolean;
+  // Opened for a `mailto:` link, so it starts a Draft holding the link's fields once it can.
+  link?: string;
   // Opened for a New Message window's Draft, which its composer opens.
   draft?: string;
 }>;
@@ -836,31 +842,43 @@ export function InboxWindow({
   profile,
   place,
   newMessage,
+  link,
   draft,
 }: WindowProps) {
   const [choice, setChoice] = useState<ProfileChoice>();
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
   const { launch, launched } = useLaunch(draft, profile);
   const { restoring, restored } = usePlaceRestore();
+  // Above the gate, so contents remounted after a lock or a Profile switch never take it again.
+  const waitingLink = useRef(link);
+  const takeLink = useCallback(() => {
+    const taken = waitingLink.current;
+    waitingLink.current = undefined;
+    return taken;
+  }, []);
   // The window's Command Palette stays above the gate, so the account page keeps it.
   return (
     <CommandPaletteProvider
       windowId={windowId}
-      pending={newMessage === true ? 'newMessage' : undefined}>
-      <RegistrationGate>
-        <ProfileWindow
-          windowId={windowId}
-          profile={profile}
-          place={place}
-          restoring={restoring}
-          onRestored={restored}
-          launch={launch}
-          onLaunched={launched}
-          choice={choice}
-          savedChoices={savedChoices}
-          onChoose={setChoice}
-        />
-      </RegistrationGate>
+      pending={
+        newMessage === true || link !== undefined ? 'newMessage' : undefined
+      }>
+      <MailLinkContext value={takeLink}>
+        <RegistrationGate>
+          <ProfileWindow
+            windowId={windowId}
+            profile={profile}
+            place={place}
+            restoring={restoring}
+            onRestored={restored}
+            launch={launch}
+            onLaunched={launched}
+            choice={choice}
+            savedChoices={savedChoices}
+            onChoose={setChoice}
+          />
+        </RegistrationGate>
+      </MailLinkContext>
     </CommandPaletteProvider>
   );
 }

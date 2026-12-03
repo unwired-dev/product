@@ -55,6 +55,7 @@ import {
   withAsset,
   withEditedSignature,
   withIdentitySignature,
+  withMailLink,
   withSender,
   withSignedSender,
 } from '../src/drafts.ts';
@@ -1996,6 +1997,41 @@ describe('entering Draft recipients', () => {
     expect(added.notice).toBeUndefined();
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('reads a mailto link’s recipients, subject and body, and nothing else', () => {
+    expect.hasAssertions();
+    const paragraph = (text: string) => ({
+      kind: 'paragraph' as const,
+      spans: [{ text }],
+    });
+    const signed: Draft = { ...draft, signature: [paragraph('Alex')] };
+    const filled = withMailLink(
+      signed,
+      'MAILTO:maya@example.com,%22Park%2C%20Oliver%22%20%3Coliver@example.com%3E,not%20an%20address' +
+        '?CC=ana@example.com&cc=MAYA@example.com&bcc=sam@example.com' +
+        '&subject=Q4%20plan%0D%0Adraft+v2=final&body=Hi%2C%0D%0A%0D%0Asee%20you%20%EF%BF%BC' +
+        '&from=boss@example.com&in-reply-to=%3Cid@example.com%3E&x=%E0%A4%A&to=%ZZ',
+    );
+    expect(filled).toStrictEqual({
+      ...signed,
+      to: [
+        { address: 'maya@example.com' },
+        { name: 'Park, Oliver', address: 'oliver@example.com' },
+      ],
+      cc: [{ address: 'ana@example.com' }],
+      bcc: [{ address: 'sam@example.com' }],
+      // Invalid text stays for correction, as typed text does.
+      entries: { to: 'not an address' },
+      subject: 'Q4 plan draft+v2=final',
+      body: [
+        paragraph('Hi,'),
+        { kind: 'paragraph', spans: [] },
+        paragraph('see you '),
+      ],
+    });
+    expect(withMailLink(draft, 'mailto:')).toStrictEqual(draft);
+    expect(withMailLink(draft, 'https://example.com')).toBeUndefined();
+  });
 });
 
 describe('storing Drafts', () => {

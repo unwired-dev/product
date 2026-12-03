@@ -2,9 +2,11 @@ import type { ReactNode, RefObject } from 'react';
 
 import { composeCommand } from '@private-email/mail-core/commands';
 import {
+  isEmptyDraft,
   newMessageSender,
   profileOf,
   sendingMailboxes,
+  withMailLink,
 } from '@private-email/mail-core/drafts';
 import { spacing } from '@private-email/mail-core/theme';
 import {
@@ -84,6 +86,12 @@ const styles = StyleSheet.create({
   },
 });
 
+// Takes the `mailto:` link AppKit opened the window for, once: the window's first New Message holds
+// its recipients, subject and body.
+export const MailLinkContext = createContext<() => string | undefined>(
+  () => undefined,
+);
+
 // File › New Message, Command-N, chosen in this window runs `compose`.
 function NewMessageMenuCommand({ compose }: { readonly compose: () => void }) {
   useMenuCommand('newMessage', compose);
@@ -107,6 +115,7 @@ function NewMessageButton({
   const state = useDrafts();
   const navigation = useComposerNavigation();
   const windowProfile = useProfile();
+  const takeLink = use(MailLinkContext);
   const creating = useRef(false);
   const [creatingShown, setCreatingShown] = useState(false);
   if (account === undefined || state.kind === 'closed') {
@@ -129,9 +138,27 @@ function NewMessageButton({
     }
     creating.current = true;
     setCreatingShown(true);
+    const link = takeLink();
     let id: string | undefined = undefined;
     try {
-      id = await navigation.create(store, sender);
+      id = await navigation.create(
+        store,
+        sender,
+        link === undefined
+          ? undefined
+          : {
+              // Never replaces content another editor gave the new Draft meanwhile.
+              prepare: (created) =>
+                store.fill(
+                  created,
+                  (each) =>
+                    isEmptyDraft(each)
+                      ? (withMailLink(each, link) ?? each)
+                      : each,
+                  [],
+                ),
+            },
+      );
     } catch {
       // An unexpected rejection, such as a throwing Draft subscriber, keeps New Message usable.
     }
