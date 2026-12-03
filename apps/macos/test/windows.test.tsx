@@ -2678,9 +2678,6 @@ describe('mac windows over a connected Gmail mailbox', () => {
       const field = second.getByLabelText('Search senders and subjects');
       await fireEvent.changeText(field, 'Lunch');
       await fireEvent.press(
-        second.getByRole('button', { name: 'Search Mail Servers for “Lunch”' }),
-      );
-      await fireEvent.press(
         await second.findByRole('button', { name: /Lunch on Friday/u }),
       );
       expect(second.getByRole('button', { name: 'Archive' })).toBeVisible();
@@ -2690,11 +2687,6 @@ describe('mac windows over a connected Gmail mailbox', () => {
 
       // The other window's cached label does not grant this online result Inbox actions.
       await fireEvent.changeText(field, 'Archived');
-      await fireEvent.press(
-        second.getByRole('button', {
-          name: 'Search Mail Servers for “Archived”',
-        }),
-      );
       await fireEvent.press(
         await second.findByRole('button', { name: /Archived flight/u }),
       );
@@ -2825,14 +2817,14 @@ describe('mac windows over a connected Gmail mailbox', () => {
     await fireEvent.press(await second.findByRole('button', { name: oliver }));
     expect(first.getByText('maya@example.invalid')).toBeVisible();
     expect(second.getByText('oliver@example.invalid')).toBeVisible();
-    // Searching one window does not wait for the shared provider listing.
+    // Searching one window does not wait for the shared provider listing; its mail server search,
+    // held with the listing, claims no matches meanwhile.
     await fireEvent.changeText(
       first.getByLabelText('Search senders and subjects'),
       'No saved match',
     );
-    expect(
-      first.getByText(/^No saved mail in .+ matches “No saved match”\./u),
-    ).toBeVisible();
+    expect(first.getByLabelText('Searching mail servers')).toBeVisible();
+    expect(first.queryByText(/^No saved mail in /u)).toBeNull();
     expect(second.getByRole('button', { name: oliver })).toBeVisible();
     await fireEvent.changeText(
       first.getByLabelText('Search senders and subjects'),
@@ -3639,7 +3631,6 @@ describe('mac windows over a connected Gmail mailbox', () => {
         window.getByLabelText('Search senders and subjects'),
         'Garden',
       );
-      await press('Search Mail Servers for “Garden”');
       const result = 'Oliver Park. Garden plans';
       const found = await window.findByRole('button', { name: result });
       expect(menuSections(contextMenuOf(found))).toStrictEqual([['Pin']]);

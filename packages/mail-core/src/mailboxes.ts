@@ -1359,10 +1359,15 @@ export async function searchGmail<M extends Searchable>(
 const imapSearchScope = (folders: readonly ImapFolder[] | undefined) =>
   folders === undefined ? undefined : JSON.stringify(searchedFolders(folders));
 
+// How long the query must stay unchanged before the mail servers are asked, so typing asks nothing.
+export const onlineSearchPause = 500;
+
 // One view's online search. This composes Promise-returning Inbox actions without another Effect
 // run. Replacing the view's query or scope replaces this store, so an old answer cannot reappear.
-// Only the scope's own ready mailboxes are asked. A result stays listed while its Inbox still
-// holds it, so one the provider confirmed deleted leaves the open search.
+// Only the scope's own ready mailboxes are asked, once the store has been listened to for the
+// pause, and it reads as searching from the start, so nothing claims no matches meanwhile. A
+// result stays listed while its Inbox still holds it, so one the provider confirmed deleted leaves
+// the open search.
 export function createGmailSearch<
   M extends Readonly<{
     id: string;
@@ -1389,12 +1394,14 @@ export function createGmailSearch<
       mailbox.inbox.getSnapshot().kind === 'ready' &&
       mailbox.inbox.searchGmail !== undefined,
   );
+  const available = mailboxes.length > 0 && query !== '';
   const listeners = new Set<() => void>();
   let request = 0;
+  let pause: ReturnType<typeof setTimeout> | undefined = undefined;
   let state: Readonly<{
     searching: boolean;
     found?: OnlineSearch<M & Searchable>;
-  }> = { searching: false };
+  }> = { searching: available };
   const publish = (next: typeof state) => {
     state = next;
     for (const listener of listeners) {
@@ -1422,7 +1429,12 @@ export function createGmailSearch<
     }
   };
   let unwatch: (() => void) | undefined = undefined;
+  const wait = () => {
+    clearTimeout(pause);
+    pause = undefined;
+  };
   const run = async (previous?: OnlineSearch<M & Searchable>) => {
+    wait();
     request += 1;
     const asking = request;
     publish({ searching: true, ...(previous && { found: previous }) });
@@ -1446,11 +1458,15 @@ export function createGmailSearch<
         // A deletion confirmed while nothing listened leaves too.
         prune();
       }
+      if (state.searching && request === 0 && pause === undefined) {
+        pause = setTimeout(() => void run(), onlineSearchPause);
+      }
       return () => {
         listeners.delete(listener);
         if (listeners.size === 0) {
           unwatch?.();
           unwatch = undefined;
+          wait();
         }
       };
     },
@@ -1467,10 +1483,11 @@ export function createGmailSearch<
           folders[index] ===
             imapSearchScope(next[index]?.inbox.getSnapshot().folders),
       ),
-    available: mailboxes.length > 0 && query !== '',
+    available,
     search: () => run(),
     more: () => (state.found === undefined ? undefined : run(state.found)),
     forget: () => {
+      wait();
       request += 1;
       publish({ searching: false });
     },

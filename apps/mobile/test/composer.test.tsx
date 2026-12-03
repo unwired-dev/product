@@ -3334,7 +3334,6 @@ describe('composing Drafts', () => {
     expect(
       screen.queryByRole('button', { name: draftName }),
     ).not.toBeOnTheScreen();
-    await press('Search Mail Servers for “Synthetic message 0”');
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeOnTheScreen();
@@ -9326,7 +9325,6 @@ describe('replying to and forwarding from the reader', () => {
       await screen.findByLabelText('Search senders and subjects'),
       'Archived plans',
     );
-    await press('Search Mail Servers for “Archived plans”');
     await expect(
       screen.findByText('Shall we meet on Friday?'),
     ).resolves.toBeOnTheScreen();

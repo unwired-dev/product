@@ -365,8 +365,8 @@ const savedStatus = (t: Translate, saved: boolean | undefined) => {
   return saved ? t('search.saved') : t('search.download');
 };
 
-// Gmail's own search, asked for explicitly below the results saved on this device, which it never
-// replaces. Each mailbox that Gmail could not search says why.
+// Gmail's own search, asked once typing pauses, below the results saved on this device, which it
+// never replaces. Each mailbox that Gmail could not search says why.
 // A mail server search that failed, left IMAP folders out or has another page has not answered
 // whether nothing matches.
 const searchIncomplete = (search: ReturnType<typeof useGmailSearch>) =>
@@ -385,20 +385,8 @@ function OnlineResults({
   const colors = usePalette();
   const { t } = useLocalization();
   const { found, searching } = search;
-  if (!search.available) {
+  if (!search.available || (found === undefined && !searching)) {
     return null;
-  }
-  if (found === undefined && !searching) {
-    return (
-      <View style={styles.noticeAction}>
-        <Action
-          label={t('search.online', { query })}
-          onPress={() => {
-            void search.search();
-          }}
-        />
-      </View>
-    );
   }
   return (
     <View>
@@ -574,7 +562,7 @@ function statusOf(
     signIn,
   }: Readonly<{
     unread: number;
-    // An explicit online search that found a mail server unreachable.
+    // An online search that found a mail server unreachable.
     searchOffline: boolean;
     // The chosen connection while it waits for authorization, whose unread mail is unknown.
     waiting: Readonly<{ provider: MailProvider }> | undefined;
@@ -682,7 +670,7 @@ const hasNoMail = ({
 }: Readonly<{ ready: boolean; syncing: boolean; count: number }>) =>
   ready && !syncing && count === 0;
 
-// A mail server an explicit online search could not reach, which the subtitle reports as Offline.
+// A mail server the online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
   search.found?.failures.some(({ reason }) => reason === 'offline') === true;
 

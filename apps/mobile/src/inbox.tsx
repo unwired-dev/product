@@ -586,7 +586,7 @@ function statusOf(
     signIn,
   }: Readonly<{
     unread: number;
-    // An explicit online search that found a mail server unreachable.
+    // An online search that found a mail server unreachable.
     searchOffline: boolean;
     // The chosen connection while it waits for authorization, whose unread mail is unknown.
     waiting: Readonly<{ provider: MailProvider }> | undefined;
@@ -812,7 +812,7 @@ function EmptyInbox({
   );
 }
 
-// A mail server an explicit online search could not reach, which the subtitle reports as Offline.
+// A mail server the online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
   search.found?.failures.some(({ reason }) => reason === 'offline') === true;
 
@@ -1495,7 +1495,7 @@ export function Inbox({
             ref={list}
             accessibilityLabel={t('inbox.messages')}
             automaticallyAdjustKeyboardInsets
-            // One tap on a result or Search Mail Servers acts while the search field has focus (#2549).
+            // One tap on a result or a mail server search action acts while the search field has focus (#2549).
             keyboardShouldPersistTaps="handled"
             maintainVisibleContentPosition={keepPosition}
             onScrollBeginDrag={() => {

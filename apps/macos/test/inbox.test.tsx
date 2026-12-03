@@ -296,10 +296,9 @@ describe('message list', () => {
       ).toBeVisible();
       // A mail server search that fails gives no answer, so No Results makes way for the failure.
       gmail.fail({ status: 404 });
-      await fireEvent.press(
-        screen.getByRole('button', {
-          name: 'Search Mail Servers for “no such trip”',
-        }),
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'no such flight',
       );
       await expect(
         screen.findByRole('button', { name: 'Try Again' }),
@@ -711,11 +710,6 @@ describe('message list', () => {
       );
       // Gmail answers the search with Not Found, a failure the app can't name.
       gmail.fail({ status: 404 });
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Search Mail Servers for “Saved”',
-        }),
-      );
       await expect(
         screen.findByText(
           'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',

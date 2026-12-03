@@ -14,6 +14,7 @@ import {
   mailboxSidebar,
   matchedRanges,
   messageDateSections,
+  onlineSearchPause,
   searchGmail,
   searchMessages,
 } from '../src/mailboxes.ts';
@@ -648,6 +649,57 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(otherInbox.getSnapshot().kind).toBe('loading');
     await otherInbox.readMessage(otherMatch);
     expect(otherInbox.messageBody(otherMatch)).toBeUndefined();
+  });
+
+  it('asks the mail servers once the query stays unchanged for the pause, and never for a query replaced or closed before it', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    gmail.alex.deliver({ subject: 'Invoice', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const asked = () =>
+      [...gmail.alex.requests, ...gmail.other.requests].flatMap(({ query }) =>
+        query.getAll('q'),
+      );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // A query still being typed reads as searching, so nothing claims no matches yet.
+      const typing = createGmailSearch(shown, 'inv', everything);
+      const stopTyping = typing.subscribe(() => undefined);
+      expect(typing.getSnapshot()).toStrictEqual({ searching: true });
+      await vi.advanceTimersByTimeAsync(onlineSearchPause - 1);
+      // The next keystroke replaces that search before its pause ends.
+      stopTyping();
+      typing.forget();
+      const typed = createGmailSearch(shown, 'invoice', everything);
+      const answered = Promise.withResolvers<undefined>();
+      typed.subscribe(() => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Resolves on the answer only.
+        if (typed.getSnapshot().found !== undefined) {
+          answered.resolve(undefined);
+        }
+      });
+      await vi.advanceTimersByTimeAsync(onlineSearchPause - 1);
+      expect(asked()).toStrictEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await answered.promise;
+      expect(asked()).toStrictEqual(['invoice', 'invoice']);
+      expect(typed.getSnapshot()).toMatchObject({
+        searching: false,
+        found: {
+          query: 'invoice',
+          results: [{ message: { subject: 'Invoice' } }],
+        },
+      });
+      // Closing search before the pause ends asks nothing.
+      const closed = createGmailSearch(shown, 'closed', everything);
+      closed.subscribe(() => undefined)();
+      closed.forget();
+      await vi.advanceTimersByTimeAsync(onlineSearchPause * 2);
+      expect(asked()).toStrictEqual(['invoice', 'invoice']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('drops a result Gmail confirmed deleted from an open search, keeping the rest in order with their next page', async () => {

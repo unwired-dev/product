@@ -580,7 +580,7 @@ reader offers each one that applies:
 
 ## Online search
 
-When asked, below the results saved on this device, the server searches the text of the
+Once typing pauses, below the results saved on this device, the server searches the text of the
 Inbox and the connection's other selectable folders: folders with a declared role first,
 then the rest in listing order, leaving out Trash and Spam, including chosen ones, as Gmail's search does. One
 search covers up to 50 folders and the newest 50 matches of each, and says when folders

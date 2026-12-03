@@ -154,12 +154,12 @@ toolbar's integrated search field, [#1534](https://github.com/unwired-dev/produc
 matches the **Durable Message Metadata** already in each mailbox's encrypted cache:
 the sender's name and address and the subject. Every word of the query must appear
 in one of them, ignoring case and accents, so `cafe oliver` finds Oliver's
-`Café on Saturday`. Search asks Gmail nothing and needs no network, so it also works
+`Café on Saturday`. Matching saved mail asks Gmail nothing and needs no network, so it also works
 in a [Saved Gmail Inbox](#mailbox-sync-status) during an outage; no search index
 leaves the device or reaches Convex. It covers the Inbox messages each mailbox lists:
 the newest 200 and the older ones scrolling has revealed from
 [downloaded history](#historical-metadata-backfill). Other mail is reached by
-[searching Gmail online](#searching-gmail-online).
+[searching Gmail online](#searching-gmail-online), which follows once typing pauses.
 
 - **Search mode.** On iPhone and iPad, focusing the field opens search: the Inbox's
   heading and rows give way to an empty list until a query is typed, and **Close Search**
@@ -251,10 +251,14 @@ attachments and VIP senders — so they are not offered.
 ## Searching Gmail online
 
 [#609](https://github.com/unwired-dev/product/issues/609) adds Gmail's own full-text
-search below the saved results. Typing never asks Gmail; once there is a query,
-**Search Mail Servers for “…”** sends it to Gmail unchanged, with Gmail's search semantics
+search below the saved results, without a second step
+([#3432](https://github.com/unwired-dev/product/issues/3432), ADR 0077 decision 9). Each
+keystroke asks Gmail nothing; once the query has stayed unchanged for half a second, it is
+sent to Gmail unchanged, with Gmail's search semantics
 and operators, for each Gmail mailbox in the [chosen view](#gmail-mailboxes): one
-mailbox, or every mailbox under **All Inboxes**. On iPhone and iPad it, **More from Mail
+mailbox, or every mailbox under **All Inboxes**. From the first keystroke until the
+mail servers answer, the search reads as Searching, so No Results never shows before
+their answer. Closing search before the pause asks nothing. On iPhone and iPad **More from Mail
 Servers** and **Try Again** are system buttons
 ([#3169](https://github.com/unwired-dev/product/issues/3169)). The API search excludes spam and trash, including the bodies and mail that left the Inbox.
 
@@ -289,7 +293,7 @@ Servers** and **Try Again** are system buttons
   **More from Mail Servers** until **Try Again** or a new search asks it again.
 - **Stale requests.** An answer belongs to the query and the mailboxes' Inboxes it
   was asked of. Changing the query or view, a removed or changed mailbox, or another
-  Product Account leaves it unshown until Gmail is asked again, and a reply for an
+  Product Account leaves it unshown and asks Gmail again after the pause, and a reply for an
   Inbox that closed or locked meanwhile is dropped. Locking a mailbox also discards
   the view's earlier online rows. A slower reply for an earlier request never
   replaces a later one. The request itself runs to completion; only its answer is
