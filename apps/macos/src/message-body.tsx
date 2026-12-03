@@ -61,7 +61,7 @@ import {
   SFSymbol,
 } from './design.tsx';
 import { InvitationCard } from './invitation.tsx';
-import { useLocalization, useMessageDateFormats } from './localization.ts';
+import { useLocalization } from './localization.ts';
 import { useProviderName } from './mailbox.tsx';
 import { styles } from './message-body-styles.ts';
 import { useOffersPrint } from './message-print.tsx';
@@ -1317,29 +1317,6 @@ export function MessageBody({
     inbox.messageBody(id, reader),
   );
   const confirm = use(LinkConfirmationContext);
-  const dates = useMessageDateFormats();
-  // The loaded body is what Print… prints, under the reader's header.
-  const presentation = body?.kind === 'ready' ? body.presentation : undefined;
-  // Keyed by value: the reader passes a new `message` object on every render.
-  const { name, address, receivedAt } = message ?? {};
-  const printed = useMemo(
-    () =>
-      presentation === undefined ||
-      name === undefined ||
-      address === undefined ||
-      receivedAt === undefined
-        ? undefined
-        : {
-            subject: subject ?? '',
-            sender: name,
-            address,
-            date: dates.full.format(new Date(receivedAt)),
-            presentation,
-          },
-    [presentation, subject, name, address, receivedAt, dates],
-  );
-  const printAnchor = useRef<View>(null);
-  useOffersPrint(printed, printAnchor);
   // The message this reader shows, cleared as soon as it changes or closes, so input queued for a
   // previous message is recognized before any passive cleanup runs.
   const showing = useRef<{
@@ -1352,6 +1329,16 @@ export function MessageBody({
       showing.current = undefined;
     };
   }, [inbox, id]);
+  const printAnchor = useRef<View>(null);
+  useOffersPrint({
+    body,
+    subject,
+    message,
+    anchor: printAnchor,
+    showing,
+    inbox,
+    id,
+  });
   useEffect(() => {
     const release = inbox.retainMessage(id, reader);
     void inbox.readMessage(id);

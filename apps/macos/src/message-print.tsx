@@ -10,11 +10,11 @@ import type { PopUpItem } from './composer-controls.tsx';
 
 import { useMenuCommand, useWindowIdentifier } from './command-palette.tsx';
 import { askInSheet } from './design.tsx';
-import { useLocalization } from './localization.ts';
+import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { windowHost } from './settings-window-client.ts';
 
 // The open message as its printed page carries it: the reader's header, then its body.
-export type PrintedMessage = Readonly<{
+type PrintedMessage = Readonly<{
   subject: string;
   sender: string;
   address: string;
@@ -37,7 +37,7 @@ const font = 'font-family:-apple-system,system-ui,sans-serif';
 // The printed page: the subject, the sender's name and address, the date, then the body as the
 // reader shows it. Formatted mail keeps its sanitized document and policy, so only the remote
 // images the reader already shows, held as data, appear; plain text loads nothing at all.
-export function printDocument(
+function printDocument(
   message: PrintedMessage,
   imageNotLoaded: string,
 ): string {
@@ -65,10 +65,12 @@ export function printDocument(
   );
 }
 
-// The open message the reader can print, and the view a failure is explained on.
+// The open message the reader can print, the view a failure is explained on, and whether the
+// reader still shows that message.
 type Printable = Readonly<{
   message: PrintedMessage;
   anchor: RefObject<View | null>;
+  current: () => boolean;
 }>;
 
 const OneMessagePrint = createContext<
@@ -94,7 +96,12 @@ export function MessagePrintScope({
   const printing = useRef(false);
   const print = () => {
     const host = windowHost();
-    if (printable === undefined || host === null || printing.current) {
+    if (
+      printable === undefined ||
+      !printable.current() ||
+      host === null ||
+      printing.current
+    ) {
       return;
     }
     printing.current = true;
@@ -145,21 +152,75 @@ export function OutsideMessagePrint({
   return <OneMessagePrint value={undefined}>{children}</OneMessagePrint>;
 }
 
-// Offers the open message for printing while `message` is given; `anchor` is in its window.
-export function useOffersPrint(
-  message: PrintedMessage | undefined,
-  anchor: RefObject<View | null>,
-) {
+// Offers the reader's open message for printing once its body has loaded and its sender is known.
+// `showing` holds what the reader shows, so a Print… queued before another message opened prints
+// nothing.
+export function useOffersPrint({
+  body,
+  subject,
+  message,
+  anchor,
+  showing,
+  inbox,
+  id,
+}: Readonly<{
+  body:
+    | (Readonly<{ kind: string }> &
+        Partial<Readonly<{ presentation: MessagePresentation }>>)
+    | undefined;
+  subject: string | undefined;
+  message:
+    | (Partial<Readonly<{ name: string; address: string }>> &
+        Readonly<{ receivedAt: number }>)
+    | undefined;
+  anchor: RefObject<View | null>;
+  showing: RefObject<Readonly<{ inbox: unknown; id: string }> | undefined>;
+  inbox: unknown;
+  id: string;
+}>) {
   const setPrintable = use(OneMessagePrint)?.setPrintable;
+  const dates = useMessageDateFormats();
+  const presentation = body?.kind === 'ready' ? body.presentation : undefined;
+  // Keyed by value: the reader passes a new `message` object on every render.
+  const { name, address, receivedAt } = message ?? {};
   useEffect(() => {
-    if (message === undefined || setPrintable === undefined) {
+    if (
+      setPrintable === undefined ||
+      presentation === undefined ||
+      name === undefined ||
+      address === undefined ||
+      receivedAt === undefined
+    ) {
       return undefined;
     }
-    setPrintable({ message, anchor });
+    setPrintable({
+      message: {
+        subject: subject ?? '',
+        sender: name,
+        address,
+        date: dates.full.format(new Date(receivedAt)),
+        presentation,
+      },
+      anchor,
+      current: () =>
+        showing.current?.inbox === inbox && showing.current?.id === id,
+    });
     return () => {
       setPrintable(undefined);
     };
-  }, [message, anchor, setPrintable]);
+  }, [
+    setPrintable,
+    presentation,
+    subject,
+    name,
+    address,
+    receivedAt,
+    dates,
+    anchor,
+    showing,
+    inbox,
+    id,
+  ]);
 }
 
 // More's Print…, dimmed until the open message's body has loaded.

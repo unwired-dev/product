@@ -177,9 +177,10 @@ static NSMutableSet<UnwiredMessagePrint *> *openPrints(void)
   [self finish:[NSError errorWithDomain:WKErrorDomain code:WKErrorWebContentProcessTerminated userInfo:nil]];
 }
 
+// WebKit prints on its own thread, where AppKit may call this.
 - (void)printOperationDidRun:(NSPrintOperation *)operation success:(BOOL)success contextInfo:(void *)contextInfo
 {
-  [self finish:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{ [self finish:nil]; });
 }
 
 - (void)finish:(NSError *)error
