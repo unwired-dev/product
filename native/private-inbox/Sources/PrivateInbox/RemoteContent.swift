@@ -260,15 +260,24 @@ enum RemoteAddress {
   }
 
   static func resolve(_ host: String) async throws -> [IPAddress] {
+    try await resolve(host, with: resolveSynchronously)
+  }
+
+  static func resolve(
+    _ host: String, with lookup: @escaping @Sendable (String) throws -> [IPAddress]
+  ) async throws -> [IPAddress] {
     let resolution = Resolution()
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        resolution.start(continuation, host: host)
+        resolution.start(continuation, host: host, lookup: lookup)
       }
     } onCancel: {
       resolution.cancel()
     }
   }
+
+  private static let lookups = DispatchQueue(
+    label: "dev.unwired.remote-content.lookup", qos: .userInitiated, attributes: .concurrent)
 
   // getaddrinfo may finish after cancellation; its result cannot start a connection then.
   private final class Resolution: @unchecked Sendable {
@@ -276,7 +285,10 @@ enum RemoteAddress {
     private var continuation: CheckedContinuation<[IPAddress], any Error>?
     private var cancelled = false
 
-    func start(_ continuation: CheckedContinuation<[IPAddress], any Error>, host: String) {
+    func start(
+      _ continuation: CheckedContinuation<[IPAddress], any Error>, host: String,
+      lookup: @escaping @Sendable (String) throws -> [IPAddress]
+    ) {
       let stopped = lock.withLock {
         if cancelled { return true }
         self.continuation = continuation
@@ -286,9 +298,8 @@ enum RemoteAddress {
         continuation.resume(throwing: CancellationError())
         return
       }
-      Task.detached(priority: .userInitiated) {
-        self.finish(Result { try RemoteAddress.resolveSynchronously(host) })
-      }
+      // getaddrinfo blocks its thread, so it stays off the Swift concurrency pool.
+      RemoteAddress.lookups.async { self.finish(Result { try lookup(host) }) }
     }
 
     func cancel() {
@@ -342,11 +353,10 @@ struct RemoteTransport: Sendable {
   var verifyDate: Date?
   var timeout: Duration = .seconds(30)
   var budget: RemoteContentBudget?
+  var evaluateTrust: @Sendable (SecTrust) -> Bool = { SecTrustEvaluateWithError($0, nil) }
 
   func exchange(_ destination: RemoteContentFetcher.Destination) async throws -> Data {
-    try Task.checkCancellation()
     try budget?.checkDeadline()
-    let queue = DispatchQueue(label: "dev.unwired.remote-content")
     let tls = NWProtocolTLS.Options()
     let security = tls.securityProtocolOptions
     sec_protocol_options_set_tls_server_name(security, destination.host)
@@ -354,6 +364,8 @@ struct RemoteTransport: Sendable {
     sec_protocol_options_add_tls_application_protocol(security, "http/1.1")
     let anchors = anchors
     let verifyDate = verifyDate
+    let evaluateTrust = evaluateTrust
+    // Trust evaluation can block, so it runs apart from the queue that times the exchange out.
     sec_protocol_options_set_verify_block(
       security,
       { _, trust, complete in
@@ -361,8 +373,8 @@ struct RemoteTransport: Sendable {
         SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, destination.host as CFString))
         if !anchors.isEmpty { SecTrustSetAnchorCertificates(trust, anchors as CFArray) }
         if let verifyDate { SecTrustSetVerifyDate(trust, verifyDate as CFDate) }
-        complete(SecTrustEvaluateWithError(trust, nil))
-      }, queue)
+        complete(evaluateTrust(trust))
+      }, DispatchQueue(label: "dev.unwired.remote-content.trust"))
     let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
     parameters.preferNoProxies = true
     guard let port = NWEndpoint.Port(rawValue: destination.port) else {
@@ -373,37 +385,27 @@ struct RemoteTransport: Sendable {
       ?? .ipv6(destination.address as! IPv6Address)
     let connection = NWConnection(to: .hostPort(host: host, port: port), using: parameters)
     let exchange = Exchange(connection: connection, request: destination.request, budget: budget)
-    return try await withThrowingTaskGroup(of: Data.self) { group in
-      group.addTask {
-        try await withTaskCancellationHandler {
-          try await withCheckedThrowingContinuation { exchange.start($0, queue: queue) }
-        } onCancel: {
-          connection.cancel()
-        }
-      }
-      group.addTask {
-        try await Task.sleep(for: min(timeout, budget?.timeLeft ?? timeout))
-        throw queue.sync { exchange.sent } ? RemoteContentError.unanswered : .unavailable
-      }
-      defer {
-        group.cancelAll()
-        connection.cancel()
-      }
-      guard let data = try await group.next() else { throw RemoteContentError.unavailable }
-      return data
+    let limit = min(timeout, budget?.timeLeft ?? timeout)
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { exchange.start($0, timeout: limit) }
+    } onCancel: {
+      exchange.cancel()
     }
   }
 
   // Sends the request once ready and reads until the server closes, refusing an oversized reply.
+  // Startup, cancellation, the timeout and every connection event run on one serial queue.
   private final class Exchange: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "dev.unwired.remote-content")
     private let connection: NWConnection
     private let request: Data
     private let budget: RemoteContentBudget?
     private let limit = RemoteContentFetcher.byteLimit + RemoteContentFetcher.headerLimit + 64 * 1024
     private var received = Data()
     private var continuation: CheckedContinuation<Data, any Error>?
-    // Whether request bytes may have left; read on the exchange's queue.
-    private(set) var sent = false
+    // Whether request bytes may have left.
+    private var sent = false
+    private var cancelled = false
 
     init(connection: NWConnection, request: Data, budget: RemoteContentBudget?) {
       self.connection = connection
@@ -411,9 +413,26 @@ struct RemoteTransport: Sendable {
       self.budget = budget
     }
 
-    // Runs on the exchange's serial queue only.
-    func start(_ continuation: CheckedContinuation<Data, any Error>, queue: DispatchQueue) {
-      self.continuation = continuation
+    func start(_ continuation: CheckedContinuation<Data, any Error>, timeout: Duration) {
+      queue.async { [self] in
+        // Cancellation can arrive before startup; the continuation still resumes.
+        guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
+        self.continuation = continuation
+        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(timeout / .nanoseconds(1)))) {
+          [weak self] in self?.finish(.failure(RemoteContentError.unavailable))
+        }
+        begin()
+      }
+    }
+
+    func cancel() {
+      queue.async { [self] in
+        cancelled = true
+        finish(.failure(CancellationError()))
+      }
+    }
+
+    private func begin() {
       connection.stateUpdateHandler = { [self] state in
         switch state {
         case .ready:

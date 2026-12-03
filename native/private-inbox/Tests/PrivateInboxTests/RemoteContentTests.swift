@@ -330,6 +330,82 @@ extension PrivateInboxTests {
     #expect(silent.requests.count == 1)
   }
 
+  // An exchange cancelled before its connection starts still settles, sending nothing.
+  @Test(.timeLimit(.minutes(1))) func remoteContentExchangeCancelledBeforeStartupSettles()
+    async throws
+  {
+    let server = try ImageServer(answers: false)
+    defer { server.stop() }
+    let destination = Self.loopbackDestination(port: try await server.start())
+    let exchange = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await RemoteTransport(timeout: .seconds(30)).exchange(destination)
+    }
+    await #expect(throws: CancellationError.self) { try await exchange.value }
+    #expect(server.requests.isEmpty)
+  }
+
+  // Trust evaluation that stalls delays neither the exchange's timeout nor its cancellation.
+  @Test func remoteContentExchangeStopsWhileTrustEvaluationStalls() async throws {
+    let server = try ImageServer()
+    defer { server.stop() }
+    let destination = Self.loopbackDestination(port: try await server.start())
+    let (evaluating, entered) = AsyncStream.makeStream(of: Void.self)
+    let release = DispatchSemaphore(value: 0)
+    defer { (0..<2).forEach { _ in release.signal() } }
+    let stalled: @Sendable (SecTrust) -> Bool = { _ in
+      entered.yield()
+      _ = release.wait(timeout: .now() + 10)
+      return false
+    }
+    let clock = ContinuousClock()
+    var started = clock.now
+    await #expect(throws: RemoteContentError.unavailable) {
+      try await RemoteTransport(timeout: .milliseconds(300), evaluateTrust: stalled)
+        .exchange(destination)
+    }
+    #expect(started.duration(to: clock.now) < .seconds(3))
+    var stalls = evaluating.makeAsyncIterator()
+    await stalls.next()
+    let exchange = Task {
+      try await RemoteTransport(timeout: .seconds(30), evaluateTrust: stalled).exchange(destination)
+    }
+    await stalls.next()
+    started = clock.now
+    exchange.cancel()
+    await #expect(throws: CancellationError.self) { try await exchange.value }
+    #expect(started.duration(to: clock.now) < .seconds(3))
+  }
+
+  // Lookups block their thread, so more of them than the Swift concurrency pool has threads can
+  // all wait at once.
+  @Test func remoteContentResolvesConcurrently() async throws {
+    let count = ProcessInfo.processInfo.activeProcessorCount + 2
+    let arrivals = OSAllocatedUnfairLock(initialState: 0)
+    let lookup: @Sendable (String) throws -> [IPAddress] = { _ in
+      arrivals.withLock { $0 += 1 }
+      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      while arrivals.withLock({ $0 }) < count {
+        guard ContinuousClock.now < deadline else { throw RemoteContentError.unavailable }
+        usleep(1000)
+      }
+      return [IPv4Address("8.8.8.8")!]
+    }
+    try await withThrowingTaskGroup(of: [IPAddress].self) { group in
+      for _ in 0..<count {
+        group.addTask { try await RemoteAddress.resolve("images.test", with: lookup) }
+      }
+      for try await addresses in group { #expect(addresses.count == 1) }
+    }
+  }
+
+  static func loopbackDestination(port: UInt16) -> RemoteContentFetcher.Destination {
+    RemoteContentFetcher.Destination(
+      address: IPv4Address("127.0.0.1")!, host: "images.test", port: port,
+      request: Data(
+        RemoteContentFetcher.imageRequest(target: "/pixel.png", authority: "images.test").utf8))
+  }
+
   // Entries are sealed to their account, mailbox, message and destination; least recently shown
   // entries go first, displayed resources stay, and clearing or removing the mailbox deletes them.
   @Test @MainActor func authorizedRemoteContentCacheIsScopedAndBounded() async throws {
