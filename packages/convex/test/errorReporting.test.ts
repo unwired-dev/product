@@ -4,8 +4,6 @@ import { createReportingTest } from '@private-email/convex/testing';
 import * as Predicate from 'effect/Predicate';
 import * as Schema from 'effect/Schema';
 
-import { internal } from '../convex/_generated/api.js';
-
 const modules = import.meta.glob('../convex/**/*.ts');
 const identity = {
   installationId: '12345678-1234-4123-8123-123456789abc',
@@ -449,9 +447,7 @@ describe('anonymous error reporting HTTP capability', () => {
     await vi.advanceTimersByTimeAsync(31 * 60_000 + 1);
     void post(t, 'capture', { reports: [report()], metadata });
     await entered.promise;
-    await t.backend.mutation(internal.errorReportingState.releaseDelivery, {
-      leaseId: legacy,
-    });
+    await t.releaseDelivery(legacy);
     // The stalled capture's own lease survives the old lease's release.
     await expect(
       status(t, 'capture', { reports: [report()], metadata }),

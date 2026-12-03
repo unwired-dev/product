@@ -1,5 +1,7 @@
 import { convexTest } from 'convex-test';
 
+import type { Id } from './convex/_generated/dataModel.js';
+
 import { internal } from './convex/_generated/api.js';
 import schema from './convex/schema.js';
 
@@ -14,5 +16,9 @@ export function createReportingTest(
       backend.mutation(internal.errorReportingState.scheduleServiceHealth, {}),
     captureServiceHealth: () =>
       backend.action(internal.errorReporting.captureServiceHealth, {}),
+    releaseDelivery: (leaseId: Id<'errorReportingDeliveries'>) =>
+      backend.mutation(internal.errorReportingState.releaseDelivery, {
+        leaseId,
+      }),
   };
 }
