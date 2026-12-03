@@ -50,6 +50,10 @@ frozen pipelines run, not how good they are.
 
 ## Method
 
+The spike's code was removed in [#2516](https://github.com/unwired-dev/product/issues/2516).
+The commands, scripts and scenario below exist at revision
+`005ce243025d04fa69ddf86969be89327555e1a2`; check it out to rerun them.
+
 The app bundles the compiled models (2.2 GB for all four candidates in both
 precisions) and runs them through a first-party Swift runner on the system Core ML
 framework, called from the page through a React Native bridge. The tokenizer,
