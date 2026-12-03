@@ -76,7 +76,21 @@ diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponen
 index d229217..6174c30 100644
 --- a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
-@@ -1203,7 +1203,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -484,7 +484,13 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+ 
+   if (_mostRecentEventCount == _state->getData().mostRecentEventCount) {
+     _comingFromJS = YES;
++    NSAttributedString *shown = [_backedTextInputView.attributedText copy];
+     [self _setAttributedString:RCTNSAttributedStringFromAttributedStringBox(data.attributedStringBox)];
++    // Fabric measured the text shown before. Once the text view takes the text JS set, report it,
++    // so the input is measured again at its new height.
++    if (![shown isEqualToAttributedString:_backedTextInputView.attributedText]) {
++      [self _updateState];
++    }
+     _comingFromJS = NO;
+   }
+ }
+@@ -1203,7 +1209,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
    if (!_state) {
      return;
    }
@@ -87,7 +101,7 @@ index d229217..6174c30 100644
    auto data = _state->getData();
    _lastStringStateWasUpdatedWith = attributedString;
    data.attributedStringBox = RCTAttributedStringBoxFromNSAttributedString(attributedString);
-@@ -1297,6 +1299,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -1297,6 +1305,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
      NSInteger newOffset = _backedTextInputView.attributedText.length - offsetFromEnd;
      [_backedTextInputView setSelectedTextRange:NSMakeRange(newOffset, 0)
                                        notifyDelegate:YES];
@@ -179,27 +193,6 @@ index 4d3f18b..ac56212 100644
  - (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
  {
    if ([commandName isEqualToString:@"focus"]) {
-diff --git a/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h b/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
-index 984db27..8efe9a6 100644
---- a/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
-+++ b/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
-@@ -192,6 +192,16 @@ class BaseTextInputShadowNode
-             layoutContext.fontSizeMultiplier;
-     if (meaningfulState) {
-       const auto &stateData = BaseShadowNode::getStateData();
-+      // Text set from JS reaches the state only in `layout`, after this measure, so measure the
-+      // new text the native view will apply: JS has seen its latest edit and the characters differ.
-+      auto reactTreeAttributedString = getAttributedString(layoutContext);
-+      if (BaseShadowNode::getConcreteProps().mostRecentEventCount == stateData.mostRecentEventCount &&
-+          stateData.reactTreeAttributedString.getString() != reactTreeAttributedString.getString()) {
-+        if (reactTreeAttributedString.isEmpty()) {
-+          reactTreeAttributedString = getPlaceholderAttributedString(layoutContext);
-+        }
-+        return AttributedStringBox{reactTreeAttributedString};
-+      }
-       auto attributedStringBox = stateData.attributedStringBox;
-       if (attributedStringBox.getMode() == AttributedStringBox::Mode::OpaquePointer ||
-           !attributedStringBox.getValue().isEmpty()) {
 diff --git a/ReactCommon/react/renderer/components/view/platform/macos/react/renderer/components/view/HostPlatformViewEventEmitter.cpp b/ReactCommon/react/renderer/components/view/platform/macos/react/renderer/components/view/HostPlatformViewEventEmitter.cpp
 index 8e0d0d7..e17f21e 100644
 --- a/ReactCommon/react/renderer/components/view/platform/macos/react/renderer/components/view/HostPlatformViewEventEmitter.cpp
