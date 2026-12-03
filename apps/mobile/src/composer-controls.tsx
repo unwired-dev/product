@@ -50,7 +50,7 @@ import {
   spacing,
   typography,
 } from '@private-email/mail-core/theme';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   Platform,
@@ -63,6 +63,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { InSheet } from './command-palette.tsx';
 import {
   GlassPanel,
   MenuButton,
@@ -802,7 +803,10 @@ export function FormatPanel({
       shown.remove();
     };
   }, [linking, onHide, open]);
-  const insets = useSafeAreaInsets();
+  // The iPhone sheet's composer ends at the screen's bottom edge; the in-window composer's ends
+  // above the bottom inset.
+  const { bottom } = useSafeAreaInsets();
+  const inset = use(InSheet) ? 0 : bottom;
   const rowFill = { backgroundColor: colors.fillQuiet };
   const blockChoice = ([
     value,
@@ -835,7 +839,7 @@ export function FormatPanel({
     <GlassPanel
       open={open}
       // The panel takes the keyboard's place, 8pt from the screen's bottom edge.
-      style={[styles.formatPanel, { marginBottom: spacing.s - insets.bottom }]}
+      style={[styles.formatPanel, { marginBottom: spacing.s - inset }]}
       cornerRadius={radius.formatPanel}>
       <View
         accessibilityLabel={t('drafts.formatting')}
