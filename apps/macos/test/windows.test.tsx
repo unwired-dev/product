@@ -2600,6 +2600,9 @@ describe('mac windows over a connected Gmail mailbox', () => {
       at: now - 3000,
       unread: false,
     });
+    const receipt = gmail.deliver({ subject: 'Old receipt', unread: false });
+    gmail.archive(receipt);
+    gmail.label(receipt, 'TRASH');
     const { registration } = await connectedRegistration();
     const { pins } = pinStorage(registration);
     showMailboxes(
@@ -2641,8 +2644,21 @@ describe('mac windows over a connected Gmail mailbox', () => {
         first.getByRole('button', { name: /Lunch on Friday/u }),
       );
       await first.findByRole('button', { name: 'Archive' });
-      // Chosen in another window, Archive leaves this window's open message alone.
-      await choose('inbox-window-second', 'archive');
+      // The second window's Trash reader offers neither Archive nor Delete, and leaves the first
+      // window's open message alone.
+      const second = within(app.getByTestId('inbox-window-second'));
+      await fireEvent.press(
+        await second.findByRole('button', {
+          name: /^Trash\. In (?!All Mailboxes)/u,
+        }),
+      );
+      await fireEvent.press(
+        await second.findByRole('button', { name: /Old receipt/u }),
+      );
+      await second.findByRole('button', { name: 'Move to Inbox' });
+      for (const action of ['archive', 'trash']) {
+        await choose('inbox-window-second', action);
+      }
       await choose('inbox-window-other', 'archive');
       steps.push(modified());
       await choose('inbox-window-first', 'archive');
