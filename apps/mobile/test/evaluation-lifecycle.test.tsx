@@ -1,5 +1,6 @@
 import { ok } from 'node:assert/strict';
 
+import { commandScript } from '@private-email/draft-editor/messages';
 import {
   createDrafts,
   draftOf,
@@ -26,6 +27,7 @@ import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
 import { chooseClose, press, simulatedPage } from './evaluation-page.ts';
 import { answerAlert, systemMenu } from './system-menu.tsx';
+import { injectedScripts } from './webview.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
 jest.mock('react-native-screens/experimental', () => ({
@@ -137,6 +139,67 @@ describe('evaluation composer lifetime', () => {
       expect(screen.queryByText(/evaluation editor stopped/u)).toBeNull();
     });
     expect(allowed).toBeUndefined();
+  });
+
+  it('fails Close when the page never confirms its freeze, and a later Close finishes (#3461)', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const navigation: {
+      current: ReturnType<typeof useComposerNavigation> | undefined;
+    } = { current: undefined };
+    await render(
+      <App
+        drafts={drafts}
+        onNavigation={(value) => {
+          navigation.current = value;
+        }}
+      />,
+    );
+    await press('New Message');
+    await simulatedPage().report({});
+    ok(navigation.current, 'Expected navigation');
+    const leaving = navigation.current.leave;
+    const results: boolean[] = [];
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        void leaving().then((result) => {
+          results.push(result);
+          return result;
+        });
+      });
+      expect(injectedScripts).toContain(
+        commandScript({ type: 'editable', editable: false }),
+      );
+      // The page, alive but hung, never reports `frozen`.
+      await act(async () => {
+        jest.advanceTimersByTime(4999);
+      });
+      expect(results).toStrictEqual([]);
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(results).toStrictEqual([false]);
+    expect(injectedScripts.at(-1)).toBe(
+      commandScript({ type: 'editable', editable: true }),
+    );
+    expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
+    // A page that answers lets the next Close finish.
+    await act(async () => {
+      void leaving().then((result) => {
+        results.push(result);
+        return result;
+      });
+    });
+    await simulatedPage().report({ frozen: true });
+    await waitFor(() => {
+      expect(results).toStrictEqual([false, true]);
+    });
+    expect(screen.queryByTestId('message-webview')).toBeNull();
   });
 
   it('journals unsaved edits and restores them in the page (#2944)', async () => {

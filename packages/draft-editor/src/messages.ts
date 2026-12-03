@@ -128,6 +128,10 @@ export type Command =
       previews: Readonly<Record<string, string | null>>;
     }>;
 
+// How long a host waits for the page to confirm `editable: false` before Close, Save Draft or Send
+// fails instead: a page that never answers, as a hung script, must not keep the editor saving.
+export const freezeLimit = 5000;
+
 // The script that runs a command in the page; the page defines `draftCommand`.
 export const commandScript = (command: Command) =>
   `globalThis.draftCommand?.(${JSON.stringify(command)}); true;`;

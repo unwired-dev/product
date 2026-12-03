@@ -23,6 +23,7 @@ import type { ViewInstance } from 'react-native';
 import {
   commandScript,
   decodeMessage,
+  freezeLimit,
   knownAssets,
   linkAt,
 } from '@private-email/draft-editor/messages';
@@ -945,15 +946,23 @@ function EvaluationEditor({
     let closed = false;
     try {
       // A WebKit edit may still be queued when a native control is pressed. Freeze the page and
-      // receive its final document before storing or admitting exactly that version.
+      // receive its final document before storing or admitting exactly that version. Without a
+      // view, or without its answer in time, the finish fails and editing resumes.
       const pageReady =
         pageStopped.current || pageNow.current === undefined
           ? true
-          : // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
-            await new Promise<boolean>((resolve) => {
-              paused.current = resolve;
+          : view.current !== null &&
+            // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
+            (await new Promise<boolean>((resolve) => {
+              const limit = setTimeout(() => {
+                paused.current?.(false);
+              }, freezeLimit);
+              paused.current = (ready) => {
+                clearTimeout(limit);
+                resolve(ready);
+              };
               run({ type: 'editable', editable: false });
-            });
+            }));
       paused.current = undefined;
       closed = pageReady && (await finish());
     } catch {
