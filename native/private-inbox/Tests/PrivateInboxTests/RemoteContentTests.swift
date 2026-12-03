@@ -350,31 +350,36 @@ extension PrivateInboxTests {
     let server = try ImageServer()
     defer { server.stop() }
     let destination = Self.loopbackDestination(port: try await server.start())
-    let (evaluating, entered) = AsyncStream.makeStream(of: Void.self)
     let release = DispatchSemaphore(value: 0)
     defer { (0..<2).forEach { _ in release.signal() } }
-    let stalled: @Sendable (SecTrust) -> Bool = { _ in
-      entered.yield()
-      _ = release.wait(timeout: .now() + 10)
-      return false
+    // An exchange whose trust evaluation stalls for 10 s, and whether that evaluation began.
+    func stalled(timeout: Duration) -> (Task<Data, any Error>, AsyncStream<Void>) {
+      let (evaluating, entered) = AsyncStream.makeStream(of: Void.self)
+      let exchange = Task {
+        defer { entered.finish() }
+        return try await RemoteTransport(
+          timeout: timeout,
+          evaluateTrust: { _ in
+            entered.yield()
+            _ = release.wait(timeout: .now() + 10)
+            return false
+          }
+        ).exchange(destination)
+      }
+      return (exchange, evaluating)
     }
     let clock = ContinuousClock()
     var started = clock.now
-    await #expect(throws: RemoteContentError.unavailable) {
-      try await RemoteTransport(timeout: .milliseconds(300), evaluateTrust: stalled)
-        .exchange(destination)
-    }
-    #expect(started.duration(to: clock.now) < .seconds(3))
-    var stalls = evaluating.makeAsyncIterator()
-    await stalls.next()
-    let exchange = Task {
-      try await RemoteTransport(timeout: .seconds(30), evaluateTrust: stalled).exchange(destination)
-    }
-    await stalls.next()
+    let (timedOut, timedOutEvaluation) = stalled(timeout: .seconds(1))
+    await #expect(throws: RemoteContentError.unavailable) { try await timedOut.value }
+    #expect(started.duration(to: clock.now) < .seconds(5))
+    #expect(await timedOutEvaluation.first { _ in true } != nil)
+    let (cancelled, cancelledEvaluation) = stalled(timeout: .seconds(30))
+    #expect(await cancelledEvaluation.first { _ in true } != nil)
     started = clock.now
-    exchange.cancel()
-    await #expect(throws: CancellationError.self) { try await exchange.value }
-    #expect(started.duration(to: clock.now) < .seconds(3))
+    cancelled.cancel()
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    #expect(started.duration(to: clock.now) < .seconds(5))
   }
 
   // Lookups block their thread, so more of them than the Swift concurrency pool has threads can

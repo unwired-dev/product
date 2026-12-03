@@ -418,8 +418,9 @@ struct RemoteTransport: Sendable {
         // Cancellation can arrive before startup; the continuation still resumes.
         guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
         self.continuation = continuation
-        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(timeout / .nanoseconds(1)))) {
-          [weak self] in self?.finish(.failure(RemoteContentError.unavailable))
+        // Wall time keeps counting while the device sleeps, as the budget's deadline does.
+        queue.asyncAfter(wallDeadline: .now() + timeout / .seconds(1)) { [weak self] in
+          self?.finish(.failure(RemoteContentError.unavailable))
         }
         begin()
       }
