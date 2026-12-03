@@ -236,6 +236,42 @@ describe('opening a tapped New Mail Notification', () => {
       { id: '1a', mailbox: 'work', profile: 'p-work', reply: true },
     ]);
   });
+
+  it('logs a tap that fails and still opens the next one', async () => {
+    expect.hasAssertions();
+    const logs = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const { native, send } = tapQueue();
+    const opened: OpenedNotification = {
+      account: 'account',
+      connection: 'work',
+      epoch: 'legacy',
+      message: '1a',
+    };
+    const destinations: unknown[] = [];
+    const delivered = Promise.withResolvers<undefined>();
+    const stop = followOpenedNotifications(native, 'window', {
+      snapshot: () => connected([{ id: 'work' }]),
+      leave: vi
+        .fn<() => Promise<boolean>>()
+        .mockRejectedValueOnce(new Error('The Draft could not be saved'))
+        .mockResolvedValue(true),
+      open: (target) => {
+        destinations.push(target);
+        delivered.resolve(undefined);
+      },
+    });
+    send(opened);
+    send({ ...opened, message: '2b' });
+    await delivered.promise;
+    stop();
+
+    expect(destinations).toMatchObject([{ id: '2b', mailbox: 'work' }]);
+    expect(logs).toHaveBeenCalledWith(
+      expect.any(String),
+      'A tapped notification could not be opened:',
+      expect.any(String),
+    );
+  });
 });
 
 const unused = () => Promise.reject(new Error('Not used here'));

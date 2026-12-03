@@ -32,7 +32,12 @@ import {
 import { Action } from './action.tsx';
 import { SFSymbol, Toast } from './design.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
-import { useOutbox, useOutboxEntries, useProfile } from './mailbox.tsx';
+import {
+  useDrafts,
+  useOutbox,
+  useOutboxEntries,
+  useProfile,
+} from './mailbox.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -648,12 +653,14 @@ export function useOutboxView({
   const outbox = useProfileOutbox();
   const { t } = useLocalization();
   useOutboxAnnouncements(canCompose ? outbox : noOutbox);
+  // Until its Drafts load, an Outbox restored with the scene is not known to be empty.
+  const emptied = useDrafts().kind === 'ready' && outbox.length === 0;
   const empty = outbox.length === 0;
   useEffect(() => {
-    if (chosen && empty) {
+    if (chosen && emptied) {
       onEmptied();
     }
-  }, [chosen, empty, onEmptied]);
+  }, [chosen, emptied, onEmptied]);
   return chosen && canCompose && !empty && !searching
     ? {
         entries: outbox,

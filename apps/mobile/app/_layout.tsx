@@ -1,5 +1,6 @@
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { NativeQualification } from '@private-email/mail-core/assistance-qualification';
+import type { WindowPlace } from '@private-email/mail-core/profile-windows';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
 import type { ComponentProps, ReactNode } from 'react';
 import type { TurboModule } from 'react-native';
@@ -17,7 +18,14 @@ import { previewInbox } from '@private-email/mail-core/registration-mode';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { router, Slot, useGlobalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Keyboard,
   Linking,
@@ -70,6 +78,7 @@ import { createWindowProfileChoices } from '../src/profile-choices.ts';
 import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
+import { useKeptPlace, useScenePlace } from '../src/scene-place.ts';
 import {
   SidebarToggleContext,
   useSidebarToggle,
@@ -130,8 +139,9 @@ startAssistanceQualification(() => ({
 
 // A tapped New Mail Notification opens its message once Registration admits the shell; its Reply
 // then starts a reply as soon as the message's reader offers one. Open Draft on a typed reply's
-// notification opens that Draft in the composer.
-function OpenedNotifications() {
+// notification opens that Draft in the composer. Either ends restoring the scene's place before it
+// navigates, so the place never replaces it.
+function OpenedNotifications({ onTarget }: Readonly<{ onTarget: () => void }>) {
   const leave = useLeaveComposer();
   const registry = useCommandRegistry();
   const { close } = useCommandPalette();
@@ -147,6 +157,7 @@ function OpenedNotifications() {
         leave,
         open: (target, reply, current) => {
           closing.current();
+          onTarget();
           router.navigate({
             pathname: '/message/[id]',
             params: {
@@ -168,7 +179,7 @@ function OpenedNotifications() {
         },
       });
     }
-  }, [leave, registry]);
+  }, [leave, registry, onTarget]);
   useEffect(() => {
     let stopped = false;
     const stop = followOpenedDrafts((draft, profile) => {
@@ -178,6 +189,7 @@ function OpenedNotifications() {
           const profileId = stopped ? undefined : profile();
           if (profileId !== undefined) {
             closing.current();
+            onTarget();
             router.navigate({
               pathname: '/compose/[draft]',
               params: { draft, profileId },
@@ -190,7 +202,7 @@ function OpenedNotifications() {
       stopped = true;
       stop();
     };
-  }, [leave]);
+  }, [leave, onTarget]);
   return null;
 }
 
@@ -356,8 +368,30 @@ function ListColumn({
   );
 }
 
-// Presentation choices live below WindowProfileScope, which retires them with the Profile.
-function MailShell() {
+// The shell waits for the place the launch restores, then keeps its place whenever it changes.
+function RestoringMailShell(props: Parameters<typeof useScenePlace>[0]) {
+  const { reading, initialPlace, onPlace } = useScenePlace(props);
+  return reading ? null : (
+    <MailShell
+      initialPlace={initialPlace}
+      initialView={initialPlace?.view ?? {}}
+      onPlace={onPlace}
+    />
+  );
+}
+
+// Presentation choices live below WindowProfileScope, which retires them with the Profile. The
+// view and message the scene showed when the app last ran show again; a restored message stays
+// selected only if the list, read from this device, still has it.
+function MailShell({
+  initialPlace,
+  initialView,
+  onPlace,
+}: Readonly<{
+  initialPlace: WindowPlace | undefined;
+  initialView: MailboxView;
+  onPlace: (place: WindowPlace) => void;
+}>) {
   const splitView = useRef<SplitHostCommands>(null);
   const leave = useLeaveComposer();
   const { width, height: windowHeight } = useWindowDimensions();
@@ -456,7 +490,7 @@ function MailShell() {
   const reading = showsReader(id, overlay, collapsed);
   const [inboxVisible, setInboxVisible] = useState(false);
   // The Mailboxes column's choice, which the message list column shows.
-  const [view, setView] = useState<MailboxView>({});
+  const [view, setView] = useState(initialView);
   // Set each time View in Outbox or Mailboxes shows the Outbox, which ends a search that would list
   // mail instead.
   const [outboxShown, setOutboxShown] = useState<object>();
@@ -541,6 +575,14 @@ function MailShell() {
     // On iPhone the list returns over the reader, or over Mailboxes for the palette.
     splitView.current?.show('supplementary');
   }
+
+  const onRestoredSelection = useKeptPlace({
+    initialPlace,
+    onPlace,
+    view,
+    reader: { id, mailbox, folder },
+    onUnlisted: closeReader,
+  });
 
   // A collapsed split view pops the reader by its system Back or edge swipe, and the column beneath
   // appears; a cancelled swipe never does. The route then leaves the reader too.
@@ -697,6 +739,7 @@ function MailShell() {
                           visible={inboxVisible}
                           composing={draft}
                           onClose={closeReader}
+                          onRestoredSelection={onRestoredSelection}
                           bar={bar}
                           onCompose={compose}
                           onSelect={selectMessage}
@@ -801,11 +844,20 @@ function MailShell() {
 
 export default function RootLayout() {
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
+  // The launch restores the scene's place once, above the gate. A notification, Draft or link
+  // opened meanwhile ends restoring at once, before its navigation lands.
+  const [restoring, setRestoring] = useState(true);
+  const stillRestoring = useRef(true);
+  const restored = useCallback(() => {
+    stillRestoring.current = false;
+    setRestoring(false);
+  }, []);
   const params = useGlobalSearchParams<{
     id?: string;
+    draft?: string;
     profileId?: string | string[];
   }>();
-  const { id, profileId } = params;
+  const { id, draft, profileId } = params;
   // Keep the owner of this exact route above the gate. A new link received during bootstrap
   // names its own target, even when the preceding route belonged to another Product Account.
   const [routeAccount, setRouteAccount] = useState<
@@ -817,19 +869,22 @@ export default function RootLayout() {
   useEffect(() => {
     // Router reuses params for identical URLs; a delivered link has no preceding account owner.
     const subscription = Linking.addEventListener('url', () => {
+      restored();
       setRouteAccount(undefined);
     });
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [restored]);
+  const link =
+    profileId === undefined && id !== undefined ? defaultProfile : profileId;
   return (
     // Frame-by-frame keyboard tracking for the Inbox's keyboard avoidance.
     <KeyboardProvider>
       <RegistrationGate>
         <InboxProvider>
           <CommandPaletteProvider>
-            <OpenedNotifications />
+            <OpenedNotifications onTarget={restored} />
             {/* A message or Thread link from before Profiles names none and opens in the Default
                 Profile, which owns every mailbox it can name. */}
             <WindowProfileScope
@@ -842,12 +897,15 @@ export default function RootLayout() {
               onRouteAccount={(account) => {
                 setRouteAccount({ params, account });
               }}
-              link={
-                profileId === undefined && id !== undefined
-                  ? defaultProfile
-                  : profileId
-              }>
-              <MailShell />
+              link={link}>
+              <RestoringMailShell
+                restoring={restoring}
+                stillRestoring={stillRestoring}
+                linked={link !== undefined}
+                // A launch that opens a Draft, such as its link, keeps it over the saved message.
+                drafting={draft !== undefined}
+                onRestored={restored}
+              />
             </WindowProfileScope>
           </CommandPaletteProvider>
         </InboxProvider>
