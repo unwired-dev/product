@@ -1,6 +1,7 @@
 import { ok } from 'node:assert/strict';
 
 import type { CommandRegistry } from '@private-email/mail-core/commands';
+import type { WindowPlace } from '@private-email/mail-core/profile-windows';
 import type { router as ExpoRouter } from 'expo-router';
 import type {
   createContext as ReactCreateContext,
@@ -2560,12 +2561,19 @@ describe('the mobile Profile Switcher', () => {
     // Saves the Profile's place, then shows the mailbox store in `holder`.
     const launch = async (
       profile: string,
-      mailbox = 'garden',
-      holder = 'work',
+      {
+        mailbox = 'garden',
+        holder = 'work',
+        saved = {},
+      }: Readonly<{
+        mailbox?: string;
+        holder?: string;
+        saved?: WindowPlace['view'];
+      }> = {},
     ) => {
       await windowPlaces.save(account, `scene\n${profile}`, {
         profile,
-        view: {},
+        view: saved,
         selected: { mailbox, id: garden },
       });
       showMailboxes(
@@ -2622,7 +2630,7 @@ describe('the mobile Profile Switcher', () => {
       expect(route.params()).not.toHaveProperty('id');
       // A removed mailbox's message goes, while the Profile's only connection has no Inbox yet.
       savedPreferences(new Map([['window-profile', 'work']]));
-      await launch('work', 'removed', 'elsewhere');
+      await launch('work', { mailbox: 'removed', holder: 'elsewhere' });
       await render(view());
       await waitFor(async () => {
         await expect(
@@ -2631,15 +2639,15 @@ describe('the mobile Profile Switcher', () => {
       });
       expect(route.params()).not.toHaveProperty('id');
       // A message whose mailbox awaits authorization, so opens no Inbox, goes as well.
-      await launch('work', 'garden', 'elsewhere');
+      await launch('work', { holder: 'elsewhere' });
       await render(view(undefined, undefined, 'authorization'));
       await waitFor(async () => {
         await expect(
           windowPlaces.read(account, 'scene\nwork'),
         ).resolves.toStrictEqual({ profile: 'work', view: {} });
       });
-      // A launch that opens a Draft keeps it over the saved place.
-      await launch('work');
+      // A launch that opens a Draft keeps it over the saved message, and keeps the saved view.
+      await launch('work', { saved: { mailbox: 'garden' } });
       // Its link names no Profile.
       route.setParams({ draft: 'synthetic-draft' });
       await render(view());
@@ -2647,6 +2655,14 @@ describe('the mobile Profile Switcher', () => {
         screen.findByRole('button', { name: /Garden plan/u }),
       ).resolves.toBeVisible();
       expect(route.params()).toMatchObject({ draft: 'synthetic-draft' });
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({
+          profile: 'work',
+          view: { mailbox: 'garden' },
+        });
+      });
     } finally {
       jest.restoreAllMocks();
       for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {

@@ -35,6 +35,8 @@ const sceneToken = (profile: string) => `scene\n${profile}`;
  *   render.
  * @param {boolean} options.linked Whether the route targets a Profile or
  *   message.
+ * @param {boolean} options.drafting Whether the launch opens a Draft, which
+ *   keeps the saved view but not its message.
  * @param {Function} options.onRestored Ends restoring for this launch.
  * @returns {object} The restored place, and saving the current one.
  */
@@ -42,11 +44,13 @@ export function useScenePlace({
   restoring,
   stillRestoring,
   linked,
+  drafting,
   onRestored,
 }: Readonly<{
   restoring: boolean;
   stillRestoring: Readonly<RefObject<boolean>>;
   linked: boolean;
+  drafting: boolean;
   onRestored: () => void;
 }>) {
   const account = use(AccountContext)?.account ?? '';
@@ -69,19 +73,30 @@ export function useScenePlace({
       if (!current || !stillRestoring.current) {
         return;
       }
-      if (place?.profile === profile && place.selected !== undefined) {
+      if (
+        !drafting &&
+        place?.profile === profile &&
+        place.selected !== undefined
+      ) {
         router.replace({
           pathname: '/message/[id]',
           params: { ...place.selected, profileId: profile },
         });
       }
-      setSaved({ account, profile, place });
+      setSaved({
+        account,
+        profile,
+        place:
+          drafting && place !== undefined
+            ? { profile: place.profile, view: place.view }
+            : place,
+      });
     };
     void read();
     return () => {
       current = false;
     };
-  }, [reads, account, profile, stillRestoring]);
+  }, [reads, drafting, account, profile, stillRestoring]);
   const read = saved?.account === account && saved.profile === profile;
   const reading = reads && !read;
   useEffect(() => {

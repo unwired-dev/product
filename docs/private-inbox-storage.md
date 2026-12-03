@@ -280,8 +280,9 @@ last chose. A relaunch without a link also shows that Profile's chosen view and
 selected message again ([#3406](https://github.com/unwired-dev/product/issues/3406)).
 The app keeps one place for each Profile in the encrypted, never-synchronized
 `window-places.enc` the Mac windows use, so a Profile shown meanwhile neither
-restores nor replaces another Profile's place, and a link, including a Draft's,
-or a notification or Draft opened while the place is read shows instead of it. Restoring reads only mail this device holds: a
+restores nor replaces another Profile's place. A link, or a notification or
+Draft opened while the place is read, shows instead of it; a launch from a Draft's
+link keeps the saved view and opens the Draft instead of the saved message. Restoring reads only mail this device holds: a
 removed mailbox or folder falls back as it does during a session, a restored
 IMAP folder is read again once its mailbox opens, and a message the list no
 longer has leaves nothing selected. The list decides once its mailboxes and the

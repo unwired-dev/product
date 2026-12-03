@@ -901,8 +901,9 @@ export default function RootLayout() {
               <RestoringMailShell
                 restoring={restoring}
                 stillRestoring={stillRestoring}
-                // A launch that opens a Draft, such as its link, keeps it over the saved place.
-                linked={link !== undefined || draft !== undefined}
+                linked={link !== undefined}
+                // A launch that opens a Draft, such as its link, keeps it over the saved message.
+                drafting={draft !== undefined}
                 onRestored={restored}
               />
             </WindowProfileScope>
