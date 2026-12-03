@@ -1533,6 +1533,61 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
 
+  it.each([
+    { transition: 'opens locked, then unlocks', locked: true },
+    { transition: 'opens', locked: false },
+  ])(
+    'retires an open Draft for good once another Product Account $transition',
+    async ({ locked }) => {
+      expect.hasAssertions();
+      const registration = account(connected(['alex@example.invalid']));
+      let owner = 'synthetic-product-account';
+      let refusing = false;
+      const storage = createSyntheticDrafts(() => owner);
+      const drafts = createDrafts(
+        {
+          ...storage.native,
+          // A locked device refuses to open Drafts until it is unlocked.
+          openDrafts: () =>
+            refusing
+              ? Promise.reject(
+                  Object.assign(new Error('locked'), { code: 'locked' }),
+                )
+              : storage.native.openDrafts(),
+        },
+        registration,
+      );
+      await render(
+        <App
+          drafts={drafts}
+          registration={registration}
+        />,
+      );
+      await press('New Message');
+      await fireEvent.changeText(screen.getByLabelText('Subject'), 'Before');
+      owner = 'next-product-account';
+      refusing = locked;
+      await act(async () => {
+        registration.change({
+          ...connected(['alex@example.invalid']),
+          productAccountId: owner,
+        });
+        await drafts.load();
+      });
+      if (locked) {
+        expect(drafts.getSnapshot()).toStrictEqual({ kind: 'locked' });
+        expect(screen.queryByLabelText('Subject')).toBeNull();
+        refusing = false;
+        await act(() => drafts.load());
+      }
+      expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      expect(
+        screen.getByText('This Draft is not available.'),
+      ).toBeOnTheScreen();
+    },
+  );
+
   it('closes an empty composer without deleting content saved by another editor', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
