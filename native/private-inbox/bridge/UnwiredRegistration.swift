@@ -2213,6 +2213,27 @@ extension UnwiredRegistration {
     }
   }
 
+  @objc(openWindowPlaces:rejecter:)
+  func openWindowPlaces(
+    _ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("openWindowPlaces", resolve, reject: reject) { try await $0.openWindowPlaces() }
+  }
+
+  @objc(commitWindowPlaces:expectedRevision:document:resolver:rejecter:)
+  func commitWindowPlaces(
+    _ owner: String, expectedRevision: Double, document: String,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("commitWindowPlaces", resolve, reject: reject) {
+      guard let revision = Int(exactly: expectedRevision), revision >= 0 else {
+        throw RegistrationError.unavailable
+      }
+      return try await $0.commitWindowPlaces(
+        owner: owner, expectedRevision: revision, document: document)
+    }
+  }
+
   @objc(openComposerRecovery:rejecter:)
   func openComposerRecovery(
     _ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock

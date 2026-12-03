@@ -203,10 +203,32 @@ When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
 unexpectedly, AppKit restores each Inbox window with its frame and Mail Profile.
 Otherwise a launch opens one new window in the Startup Profile. The Settings
-window is never restored. Native journeys launch with
-`-ApplePersistenceIgnoreState YES`, so each starts from one new window; restoring a
-window's Profile across a real relaunch is not yet verified natively and remains a
-release check.
+window is never restored.
+
+A restored window also shows its own chosen view again (a Unified Mailbox, a
+mailbox's Inbox, an IMAP or Microsoft folder, a Gmail view or the Outbox) and
+its selected message ([#3369](https://github.com/unwired-dev/product/issues/3369)).
+AppKit saves only a random place token with the window. Under that token the
+window keeps its place in `window-places.enc`, which native code seals for the
+signed-in Product Account like its sent unsubscribe requests and removes with an
+account purge. Folder names and message identifiers therefore never reach
+AppKit's saved state. The file holds the 32 windows that saved a place last and is
+never synchronized. The place belongs to the Mail Profile the window keeps: a window
+that shows another Profile meanwhile, such as the Startup Profile while the
+restored one is not listed, starts at All Inboxes with nothing selected and leaves
+the saved place for when its Profile returns. Another Product Account, a locked
+device or an unreadable place reads as none.
+
+Restoring reads only mail this device holds. A restored IMAP folder is read
+again once its mailbox opens, as choosing it in the sidebar does. A removed
+mailbox or folder falls back as it does during a session. A restored message
+stays selected only if the list, once it has read this device's mail, still has
+it; otherwise nothing is selected. A message chosen in a folder and still open
+after the window returned to another view restores as Message unavailable.
+
+Native journeys launch with `-ApplePersistenceIgnoreState YES`, so each starts
+from one new window. Restoring a window's Profile and place across a real relaunch
+is not yet verified natively and remains a release check.
 
 Closing the final window keeps the application and its runtime alive, and Gmail
 synchronization continues without a window, as

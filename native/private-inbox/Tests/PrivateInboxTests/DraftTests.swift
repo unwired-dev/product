@@ -727,6 +727,43 @@ struct DraftTests {
     #expect(!session.exists("unsubscribe-requests.enc"))
   }
 
+  // Mac window places are kept like sent unsubscribe requests, in their own sealed file that the
+  // unsubscribe document does not open as.
+  @Test @MainActor func windowPlacesStayEncryptedWithTheirProductAccount() async throws {
+    let session = AssetSession()
+    defer { session.remove() }
+    let (store, cache) = (session.store, session.cache)
+    let owner = try await session.owner()
+    let opened = try await store.openWindowPlaces()
+    #expect(opened["owner"] as? String == owner && opened["revision"] as? Int == 0)
+    #expect(opened["document"] is NSNull)
+    let document = #"{"places":[{"window":"token","place":{"profile":"work","view":{"folder":"Receipts"}}}]}"#
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await store.commitWindowPlaces(
+        owner: "another-account", expectedRevision: 0, document: document)
+    }
+    let committed = try await store.commitWindowPlaces(
+      owner: owner, expectedRevision: 0, document: document)
+    #expect(committed["revision"] as? Int == 1)
+    let file = session.directory.appendingPathComponent("window-places.enc")
+    #expect(try Data(contentsOf: file).range(of: Data("Receipts".utf8)) == nil)
+    #expect(try cache.openWindowPlaceDocument(owner: owner) == (1, document))
+    #expect(try cache.openWindowPlaceDocument(owner: "another-account") == (1, nil))
+
+    // The unsubscribe document served in its place does not open.
+    _ = try cache.commitUnsubscribeRequestDocument(
+      owner: owner, expectedRevision: 0, document: document)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.copyItem(
+      at: session.directory.appendingPathComponent("unsubscribe-requests.enc"), to: file)
+    #expect(throws: PrivateInboxError.invalidStore) {
+      _ = try cache.openWindowPlaceDocument(owner: owner)
+    }
+
+    _ = try await store.purge(notice: "signed-out")
+    #expect(!session.exists("window-places.enc"))
+  }
+
   // Send Reminders are kept like Mail Templates, in their own sealed file that neither the Drafts
   // nor the Mail Templates document opens as.
   @Test @MainActor func sendRemindersStayEncryptedWithTheirProductAccount() async throws {

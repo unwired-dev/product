@@ -1,11 +1,16 @@
 import type { openedTarget } from '@private-email/mail-core/notifications';
-import type { ProfileChoicesStore } from '@private-email/mail-core/profile-windows';
+import type {
+  ProfileChoicesStore,
+  WindowPlace,
+} from '@private-email/mail-core/profile-windows';
 import type { NativeSyntheticEvent, ViewProps } from 'react-native';
 
 import {
   commandTarget,
   runWhenOffered,
 } from '@private-email/mail-core/commands';
+import { inboxFolder } from '@private-email/mail-core/imap-inbox';
+import { listedFolder } from '@private-email/mail-core/mailboxes';
 import { followOpenedNotifications } from '@private-email/mail-core/notifications';
 import { windowProfile } from '@private-email/mail-core/profile-windows';
 import { previewInbox } from '@private-email/mail-core/registration-mode';
@@ -63,7 +68,7 @@ import {
 } from './mailbox.tsx';
 import { LinkConfirmationProvider } from './message-body.tsx';
 import { MessageDetail, ReaderToolbarWidthContext } from './message-detail.tsx';
-import { createWindowProfileChoices } from './profile-choices.ts';
+import { createWindowProfileChoices, windowPlaces } from './profile-choices.ts';
 import {
   AccountContext,
   RegistrationGate,
@@ -151,6 +156,8 @@ type WindowProps = Readonly<{
   windowId: string;
   // The Mail Profile AppKit restored with the window; a new window names none.
   profile?: string;
+  // The token AppKit saves with the window, under which the window keeps its place.
+  place?: string;
   // Opened by File › New Message, so it starts a Draft once it can.
   newMessage?: boolean;
   // Opened for a New Message window's Draft, which its composer opens.
@@ -172,6 +179,142 @@ const useLaunch = (draft: string | undefined, profile: string | undefined) => {
     setLaunch(undefined);
   }, []);
   return { launch, launched };
+};
+
+// The window's saved place applies once, when contents of its Mail Profile first mount. The window
+// keeps whether it has applied above its gate, like the returned Draft.
+const usePlaceRestore = () => {
+  const [restoring, setRestoring] = useState(true);
+  const restored = useCallback(() => {
+    setRestoring(false);
+  }, []);
+  return { restoring, restored };
+};
+
+// The window's place, kept under `token` for the Mail Profile the window keeps, so another Profile
+// shown meanwhile neither restores nor replaces it. Only a window AppKit restored reads its place,
+// until the place applies; its contents wait while `reading`. A targeted message wins over it.
+const useWindowPlace = ({
+  account,
+  token,
+  restoring,
+  restored,
+  link,
+  profile,
+  kept,
+}: Readonly<{
+  account: string;
+  token: string | undefined;
+  restoring: boolean;
+  restored: string | undefined;
+  link: string | undefined;
+  profile: string;
+  kept: string;
+}>) => {
+  const [saved, setSaved] = useState<{
+    readonly account: string;
+    readonly place: WindowPlace | undefined;
+  }>();
+  const reads =
+    restoring &&
+    restored !== undefined &&
+    account !== '' &&
+    token !== undefined;
+  useEffect(() => {
+    if (!reads) {
+      return undefined;
+    }
+    let current = true;
+    const read = async () => {
+      const place = await windowPlaces.read(account, token);
+      if (current) {
+        setSaved({ account, place });
+      }
+    };
+    void read();
+    return () => {
+      current = false;
+    };
+  }, [reads, account, token]);
+  const save = useCallback(
+    (place: WindowPlace) => {
+      if (token !== undefined && account !== '') {
+        void windowPlaces.save(account, token, place);
+      }
+    },
+    [account, token],
+  );
+  const place = reads && saved?.account === account ? saved.place : undefined;
+  return {
+    reading: reads && saved?.account !== account,
+    initialPlace:
+      link === undefined && place?.profile === profile ? place : undefined,
+    onPlace: profile === kept ? save : undefined,
+  };
+};
+
+// The window's view and selected message, from a targeted message or the place it restores, kept
+// whenever they change. A restored message stays selected only if the list, read from this
+// device, still has it; a restored IMAP folder is read again once its mailbox opens, as choosing
+// it in the sidebar does.
+const useWindowView = ({
+  initialSelection,
+  initialPlace,
+  onInitialPlace,
+  onPlace,
+}: Readonly<{
+  initialSelection: Selection | undefined;
+  initialPlace: WindowPlace | undefined;
+  onInitialPlace: () => void;
+  onPlace: ((place: WindowPlace) => void) | undefined;
+}>) => {
+  const profile = useProfile();
+  const mailboxes = useMailboxes();
+  const [selected, setSelected] = useState<Selection | undefined>(
+    initialSelection ?? initialPlace?.selected,
+  );
+  const [checking, setChecking] = useState(
+    initialPlace?.selected !== undefined,
+  );
+  const [view, setView] = useState<MailboxView>(initialPlace?.view ?? {});
+  const restoredSelection = useCallback((listed: boolean) => {
+    setChecking(false);
+    if (!listed) {
+      setSelected(undefined);
+    }
+  }, []);
+  useEffect(() => {
+    if (initialPlace !== undefined) {
+      onInitialPlace();
+    }
+  }, [initialPlace, onInitialPlace]);
+  useEffect(() => {
+    onPlace?.({
+      profile,
+      view,
+      ...(selected === undefined ? {} : { selected }),
+    });
+  }, [onPlace, profile, view, selected]);
+  const reopening = useRef(initialPlace?.view);
+  useEffect(() => {
+    const restored = reopening.current;
+    const mailbox = mailboxes.find(({ id }) => id === restored?.mailbox);
+    if (restored === undefined || mailbox?.state.kind !== 'ready') {
+      return;
+    }
+    reopening.current = undefined;
+    const { folder, dropped } = listedFolder([mailbox], restored);
+    if (!dropped && folder !== inboxFolder && 'openFolder' in mailbox.inbox) {
+      void mailbox.inbox.openFolder(folder);
+    }
+  }, [mailboxes]);
+  return {
+    selected,
+    setSelected,
+    view,
+    setView,
+    onRestoredSelection: checking ? restoredSelection : undefined,
+  };
 };
 
 // The Inbox windows a New Message window's Draft can return to, by window identifier: the Mail
@@ -201,15 +344,24 @@ type ProfileChoice = Readonly<{
   choice: string | NonNullable<ReturnType<typeof openedTarget>>;
 }>;
 
-export function PreviewWindow({ windowId, profile, draft }: WindowProps) {
+export function PreviewWindow({
+  windowId,
+  profile,
+  place,
+  draft,
+}: WindowProps) {
   const [choice, setChoice] = useState<ProfileChoice>();
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
   const { launch, launched } = useLaunch(draft, profile);
+  const { restoring, restored } = usePlaceRestore();
   return (
     <CommandPaletteProvider windowId={windowId}>
       <ProfileWindow
         windowId={windowId}
         profile={profile}
+        place={place}
+        restoring={restoring}
+        onRestored={restored}
         launch={launch}
         onLaunched={launched}
         choice={choice}
@@ -223,9 +375,14 @@ export function PreviewWindow({ windowId, profile, draft }: WindowProps) {
 // The window's Mail Profile: the one its switcher or a tapped notification chose, then the one
 // AppKit restored, then the Startup Profile, then the Default Profile. AppKit saves the chosen or
 // restored Profile with the window, so an unlisted restored Profile returns once it is listed.
+// The window's place is kept for the Profile it keeps, so another Profile shown meanwhile neither
+// restores nor replaces it.
 function ProfileWindow({
   windowId,
   profile: restored,
+  place: token,
+  restoring,
+  onRestored,
   launch,
   onLaunched,
   choice,
@@ -234,6 +391,9 @@ function ProfileWindow({
 }: {
   readonly windowId: string;
   readonly profile: string | undefined;
+  readonly place: string | undefined;
+  readonly restoring: boolean;
+  readonly onRestored: () => void;
   readonly launch?: Launch | undefined;
   readonly onLaunched?: () => void;
   readonly choice: ProfileChoice | undefined;
@@ -244,11 +404,10 @@ function ProfileWindow({
   const profiles = account?.profiles;
   const owner = account?.account ?? '';
   // Another Product Account's choice never names this one's Profile.
-  const current =
-    choice?.account === (account?.account ?? '') ? choice.choice : undefined;
+  const current = choice?.account === owner ? choice.choice : undefined;
   const opened = typeof current === 'string' ? undefined : current;
   const choose = (next: ProfileChoice['choice']) => {
-    onChoose({ account: account?.account ?? '', choice: next });
+    onChoose({ account: owner, choice: next });
   };
   const choices = useSyncExternalStore(savedChoices.subscribe, () =>
     savedChoices.getSnapshot(owner),
@@ -269,8 +428,20 @@ function ProfileWindow({
   useEffect(() => {
     windowHost()?.setWindowProfile(`inbox-window-${windowId}`, kept);
   }, [windowId, kept]);
-  // A new window waits for the saved Startup Profile.
-  if (choices === undefined && link === undefined && restored === undefined) {
+  const { reading, initialPlace, onPlace } = useWindowPlace({
+    account: owner,
+    token,
+    restoring,
+    restored,
+    link,
+    profile,
+    kept,
+  });
+  // A new window waits for the saved Startup Profile, and a restored one for its place.
+  if (
+    (choices === undefined && link === undefined && restored === undefined) ||
+    reading
+  ) {
     return null;
   }
   return (
@@ -281,6 +452,9 @@ function ProfileWindow({
           initialDraft={launch?.profile === profile ? launch.draft : undefined}
           onInitialDraft={onLaunched}
           initialSelection={opened}
+          initialPlace={initialPlace}
+          onInitialPlace={onRestored}
+          onPlace={onPlace}
           onOpenProfile={choose}
           onProfile={choose}
         />
@@ -337,6 +511,9 @@ function WindowContents({
   initialDraft,
   onInitialDraft,
   initialSelection,
+  initialPlace,
+  onInitialPlace,
+  onPlace,
   onOpenProfile,
   onProfile,
 }: {
@@ -344,15 +521,19 @@ function WindowContents({
   readonly initialDraft: string | undefined;
   readonly onInitialDraft: (() => void) | undefined;
   readonly initialSelection: Selection | undefined;
+  // The view and message the window showed when the app last ran, which it shows again.
+  readonly initialPlace: WindowPlace | undefined;
+  readonly onInitialPlace: () => void;
+  // Keeps the window's view and message whenever they change.
+  readonly onPlace: ((place: WindowPlace) => void) | undefined;
   readonly onOpenProfile: (
     target: NonNullable<ReturnType<typeof openedTarget>>,
   ) => void;
   // Switches only this window to another Mail Profile.
   readonly onProfile: (profile: string) => void;
 }) {
-  const [selected, setSelected] = useState<Selection | undefined>(
-    initialSelection,
-  );
+  const { selected, setSelected, view, setView, onRestoredSelection } =
+    useWindowView({ initialSelection, initialPlace, onInitialPlace, onPlace });
   // The window's one composer overlays the reader while it is open.
   const [composing, setComposing] = useState(initialDraft);
   useEffect(() => {
@@ -377,7 +558,6 @@ function WindowContents({
   // Half the sidebar's visible width, which only the floating bar follows through the animation.
   const barOffset = useMemo(() => createBarOffset(), []);
   const [toolbarWidth, setToolbarWidth] = useState(0);
-  const [view, setView] = useState<MailboxView>({});
   // Set each time View in Outbox shows the Outbox, which ends a search that would hide it.
   const [outboxShown, setOutboxShown] = useState<object>();
   // AppKit owns the sidebar's collapse, including by window resizing; the toggle follows it.
@@ -462,7 +642,7 @@ function WindowContents({
         },
       });
     }
-  }, [windowId, profile, leave, onOpenProfile, registry]);
+  }, [windowId, profile, leave, onOpenProfile, registry, setSelected, setView]);
   // Opening a Draft from either pane shows it in the window's composer, over the reader.
   const compose = (id: string) => {
     setComposing(id);
@@ -619,6 +799,7 @@ function WindowContents({
                   }
                   selected={selected}
                   onClose={close}
+                  onRestoredSelection={onRestoredSelection}
                   onCompose={compose}
                   onSelectBehindComposer={
                     composing === undefined ? undefined : setSelected
@@ -653,12 +834,14 @@ function WindowContents({
 export function InboxWindow({
   windowId,
   profile,
+  place,
   newMessage,
   draft,
 }: WindowProps) {
   const [choice, setChoice] = useState<ProfileChoice>();
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
   const { launch, launched } = useLaunch(draft, profile);
+  const { restoring, restored } = usePlaceRestore();
   // The window's Command Palette stays above the gate, so the account page keeps it.
   return (
     <CommandPaletteProvider
@@ -668,6 +851,9 @@ export function InboxWindow({
         <ProfileWindow
           windowId={windowId}
           profile={profile}
+          place={place}
+          restoring={restoring}
+          onRestored={restored}
           launch={launch}
           onLaunched={launched}
           choice={choice}

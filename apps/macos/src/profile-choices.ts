@@ -1,4 +1,7 @@
-import { createProfileChoices } from '@private-email/mail-core/profile-windows';
+import {
+  createProfileChoices,
+  createWindowPlaces,
+} from '@private-email/mail-core/profile-windows';
 
 import { native } from './host.ts';
 
@@ -11,3 +14,10 @@ export const createWindowProfileChoices = () =>
 
 // Settings edits the device preference; each open window keeps its own launch choices.
 export const profileChoices = createWindowProfileChoices();
+
+// Each Inbox window's chosen view and selected message, which AppKit's restored window shows again.
+export const windowPlaces = createWindowPlaces({
+  openWindowPlaces: () => native().openWindowPlaces(),
+  commitWindowPlaces: (owner, expectedRevision, document) =>
+    native().commitWindowPlaces(owner, expectedRevision, document),
+});
