@@ -661,7 +661,15 @@ export function followOpenedNotifications(
       }
       const decoded = Schema.decodeUnknownOption(Opened)(received);
       if (Option.isSome(decoded)) {
-        await handle(decoded.value);
+        // A tap that fails is logged; the taps after it still open.
+        await handle(decoded.value).catch((cause: unknown) =>
+          runLogged(
+            Effect.logError(
+              'A tapped notification could not be opened:',
+              rejectionDiagnostic(cause),
+            ),
+          ),
+        );
       }
     }
   };

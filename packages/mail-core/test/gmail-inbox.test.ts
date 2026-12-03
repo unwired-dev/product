@@ -301,6 +301,22 @@ describe('synchronizing a Gmail Inbox', () => {
     }
   });
 
+  it('keeps a body another reader holds when one reader releases twice', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 1 });
+    const id = gmail.deliver({ subject: 'Held twice' });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const first = inbox.retainMessage(id);
+    const second = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    first();
+    first();
+    expect(inbox.messageBody(id)?.kind).toBe('ready');
+    second();
+    expect(inbox.messageBody(id)).toBeUndefined();
+  });
+
   it('lists again after Gmail expires the history, keeping cached mail visible', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 4 });

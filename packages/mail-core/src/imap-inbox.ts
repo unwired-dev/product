@@ -4007,10 +4007,13 @@ export function createImapInbox(
         }
         notify();
       }
+      // A second call releases nothing.
+      let released = false;
       return () => {
-        if (forgotten) {
+        if (released || forgotten) {
           return;
         }
+        released = true;
         if (reader === undefined) {
           releaseLegacyReader(id);
         } else {
@@ -4021,7 +4024,7 @@ export function createImapInbox(
           remoteContent.withdraw(id, reader);
         }
         const count = (readers.get(id) ?? 1) - 1;
-        if (count === 0) {
+        if (count <= 0) {
           readers.delete(id);
           attachments.discard(id);
           remoteContent.release(id);

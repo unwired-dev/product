@@ -371,6 +371,33 @@ describe('reading Microsoft mail through Graph', () => {
     ]);
   });
 
+  it('fails a 410 Gone on a read outside a delta round for a later synchronization', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({ subject: 'Listed after the refusal' });
+    let gone = true;
+    const inbox = createInboxStore(
+      interceptGraph(graph, (url) =>
+        gone && !url.includes('/delta?')
+          ? { status: 410, body: '{}' }
+          : undefined,
+      ),
+      { provider: 'microsoft-graph' },
+    );
+
+    await inbox.load();
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      sync: 'retry',
+      messages: [],
+    });
+    gone = false;
+    await inbox.load();
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      sync: 'current',
+      messages: [{ id }],
+    });
+  });
+
   it('fills a full cache again from Graph when a cached message leaves the Inbox', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: 201, pageSize: 100 });

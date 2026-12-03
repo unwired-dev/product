@@ -951,6 +951,23 @@ describe('connecting IMAP mailboxes', () => {
     stale();
   });
 
+  it('keeps a body another reader holds when one reader releases twice', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Held twice' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const { id } = firstMessage(inbox.folder('INBOX'));
+    const first = inbox.retainMessage(id);
+    const second = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    first();
+    first();
+    expect(inbox.messageBody(id)?.kind).toBe('ready');
+    second();
+    expect(inbox.messageBody(id)).toBeUndefined();
+  });
+
   it('keeps body availability unknown for unreadable storage and drops a reply after the Inbox closes', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

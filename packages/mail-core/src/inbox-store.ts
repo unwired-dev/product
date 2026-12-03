@@ -4397,13 +4397,16 @@ export function createInboxStore(
           notify(state);
         }
       }
+      // A second call releases nothing.
+      let released = false;
       return () => {
-        if (owner !== retainedOwner) {
+        if (released || owner !== retainedOwner) {
           return;
         }
+        released = true;
         releaseReader(id, reader);
         const count = (readers.get(id) ?? 1) - 1;
-        if (count === 0) {
+        if (count <= 0) {
           readers.delete(id);
           attachments.discard(id);
           // The presentation ended: its image budget returns, and a later open reads the cache.
