@@ -200,3 +200,22 @@ test('a re-added label starts a new claim after a flag', (t) => {
   assert.match(again.stdout, /#7: flagged/u);
   assert.equal(again.store.issues[7].comments.length, 3);
 });
+
+test('a malformed claim marker does not stop the sweep', (t) => {
+  const store = {
+    issues: {
+      7: claimed({
+        comments: [
+          {
+            body: '<!-- issue-claim {branch: t3/seven} -->',
+            created_at: daysAgo(5),
+          },
+        ],
+      }),
+      8: claimed({ comments: [claim('t3/eight', 5)] }),
+    },
+  };
+  const result = run(t, store);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /#8: flagged/u);
+});

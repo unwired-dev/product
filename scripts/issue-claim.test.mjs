@@ -439,3 +439,20 @@ test('a failed re-read before the label removal keeps the label', (t) => {
   assert.notEqual(result.status, 0);
   assert.deepEqual(result.issues[7].labels, ['in progress']);
 });
+
+test('a claim that loses a concurrent race withdraws before the label', (t) => {
+  const repo = checkout(t);
+  // The other claim lands after this claim's reads but before its comment.
+  const issues = {
+    7: open({ parent: 3, comments: [marker('claim', other)] }),
+    3: open(),
+  };
+  const result = run(repo, { hideLastCommentReads: 2, issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7].labels, []);
+  assert.ok(
+    result.issues[7].comments[2].includes(marker('release', repo.owner)),
+  );
+  assert.deepEqual(result.issues[3].comments, []);
+});

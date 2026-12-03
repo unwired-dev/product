@@ -50,12 +50,13 @@ comments() {
   gh api "repos/${1%#*}/issues/${1##*#}/comments" --paginate --slurp | jq -r '.[][].body'
 }
 
-# Prints the owners of claims that have no matching release, one JSON object per line.
+# Prints the owners of claims that have no matching release, one JSON object per
+# line, in the order they claimed.
 active_claims() {
   jq -Rrs '
     [capture("<!-- issue-(?<kind>claim|release) (?<owner>\\{.*?\\}) -->"; "g")]
-    | reduce .[] as $m ({}; if $m.kind == "claim" then .[$m.owner] = true else del(.[$m.owner]) end)
-    | keys[]' <<<"$1"
+    | reduce .[] as $m ([]; if $m.kind == "release" then . - [$m.owner] elif index([$m.owner]) then . else . + [$m.owner] end)
+    | .[]' <<<"$1"
 }
 
 # Posts a comment ending in marker $3 unless it already appears after the last
@@ -93,6 +94,18 @@ case $command in
     fi
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
+    # Of concurrent claims the first posted wins: a later one, unless parallel,
+    # withdraws before adding the label. Claims seen before posting are settled.
+    if [[ $mode != parallel ]]; then
+      posted=$(comments "$repo#$issue")
+      claimants=$(active_claims "$posted")
+      while IFS= read -r claimant; do
+        [[ $claimant != "$owner" ]] || break
+        grep -qxF -- "$claimant" <<<"$others" && continue
+        post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"
+        fail "#$issue was claimed concurrently by other work"
+      done <<<"$claimants"
+    fi
     gh issue edit "$issue" --repo "$repo" --add-label "in progress" >/dev/null
     [[ -z $parent ]] || post_once "$parent" "Sub-issue $repo#$issue is in progress on branch \`$branch\` in worktree \`$worktree\`." \
       "<!-- issue-sub-claim $repo#$issue $owner -->" "<!-- issue-sub-release $repo#$issue $owner -->"

@@ -33,5 +33,6 @@ missing information or blockers in the issue.
 Claim an issue with `scripts/issue-claim claim <issue>` when implementation
 starts, and release it with `scripts/issue-claim release <issue> --outcome <outcome>`
 when that work ends, delivered or not. Skip issues claimed by other work unless
-asked to take one over (`--takeover`). Partial delivery claims only the
+asked to take one over (`--takeover`). Of two claims made at once, the later
+withdraws and fails. Partial delivery claims only the
 sub-issue it implements.
