@@ -484,6 +484,22 @@ extern "C" void UnwiredInstallComposerFormatting(void);
     return UnwiredMessageZoomable(NSApp.mainWindow.identifier) &&
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
   }
+  // Archive, Delete and Pin are offered in an Inbox window with no open sheet, while no text
+  // field, text view or web view (a formatted message body or the Draft editor page) has focus,
+  // which keeps E, Delete and Shift-L for typing.
+  if (item.action == @selector(organizeMessage:)) {
+    NSWindow *window = NSApp.keyWindow;
+    if (![window.identifier hasPrefix:@"inbox-window-"] || window.sheetParent != nil ||
+        window.attachedSheet != nil || [window.firstResponder isKindOfClass:NSText.class]) {
+      return NO;
+    }
+    Class webView = NSClassFromString(@"WKWebView");
+    for (NSView *view = (NSView *)window.firstResponder;
+         [view isKindOfClass:NSView.class]; view = view.superview) {
+      if ([view isKindOfClass:webView]) return NO;
+    }
+    return YES;
+  }
   if (item.action != @selector(undoOrganizing:)) return YES;
   NSWindow *window = NSApp.keyWindow;
   return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
@@ -517,6 +533,15 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) archive, delete, or pin or unpin the
+// key Inbox window's open message, as its reader toolbar's buttons do; its JavaScript listens for
+// the window.
+- (void)organizeMessage:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOrganize" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
 }
 
 // View › Zoom In (Command-+ or Command-=), Zoom Out (Command-−) and Actual Size (Command-0) zoom
@@ -706,6 +731,20 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [edit addItemWithTitle:UnwiredNativeText(@"copy") action:@selector(copy:) keyEquivalent:@"c"];
   [edit addItemWithTitle:UnwiredNativeText(@"paste") action:@selector(paste:) keyEquivalent:@"v"];
   [edit addItemWithTitle:UnwiredNativeText(@"selectAll") action:@selector(selectAll:) keyEquivalent:@"a"];
+  // Archive (E), Delete (Delete) and Pin (Shift-L) are hidden: the approved menu frames draw none,
+  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. They carry no Command, so
+  // they are offered only outside text: see validateMenuItem:.
+  NSString *backspace = [NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter];
+  for (NSArray *organize in @[@[@"archive", @"e", @0], @[@"delete", backspace, @0],
+                              @[@"pin", @"l", @(NSEventModifierFlagShift)]]) {
+    NSMenuItem *item = [edit addItemWithTitle:UnwiredNativeText(organize[0]) action:@selector(organizeMessage:)
+                                keyEquivalent:organize[1]];
+    item.keyEquivalentModifierMask = [organize[2] unsignedIntegerValue];
+    item.target = self;
+    item.representedObject = [organize[0] isEqualToString:@"delete"] ? @"trash" : organize[0];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
+  }
 
   NSMenuItem *formatItem = [main addItemWithTitle:UnwiredNativeText(@"format") action:nil keyEquivalent:@""];
   NSMenu *format = [[NSMenu alloc] initWithTitle:UnwiredNativeText(@"format")];

@@ -44,6 +44,52 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3444: Edit's hidden Pin (Shift-L), Archive (E) and Delete act on the open message, and E and
+  // Delete still edit a focused text field.
+  func testArchiveDeleteAndPinKeys() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    // Shift-L pins the open message's Thread, and unpins it when pressed again.
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Unpin"].waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived: “Gmail update 001”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    row("Gmail update 002").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertTrue(
+      text("Moved to Trash: “Gmail update 002”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 002").waitForNonExistence(timeout: 10))
+
+    // In the search field, E types and Delete deletes, and the open message stays.
+    row("Gmail update 003").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    let search = window.textFields["Search senders and subjects"]
+    search.click()
+    waitForFocus(search)
+    app.typeText("ee")
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertEqual(search.value as? String, "e")
+    XCTAssertTrue(window.buttons["Pin"].exists)
+    XCTAssertFalse(text("Gmail update 003”", in: window).exists)
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.
