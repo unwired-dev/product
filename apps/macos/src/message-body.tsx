@@ -518,6 +518,7 @@ export function ReaderScrollView({
   );
 }
 
+// fallow-ignore-start code-duplication -- iPhone and iPad keep their own RichDocument with the same view-replacement guards: the apps share no UI package.
 // The sanitized document in an isolated WebKit view: no page JavaScript, non-persistent data,
 // no link previews, and every navigation cancelled. A chosen link goes to the confirmation.
 // The view stays hidden behind a placeholder until its first layout is measured. Blocked remote
@@ -764,6 +765,7 @@ function RichDocument({
     </View>
   );
 }
+// fallow-ignore-end code-duplication
 
 export function Presentation({
   presentation,
