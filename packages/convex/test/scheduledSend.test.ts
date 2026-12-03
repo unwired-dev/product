@@ -4,7 +4,8 @@ import { generateKeyPairSync } from 'node:crypto';
 
 import { convexTest } from 'convex-test';
 
-import type { Id } from '../convex/_generated/dataModel.js';
+import type { Doc, Id } from '../convex/_generated/dataModel.js';
+import type { MutationCtx } from '../convex/_generated/server.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
@@ -1058,4 +1059,121 @@ describe('scheduled Send cross-device claims', () => {
       }),
     ).resolves.toMatchObject({ state: 'needs-attention' });
   });
+});
+
+describe('scheduled Send after Product Account deletion begins', () => {
+  const fences = {
+    'data deletion': async (
+      ctx: MutationCtx,
+      account: Doc<'productAccounts'>,
+    ) => {
+      await ctx.db.insert('productAccountDeletionRequests', {
+        phase: 'deleting-data',
+        productAccountId: account._id,
+        requestedAt: Date.now(),
+        tokenIdentifier: account.tokenIdentifier,
+        updatedAt: Date.now(),
+      });
+    },
+    'a revoked sign-in': async (
+      ctx: MutationCtx,
+      account: Doc<'productAccounts'>,
+    ) => {
+      await ctx.db.insert('productAccountDeletionRequests', {
+        phase: 'revocation-pending',
+        productAccountId: account._id,
+        requestedAt: Date.now(),
+        revocationSucceededAt: Date.now(),
+        tokenIdentifier: account.tokenIdentifier,
+        updatedAt: Date.now(),
+      });
+    },
+    'a tombstone': async (
+      ctx: MutationCtx,
+      account: Doc<'productAccounts'>,
+    ) => {
+      await ctx.db.insert('productAccountDeletionTombstones', {
+        deletedAt: Date.now(),
+        productAccountId: account._id,
+        tokenIdentifier: account.tokenIdentifier,
+      });
+    },
+    'a missing account': async (
+      ctx: MutationCtx,
+      account: Doc<'productAccounts'>,
+    ) => {
+      await ctx.db.delete('productAccounts', account._id);
+    },
+  };
+
+  it.each(Object.entries(fences))(
+    'refuses claims and wakeups after %s',
+    async (_fence, applyFence) => {
+      expect.assertions(5);
+      const fixture = await claimFixture();
+      await fixture.asUser.mutation(api.pushRelay.registerDevice, {
+        apnsEnvironment: 'sandbox',
+        apnsToken: 'second-token',
+        trustedDeviceId: fixture.secondDevice.trustedDeviceId,
+      });
+      const origin = claimArgs(
+        fixture.originAuthorization.authorization,
+        fixture.device.trustedDeviceId,
+      );
+      const generation = claimedGeneration(
+        await fixture.t.mutation(api.scheduledSend.claim, origin),
+      );
+      await fixture.t.run(async (ctx) => {
+        await ctx.db.patch('scheduledSends', fixture.schedule._id, {
+          scheduledFunctionId: undefined,
+        });
+        await applyFence(
+          ctx,
+          requireValue(
+            await ctx.db.get(
+              'productAccounts',
+              fixture.device.productAccountId,
+            ),
+          ),
+        );
+      });
+      const deleted = { data: { code: 'PRODUCT_ACCOUNT_DELETED' } };
+
+      await expect(
+        fixture.t.mutation(
+          api.scheduledSend.claim,
+          claimArgs(
+            fixture.secondAuthorization.authorization,
+            fixture.secondDevice.trustedDeviceId,
+          ),
+        ),
+      ).rejects.toMatchObject(deleted);
+      await expect(
+        fixture.t.mutation(api.scheduledSend.advanceClaimToHandoff, {
+          ...origin,
+          claimGeneration: generation,
+        }),
+      ).rejects.toMatchObject(deleted);
+      await expect(
+        fixture.t.query(api.scheduledSend.revalidateClaim, {
+          ...origin,
+          claimGeneration: generation,
+        }),
+      ).rejects.toMatchObject(deleted);
+      await expect(
+        fixture.t.mutation(internal.scheduledSend.claimWakeup, {
+          cursor: null,
+          remainingDeviceCount: 10,
+          revision: 1,
+          scheduleDocumentId: fixture.schedule._id,
+        }),
+      ).resolves.toMatchObject({ isDone: true, recipients: [] });
+      await expect(
+        fixture.t.mutation(internal.scheduledSend.retryWakeup, {
+          revision: 1,
+          scheduleDocumentId: fixture.schedule._id,
+        }),
+      ).resolves.toBe(false);
+    },
+  );
 });
