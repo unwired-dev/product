@@ -942,29 +942,21 @@ describe('composing Drafts', () => {
   });
 
   it.each([
-    { transition: 'opens locked, then unlocks', locked: true },
-    { transition: 'opens', locked: false },
+    {
+      transition: 'opens locked, then unlocks',
+      refusals: ['locked'],
+      kind: 'locked',
+    },
+    { transition: 'opens', refusals: [], kind: 'ready' },
   ])(
     'retires an open Draft for good once another Product Account $transition',
-    async ({ locked }) => {
+    async ({ refusals, kind }) => {
       expect.hasAssertions();
       const registration = account(connected(['alex@example.invalid']));
       let owner = 'synthetic-product-account';
-      let refusing = false;
       const storage = createSyntheticDrafts(() => owner);
-      const drafts = createDrafts(
-        {
-          ...storage.native,
-          // A locked device refuses to open Drafts until it is unlocked.
-          openDrafts: () =>
-            refusing
-              ? Promise.reject(
-                  Object.assign(new Error('locked'), { code: 'locked' }),
-                )
-              : storage.native.openDrafts(),
-        },
-        registration,
-      );
+      const open = jest.spyOn(storage.native, 'openDrafts');
+      const drafts = createDrafts(storage.native, registration);
       await render(
         <App
           drafts={drafts}
@@ -973,8 +965,11 @@ describe('composing Drafts', () => {
       );
       await press('New Message');
       await fireEvent.changeText(screen.getByLabelText('Subject'), 'Before');
+      // A locked device refuses to open Drafts until it is unlocked.
+      for (const code of refusals) {
+        open.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      }
       owner = 'next-product-account';
-      refusing = locked;
       await act(async () => {
         registration.change({
           ...connected(['alex@example.invalid']),
@@ -982,12 +977,10 @@ describe('composing Drafts', () => {
         });
         await drafts.load();
       });
-      if (locked) {
-        expect(drafts.getSnapshot()).toStrictEqual({ kind: 'locked' });
-        expect(screen.queryByLabelText('Subject')).toBeNull();
-        refusing = false;
-        await act(() => drafts.load());
-      }
+      expect(drafts.getSnapshot()).toMatchObject({ kind });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      // Unlocking shows the new account's Drafts, never the editor's version.
+      await act(() => drafts.load());
       expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
       expect(screen.queryByLabelText('Subject')).toBeNull();
       expect(

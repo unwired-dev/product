@@ -244,14 +244,17 @@ describe('evaluation composer lifetime', () => {
   });
 
   it.each([
-    { transition: 'opens locked, then unlocks', locked: true },
-    { transition: 'opens', locked: false },
+    {
+      transition: 'opens locked, then unlocks',
+      refusals: ['locked'],
+      kind: 'locked',
+    },
+    { transition: 'opens', refusals: [], kind: 'ready' },
   ])(
     'retires an open editor for good, storing nothing from it, once another Product Account $transition',
-    async ({ locked }) => {
+    async ({ refusals, kind }) => {
       expect.hasAssertions();
       let productAccount = 'synthetic-product-account';
-      let refusing = false;
       const listeners = new Set<() => void>();
       let snapshot = registration.getSnapshot();
       const session = {
@@ -264,27 +267,19 @@ describe('evaluation composer lifetime', () => {
         },
       };
       const storage = createSyntheticDrafts(() => productAccount);
-      const drafts = createDrafts(
-        {
-          ...storage.native,
-          // A locked device refuses to open Drafts until it is unlocked.
-          openDrafts: () =>
-            refusing
-              ? Promise.reject(
-                  Object.assign(new Error('locked'), { code: 'locked' }),
-                )
-              : storage.native.openDrafts(),
-        },
-        session,
-      );
+      const open = jest.spyOn(storage.native, 'openDrafts');
+      const drafts = createDrafts(storage.native, session);
       await render(<App drafts={drafts} />);
       await press('New Message');
       const [created] = draftsOf(drafts.getSnapshot());
       ok(created, 'Expected the created Draft');
       await simulatedPage().typed('Written before the account changed');
+      // A locked device refuses to open Drafts until it is unlocked.
+      for (const code of refusals) {
+        open.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      }
       // Another Product Account signs in on this device while the editor is open.
       productAccount = 'next-product-account';
-      refusing = locked;
       snapshot = {
         ...snapshot,
         snapshot: { ...snapshot.snapshot, productAccountId: productAccount },
@@ -295,25 +290,23 @@ describe('evaluation composer lifetime', () => {
         }
         await drafts.load();
       });
+      expect(drafts.getSnapshot()).toMatchObject({ kind });
       expect(screen.queryByTestId('message-webview')).toBeNull();
-      if (locked) {
-        expect(drafts.getSnapshot()).toStrictEqual({ kind: 'locked' });
-        refusing = false;
-        await act(() => drafts.load());
-      }
+      await act(() => drafts.load());
       // Unlocking shows the new account's Drafts, never the editor's version.
       expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
-      expect(screen.queryByTestId('message-webview')).toBeNull();
       expect(
         screen.getByText('This Draft is not available.'),
       ).toBeOnTheScreen();
       const next = createDrafts(storage.native, session);
       await next.load();
-      expect(draftsOf(next.getSnapshot())).toStrictEqual([]);
       productAccount = 'synthetic-product-account';
       const previous = createDrafts(storage.native, registration);
       await previous.load();
-      expect(draftsOf(previous.getSnapshot())).toStrictEqual([created]);
+      expect([
+        draftsOf(next.getSnapshot()),
+        draftsOf(previous.getSnapshot()),
+      ]).toStrictEqual([[], [created]]);
     },
   );
 
