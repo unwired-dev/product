@@ -4110,6 +4110,45 @@ final class WindowTests: XCTestCase {
   }
 
   // #2593: Edit Favorites hides a row and reorders two, and the sidebar keeps them after a relaunch.
+  // #3437: View › All Inboxes (Command-1) selects All Inboxes as its row does; Edit › Search
+  // (Command-F) focuses the search field, which then takes typing. Neither is offered in Settings.
+  func testAllInboxesAndSearchShortcuts() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let allInboxes = window.buttons["All Inboxes"]
+    let sent = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent")).firstMatch
+    XCTAssertTrue(sent.waitForExistence(timeout: 15))
+    sent.click()
+    waitUntil { sent.isSelected && !allInboxes.isSelected }
+    app.typeKey("1", modifierFlags: .command)
+    waitUntil { allInboxes.isSelected && !sent.isSelected }
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.exists)
+    XCTAssertFalse(search.hasKeyboardFocus)
+    app.typeKey("f", modifierFlags: .command)
+    waitForFocus(search)
+    app.typeText("jk")
+    waitUntil { search.value as? String == "jk" }
+    // In Settings both items are dimmed.
+    app.typeKey(",", modifierFlags: .command)
+    XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 10))
+    app.menuBars.menuBarItems["Edit"].click()
+    XCTAssertTrue(app.menuItems["Search"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.menuItems["Search"].isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    app.menuBars.menuBarItems["View"].click()
+    XCTAssertTrue(app.menuItems["All Inboxes"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.menuItems["All Inboxes"].isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
   func testEditFavorites() throws {
     try editFavorites(appearance: "Light")
   }
