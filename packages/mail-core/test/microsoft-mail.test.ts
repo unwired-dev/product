@@ -1,6 +1,7 @@
 import { english } from '@private-email/localization';
 
 import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
+import type { GmailMessage } from '../src/mailbox-message.ts';
 
 import { sendingMailboxes } from '../src/drafts.ts';
 import { quickActions } from '../src/gmail-actions.ts';
@@ -452,6 +453,36 @@ describe('reading Microsoft mail through Graph', () => {
     expect(ready(inbox.getSnapshot()).messages).toStrictEqual([
       { ...read, unread: false },
     ]);
+  });
+
+  it('marks listed, changed and found messages with an attachment, but not one with only an inline image', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ messages: 0 });
+    const file = { name: 'notes.txt', contentType: 'text/plain', bytes: [1] };
+    const listed = graph.deliver({ subject: 'Listed', attachments: [file] });
+    const inline = graph.deliver({
+      subject: 'Inline',
+      attachments: [{ ...file, isInline: true, contentId: 'logo@example' }],
+    });
+    const inbox = microsoftInbox(graph);
+    await inbox.load();
+    const changed = graph.deliver({ subject: 'Changed', attachments: [file] });
+    graph.requests.length = 0;
+    await inbox.load();
+    expect(reads(graph)).toContain('changes');
+    const marked = (messages: readonly GmailMessage[]) =>
+      messages.map(({ id, attachment }) => [id, attachment]);
+    expect(marked(ready(inbox.getSnapshot()).messages)).toStrictEqual([
+      [changed, true],
+      [inline, undefined],
+      [listed, true],
+    ]);
+    await expect(
+      inbox.searchGmail('Changed', undefined),
+    ).resolves.toMatchObject({
+      kind: 'found',
+      messages: [{ id: changed, attachment: true }],
+    });
   });
 
   it('reads an HTML body with its inline image, answers it, and downloads an attachment by its own size', async () => {

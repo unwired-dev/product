@@ -240,7 +240,7 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
                 ? extraPlacement(id)
                 : {
                     id,
-                    hasAttachments: extra.get(id)?.listed.hasAttachments,
+                    hasAttachments: false,
                     body: { contentType: 'text', content: extra.get(id)?.text },
                     from: extra.get(id)?.listed.from,
                     toRecipients: [
