@@ -979,7 +979,8 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
 }
 
 // Tells the scene's restored message whether the list, read from this device, still has it: once
-// its mailboxes and the Profile's preferences are read, or at once when the Profile has no mailbox.
+// its mailboxes and the Profile's preferences are read, or at once when the Profile no longer
+// connects its mailbox.
 function useRestoredSelection(
   onRestoredSelection: InboxProps['onRestoredSelection'],
   {
@@ -1002,17 +1003,19 @@ function useRestoredSelection(
     reading: boolean;
     unreadable: boolean;
     shown: number;
-    connections: number;
+    connections: ReadonlyArray<Readonly<{ id: string }>>;
   }>,
 ) {
+  // A mailbox the Profile no longer connects holds no message to restore.
+  const connected = connections.some(({ id }) => id === selected?.mailbox);
   const has =
-    onRestoredSelection !== undefined &&
+    connected &&
     listed.some(
       ({ mailbox, message }) =>
         mailbox.id === selected?.mailbox && message.id === selected.id,
     );
   const settled =
-    !unlisted && !reading && !unreadable && (shown > 0 || connections === 0);
+    !connected || (!unlisted && !reading && !unreadable && shown > 0);
   useEffect(() => {
     if (settled) {
       onRestoredSelection?.(has);
@@ -1136,7 +1139,7 @@ export function Inbox({
     reading,
     unreadable,
     shown: shown.length,
-    connections: connections.length,
+    connections,
   });
   const searchState = useInboxSearch(search, {
     mailboxes: unhidden,

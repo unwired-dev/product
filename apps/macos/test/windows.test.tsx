@@ -1,7 +1,7 @@
 import { ok } from 'node:assert/strict';
 
 import type { MailboxConnection } from '@private-email/mail-core/registration';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { AppStateStatus, TurboModule } from 'react-native';
 
 import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
@@ -113,6 +113,9 @@ jest.mock('../src/registration.ts', () => ({
 }));
 
 const alex = syntheticMailboxes['alex@example.invalid'];
+const noConnections: NonNullable<
+  ComponentProps<typeof AccountContext>['value']
+>['mailboxes'] = [];
 const connectedMailboxes = JSON.stringify([
   { id: alex, address: 'alex@example.invalid', state: 'connected' },
 ]);
@@ -4205,14 +4208,16 @@ describe('mac windows of different Mail Profiles', () => {
   function WithWork({
     children,
     account = 'synthetic-product-account',
+    mailboxes: connections = noConnections,
   }: {
     readonly children: ReactNode;
     readonly account?: string;
+    readonly mailboxes?: typeof noConnections;
   }) {
     return (
       <AccountContext
         value={{
-          mailboxes: [],
+          mailboxes: connections,
           openAccount: () => undefined,
           authorizeMailbox: () => Promise.resolve(),
           refreshInbox: (load) => load(),
@@ -4504,7 +4509,7 @@ describe('mac windows of different Mail Profiles', () => {
       });
       const retired = { profile: 'retired', view: { mailbox: alex } };
       await windowPlaces.save(account, 'retired', retired);
-      // And one saved in a Profile that has since lost its last mailbox.
+      // And one saved in a Profile that no longer connects its mailbox.
       await windowPlaces.save(account, 'emptied', {
         profile: 'work',
         view: {},
@@ -4518,7 +4523,24 @@ describe('mac windows of different Mail Profiles', () => {
       jest.spyOn(imap.native, 'imapOpen').mockReturnValue(unanswered);
       showMailboxes(singleMailbox(createImapInbox(imap.native), alex));
       const app = await render(
-        <WithWork>
+        <WithWork
+          mailboxes={[
+            {
+              id: alex,
+              address: 'alex@example.invalid',
+              state: 'connected',
+              profile: defaultProfile,
+              provider: 'imap',
+            },
+            // Work's only connection, which has no Inbox until it is authorized again.
+            {
+              id: 'waiting',
+              address: 'sam@example.invalid',
+              state: 'connected',
+              profile: 'work',
+              provider: 'gmail',
+            },
+          ]}>
           <View>
             <InboxWindow
               windowId="restored"
@@ -4579,7 +4601,7 @@ describe('mac windows of different Mail Profiles', () => {
       await expect(
         windowPlaces.read(account, 'retired'),
       ).resolves.toStrictEqual(retired);
-      // The emptied Profile's window has no message left to select.
+      // That window has no message left to select, though Work still has a connection.
       await waitFor(async () => {
         await expect(
           windowPlaces.read(account, 'emptied'),

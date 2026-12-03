@@ -2534,6 +2534,7 @@ describe('the mobile Profile Switcher', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
+  /* oxlint-disable vitest/max-expects -- One relaunch per way a restored message is kept or goes. */
   it('keeps a restored message until the list can tell, and lets a link opened meanwhile win (#3406)', async () => {
     expect.hasAssertions();
     const account = 'synthetic-product-account';
@@ -2555,15 +2556,20 @@ describe('the mobile Profile Switcher', () => {
     });
     const gmail = createSyntheticGmail();
     const garden = gmail.deliver({ subject: 'Garden plan' });
-    const launch = async (profile: string) => {
+    // Saves the Profile's place, then shows the mailbox store in `holder`.
+    const launch = async (
+      profile: string,
+      mailbox = 'garden',
+      holder = 'work',
+    ) => {
       await windowPlaces.save(account, `scene\n${profile}`, {
         profile,
         view: {},
-        selected: { mailbox: 'garden', id: garden },
+        selected: { mailbox, id: garden },
       });
       showMailboxes(
         singleMailbox(createInboxStore(gmail.native), 'garden'),
-        'work',
+        holder,
       );
       route.setParams({});
     };
@@ -2613,6 +2619,16 @@ describe('the mobile Profile Switcher', () => {
         ).resolves.toStrictEqual({ profile: defaultProfile, view: {} });
       });
       expect(route.params()).not.toHaveProperty('id');
+      // A removed mailbox's message goes, while the Profile's only connection has no Inbox yet.
+      savedPreferences(new Map([['window-profile', 'work']]));
+      await launch('work', 'removed', 'elsewhere');
+      await render(view());
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
+      expect(route.params()).not.toHaveProperty('id');
     } finally {
       jest.restoreAllMocks();
       for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
@@ -2620,6 +2636,7 @@ describe('the mobile Profile Switcher', () => {
       }
     }
   });
+  /* oxlint-enable vitest/max-expects */
 
   it.each([false, true])(
     'drops the previous Product Account’s switched Profile after signing into another account, after link %s',
