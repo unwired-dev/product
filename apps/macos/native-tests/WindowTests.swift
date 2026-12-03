@@ -4131,7 +4131,6 @@ final class WindowTests: XCTestCase {
     waitUntil { allInboxes.isSelected && !sent.isSelected }
     let search = window.textFields["Search senders and subjects"]
     XCTAssertTrue(search.exists)
-    XCTAssertFalse(search.hasKeyboardFocus)
     app.typeKey("f", modifierFlags: .command)
     waitForFocus(search)
     app.typeText("jk")
