@@ -24,7 +24,8 @@ identifiers below
 `https://gmail.googleapis.com/gmail/v1/users/me/`. It renews and attaches the
 mailbox credential, preserves repeated query parameters, refuses redirects and
 returns only status/body. The ephemeral URL session keeps HTTP response caches
-off disk. Native and TypeScript diagnostics use fixed allow-listed values.
+off disk. Authorizing Gmail verifies the grant's `profile` through the same
+redirect-refusing transport, with its reply bounded to 1 MiB. Native and TypeScript diagnostics use fixed allow-listed values.
 
 The bridge exposes `gmailRequest(path, query, mailbox)`, `gmailModify(change, mailbox)`, `gmailCreateLabel(name, mailbox)`, `gmailSaveVacation(vacation, mailbox)`, `openMailbox(connection)` and
 `commitMailbox(mailbox, expectedRevision, document, history)` and

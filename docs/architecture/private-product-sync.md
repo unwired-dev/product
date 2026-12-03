@@ -101,7 +101,9 @@ including removal activation, and acknowledges rotations after durable adoption.
 Native Draft synchronization retains its own list/put/get transport; a refused
 old-epoch write asks the TypeScript registration flow to adopt before the next
 pass retries. Mailbox descriptor coordination uses only the TypeScript
-credentialed-call path.
+credentialed-call path. Every native credentialed backend request goes through
+one ephemeral URL session without a response cache or cookie storage; it
+refuses redirects and fails a reply larger than 40 MiB.
 
 `productSync:initialize` stores the first recovery envelope and its purpose-specific Recovery Key verifier and marks the account
 initialized in one mutation. It requires the authenticated Trusted Device proof

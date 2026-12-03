@@ -327,6 +327,29 @@ struct BackendRequest {
   var product: ProductRegistrationReceipt?
 }
 
+// Credentialed backend requests carry Product Sign-In tokens, Trusted Device credentials, Recovery
+// Key proofs and Apple authorization codes, so they keep nothing on disk, share no cookies, follow
+// no redirect and refuse a reply larger than a Convex function result can be.
+enum BackendHTTP {
+  static let limit = 40 * 1024 * 1024
+
+  static func configuration() -> URLSessionConfiguration {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    configuration.httpCookieStorage = nil
+    configuration.httpShouldSetCookies = false
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    return configuration
+  }
+
+  static let session = URLSession(configuration: configuration())
+
+  static func send(_ request: URLRequest, session: URLSession = session) async throws -> (Int, Data)
+  {
+    try await BoundedResponse.data(for: request, session: session, limit: limit)
+  }
+}
+
 // Sends a request and returns its HTTP status and body.
 typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, Data)
 

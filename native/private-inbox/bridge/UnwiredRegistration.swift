@@ -154,17 +154,10 @@ import os
 
   func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
   {
-    var request = URLRequest(
-      url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
-    request.setValue("Bearer " + identity.accessToken, forHTTPHeaderField: "Authorization")
-    request.timeoutInterval = 30
     let address: String
     do {
-      let (data, response) = try await mailSession.data(for: request)
-      guard let response = response as? HTTPURLResponse else {
-        throw RegistrationError.gmailUnavailable
-      }
-      address = try GmailTransport.profileAddress(status: response.statusCode, data: data)
+      address = try await GmailTransport.profileAddress(
+        token: identity.accessToken, session: mailSession)
     } catch let error as URLError where error.code == .cancelled {
       throw CancellationError()
     } catch is CancellationError {
@@ -311,9 +304,7 @@ final class UnwiredRegistration: RCTEventEmitter {
       urlRequest.setValue("Bearer " + identity.idToken, forHTTPHeaderField: "Authorization")
     }
     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
-    let (data, response) = try await URLSession.shared.data(for: urlRequest)
-    guard let response = response as? HTTPURLResponse else { throw RegistrationError.unavailable }
-    return (response.statusCode, data)
+    return try await BackendHTTP.send(urlRequest)
   }
 
   @MainActor private static func mutation<Value: Decodable>(

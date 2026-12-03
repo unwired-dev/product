@@ -732,22 +732,22 @@ enum GmailTransport {
     }
     request.timeoutInterval = 30
     do {
-      // Data arrives in URLSession's chunks, bounded as each one arrives, so a large response
-      // never costs one async iteration per byte while the operation gate is held.
-      let receiver = BoundedResponse(limit: limit, progress: Self.progress)
-      let task = session.dataTask(with: request)
-      task.delegate = receiver
-      return try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { continuation in
-          receiver.start(continuation)
-          task.resume()
-        }
-      } onCancel: {
-        task.cancel()
-      }
+      return try await BoundedResponse.data(
+        for: request, session: session, limit: limit, progress: Self.progress)
     } catch {
       throw failure(error)
     }
+  }
+
+  // The address Gmail's profile names for a grant's access token, read without redirects and
+  // bounded like every other Gmail read.
+  static func profileAddress(token: String, session: URLSession) async throws -> String {
+    var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.timeoutInterval = 30
+    let (status, data) = try await BoundedResponse.data(
+      for: request, session: session, limit: 1024 * 1024)
+    return try profileAddress(status: status, data: data)
   }
 
   // The address in the answer to the grant's profile probe. A 429, a 5xx or a 403 for one of
@@ -825,7 +825,26 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
     self.progress = progress
   }
 
-  // Redirects must not carry a mailbox bearer token to another host.
+  // Sends `request` on `session`. Data arrives in URLSession's chunks, bounded as each one arrives,
+  // so a large response never costs one async iteration per byte while the operation gate is held.
+  static func data(
+    for request: URLRequest, session: URLSession, limit: Int,
+    progress: (@Sendable (Int) -> Void)? = nil
+  ) async throws -> (Int, Data) {
+    let receiver = BoundedResponse(limit: limit, progress: progress)
+    let task = session.dataTask(with: request)
+    task.delegate = receiver
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        receiver.start(continuation)
+        task.resume()
+      }
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  // Redirects must not carry a bearer token or a credential-carrying body to another host.
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse,
