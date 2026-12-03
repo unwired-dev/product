@@ -70,7 +70,8 @@ no handoff from the task; overlapping opportunities share one Outbox pass, so
 the message keeps its original Undo Send deadline and claim and is submitted
 once. Background Inbox refreshes and push wakes do not grant permission to send.
 TypeScript (`apps/mobile/src/delivery.ts`) decides when to request and release
-background time and pauses the Outbox when it ends; Swift (`DeliveryExecution`
+background time, requests it before resuming the Outbox and pauses the Outbox
+when it ends; Swift (`DeliveryExecution`
 and `RegistrationStore.deliveryAllowed`) owns the iOS background task, withdraws
 permission on expiry and refuses provider handoff, so the native check is the
 final gate and the TypeScript pause follows it. The delivery task shares the
@@ -386,7 +387,8 @@ Mobile journeys also finish a Send admitted before switching apps within
 synthetic background time, keep a Send queued after background time expires
 before its deadline or is denied, and then send it once on activation. A reply
 admitted from a notification while the app is in the background likewise holds
-time and finishes, or stays queued when the time expires. They run
+time and finishes, or stays queued when the time expires. Both background
+opportunities request time before they resume the Outbox. They run
 the entry's background delivery task after a headless launch: it sends a due
 message once and releases its time, waits while storage is locked, keeps the
 original deadline when its time expires, retries a message left queued offline
