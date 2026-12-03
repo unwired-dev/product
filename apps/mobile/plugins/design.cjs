@@ -24,10 +24,9 @@ module.exports = function design(config) {
         ),
         path.join(destination, name),
       );
-      // UnwiredDesign.m imports the header beside it.
-      if (name.endsWith('.h')) continue;
       const relative = `Design/${name}`;
-      if (!project.hasFile(relative)) {
+      // UnwiredDesign.m imports the header beside it.
+      if (!name.endsWith('.h') && !project.hasFile(relative)) {
         project.addSourceFile(
           relative,
           { target: project.getFirstTarget().uuid },
