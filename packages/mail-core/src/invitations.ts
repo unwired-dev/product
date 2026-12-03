@@ -21,6 +21,7 @@ import {
   boundaryOf,
   outgoingMessage,
   randomBoundary,
+  sendableAddress,
 } from './outgoing-message.ts';
 import { windowsZones } from './windows-zones.ts';
 
@@ -1141,6 +1142,20 @@ function createInvitationResponses(
   ) => {
     const current = stateOf(invitation);
     if (!answerable(current, chosen.choice, again)) {
+      return;
+    }
+    // An address the Outbox would refuse is not sent directly either.
+    if (
+      ![invitation.address, invitation.details.organizer.address].every(
+        sendableAddress,
+      )
+    ) {
+      set(
+        invitation,
+        current.kind === 'unknown'
+          ? current
+          : { kind: 'refused', choice: chosen.choice },
+      );
       return;
     }
     const received = receivedOf(invitation.message);

@@ -136,13 +136,14 @@ extension RegistrationStore {
     return (smtp, connection.smtpCredential.map { String(decoding: $0, as: UTF8.self) } ?? password)
   }
 
-  // An envelope address SMTP can carry: printable ASCII with one `@`, and no spaces, controls or
-  // characters that delimit or quote addresses. TypeScript's sendableAddress is the same check.
+  // An envelope address SMTP can carry: an RFC 5322 addr-spec of ASCII dot-atoms on both sides of
+  // its one `@`, without whitespace, controls or quoting. TypeScript's sendableAddress is the same.
   nonisolated static func envelopeAddress(_ address: String) -> Bool {
-    address.utf8.count <= 320
-      && address.range(of: #"\A[!-~]+\z"#, options: .regularExpression) != nil
-      && address.range(
-        of: #"\A[^@<>()\[\]\\,;:"]+@[^@<>()\[\]\\,;:"]+\z"#, options: .regularExpression) != nil
+    let atom = #"[A-Za-z0-9_!#$%&'*+/=?^`{|}~-]+"#
+    let dotAtom = "\(atom)(\\.\(atom))*"
+    return address.utf8.count <= 320
+      && address.range(of: #"\A"# + dotAtom + "@" + dotAtom + #"\z"#, options: .regularExpression)
+        != nil
   }
 
   // Submits a message TypeScript composed, without its Bcc field, from the connection's address to

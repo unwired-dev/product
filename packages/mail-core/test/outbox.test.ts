@@ -994,6 +994,10 @@ describe('sending a Draft through the Outbox', () => {
       'sam@example.invalid\njo@example.invalid',
       'sam\u0007@example.invalid',
       'sam@jo@example.invalid',
+      'sam..lee@example.invalid',
+      'sam@.example.invalid',
+      'sam@example.invalid.',
+      `${'s'.repeat(310)}@example.invalid`,
     ]) {
       await expect(send({ ...draft, to: [{ address }] })).resolves.toBe(
         'addresses',

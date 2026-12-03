@@ -93,6 +93,7 @@ extension PrivateInboxTests {
       [], ["sam@example.invalid\r\nRCPT TO:<x@example.invalid>"], ["<sam@example.invalid>"],
       ["sam@example.invalid\n"], ["sam@example.invalid,jo@example.invalid"],
       ["\"sam\"@example.invalid"], ["sam\u{7}@example.invalid"], ["sam@jo@example.invalid"],
+      ["sam..lee@example.invalid"], ["sam@.example.invalid"], ["žofie@example.invalid"],
     ] {
       await #expect(throws: RegistrationError.unavailable) {
         _ = try await store.imapSend(

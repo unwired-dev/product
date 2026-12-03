@@ -253,6 +253,7 @@ extension PrivateInboxTests {
     for address in [
       "alex@example.invalid, sam@example.invalid", "\"alex\"@example.invalid",
       "<alex@example.invalid>", "alex@example.invalid\n", "alex\u{7}@example.invalid",
+      "alex..lee@example.invalid",
     ] {
       await #expect(throws: RegistrationError.unavailable) {
         _ = try await store.connectImap(

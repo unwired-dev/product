@@ -856,6 +856,25 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it('refuses a response to an organizer address the Outbox could not send to', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    const unsendable = {
+      ...invitation,
+      details: {
+        ...invitation.details,
+        organizer: { address: 'lena..fischer@northwind.example' },
+      },
+    };
+    await responses.respond(unsendable, 'accepted', english);
+    expect(responses.state(unsendable)).toStrictEqual({
+      kind: 'refused',
+      choice: 'accepted',
+    });
+    expect(gmail.sends).toStrictEqual([]);
+    close();
+  });
+
   it('writes a full-length MIME boundary when the random value is short', async () => {
     expect.hasAssertions();
     const { gmail, invitation, responses, close } = await invited();

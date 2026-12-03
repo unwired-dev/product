@@ -116,15 +116,16 @@ const quotedName = (name: string) =>
   printable.test(name) && name.length <= 60
     ? `"${name.replaceAll(/["\\]/gu, String.raw`\$&`)}"`
     : encodedWords(name).join(`${crlf} `);
-// A message identifier in a header is printable ASCII without spaces; native code sends ASCII
-// text only.
+// An address or message identifier in a header is printable ASCII without spaces; native code
+// sends ASCII text only.
 const visible = /^[\u0021-\u007E]+$/u;
-// An address is a printable ASCII addr-spec with one `@` and none of the characters that delimit
-// or quote addresses in a header, the same check native SMTP applies to its envelope.
+// An address is an RFC 5322 addr-spec of dot-atoms on both sides of its one `@`: no whitespace,
+// controls, quoting or characters that delimit addresses. Native SMTP checks its envelope the same.
 export const sendableAddress = (address: string) =>
   address.length <= 320 &&
-  visible.test(address) &&
-  /^[^@<>()[\]\\,;:"]+@[^@<>()[\]\\,;:"]+$/u.test(address);
+  /^[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)*@[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)*$/u.test(
+    address,
+  );
 // Received identifiers that are not printable ASCII are left out of the reply's headers.
 const messageIds = (ids: readonly string[]) =>
   ids.map(headerText).filter((id) => visible.test(id));
