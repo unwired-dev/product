@@ -1833,12 +1833,17 @@ RCT_EXPORT_METHOD(refresh)
 // A hardware keyboard's Up and Down Arrow while `enabled`, ahead of the text view inside, which
 // would move its caret: the iPad body's Recipient Suggestions move their highlight with them. Tab
 // and Shift-Tab while `tabs`, ahead of the text view, which would type a tab: they indent and
-// outdent list items. Escape, or Command-period, while `escape`: it closes the body's Slash
+// outdent list items. Only Tab while `forwardTab`, and only Shift-Tab while `backTab`: they move
+// between the iPad composer's body and its signature. Escape, or Command-period, while `escape`: it closes the body's Slash
 // Command Menu. Command-[ while `back`: it leaves an iPad Settings detail, which takes the keys once
-// its text field stops editing.
+// its text field stops editing. Down Arrow from the last line of the text view inside while `down`:
+// it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
+// ahead of the text view's own undo: they step through the composer's Draft history.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
+@property (nonatomic) BOOL forwardTab;
+@property (nonatomic) BOOL backTab;
 @property (nonatomic) BOOL escape;
 @property (nonatomic, copy) RCTDirectEventBlock onArrow;
 @property (nonatomic, copy) RCTDirectEventBlock onTab;
@@ -1847,7 +1852,21 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onReturn;
 @property (nonatomic) BOOL back;
 @property (nonatomic, copy) RCTDirectEventBlock onBack;
+@property (nonatomic) BOOL down;
+@property (nonatomic, copy) RCTDirectEventBlock onDown;
+@property (nonatomic) BOOL undo;
+@property (nonatomic, copy) RCTDirectEventBlock onUndo;
 @end
+
+static UITextView *UnwiredEditingTextView(UIView *view)
+{
+  if ([view isKindOfClass:UITextView.class] && view.isFirstResponder) return (UITextView *)view;
+  for (UIView *child in view.subviews) {
+    UITextView *found = UnwiredEditingTextView(child);
+    if (found) return found;
+  }
+  return nil;
+}
 
 @implementation UnwiredArrowKeysView {
   BOOL _fieldEditing;
@@ -1909,12 +1928,25 @@ RCT_EXPORT_METHOD(refresh)
       [commands addObject:command];
     }
   }
-  if (self.tabs) {
-    for (NSNumber *flags in @[@0, @(UIKeyModifierShift)]) {
-      UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"\t" modifierFlags:flags.integerValue action:@selector(tab:)];
+  if (self.down && !self.enabled) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:UIKeyInputDownArrow modifierFlags:0 action:@selector(downKey:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
+  }
+  if (self.undo) {
+    for (NSNumber *flags in @[@(UIKeyModifierCommand), @(UIKeyModifierCommand | UIKeyModifierShift)]) {
+      UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"z" modifierFlags:flags.integerValue action:@selector(undoKey:)];
       command.wantsPriorityOverSystemBehavior = YES;
       [commands addObject:command];
     }
+  }
+  NSMutableArray<NSNumber *> *tabFlags = [NSMutableArray array];
+  if (self.tabs || self.forwardTab) [tabFlags addObject:@0];
+  if (self.tabs || self.backTab) [tabFlags addObject:@(UIKeyModifierShift)];
+  for (NSNumber *flags in tabFlags) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"\t" modifierFlags:flags.integerValue action:@selector(tab:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
   }
   if (self.escape) {
     UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(escapeKey:)];
@@ -1932,6 +1964,28 @@ RCT_EXPORT_METHOD(refresh)
     [commands addObject:command];
   }
   return commands;
+}
+
+// Down Arrow on any other line moves the caret, as the text view does.
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender
+{
+  if (action != @selector(downKey:)) return [super canPerformAction:action withSender:sender];
+  UITextView *text = UnwiredEditingTextView(self);
+  UITextRange *selected = text.selectedTextRange;
+  if (!selected) return NO;
+  CGRect caret = [text caretRectForPosition:selected.end];
+  CGRect last = [text caretRectForPosition:text.endOfDocument];
+  return CGRectGetMidY(caret) >= CGRectGetMinY(last);
+}
+
+- (void)downKey:(UIKeyCommand *)command
+{
+  if (self.onDown) self.onDown(@{});
+}
+
+- (void)undoKey:(UIKeyCommand *)command
+{
+  if (self.onUndo) self.onUndo(@{@"redo": @((command.modifierFlags & UIKeyModifierShift) != 0)});
 }
 
 - (void)backKey:(UIKeyCommand *)command
@@ -1970,6 +2024,8 @@ RCT_EXPORT_MODULE(UnwiredArrowKeys)
 RCT_EXPORT_VIEW_PROPERTY(enabled, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onArrow, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(tabs, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(forwardTab, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(backTab, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onTab, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(escape, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onEscape, RCTDirectEventBlock)
@@ -1977,6 +2033,10 @@ RCT_EXPORT_VIEW_PROPERTY(handlesReturn, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onReturn, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(back, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onBack, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(down, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onDown, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(undo, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onUndo, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif

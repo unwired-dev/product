@@ -5740,25 +5740,25 @@ final class InboxTests: XCTestCase {
       firstParagraph.tap()
       _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
     }
-    // The question covers the first line; the last one stays in sight beneath it.
     body.typeText("Kept by the sheet\n\nShown under the question")
     let typed = webText("Kept by the sheet", in: app)
     let shown = webText("Shown under the question", in: app)
     XCTAssertTrue(typed.waitForExistence(timeout: 20))
     XCTAssertTrue(shown.waitForExistence(timeout: 20))
+    // The swipe asks in a system alert while the sheet stays.
     swipeDown()
-    let save = app.buttons["Save Draft"]
-    XCTAssertTrue(save.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["Delete Draft"].exists)
+    let question = app.alerts["Do you want to save this message as a draft?"]
+    XCTAssertTrue(question.waitForExistence(timeout: 10))
+    XCTAssertTrue(question.buttons["Delete Draft"].exists)
     XCTAssertTrue(composer.exists)
     attachScreen("Draft editor sheet asks before closing", of: app, to: self)
-    // Keep Editing, outside the question, keeps the sheet and the page's text.
-    app.buttons["Keep Editing"].tap()
-    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    // Cancel keeps the sheet and the page's text.
+    question.buttons["Cancel"].tap()
+    XCTAssertTrue(question.waitForNonExistence(timeout: 10))
     XCTAssertTrue(typed.exists && shown.exists)
     swipeDown()
-    XCTAssertTrue(save.waitForExistence(timeout: 10))
-    save.tap()
+    XCTAssertTrue(question.waitForExistence(timeout: 10))
+    question.buttons["Save Draft"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
@@ -5771,7 +5771,7 @@ final class InboxTests: XCTestCase {
     // The reopened Draft is unchanged, so the swipe closes it without asking.
     swipeDown()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
-    XCTAssertFalse(save.exists)
+    XCTAssertFalse(question.exists)
     XCTAssertTrue(draft.exists)
   }
 

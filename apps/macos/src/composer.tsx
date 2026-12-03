@@ -93,7 +93,8 @@ import {
   slashInserts,
   slashQuery,
   prepareFiles,
-  signatureChoice,
+  signatureOffer,
+  signatureOffers,
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
@@ -4025,50 +4026,20 @@ function Editor({
   };
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
-  // The connection whose signature banner each Draft in history shows, as `offered` below.
-  const offers = useRef(
-    new WeakMap<Draft, string | undefined>([[opening, undefined]]),
-  );
+  // The signature banner each Draft in history shows, as `offered` below.
+  const offers = useRef(signatureOffers(opening));
   // The connection a From change kept an edited signature for, whose banner offers its own; Undo
   // and Redo bring back each Draft's from `offers`.
   const [offered, setOffered] = useState<string>();
   const signatureInput = useRef<TextInput>(null);
-  // `to`, remade from `from`, shows the same banner.
-  const carryOffer = useCallback((from: Draft | undefined, to: Draft) => {
-    if (
-      from !== undefined &&
-      !offers.current.has(to) &&
-      offers.current.has(from)
-    ) {
-      offers.current.set(to, offers.current.get(from));
-    }
-    return to;
-  }, []);
   const commitHistory = useCallback(
     (step: (current: typeof history) => typeof history) => {
       const previous = historyNow.current;
       historyNow.current = step(previous);
-      const { past, present, future } = historyNow.current;
-      // A history remade in place, by a rebind or an import, has only new Drafts, each where the
-      // one it remade stood, and keeps their banners. A full history that records a step keeps its
-      // length but holds Drafts it already had.
-      if (
-        past.length === previous.past.length &&
-        future.length === previous.future.length &&
-        ![...past, ...future].some((each) => offers.current.has(each))
-      ) {
-        for (const [index, each] of past.entries()) {
-          carryOffer(previous.past[index], each);
-        }
-        for (const [index, each] of future.entries()) {
-          carryOffer(previous.future[index], each);
-        }
-      }
-      // An edit's Draft keeps the banner of the one it followed.
-      carryOffer(previous.present, present);
+      offers.current.follow(previous, historyNow.current);
       setHistory(historyNow.current);
     },
-    [carryOffer],
+    [],
   );
   // Native events can arrive before React commits a rebind or an earlier edit.
   const authored = useRef(opening);
@@ -4077,22 +4048,23 @@ function Editor({
   const stored = useRef(initial);
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
   const unsaved = useRef(false);
-  const keepIdentity = useCallback(
-    (next: typeof history) => {
-      if (next.present.id === authored.current.id) {
-        return next;
-      }
-      const bound = (each: Draft): Draft =>
-        carryOffer(each, { ...each, id: authored.current.id, conflict: true });
-      return {
-        ...next,
-        past: next.past.map(bound),
-        present: bound(next.present),
-        future: next.future.map(bound),
-      };
-    },
-    [carryOffer],
-  );
+  const keepIdentity = useCallback((next: typeof history) => {
+    if (next.present.id === authored.current.id) {
+      return next;
+    }
+    const bound = (each: Draft): Draft =>
+      offers.current.carry(each, {
+        ...each,
+        id: authored.current.id,
+        conflict: true,
+      });
+    return {
+      ...next,
+      past: next.past.map(bound),
+      present: bound(next.present),
+      future: next.future.map(bound),
+    };
+  }, []);
   // Keeps editing, discarding and closing this editor's own version as its conflicting copy.
   const lifetime = useRef({ mounted: true, finishing: 0 });
   const onRebindNow = useRef(onRebind);
@@ -5324,11 +5296,7 @@ function Editor({
         change(next);
         // The banner's choice, or the warning when the signature cannot be read and the Draft has
         // none.
-        const offer =
-          signatureChoice(next, mailbox) !== undefined ||
-          (mailbox.signatureUnreadable === true && next.signature === undefined)
-            ? mailbox.id
-            : undefined;
+        const offer = signatureOffer(next, mailbox);
         offers.current.set(historyNow.current.present, offer);
         setOffered(offer);
         if (
