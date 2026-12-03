@@ -52,7 +52,14 @@ import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 // The menu items whose events name the window they were chosen in.
-type MenuEvent = 'refresh' | 'newMessage' | 'undo' | 'zoom' | 'sendDraft';
+type MenuEvent =
+  | 'refresh'
+  | 'newMessage'
+  | 'undo'
+  | 'zoom'
+  | 'allInboxes'
+  | 'search'
+  | 'sendDraft';
 
 const PaletteContext = createContext<
   Readonly<{
@@ -353,8 +360,8 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
 }
 
 // While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R),
-// File › New Message (Command-N), Edit › Undo (Command-Z) or one of View's zoom items, which name
-// their `direction`.
+// File › New Message (Command-N), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
+// Search (Command-F), or one of View's zoom items, which name their `direction`.
 export function useMenuCommand(
   event: MenuEvent,
   run: (direction: string | undefined) => void,
