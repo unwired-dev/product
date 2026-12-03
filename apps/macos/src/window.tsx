@@ -164,8 +164,9 @@ type WindowProps = Readonly<{
   place?: string;
   // Opened by File › New Message, so it starts a Draft once it can.
   newMessage?: boolean;
-  // Opened for a `mailto:` link, so it starts a Draft holding the link's fields once it can.
-  link?: string;
+  // Opened for a `mailto:` link, which AppKit keeps for it, so it starts a Draft holding the
+  // link's fields once it can.
+  mailLink?: boolean;
   // Opened for a New Message window's Draft, which its composer opens.
   draft?: string;
 }>;
@@ -837,12 +838,17 @@ function WindowContents({
   );
 }
 
+const accountOwner = () => {
+  const { snapshot } = registration.getSnapshot();
+  return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
+};
+
 export function InboxWindow({
   windowId,
   profile,
   place,
   newMessage,
-  link,
+  mailLink,
   draft,
 }: WindowProps) {
   const [choice, setChoice] = useState<ProfileChoice>();
@@ -850,18 +856,28 @@ export function InboxWindow({
   const { launch, launched } = useLaunch(draft, profile);
   const { restoring, restored } = usePlaceRestore();
   // Above the gate, so contents remounted after a lock or a Profile switch never take it again.
-  const waitingLink = useRef(link);
-  const takeLink = useCallback(() => {
-    const taken = waitingLink.current;
+  // The link belongs to the Product Account signed in when it arrived, if any: after that account
+  // signs out it is dropped rather than given to the next one.
+  const waitingLink = useRef(
+    mailLink === true ? { owner: accountOwner() } : undefined,
+  );
+  const takeLink = useCallback(async () => {
+    const waiting = waitingLink.current;
     waitingLink.current = undefined;
-    return taken;
-  }, []);
+    const link =
+      waiting === undefined
+        ? undefined
+        : await windowHost()?.takeMailLink(`inbox-window-${windowId}`);
+    return waiting?.owner === undefined || waiting.owner === accountOwner()
+      ? (link ?? undefined)
+      : undefined;
+  }, [windowId]);
   // The window's Command Palette stays above the gate, so the account page keeps it.
   return (
     <CommandPaletteProvider
       windowId={windowId}
       pending={
-        newMessage === true || link !== undefined ? 'newMessage' : undefined
+        newMessage === true || mailLink === true ? 'newMessage' : undefined
       }>
       <MailLinkContext value={takeLink}>
         <RegistrationGate>

@@ -2007,9 +2007,9 @@ describe('entering Draft recipients', () => {
     const signed: Draft = { ...draft, signature: [paragraph('Alex')] };
     const filled = withMailLink(
       signed,
-      'MAILTO:maya@example.com,%22Park%2C%20Oliver%22%20%3Coliver@example.com%3E,not%20an%20address' +
+      'MAILTO:maya@example.com,bad%FF@example.com,%22Park%2C%20Oliver%22%20%3Coliver@example.com%3E,not%20an%20address' +
         '?CC=ana@example.com&cc=MAYA@example.com&bcc=sam@example.com' +
-        '&subject=Q4%20plan%0D%0Adraft+v2=final&body=Hi%2C%0D%0A%0D%0Asee%20you%20%EF%BF%BC' +
+        '&subject=Q4%20plan%0D%0Adraft+v2%E2%80%A8=final&body=Hi%2C%0D%0A%0D%0Asee%20you%20%EF%BF%BC' +
         '&from=boss@example.com&in-reply-to=%3Cid@example.com%3E&x=%E0%A4%A&to=%ZZ',
     );
     expect(filled).toStrictEqual({
@@ -2022,7 +2022,7 @@ describe('entering Draft recipients', () => {
       bcc: [{ address: 'sam@example.com' }],
       // Invalid text stays for correction, as typed text does.
       entries: { to: 'not an address' },
-      subject: 'Q4 plan draft+v2=final',
+      subject: 'Q4 plan draft+v2 =final',
       body: [
         paragraph('Hi,'),
         { kind: 'paragraph', spans: [] },

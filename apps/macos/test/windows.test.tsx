@@ -1,6 +1,9 @@
 import { ok } from 'node:assert/strict';
 
-import type { MailboxConnection } from '@private-email/mail-core/registration';
+import type {
+  MailboxConnection,
+  Registration,
+} from '@private-email/mail-core/registration';
 import type { ComponentProps, ReactNode } from 'react';
 import type { AppStateStatus, TurboModule } from 'react-native';
 
@@ -65,6 +68,7 @@ import type { mailboxes } from '../src/private-storage.ts';
 import type { usePalette } from '../src/theme.ts';
 
 import { BlockedSendersContext } from '../src/blocked-senders.tsx';
+import { MailboxesContext } from '../src/mailbox-list.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { InboxPreferencesContext } from '../src/preview-lines.tsx';
@@ -169,6 +173,43 @@ const commandModule = (menu: TurboModule) => {
     .mockImplementation((name) =>
       name === 'UnwiredCommands' ? menu : get(name),
     );
+};
+
+// The native menu boundary of a window AppKit opened for `link`, which it hands over once.
+const mailLinkModule = (link: string) => {
+  let kept: string | null = link;
+  const host: TurboModule &
+    Readonly<{
+      addListener: () => void;
+      removeListeners: () => void;
+      setWindowProfile: () => void;
+      guardClose: () => void;
+      setComposerIndents: () => void;
+      forgetComposerTyping: () => void;
+      showComposerSelection: () => void;
+      takeMailLink: () => Promise<string | null>;
+    }> = {
+    addListener: () => undefined,
+    removeListeners: () => undefined,
+    setWindowProfile: () => undefined,
+    // The New Message composer reports its close guard, indents and typing marks.
+    guardClose: () => undefined,
+    setComposerIndents: () => undefined,
+    forgetComposerTyping: () => undefined,
+    showComposerSelection: () => undefined,
+    takeMailLink: async () => {
+      const taken = kept;
+      kept = null;
+      return taken;
+    },
+  };
+  return commandModule(host);
+};
+
+// The Product Account signed in to `store`, if any.
+const signedInAccount = (store: Registration) => {
+  const { snapshot } = store.getSnapshot();
+  return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
 };
 
 // Opens a window's Profile Switcher and chooses a Profile Menu item, as a click would.
@@ -4716,11 +4757,14 @@ describe('mac windows of different Mail Profiles', () => {
         value: key === `startup-profile:${owner}` ? work : null,
       }),
     );
+    mailLinkModule(
+      'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon',
+    );
     try {
       const app = await render(
         <RegisteredWindow
           windowId="link"
-          link="mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon"
+          mailLink
         />,
       );
       // The Startup Profile's Default Sending Identity sends it, changeable in From.
@@ -4740,6 +4784,99 @@ describe('mac windows of different Mail Profiles', () => {
           subject: 'Garden plan',
           body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
         },
+      ]);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      // The shared store keeps the last choices it read; read the device's again.
+      await act(async () => {
+        await profileChoices.load(owner);
+      });
+    }
+  });
+
+  it('drops a waiting mailto link when its Product Account signs out (#3438)', async () => {
+    expect.hasAssertions();
+    const { vault, work, device } = await createTwoProfileRegistration();
+    const store = createRegistration({
+      ...vault,
+      registration: () => vault.registration(),
+    });
+    await store.restore();
+    const { snapshot } = store.getSnapshot();
+    ok(snapshot.kind !== 'signed-out');
+    const owner = snapshot.productAccountId;
+    const backend = createSyntheticDrafts(() => signedInAccount(store)).native;
+    // Drafts load only after the next Product Account signs in, so the link waits until then.
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold Drafts loading until the next sign-in.
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const drafts = createDrafts(
+      {
+        ...backend,
+        openDrafts: async () => {
+          await hold;
+          return backend.openDrafts();
+        },
+      },
+      store,
+    );
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      drafts: typeof drafts;
+    }>('../src/registration.ts');
+    jest.replaceProperty(registrationModule, 'registration', store);
+    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    const list = singleMailbox(inbox, alex);
+    showMailboxes(list);
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
+      Promise.resolve({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Startup Profile is saved.
+        value: key === `startup-profile:${owner}` ? work : null,
+      }),
+    );
+    mailLinkModule('mailto:maya@example.com?subject=Garden%20plan');
+    try {
+      // The account page that signing in shows lists every Profile's mailboxes.
+      const app = await render(
+        <MailboxesContext value={list}>
+          <RegisteredWindow
+            windowId="link"
+            mailLink
+          />
+        </MailboxesContext>,
+      );
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      await act(async () => {
+        await store.signOut();
+        await store.register('apple');
+        await store.addMailbox();
+        const key = device.productSync.vault?.recoveryKey;
+        ok(key !== undefined);
+        await store.confirmRecoveryKey(key.slice(-4));
+      });
+      const next = store.getSnapshot().snapshot;
+      ok(next.kind !== 'signed-out');
+      expect(next.productAccountId).not.toBe(owner);
+      await act(async () => {
+        release();
+        await drafts.load();
+      });
+      // The window still starts its New Message, without the link's fields.
+      await expect(
+        app.findByRole('button', { name: /^Send from /u }),
+      ).resolves.toBeEnabled();
+      await act(async () => {
+        await drafts.save();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        { to: [], subject: '' },
       ]);
       await app.unmount();
     } finally {

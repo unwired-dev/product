@@ -374,7 +374,9 @@ export function withMailLink(draft: Draft, link: string): Draft | undefined {
   if (path === undefined) {
     return undefined;
   }
-  const fields = [`to=${path}`, ...query.split('&')].flatMap((field) => {
+  // Each path address decodes on its own, so one that does not decode leaves out only itself.
+  const addresses = path.split(',').map((address) => `to=${address}`);
+  const fields = [...addresses, ...query.split('&')].flatMap((field) => {
     const [name = '', ...value] = field.split('=');
     const key = percentDecoded(name)?.toLowerCase();
     const text = percentDecoded(value.join('='));
@@ -388,7 +390,10 @@ export function withMailLink(draft: Draft, link: string): Draft | undefined {
     filled = addRecipients(filled, { field, text, all: true }).draft;
   }
   const [subject = draft.subject] = valuesOf('subject');
-  filled = { ...filled, subject: subject.replaceAll(/[\r\n]+/gu, ' ') };
+  filled = {
+    ...filled,
+    subject: subject.replaceAll(/[\r\n\u2028\u2029]+/gu, ' '),
+  };
   const [body] = valuesOf('body');
   if (body === undefined) {
     return filled;

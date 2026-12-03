@@ -53,6 +53,8 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // Each Inbox window's place token, by its identifier: AppKit saves it with the window, and the
 // window's JavaScript keeps its chosen view and message under it in encrypted storage.
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *windowPlaces;
+// The `mailto:` link each Inbox window was opened for, until its JavaScript takes it.
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *mailLinks;
 @property(nonatomic, strong) NSNumber *settingsRequestSerial;
 @property(nonatomic) NSUInteger nextWindowNumber;
 @property(nonatomic) NSUInteger nextComposerNumber;
@@ -93,6 +95,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   self.reactFactory = [[RCTReactNativeFactory alloc] initWithDelegate:self];
   self.inboxWindows = [NSMutableArray new];
   self.windowPlaces = [NSMutableDictionary new];
+  self.mailLinks = [NSMutableDictionary new];
   self.composerWindows = [NSMutableArray new];
   self.sheets = [NSMutableDictionary new];
   self.sheetParents = [NSMutableDictionary new];
@@ -234,7 +237,8 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 }
 
 // A restored window keeps the place token AppKit saved; any other gets a new one. With `link`, a
-// `mailto:` link, its JavaScript starts a Draft holding the link's fields.
+// `mailto:` link, its JavaScript takes the link through UnwiredCommands, never as an initial
+// property, which Debug builds log, and starts a Draft holding the link's fields.
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
     place:(NSString *)place link:(NSString *)link
 {
@@ -264,7 +268,10 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   if (profile != nil) properties[@"profile"] = profile;
   if (newMessage) properties[@"newMessage"] = @YES;
   if (draft != nil) properties[@"draft"] = draft;
-  if (link != nil) properties[@"link"] = link;
+  if (link != nil) {
+    self.mailLinks[window.identifier] = link;
+    properties[@"mailLink"] = @YES;
+  }
   NSView *rootView = [self.reactFactory.rootViewFactory viewWithModuleName:@"UnwiredMail"
       initialProperties:properties];
   NSViewController *content = [NSViewController new];
@@ -593,6 +600,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   if ([self.quittingWindow isEqualToString:notification.object]) self.quittingWindow = nil;
 }
 
+- (NSString *)takeMailLink:(NSString *)identifier
+{
+  NSString *link = self.mailLinks[identifier];
+  [self.mailLinks removeObjectForKey:identifier];
+  return link;
+}
+
 - (void)windowWillClose:(NSNotification *)notification
 {
   NSWindow *window = notification.object;
@@ -604,6 +618,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
     [self forgetSheet:identifier];
   }
   [NSApp removeWindowsItem:window];
+  [self.mailLinks removeObjectForKey:window.identifier];
   if (window == self.settingsWindow.window) {
     NSNumber *closedRequestSerial = self.settingsRequestSerial;
     self.settingsWindow = nil;

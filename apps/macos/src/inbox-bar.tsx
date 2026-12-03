@@ -88,8 +88,8 @@ const styles = StyleSheet.create({
 
 // Takes the `mailto:` link AppKit opened the window for, once: the window's first New Message holds
 // its recipients, subject and body.
-export const MailLinkContext = createContext<() => string | undefined>(
-  () => undefined,
+export const MailLinkContext = createContext<() => Promise<string | undefined>>(
+  () => Promise.resolve(undefined),
 );
 
 // File › New Message, Command-N, chosen in this window runs `compose`.
@@ -138,9 +138,9 @@ function NewMessageButton({
     }
     creating.current = true;
     setCreatingShown(true);
-    const link = takeLink();
     let id: string | undefined = undefined;
     try {
+      const link = await takeLink();
       id = await navigation.create(
         store,
         sender,
