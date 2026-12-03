@@ -8,6 +8,7 @@ import { api, internal } from '../convex/_generated/api.js';
 import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
 import schema from '../convex/schema.js';
 import {
+  apnsToken,
   deviceEncryptionPublicKey,
   pendingConnection,
   preparedRemoval,
@@ -415,7 +416,7 @@ describe('pending device admission', () => {
           asUser.mutation(api.pushRelay.registerDevice, {
             ...asTrusted,
             apnsEnvironment: 'production',
-            apnsToken: 'pending-apns-token',
+            apnsToken: apnsToken('pending-apns-token'),
           }),
         () =>
           asUser.mutation(internal.productAccount.revokeTrustedDevice, {

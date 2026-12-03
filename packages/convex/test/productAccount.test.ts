@@ -16,6 +16,7 @@ import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
 import { gmailLegacyRouteFallbackLimit } from '../convex/productAccount.js';
 import schema from '../convex/schema.js';
 import {
+  apnsToken,
   connectTrusted,
   deviceEncryptionPublicKey,
   pendingConnection,
@@ -743,7 +744,7 @@ describe('productAccount.connect', () => {
       const now = Date.now();
       await ctx.db.patch('trustedDevices', target!.trustedDeviceId, {
         apnsEnvironment: 'production',
-        apnsToken: 'revoked-device-token',
+        apnsToken: apnsToken('revoked-device-token'),
         apnsTokenRegisteredAt: now,
       });
       await ctx.db.insert('devicePushRouteHeartbeats', {
@@ -2362,7 +2363,7 @@ describe('gmail operational connection registration', () => {
       const now = Date.now();
       await ctx.db.patch('trustedDevices', otherDevice.trustedDeviceId, {
         apnsEnvironment: 'production',
-        apnsToken: 'other-device-token',
+        apnsToken: apnsToken('other-device-token'),
         apnsTokenRegisteredAt: now,
       });
       await ctx.db.insert('devicePushRouteHeartbeats', {
@@ -3339,7 +3340,7 @@ describe('gmail operational connection registration', () => {
       const now = Date.now();
       await ctx.db.patch('trustedDevices', currentDevice.trustedDeviceId, {
         apnsEnvironment: 'production',
-        apnsToken: 'device-token',
+        apnsToken: apnsToken('device-token'),
         apnsTokenRegisteredAt: now,
       });
       await ctx.db.insert('mailProviderConnections', {

@@ -17,7 +17,7 @@ import {
 } from '../convex/gmailPushPayload.js';
 import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
 import schema from '../convex/schema.js';
-import { connectTrusted } from './devices.js';
+import { apnsToken, connectTrusted } from './devices.js';
 
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -405,7 +405,7 @@ describe('gmail push relay', () => {
     }
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'second-apns-token',
+      apnsToken: apnsToken('second-apns-token'),
       trustedDeviceId: secondDevice.trustedDeviceId,
     });
     await t.run(async (ctx) => {
@@ -489,7 +489,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'second-legacy-apns-token',
+      apnsToken: apnsToken('second-legacy-apns-token'),
       trustedDeviceId: secondDevice.trustedDeviceId,
     });
     await t.run(async (ctx) => {
@@ -537,9 +537,9 @@ describe('gmail push relay', () => {
       deviceIdentifier: 'device-002',
       platform: 'macos',
     });
-    for (const [trustedDeviceId, apnsToken] of [
-      [firstDevice.trustedDeviceId, 'first-apns-token'],
-      [secondDevice.trustedDeviceId, 'second-apns-token'],
+    for (const [trustedDeviceId, token] of [
+      [firstDevice.trustedDeviceId, apnsToken('first-apns-token')],
+      [secondDevice.trustedDeviceId, apnsToken('second-apns-token')],
     ] as const) {
       await registerGmailConnection(asUser, {
         emailAddress: 'matching@example.com',
@@ -548,7 +548,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken,
+        apnsToken: token,
         trustedDeviceId,
       });
       await t.run(async (ctx) => {
@@ -624,7 +624,7 @@ describe('gmail push relay', () => {
       });
       const trustedDeviceId = await ctx.db.insert('trustedDevices', {
         apnsEnvironment: 'production',
-        apnsToken: 'other-token',
+        apnsToken: apnsToken('other-token'),
         deviceIdentifier: 'other-device',
         lastSeenAt: Date.now(),
         platform: 'ios',
@@ -681,7 +681,7 @@ describe('gmail push relay', () => {
     }
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'second-apns-token',
+      apnsToken: apnsToken('second-apns-token'),
       trustedDeviceId: secondDevice.trustedDeviceId,
     });
     await expect(
@@ -717,7 +717,7 @@ describe('gmail push relay', () => {
     }
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'second-apns-token',
+      apnsToken: apnsToken('second-apns-token'),
       trustedDeviceId: secondDevice.trustedDeviceId,
     });
     await t.run(async (ctx) => {
@@ -804,7 +804,7 @@ describe('gmail push relay', () => {
     }
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'second-apns-token',
+      apnsToken: apnsToken('second-apns-token'),
       trustedDeviceId: secondDevice.trustedDeviceId,
     });
 
@@ -846,7 +846,7 @@ describe('gmail push relay', () => {
 
     const result = await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'apns-device-token',
+      apnsToken: apnsToken('apns-device-token'),
       trustedDeviceId: connection.trustedDeviceId,
     });
 
@@ -868,10 +868,50 @@ describe('gmail push relay', () => {
     await expect(
       otherUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'sandbox',
-        apnsToken: 'other-apns-device-token',
+        apnsToken: apnsToken('other-apns-device-token'),
         trustedDeviceId: connection.trustedDeviceId,
       }),
     ).rejects.toThrow('Trusted device required');
+  });
+
+  it('accepts only hexadecimal APNs tokens and stores them lowercase', async () => {
+    expect.assertions(8);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const connection = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    for (const malformed of [
+      '',
+      'abcd/../../3/device/ef01',
+      'abcd ef01',
+      'abcd?ef01',
+      'abcd\r\nef01',
+      'abcdefgh',
+      'a'.repeat(257),
+    ]) {
+      await expect(
+        asUser.mutation(api.pushRelay.registerDevice, {
+          apnsEnvironment: 'sandbox',
+          apnsToken: malformed,
+          trustedDeviceId: connection.trustedDeviceId,
+        }),
+      ).rejects.toThrow('APNs token must be 1 to 256 hexadecimal digits');
+    }
+    const token = apnsToken('uppercase-device-token');
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: token.toUpperCase(),
+      trustedDeviceId: connection.trustedDeviceId,
+    });
+
+    await expect(
+      t.run(async (ctx) =>
+        ctx.db.get('trustedDevices', connection.trustedDeviceId),
+      ),
+    ).resolves.toMatchObject({ apnsToken: token });
   });
 
   it('clears a reused APNs token from the previous device route', async () => {
@@ -895,12 +935,12 @@ describe('gmail push relay', () => {
 
     await firstUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'shared-apns-token',
+      apnsToken: apnsToken('shared-apns-token'),
       trustedDeviceId: firstConnection.trustedDeviceId,
     });
     await secondUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'shared-apns-token',
+      apnsToken: apnsToken('shared-apns-token'),
       trustedDeviceId: secondConnection.trustedDeviceId,
     });
 
@@ -921,7 +961,7 @@ describe('gmail push relay', () => {
     ).resolves.toStrictEqual(
       expect.objectContaining({
         apnsEnvironment: 'production',
-        apnsToken: 'shared-apns-token',
+        apnsToken: apnsToken('shared-apns-token'),
       }),
     );
   });
@@ -960,17 +1000,17 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'stale-apns-token',
+      apnsToken: apnsToken('stale-apns-token'),
       trustedDeviceId: staleDevice.trustedDeviceId,
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'legacy-stale-apns-token',
+      apnsToken: apnsToken('legacy-stale-apns-token'),
       trustedDeviceId: legacyStaleDevice.trustedDeviceId,
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'refreshed-apns-token',
+      apnsToken: apnsToken('refreshed-apns-token'),
       trustedDeviceId: refreshedDevice.trustedDeviceId,
     });
 
@@ -1035,7 +1075,7 @@ describe('gmail push relay', () => {
     ).resolves.toStrictEqual([
       {
         apnsEnvironment: 'production',
-        apnsToken: 'refreshed-apns-token',
+        apnsToken: apnsToken('refreshed-apns-token'),
         pushCleanupGeneration: expect.any(Number),
         routeId: expect.any(String),
         trustedDeviceId: refreshedDevice.trustedDeviceId,
@@ -1054,7 +1094,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'reused-apns-token',
+      apnsToken: apnsToken('reused-apns-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const originalRoute = await t.run((ctx) =>
@@ -1062,11 +1102,11 @@ describe('gmail push relay', () => {
     );
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'reused-apns-token',
+      apnsToken: apnsToken('reused-apns-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     await t.mutation(internal.pushRelay.clearStaleDevice, {
-      apnsToken: 'reused-apns-token',
+      apnsToken: apnsToken('reused-apns-token'),
       pushCleanupGeneration: originalRoute!.pushCleanupGeneration!,
       trustedDeviceId: device.trustedDeviceId,
     });
@@ -1077,7 +1117,7 @@ describe('gmail push relay', () => {
     expect(refreshedRoute).toStrictEqual(
       expect.objectContaining({
         apnsEnvironment: 'production',
-        apnsToken: 'reused-apns-token',
+        apnsToken: apnsToken('reused-apns-token'),
       }),
     );
   });
@@ -1093,7 +1133,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'queued-removal-token',
+      apnsToken: apnsToken('queued-removal-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const opaqueConnection = opaqueConnectionId('queued-removal-gmail');
@@ -1141,7 +1181,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'legacy-route-token',
+      apnsToken: apnsToken('legacy-route-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     await t.run(async (ctx) => {
@@ -1168,7 +1208,7 @@ describe('gmail push relay', () => {
     ).resolves.toStrictEqual([
       {
         apnsEnvironment: 'production',
-        apnsToken: 'legacy-route-token',
+        apnsToken: apnsToken('legacy-route-token'),
         pushCleanupGeneration: expect.any(Number),
         routeId: expect.any(String),
         trustedDeviceId: device.trustedDeviceId,
@@ -1370,7 +1410,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'heartbeat-apns-token',
+      apnsToken: apnsToken('heartbeat-apns-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const originalRoute = await t.run((ctx) =>
@@ -1378,11 +1418,11 @@ describe('gmail push relay', () => {
     );
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'heartbeat-apns-token',
+      apnsToken: apnsToken('heartbeat-apns-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     await t.mutation(internal.pushRelay.clearStaleDevice, {
-      apnsToken: 'heartbeat-apns-token',
+      apnsToken: apnsToken('heartbeat-apns-token'),
       pushCleanupGeneration: originalRoute!.pushCleanupGeneration!,
       trustedDeviceId: device.trustedDeviceId,
     });
@@ -1406,7 +1446,7 @@ describe('gmail push relay', () => {
       });
       return ctx.db.insert('trustedDevices', {
         apnsEnvironment: 'production',
-        apnsToken: 'legacy-apns-token',
+        apnsToken: apnsToken('legacy-apns-token'),
         deviceIdentifier: 'legacy-device',
         lastSeenAt: Date.now(),
         platform: 'ios',
@@ -1416,7 +1456,7 @@ describe('gmail push relay', () => {
     });
 
     await t.mutation(internal.pushRelay.clearStaleDevice, {
-      apnsToken: 'legacy-apns-token',
+      apnsToken: apnsToken('legacy-apns-token'),
       pushCleanupGeneration: 0,
       trustedDeviceId: deviceId,
     });
@@ -1498,7 +1538,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'first-apns-token',
+        apnsToken: apnsToken('first-apns-token'),
         trustedDeviceId: connection.trustedDeviceId,
       });
 
@@ -1509,7 +1549,7 @@ describe('gmail push relay', () => {
       ).resolves.toStrictEqual({ registered: false });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'second-apns-token',
+        apnsToken: apnsToken('second-apns-token'),
         trustedDeviceId: connection.trustedDeviceId,
       });
       await expect(
@@ -1541,7 +1581,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'first-apns-token',
+        apnsToken: apnsToken('first-apns-token'),
         trustedDeviceId: connection.trustedDeviceId,
       });
       await asUser.mutation(api.pushRelay.unregisterDevice, {
@@ -1549,7 +1589,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'second-apns-token',
+        apnsToken: apnsToken('second-apns-token'),
         trustedDeviceId: connection.trustedDeviceId,
       });
       await asUser.action(api.pushRelay.verifyGmailWatch, {
@@ -1605,7 +1645,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'first-apns-token',
+        apnsToken: apnsToken('first-apns-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
 
@@ -1670,7 +1710,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'first-apns-token',
+        apnsToken: apnsToken('first-apns-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
       await asUser.mutation(api.pushRelay.unregisterDevice, {
@@ -1678,7 +1718,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'second-apns-token',
+        apnsToken: apnsToken('second-apns-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
       // Each mutation's clock runs at or after its snapshot, so the cleanup can start after the
@@ -1755,7 +1795,7 @@ describe('gmail push relay', () => {
         for (let index = 0; index < 101; index += 1) {
           await ctx.db.insert('trustedDevices', {
             apnsEnvironment: 'sandbox',
-            apnsToken: 'shared-apns-token',
+            apnsToken: apnsToken('shared-apns-token'),
             deviceIdentifier: `old-device-${index}`,
             lastSeenAt: Date.now(),
             platform: 'ios',
@@ -1767,7 +1807,7 @@ describe('gmail push relay', () => {
 
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'shared-apns-token',
+        apnsToken: apnsToken('shared-apns-token'),
         trustedDeviceId: currentDevice.trustedDeviceId,
       });
       await asUser.mutation(api.pushRelay.unregisterDevice, {
@@ -1783,7 +1823,7 @@ describe('gmail push relay', () => {
         ctx.db
           .query('trustedDevices')
           .withIndex('by_apnsToken_and_apnsTokenRegisteredAt', (q) =>
-            q.eq('apnsToken', 'shared-apns-token'),
+            q.eq('apnsToken', apnsToken('shared-apns-token')),
           )
           .take(102),
       );
@@ -1807,7 +1847,7 @@ describe('gmail push relay', () => {
         for (let index = 0; index < 101; index += 1) {
           await ctx.db.insert('trustedDevices', {
             apnsEnvironment: 'sandbox',
-            apnsToken: 'shared-apns-token',
+            apnsToken: apnsToken('shared-apns-token'),
             deviceIdentifier: `old-device-${index}`,
             lastSeenAt: Date.now(),
             platform: 'ios',
@@ -1819,12 +1859,12 @@ describe('gmail push relay', () => {
 
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'shared-apns-token',
+        apnsToken: apnsToken('shared-apns-token'),
         trustedDeviceId: currentDevice.trustedDeviceId,
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'rotated-apns-token',
+        apnsToken: apnsToken('rotated-apns-token'),
         trustedDeviceId: currentDevice.trustedDeviceId,
       });
       await t.finishAllScheduledFunctions(vi.runAllTimers);
@@ -1834,7 +1874,7 @@ describe('gmail push relay', () => {
           ctx.db
             .query('trustedDevices')
             .withIndex('by_apnsToken_and_apnsTokenRegisteredAt', (q) =>
-              q.eq('apnsToken', 'shared-apns-token'),
+              q.eq('apnsToken', apnsToken('shared-apns-token')),
             )
             .take(101),
         ),
@@ -1862,7 +1902,7 @@ describe('gmail push relay', () => {
         for (let index = 0; index < 10; index += 1) {
           await ctx.db.insert('trustedDevices', {
             apnsEnvironment: 'sandbox',
-            apnsToken: 'shared-apns-token',
+            apnsToken: apnsToken('shared-apns-token'),
             deviceIdentifier: `old-device-${index}`,
             lastSeenAt: Date.now(),
             platform: 'ios',
@@ -1874,12 +1914,12 @@ describe('gmail push relay', () => {
 
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'shared-apns-token',
+        apnsToken: apnsToken('shared-apns-token'),
         trustedDeviceId: firstDevice.trustedDeviceId,
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'shared-apns-token',
+        apnsToken: apnsToken('shared-apns-token'),
         trustedDeviceId: secondDevice.trustedDeviceId,
       });
       await t.finishAllScheduledFunctions(vi.runAllTimers);
@@ -1888,7 +1928,7 @@ describe('gmail push relay', () => {
         ctx.db
           .query('trustedDevices')
           .withIndex('by_apnsToken_and_apnsTokenRegisteredAt', (q) =>
-            q.eq('apnsToken', 'shared-apns-token'),
+            q.eq('apnsToken', apnsToken('shared-apns-token')),
           )
           .take(12),
       );
@@ -1913,7 +1953,7 @@ describe('gmail push relay', () => {
         });
         await asUser.mutation(api.pushRelay.registerDevice, {
           apnsEnvironment: 'sandbox',
-          apnsToken: `route-token-${String(index).padStart(2, '0')}`,
+          apnsToken: apnsToken(`route-token-${String(index).padStart(2, '0')}`),
           trustedDeviceId: device.trustedDeviceId,
         });
         return device;
@@ -2137,7 +2177,7 @@ describe('gmail push relay', () => {
     });
     await secondUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'other-apns-token',
+      apnsToken: apnsToken('other-apns-token'),
       trustedDeviceId: secondConnection.trustedDeviceId,
     });
 
@@ -2167,7 +2207,7 @@ describe('gmail push relay', () => {
     ).resolves.toStrictEqual({ recipientCount: 0 });
     await firstUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'matching-apns-token',
+      apnsToken: apnsToken('matching-apns-token'),
       trustedDeviceId: firstConnection.trustedDeviceId,
     });
 
@@ -2181,7 +2221,7 @@ describe('gmail push relay', () => {
     expect(verifiedRecipients).toStrictEqual([
       {
         apnsEnvironment: 'production',
-        apnsToken: 'matching-apns-token',
+        apnsToken: apnsToken('matching-apns-token'),
         pushCleanupGeneration: expect.any(Number),
         routeId: expect.any(String),
         trustedDeviceId: firstConnection.trustedDeviceId,
@@ -2206,7 +2246,7 @@ describe('gmail push relay', () => {
       });
       const trustedDeviceId = await ctx.db.insert('trustedDevices', {
         apnsEnvironment: 'production',
-        apnsToken: 'legacy-rotation-token',
+        apnsToken: apnsToken('legacy-rotation-token'),
         deviceIdentifier: 'legacy-rotation-device',
         lastSeenAt: now,
         platform: 'ios',
@@ -2259,7 +2299,9 @@ describe('gmail push relay', () => {
         expect.objectContaining({
           historyId: 'history-rotation',
           recipients: [
-            expect.objectContaining({ apnsToken: 'legacy-rotation-token' }),
+            expect.objectContaining({
+              apnsToken: apnsToken('legacy-rotation-token'),
+            }),
           ],
         }),
       ]);
@@ -2393,7 +2435,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'matching-apns-token',
+        apnsToken: apnsToken('matching-apns-token'),
         trustedDeviceId: productConnection.trustedDeviceId,
       });
       await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
@@ -2458,7 +2500,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'matching-apns-token',
+        apnsToken: apnsToken('matching-apns-token'),
         trustedDeviceId: productConnection.trustedDeviceId,
       });
       await asUser.action(api.pushRelay.verifyGmailWatch, {
@@ -2710,7 +2752,7 @@ describe('gmail push relay', () => {
       }
       const trustedDeviceId = await ctx.db.insert('trustedDevices', {
         apnsEnvironment: 'production',
-        apnsToken: 'verified-token',
+        apnsToken: apnsToken('verified-token'),
         deviceIdentifier: 'verified-device',
         lastSeenAt: Date.now(),
         platform: 'ios',
@@ -2742,7 +2784,7 @@ describe('gmail push relay', () => {
     ).resolves.toStrictEqual([
       {
         apnsEnvironment: 'production',
-        apnsToken: 'verified-token',
+        apnsToken: apnsToken('verified-token'),
         pushCleanupGeneration: expect.any(Number),
         routeId: expect.any(String),
         trustedDeviceId: verifiedDeviceId,
@@ -2818,7 +2860,7 @@ describe('gmail push relay', () => {
       await t.run(async (ctx) => {
         await ctx.db.patch('trustedDevices', pendingDeviceId, {
           apnsEnvironment: 'production',
-          apnsToken: 'pending-token',
+          apnsToken: apnsToken('pending-token'),
         });
       });
       await expect(
@@ -2828,7 +2870,7 @@ describe('gmail push relay', () => {
       ).resolves.toStrictEqual([
         {
           apnsEnvironment: 'production',
-          apnsToken: 'pending-token',
+          apnsToken: apnsToken('pending-token'),
           pushCleanupGeneration: expect.any(Number),
           routeId: expect.any(String),
           trustedDeviceId: pendingDeviceId,
@@ -2911,7 +2953,7 @@ describe('gmail push relay', () => {
       await t.run(async (ctx) => {
         await ctx.db.patch('trustedDevices', pendingDeviceId, {
           apnsEnvironment: 'production',
-          apnsToken: 'newest-pending-token',
+          apnsToken: apnsToken('newest-pending-token'),
         });
       });
 
@@ -2922,7 +2964,7 @@ describe('gmail push relay', () => {
       ).resolves.toStrictEqual([
         {
           apnsEnvironment: 'production',
-          apnsToken: 'newest-pending-token',
+          apnsToken: apnsToken('newest-pending-token'),
           pushCleanupGeneration: expect.any(Number),
           routeId: expect.any(String),
           trustedDeviceId: pendingDeviceId,
@@ -3017,7 +3059,7 @@ describe('gmail push relay', () => {
         });
         const trustedDeviceId = await ctx.db.insert('trustedDevices', {
           apnsEnvironment: 'production',
-          apnsToken: 'continued-pending-token',
+          apnsToken: apnsToken('continued-pending-token'),
           deviceIdentifier: 'continued-pending-device',
           lastSeenAt: now,
           platform: 'ios',
@@ -3074,7 +3116,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'attacker-device-token',
+      apnsToken: apnsToken('attacker-device-token'),
       trustedDeviceId: productConnection.trustedDeviceId,
     });
 
@@ -3212,7 +3254,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'production',
-      apnsToken: 'attacker-device-token',
+      apnsToken: apnsToken('attacker-device-token'),
       trustedDeviceId: productConnection.trustedDeviceId,
     });
     const verifyVictimWatch = async (gmailIdentityToken: string) =>
@@ -3491,169 +3533,184 @@ describe('gmail push relay', () => {
     }
   });
 
-  it('sends content-free background requests to the selected APNs environment', async () => {
-    expect.assertions(5);
+  it.each([
+    { clearsToken: true, reason: 'Unregistered', status: 410 },
+    { clearsToken: true, reason: 'BadDeviceToken', status: 400 },
+    { clearsToken: true, reason: 'DeviceTokenNotForTopic', status: 400 },
+    { clearsToken: false, reason: 'BadPriority', status: 400 },
+  ])(
+    'sends content-free background requests and handles an APNs $status $reason rejection',
+    async (rejection) => {
+      expect.assertions(5);
 
-    apnsMock.closedRequests = 0;
-    apnsMock.connections.length = 0;
-    apnsMock.requests.length = 0;
-    apnsMock.responseBody = '';
-    apnsMock.sessions.length = 0;
-    apnsMock.status = 200;
-    apnsMock.statusByToken = {};
-    apnsMock.stallResponseBody = false;
-    vi.stubEnv('APNS_KEY_ID', 'key-id');
-    vi.stubEnv('APNS_TEAM_ID', 'team-id');
-    vi.stubEnv('GMAIL_OAUTH_CLIENT_ID', 'gmail-client-id');
-    vi.stubEnv('GMAIL_IDENTITY_BINDING_KEY', 'gmail-identity-binding-test-key');
-    vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
-    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    vi.stubEnv(
-      'APNS_PRIVATE_KEY',
-      privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-    );
-    vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
-    try {
-      const t = convexTest(schema, modules);
-      const asUser = t.withIdentity(appleIdentity);
-      const goodDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'good-device',
-        platform: 'ios',
-      });
-      const badDevice = await connectTrusted(t, asUser, {
-        deviceIdentifier: 'bad-device',
-        platform: 'ios',
-      });
-      for (const route of [
-        {
-          device: badDevice,
-          emailAddress: 'bad-device@example.com',
-          providerAccountIdentifier: 'bad-device-gmail',
-        },
-        {
-          device: goodDevice,
-          emailAddress: 'good-device@example.com',
-          providerAccountIdentifier: 'good-device-gmail',
-        },
-      ]) {
-        const gmailIdentityToken = createGoogleIdentityToken(
-          route.emailAddress,
-          route.providerAccountIdentifier,
+      apnsMock.closedRequests = 0;
+      apnsMock.connections.length = 0;
+      apnsMock.requests.length = 0;
+      apnsMock.responseBody = '';
+      apnsMock.sessions.length = 0;
+      apnsMock.status = 200;
+      apnsMock.statusByToken = {};
+      apnsMock.stallResponseBody = false;
+      vi.stubEnv('APNS_KEY_ID', 'key-id');
+      vi.stubEnv('APNS_TEAM_ID', 'team-id');
+      vi.stubEnv('GMAIL_OAUTH_CLIENT_ID', 'gmail-client-id');
+      vi.stubEnv(
+        'GMAIL_IDENTITY_BINDING_KEY',
+        'gmail-identity-binding-test-key',
+      );
+      vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
+      const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      vi.stubEnv(
+        'APNS_PRIVATE_KEY',
+        privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+      );
+      vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+      try {
+        const t = convexTest(schema, modules);
+        const asUser = t.withIdentity(appleIdentity);
+        const goodDevice = await connectTrusted(t, asUser, {
+          deviceIdentifier: 'good-device',
+          platform: 'ios',
+        });
+        const badDevice = await connectTrusted(t, asUser, {
+          deviceIdentifier: 'bad-device',
+          platform: 'ios',
+        });
+        for (const route of [
+          {
+            device: badDevice,
+            emailAddress: 'bad-device@example.com',
+            providerAccountIdentifier: 'bad-device-gmail',
+          },
+          {
+            device: goodDevice,
+            emailAddress: 'good-device@example.com',
+            providerAccountIdentifier: 'good-device-gmail',
+          },
+        ]) {
+          const gmailIdentityToken = createGoogleIdentityToken(
+            route.emailAddress,
+            route.providerAccountIdentifier,
+          );
+          await registerGmailConnection(asUser, {
+            ...route,
+            trustedDeviceId: route.device.trustedDeviceId,
+          });
+          await asUser.action(api.pushRelay.verifyGmailWatch, {
+            gmailIdentityToken,
+            opaqueConnectionId:
+              opaqueConnectionIdFromIdentityToken(gmailIdentityToken),
+            historyId: '100',
+            trustedDeviceId: route.device.trustedDeviceId,
+          });
+          await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
+            routingDigest: routingDigest(route.emailAddress),
+            historyId: '100',
+          });
+        }
+        await asUser.mutation(api.pushRelay.registerDevice, {
+          apnsEnvironment: 'sandbox',
+          apnsToken: apnsToken('device-token'),
+          trustedDeviceId: goodDevice.trustedDeviceId,
+        });
+        const goodRecipients = await t.query(
+          internal.pushRelay.resolveGmailRecipients,
+          { routingDigest: routingDigest('good-device@example.com') },
         );
-        await registerGmailConnection(asUser, {
-          ...route,
-          trustedDeviceId: route.device.trustedDeviceId,
+        await t.action(internal.apns.deliverQueuedGmailWakeups, {
+          historyId: 'history-123',
+          recipients: goodRecipients,
         });
-        await asUser.action(api.pushRelay.verifyGmailWatch, {
-          gmailIdentityToken,
-          opaqueConnectionId:
-            opaqueConnectionIdFromIdentityToken(gmailIdentityToken),
-          historyId: '100',
-          trustedDeviceId: route.device.trustedDeviceId,
+
+        expect(apnsMock.requests).toHaveLength(1);
+        const request = apnsMock.requests[0]!;
+        expect({
+          authority: request.authority,
+          path: request.headers[':path'],
+          priority: request.headers['apns-priority'],
+          pushType: request.headers['apns-push-type'],
+          topic: request.headers['apns-topic'],
+        }).toStrictEqual({
+          authority: 'https://api.sandbox.push.apple.com',
+          path: `/3/device/${apnsToken('device-token')}`,
+          priority: '5',
+          pushType: 'background',
+          topic: 'dev.unwired.mail',
         });
-        await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
-          routingDigest: routingDigest(route.emailAddress),
-          historyId: '100',
+        expect(parseJson(request.payload)).toStrictEqual({
+          aps: { 'content-available': 1 },
+          historyId: 'history-123',
+          provider: 'gmail',
+          routeId: goodRecipients[0]?.routeId,
         });
+
+        apnsMock.responseBody = JSON.stringify({ reason: rejection.reason });
+        apnsMock.statusByToken = {
+          [apnsToken('bad-device-token')]: rejection.status,
+        };
+        await asUser.mutation(api.pushRelay.registerDevice, {
+          apnsEnvironment: 'production',
+          apnsToken: apnsToken('bad-device-token'),
+          trustedDeviceId: badDevice.trustedDeviceId,
+        });
+        await asUser.mutation(api.pushRelay.registerDevice, {
+          apnsEnvironment: 'production',
+          apnsToken: apnsToken('good-device-token'),
+          trustedDeviceId: goodDevice.trustedDeviceId,
+        });
+        const recipients = await Promise.all(
+          ['bad-device@example.com', 'good-device@example.com'].map(
+            async (emailAddress) =>
+              t.query(internal.pushRelay.resolveGmailRecipients, {
+                routingDigest: routingDigest(emailAddress),
+              }),
+          ),
+        );
+        await expect(
+          t.action(internal.apns.deliverQueuedGmailWakeups, {
+            historyId: 'history-124',
+            recipients: recipients.flat(),
+          }),
+        ).resolves.toBeNull();
+        const prunedDevice = await t.run(async (ctx) =>
+          ctx.db.get('trustedDevices', badDevice.trustedDeviceId),
+        );
+        await asUser.mutation(api.pushRelay.registerDevice, {
+          apnsEnvironment: 'production',
+          apnsToken: apnsToken('replacement-device-token'),
+          trustedDeviceId: badDevice.trustedDeviceId,
+        });
+        const remainingRecipients = await t.query(
+          internal.pushRelay.resolveGmailRecipients,
+          { routingDigest: routingDigest('bad-device@example.com') },
+        );
+        expect({
+          badAuthority: apnsMock.requests[1]?.authority,
+          connections: apnsMock.connections,
+          goodPath: apnsMock.requests[2]?.headers[':path'],
+          prunedToken: prunedDevice?.apnsToken,
+          remainingRecipients,
+          sessionErrorListeners: apnsMock.sessions.map((session) =>
+            session.listenerCount('error'),
+          ),
+        }).toStrictEqual({
+          badAuthority: 'https://api.push.apple.com',
+          connections: [
+            'https://api.sandbox.push.apple.com',
+            'https://api.push.apple.com',
+          ],
+          goodPath: `/3/device/${apnsToken('good-device-token')}`,
+          prunedToken: rejection.clearsToken
+            ? undefined
+            : apnsToken('bad-device-token'),
+          remainingRecipients: rejection.clearsToken ? [] : expect.any(Array),
+          sessionErrorListeners: [1, 1],
+        });
+      } finally {
+        vi.unstubAllEnvs();
       }
-      await asUser.mutation(api.pushRelay.registerDevice, {
-        apnsEnvironment: 'sandbox',
-        apnsToken: 'device-token',
-        trustedDeviceId: goodDevice.trustedDeviceId,
-      });
-      const goodRecipients = await t.query(
-        internal.pushRelay.resolveGmailRecipients,
-        { routingDigest: routingDigest('good-device@example.com') },
-      );
-      await t.action(internal.apns.deliverQueuedGmailWakeups, {
-        historyId: 'history-123',
-        recipients: goodRecipients,
-      });
-
-      expect(apnsMock.requests).toHaveLength(1);
-      const request = apnsMock.requests[0]!;
-      expect({
-        authority: request.authority,
-        path: request.headers[':path'],
-        priority: request.headers['apns-priority'],
-        pushType: request.headers['apns-push-type'],
-        topic: request.headers['apns-topic'],
-      }).toStrictEqual({
-        authority: 'https://api.sandbox.push.apple.com',
-        path: '/3/device/device-token',
-        priority: '5',
-        pushType: 'background',
-        topic: 'dev.unwired.mail',
-      });
-      expect(parseJson(request.payload)).toStrictEqual({
-        aps: { 'content-available': 1 },
-        historyId: 'history-123',
-        provider: 'gmail',
-        routeId: goodRecipients[0]?.routeId,
-      });
-
-      apnsMock.responseBody = '{"reason":"BadDeviceToken"}';
-      apnsMock.statusByToken = { 'bad-device-token': 410 };
-      await asUser.mutation(api.pushRelay.registerDevice, {
-        apnsEnvironment: 'production',
-        apnsToken: 'bad-device-token',
-        trustedDeviceId: badDevice.trustedDeviceId,
-      });
-      await asUser.mutation(api.pushRelay.registerDevice, {
-        apnsEnvironment: 'production',
-        apnsToken: 'good-device-token',
-        trustedDeviceId: goodDevice.trustedDeviceId,
-      });
-      const recipients = await Promise.all(
-        ['bad-device@example.com', 'good-device@example.com'].map(
-          async (emailAddress) =>
-            t.query(internal.pushRelay.resolveGmailRecipients, {
-              routingDigest: routingDigest(emailAddress),
-            }),
-        ),
-      );
-      await expect(
-        t.action(internal.apns.deliverQueuedGmailWakeups, {
-          historyId: 'history-124',
-          recipients: recipients.flat(),
-        }),
-      ).resolves.toBeNull();
-      const prunedDevice = await t.run(async (ctx) =>
-        ctx.db.get('trustedDevices', badDevice.trustedDeviceId),
-      );
-      await asUser.mutation(api.pushRelay.registerDevice, {
-        apnsEnvironment: 'production',
-        apnsToken: 'replacement-device-token',
-        trustedDeviceId: badDevice.trustedDeviceId,
-      });
-      const remainingRecipients = await t.query(
-        internal.pushRelay.resolveGmailRecipients,
-        { routingDigest: routingDigest('bad-device@example.com') },
-      );
-      expect({
-        badAuthority: apnsMock.requests[1]?.authority,
-        connections: apnsMock.connections,
-        goodPath: apnsMock.requests[2]?.headers[':path'],
-        prunedToken: prunedDevice?.apnsToken,
-        remainingRecipients,
-        sessionErrorListeners: apnsMock.sessions.map((session) =>
-          session.listenerCount('error'),
-        ),
-      }).toStrictEqual({
-        badAuthority: 'https://api.push.apple.com',
-        connections: [
-          'https://api.sandbox.push.apple.com',
-          'https://api.push.apple.com',
-        ],
-        goodPath: '/3/device/good-device-token',
-        prunedToken: undefined,
-        remainingRecipients: [],
-        sessionErrorListeners: [1, 1],
-      });
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
+    },
+  );
 
   it('times out stalled APNs response bodies', async () => {
     expect.assertions(3);
@@ -3707,7 +3764,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'production',
-        apnsToken: 'stalled-device-token',
+        apnsToken: apnsToken('stalled-device-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
       const delivery = t.action(internal.apns.deliverQueuedGmailWakeups, {
@@ -3756,7 +3813,7 @@ describe('gmail push relay', () => {
       });
       await asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'sandbox',
-        apnsToken: 'graph-device-token',
+        apnsToken: apnsToken('graph-device-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
       const clientState = 'graph-client-state';
@@ -4012,7 +4069,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'graph-preconfirmation-token',
+      apnsToken: apnsToken('graph-preconfirmation-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const clientStateDigest = createHash('sha256')
@@ -4060,7 +4117,7 @@ describe('gmail push relay', () => {
         scheduledAt: confirmed!.scheduledAt,
       }),
     ).resolves.toMatchObject({
-      apnsToken: 'graph-preconfirmation-token',
+      apnsToken: apnsToken('graph-preconfirmation-token'),
       routeId: route.routeId,
     });
   });
@@ -4076,7 +4133,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'graph-deleting-token',
+      apnsToken: apnsToken('graph-deleting-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const clientStateDigest = createHash('sha256')
@@ -4150,7 +4207,7 @@ describe('gmail push relay', () => {
     });
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'graph-tombstoned-token',
+      apnsToken: apnsToken('graph-tombstoned-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const clientStateDigest = createHash('sha256')
