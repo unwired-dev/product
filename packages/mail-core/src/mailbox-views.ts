@@ -395,12 +395,18 @@ export const newestFirst = <
 
 // A newest-first list as Threads: one row per Thread of a connection, shown by its newest listed
 // message and placed where that message is, counting its distinct listed messages and unread when
-// any is. A message without a Thread identity, such as IMAP mail, is a row of its own; a subject
-// never groups messages, and a Thread never spans connections.
+// any is. The Thread is the provider's (`threadId`), or for IMAP mail the one its RFC ids name
+// (`thread`). A message without either is a row of its own; a subject never groups messages, and a
+// Thread never spans connections.
 export const threadRows = <
   E extends Readonly<{
     mailbox: Readonly<{ id: string }>;
-    message: Readonly<{ id: string; unread: boolean; threadId?: string }>;
+    message: Readonly<{
+      id: string;
+      unread: boolean;
+      threadId?: string;
+      thread?: string;
+    }>;
   }>,
 >(
   entries: readonly E[],
@@ -411,7 +417,7 @@ export const threadRows = <
   >();
   for (const entry of entries) {
     const { mailbox, message } = entry;
-    const thread = message.threadId ?? '';
+    const thread = message.threadId ?? message.thread ?? '';
     const key = JSON.stringify(
       thread === ''
         ? [mailbox.id, 'message', message.id]

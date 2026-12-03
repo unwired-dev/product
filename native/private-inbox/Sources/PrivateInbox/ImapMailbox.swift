@@ -76,6 +76,11 @@ struct ImapEnvelope: Sendable, Equatable {
   let subject: String
   // The addresses in its To, Cc and Bcc, with each group's members.
   let recipients: [String]
+  // Its Message-ID, In-Reply-To and the first id of its References, which mail-core reads its
+  // Thread from; each `<local@domain>`, where it names one.
+  var messageId: String? = nil
+  var inReplyTo: String? = nil
+  var firstReference: String? = nil
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.
@@ -234,6 +239,33 @@ struct SwiftMailImap: ImapProvider {
     FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
   }
 
+  // Reads the envelopes `fetch` names with each message's References field, whose literals the
+  // read may send within the MIME header budget for each message it names. Past it, or past the
+  // session's literal limit, SwiftMail drops the read and its connection and logs in again for the
+  // next command: the examined folder is examined again and its envelopes read without References,
+  // so one message's field cannot stall its folder.
+  static func envelopes(
+    _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
+    _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
+      -> [MessageInfo]
+  ) async throws -> [ImapEnvelope] {
+    let infos: [MessageInfo]
+    do {
+      infos = try await fetch(["References"]) {
+        limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
+      }
+    } catch where failure(error) as? ImapFailure == .tooLarge
+      || String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError")
+    {
+      guard let examined else { throw error }
+      guard try await examine(server, folder: examined.folder).uidValidity.value
+        == examined.uidValidity
+      else { throw ImapFailure.changed }
+      infos = try await fetch(nil) { limits($0) }
+    }
+    return infos.compactMap(envelope)
+  }
+
   func verify(_ account: ImapAccount, password: String) async throws {
     try await session(account, password) { server in
       _ = try await Self.examine(server, folder: "INBOX")
@@ -300,9 +332,13 @@ struct SwiftMailImap: ImapProvider {
       let messages =
         kept.isEmpty
         ? []
-        : try await server.fetchMessageInfosBulk(
-          using: UIDSet(kept.map(UID.init)), options: .slim, limits: Self.limits(kept.count)
-        ).compactMap(Self.envelope)
+        : try await Self.envelopes(
+          server, examined: (request.folder, selection.uidValidity.value)
+        ) { fields, limits in
+          try await server.fetchMessageInfosBulk(
+            using: UIDSet(kept.map(UID.init)), options: .slim, headerFields: fields,
+            limits: limits(kept.count))
+        }
       return ImapHistoryPage(
         uidValidity: selection.uidValidity.value,
         uidNext: max(next, (found.max() ?? 0) &+ 1), total: selection.messageCount,
@@ -383,7 +419,9 @@ struct SwiftMailImap: ImapProvider {
       sent: info.date.map { ($0.timeIntervalSince1970 * 1000).rounded() },
       size: info.size ?? 0, sender: from?.name ?? from?.address ?? info.from ?? "",
       address: from?.address ?? "", subject: info.subject ?? "",
-      recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address))
+      recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address),
+      messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
+      firstReference: info.references?.first?.description)
   }
 }
 
@@ -523,6 +561,9 @@ extension RegistrationStore {
       "subject": envelope.subject, "recipients": envelope.recipients,
     ]
     if let sent = envelope.sent { reply["sent"] = sent }
+    if let messageId = envelope.messageId { reply["messageId"] = messageId }
+    if let inReplyTo = envelope.inReplyTo { reply["inReplyTo"] = inReplyTo }
+    if let firstReference = envelope.firstReference { reply["firstReference"] = firstReference }
     return reply
   }
 

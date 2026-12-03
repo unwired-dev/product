@@ -216,6 +216,10 @@ Graph orders these matches by sent time and caps them at 1,000; the unified view
 orders returned messages by received time. Search results remain in memory and
 are not organizable in this slice, as for Gmail. No backend-readable index is added.
 
+A Thread's messages are read on demand with `/me/messages?$filter=conversationId eq '…'`
+(quotes doubled) and the search's fields, at most 100 at once. Graph orders no such
+filtered read, so a longer Thread is reported incomplete; see [Thread view](../catch-up.md#thread-view).
+
 ## Sending and uncertain outcomes
 
 The shared Outbox freezes the MIME segments and a client Message-ID at admission,

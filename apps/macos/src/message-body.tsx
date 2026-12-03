@@ -131,11 +131,16 @@ async function openLink(href: string) {
 export function LinkConfirmationProvider({
   children,
   inbox,
-  id,
+  ids,
+  flat = false,
 }: {
   readonly children: ReactNode;
   readonly inbox: object | undefined;
-  readonly id: string | undefined;
+  // The messages whose bodies the reader shows: the opened message, or each one of its Thread.
+  readonly ids: readonly string[];
+  // Leaves `children` direct children of their parent, its sheet anchor beside them: a Thread's
+  // messages stay the reader's content, which AppKit keeps in place as those above lay out.
+  readonly flat?: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -146,7 +151,7 @@ export function LinkConfirmationProvider({
     () =>
       pending !== undefined &&
       pending.inbox === inbox &&
-      pending.id === id &&
+      ids.includes(pending.id) &&
       pending.current(),
   );
   const anchor = useRef<View>(null);
@@ -224,12 +229,23 @@ export function LinkConfirmationProvider({
   }, [colors, pending, shown, t]);
   return (
     <LinkConfirmationContext value={setPending}>
-      <View
-        ref={anchor}
-        collapsable={false}
-        style={styles.fill}>
-        {children}
-      </View>
+      {flat ? (
+        <>
+          {children}
+          <View
+            ref={anchor}
+            collapsable={false}
+            style={styles.anchor}
+          />
+        </>
+      ) : (
+        <View
+          ref={anchor}
+          collapsable={false}
+          style={styles.fill}>
+          {children}
+        </View>
+      )}
     </LinkConfirmationContext>
   );
 }
@@ -374,13 +390,21 @@ function ReadableText({
 // What the reader's scroll view shows, so Remote Message Content loads only near it.
 interface ReaderViewport {
   readonly subscribe: (listener: () => void) => () => void;
-  readonly get: () => Readonly<{ offset: number; height: number }>;
+  // `extent` is the content's height; `floor` an offset the content reaches at least a viewport
+  // beyond, so the reader can scroll it to the top.
+  readonly get: () => Readonly<{
+    offset: number;
+    height: number;
+    extent: number;
+    floor?: number | undefined;
+  }>;
   readonly content: () =>
     | ReturnType<ScrollView['getNativeScrollRef']>
     | undefined;
   // Scrolls back to the header, where the reader's notices show.
   readonly top: () => void;
   readonly scrollTo: (offset: number) => void;
+  readonly reserve: (floor: number | undefined) => void;
 }
 
 const ReaderViewportContext = createContext<ReaderViewport | undefined>(
@@ -389,17 +413,48 @@ const ReaderViewportContext = createContext<ReaderViewport | undefined>(
 
 // Scrolls the reader back to its header; nothing outside a reader.
 export const useReaderTop = () => use(ReaderViewportContext)?.top;
+export const useReaderViewport = () => use(ReaderViewportContext);
+
+// Gives `children` a reader whose top is `top`: an older opened message in a Thread.
+export function ReaderTop({
+  top,
+  children,
+}: {
+  readonly top: () => void;
+  readonly children: ReactNode;
+}) {
+  const viewport = use(ReaderViewportContext);
+  const value = useMemo(
+    () => viewport && { ...viewport, top },
+    [viewport, top],
+  );
+  return (
+    <ReaderViewportContext value={value}>{children}</ReaderViewportContext>
+  );
+}
+
+// Keeps the first view at least partly visible where it is.
+const keptPosition = { minIndexForVisible: 0 };
 
 // The reader's scrolling content, reporting its visible range to the documents inside it.
 export function ReaderScrollView({
   children,
   contentContainerStyle,
-}: Pick<ScrollViewProps, 'children' | 'contentContainerStyle'>) {
+  keepsPosition = false,
+}: Pick<ScrollViewProps, 'children' | 'contentContainerStyle'> & {
+  // AppKit keeps what the reader shows in place as content above it lays out: a Thread's
+  // messages while newer ones load or arrive.
+  readonly keepsPosition?: boolean;
+}) {
   const scroll = useRef<ScrollView>(null);
   // oxlint-disable-next-line react/hook-use-state -- The viewport store is created once and updates its listeners.
   const [viewport] = useState(() => {
     const listeners = new Set<() => void>();
-    let visible = { offset: 0, height: 0 };
+    let visible: ReturnType<ReaderViewport['get']> = {
+      offset: 0,
+      height: 0,
+      extent: 0,
+    };
     const update = (next: Partial<typeof visible>) => {
       visible = { ...visible, ...next };
       for (const listener of listeners) {
@@ -422,15 +477,32 @@ export function ReaderScrollView({
         scroll.current?.scrollTo({ y: offset, animated: false });
         update({ offset });
       },
+      reserve: (floor: number | undefined) => {
+        update({ floor });
+      },
       update,
     };
+  });
+  const minHeight = useSyncExternalStore(viewport.subscribe, () => {
+    const { floor, height } = viewport.get();
+    return floor === undefined ? undefined : floor + height;
   });
   return (
     <ReaderViewportContext value={viewport}>
       <ScrollView
         ref={scroll}
-        contentContainerStyle={contentContainerStyle}
+        contentContainerStyle={
+          minHeight === undefined
+            ? contentContainerStyle
+            : [contentContainerStyle, { minHeight }]
+        }
+        maintainVisibleContentPosition={
+          keepsPosition ? keptPosition : undefined
+        }
         scrollEventThrottle={100}
+        onContentSizeChange={(_width, extent) => {
+          viewport.update({ extent });
+        }}
         onLayout={({ nativeEvent }) => {
           viewport.update({ height: nativeEvent.layout.height });
         }}

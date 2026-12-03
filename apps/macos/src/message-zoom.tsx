@@ -74,6 +74,15 @@ export function MessageZoomScope({
   );
 }
 
+// A Thread's other messages: drawn at the stored Message zoom, outside the opened message's zoom.
+export function OutsideMessageZoom({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
+  return <OneMessageZoom value={undefined}>{children}</OneMessageZoom>;
+}
+
 // The zoom the reader draws: the message's own, otherwise the stored Message zoom.
 export function useShownZoom() {
   const stored = useMessageZoom();
