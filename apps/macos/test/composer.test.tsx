@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { Draft } from '@private-email/mail-core/drafts';
+import type { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
 import type { NativeSendReminderSync } from '@private-email/mail-core/send-reminders';
@@ -12,7 +13,6 @@ import type { TextStyle, TurboModule, useColorScheme } from 'react-native';
 import { captureDraftText } from '@private-email/mail-core/assistance';
 import { createMailAssistanceEnablement } from '@private-email/mail-core/assistance-enablement';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
-import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import {
   defaultProfile,
@@ -82,6 +82,7 @@ import { AssistanceContext } from '../src/message-summary.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { TranslationContext } from '../src/translation.tsx';
+import { documentStorage, templateStorage } from './document-storage.ts';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 import { appleContacts } from './native-contacts.ts';
 import {
@@ -136,45 +137,6 @@ function account(initial: RegistrationSnapshot) {
       }
     },
   };
-}
-
-// One encrypted document on this device for the synthetic account, as native code keeps Mail
-// Templates and Send Reminders; `refusing` makes a write, and `unreadable` a read, fail as locked
-// storage does.
-function documentStorage() {
-  const state = {
-    revision: 0,
-    document: null as string | null,
-    refusing: false,
-    unreadable: false,
-  };
-  return {
-    state,
-    open: () =>
-      state.unreadable
-        ? Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }))
-        : Promise.resolve({
-            owner: 'synthetic-product-account',
-            revision: state.revision,
-            document: state.document,
-          }),
-    commit: (owner: string, expectedRevision: number, document: string) => {
-      if (state.refusing || expectedRevision !== state.revision) {
-        return Promise.reject(
-          Object.assign(new Error('locked'), { code: 'locked' }),
-        );
-      }
-      Object.assign(state, { revision: expectedRevision + 1, document });
-      return Promise.resolve({ owner, revision: state.revision });
-    },
-  };
-}
-
-// Mail Template storage on this device for `registration`'s account.
-function templateStorage(registration: ReturnType<typeof account>) {
-  const { state, open, commit } = documentStorage();
-  const native = { openMailTemplates: open, commitMailTemplates: commit };
-  return { state, store: createMailTemplates(native, registration) };
 }
 
 // Send Reminder storage on this device for `registration`'s account, synchronizing through `sync`

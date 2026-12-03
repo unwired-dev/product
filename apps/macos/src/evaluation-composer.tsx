@@ -8,6 +8,7 @@ import type {
   PickSource,
   SlashCommand,
 } from '@private-email/mail-core/drafts';
+import type { MailTemplate } from '@private-email/mail-core/mail-templates';
 import type { SendRefusal } from '@private-email/mail-core/outbox';
 import type {
   Link,
@@ -40,6 +41,7 @@ import {
   withAsset,
   withSender,
 } from '@private-email/mail-core/drafts';
+import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import {
   clip,
   displayOf,
@@ -352,8 +354,12 @@ function EvaluationEditor({
     forget();
     setStopped(true);
   };
+  // Whether a replacement waits for the page's next body report, which names only its base
+  // revision.
+  const replacing = useRef(false);
   const run = useCallback((command: Command) => {
     if (mounted.current && !pageStopped.current) {
+      replacing.current ||= command.type === 'replace';
       view.current?.injectJavaScript(commandScript(command));
     }
   }, []);
@@ -646,6 +652,74 @@ function EvaluationEditor({
       document: withText(authored.current.body, result.document),
       selection: result.selection ?? reported.selection,
     });
+  };
+  // The subject of the template whose insertion waits for the page's report, and the revision it
+  // was made from; empty when the Draft already had a Subject.
+  const templateSubject =
+    useRef<Readonly<{ revision: number; subject: string }>>(undefined);
+  // Inserts a template after the selection the page reported, in that body revision, as one
+  // undoable edit in the page. Its subject fills only an empty Subject, once the page reports that
+  // the insertion made the edit, so a page that refused it as stale changes neither.
+  const insertTemplate = (template: MailTemplate) => {
+    const reported = pageNow.current;
+    if (
+      !mounted.current ||
+      busy.current ||
+      reported === undefined ||
+      reported.table === true ||
+      reported.revision !== bodyRevision.current ||
+      // The page's report could not tell this insertion from another replacement.
+      replacing.current
+    ) {
+      return;
+    }
+    const latest = authored.current;
+    const applied = applyTemplate(
+      { ...latest, body: textOf(latest.body) },
+      reported.selection,
+      template,
+    );
+    const at = reported.selection.end;
+    templateSubject.current = {
+      revision: reported.revision,
+      subject: latest.subject.trim() === '' ? applied.subject : '',
+    };
+    run({
+      type: 'replace',
+      revision: reported.revision,
+      // Tables after the insertion point stay after the inserted text.
+      document: withText(latest.body, applied.edit.document, {
+        start: at,
+        end: at,
+      }),
+      selection: applied.edit.selection ?? reported.selection,
+    });
+  };
+  // The Slash Command Menu reads the page's edit report as typing; a template's insertion is not,
+  // even when it inserts a /.
+  const reportedEdit = (
+    replaced: number | undefined,
+    ...[previous, next]: Parameters<typeof slashMenu.reported>
+  ) => {
+    const pending = templateSubject.current;
+    if (pending !== undefined && pending.revision === replaced) {
+      slashMenu.close();
+    } else {
+      slashMenu.reported(previous, next);
+    }
+  };
+  const afterTemplate = (replaced: number | undefined) => {
+    const filled = templateSubject.current;
+    templateSubject.current = undefined;
+    // A Subject typed or cleared meanwhile stays as it is.
+    if (
+      filled !== undefined &&
+      filled.revision === replaced &&
+      filled.subject !== '' &&
+      authored.current.subject.trim() === ''
+    ) {
+      change({ ...authored.current, subject: filled.subject });
+    }
   };
   // The page's requests other than edit reports.
   const request = (message: Exclude<PageMessage, { type: 'update' }>) => {
@@ -1002,6 +1076,8 @@ function EvaluationEditor({
             draft={draft}
             page={pageState}
             run={run}
+            getDraft={getDraft}
+            onTemplate={insertTemplate}
             onAdd={(from, inline) => {
               void add(from, inline);
             }}
@@ -1116,6 +1192,7 @@ function EvaluationEditor({
                   return;
                 }
                 bodyRevision.current = next.revision;
+                replacing.current = false;
                 // Editing again retires captured text, as in the current composer.
                 forget();
                 const previous = authored.current;
@@ -1131,11 +1208,13 @@ function EvaluationEditor({
                     ? {}
                     : { attachments }),
                 });
-                slashMenu.reported(
+                reportedEdit(
+                  next.replaced,
                   { body: textOf(previous.body), selection: was },
                   { ...next, body: textOf(body) },
                 );
                 afterSlash(next.replaced);
+                afterTemplate(next.replaced);
                 if (frozen) {
                   paused.current?.(true);
                 }
