@@ -2,6 +2,8 @@
 #import <React/RCTView.h>
 #import <React/RCTViewManager.h>
 
+#import "UnwiredBridgeValues.h"
+
 // SF Symbols for both hosts and the Mac's Liquid Glass; the hosts target iOS and macOS 27.
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
@@ -1014,17 +1016,16 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
 // its hex `color`.
 static NSImage *UnwiredMonogram(NSDictionary *monogram)
 {
-  unsigned int rgb = 0;
-  [[NSScanner scannerWithString:[monogram[@"color"] substringFromIndex:1]] scanHexInt:&rgb];
+  unsigned int rgb = UnwiredBridgeRGB(monogram[@"color"]);
   NSColor *fill = [NSColor colorWithSRGBRed:((rgb >> 16) & 0xFF) / 255.0
                                       green:((rgb >> 8) & 0xFF) / 255.0
                                        blue:(rgb & 0xFF) / 255.0
                                       alpha:1];
-  NSString *symbol = monogram[@"symbol"];
+  NSString *symbol = UnwiredBridgeText(monogram[@"symbol"]);
   NSImage *glyph = symbol.length == 0 ? nil : [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]
       imageWithSymbolConfiguration:[[NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightRegular]
           configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]]]];
-  NSAttributedString *letter = [[NSAttributedString alloc] initWithString:monogram[@"letter"]
+  NSAttributedString *letter = [[NSAttributedString alloc] initWithString:UnwiredBridgeText(monogram[@"letter"])
       attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:9 weight:NSFontWeightSemibold],
                    NSForegroundColorAttributeName: NSColor.whiteColor}];
   return [NSImage imageWithSize:NSMakeSize(20, 20) flipped:NO drawingHandler:^BOOL(NSRect rect) {
@@ -1043,22 +1044,24 @@ static NSImage *UnwiredMonogram(NSDictionary *monogram)
 
 // An item sends `select:` to `target` with its `id`; `symbol`, its `symbolColor`, a `monogram` in
 // its place, `checked` and `disabled` are optional. A `header` is the menu's nonselectable section
-// header.
+// header. An item without an `id` selects nothing.
 static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destructiveColor)
 {
-  if ([item[@"header"] boolValue]) return [NSMenuItem sectionHeaderWithTitle:item[@"title"]];
-  NSMenuItem *menuItem = [[NSMenuItem alloc] initWithTitle:item[@"title"] action:nil keyEquivalent:@""];
+  NSString *title = UnwiredBridgeText(item[@"title"]);
+  if ([item[@"header"] boolValue]) return [NSMenuItem sectionHeaderWithTitle:title];
+  NSMenuItem *menuItem = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
   if (item[@"accessibilityLabel"] != nil) menuItem.accessibilityLabel = item[@"accessibilityLabel"];
-  NSString *symbol = item[@"symbol"];
+  NSString *symbol = UnwiredBridgeText(item[@"symbol"]);
   NSImage *image = symbol.length == 0 ? nil : [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
-  if (item[@"monogram"] != nil) image = UnwiredMonogram(item[@"monogram"]);
-  if (item[@"symbolColor"] != nil) {
+  if ([item[@"monogram"] isKindOfClass:NSDictionary.class]) image = UnwiredMonogram(item[@"monogram"]);
+  NSColor *symbolColor = [RCTConvert NSColor:item[@"symbolColor"]];
+  if (symbolColor != nil) {
     image = [image imageWithSymbolConfiguration:
-        [NSImageSymbolConfiguration configurationWithPaletteColors:@[[RCTConvert NSColor:item[@"symbolColor"]]]]];
+        [NSImageSymbolConfiguration configurationWithPaletteColors:@[symbolColor]]];
   }
   if ([item[@"destructive"] boolValue]) {
-    menuItem.attributedTitle = [[NSAttributedString alloc] initWithString:item[@"title"]
-        attributes:@{NSForegroundColorAttributeName: destructiveColor}];
+    menuItem.attributedTitle = [[NSAttributedString alloc] initWithString:title
+        attributes:@{NSForegroundColorAttributeName: destructiveColor ?: NSColor.systemRedColor}];
     image = [image imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithHierarchicalColor:destructiveColor]];
   }
@@ -1072,8 +1075,8 @@ static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destr
   NSArray<NSDictionary *> *items = item[@"items"];
   NSArray<NSDictionary *> *sections = item[@"sections"];
   if (items != nil || sections != nil) {
-    menuItem.submenu = UnwiredMenuOf(item[@"title"], sections ?: @[@{@"items": items}], target, destructiveColor);
-  } else {
+    menuItem.submenu = UnwiredMenuOf(title, sections ?: @[@{@"items": items}], target, destructiveColor);
+  } else if (item[@"id"] != nil) {
     menuItem.target = target;
     menuItem.action = @selector(select:);
     menuItem.representedObject = item[@"id"];
@@ -1095,9 +1098,9 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
   BOOL details = NO;
   for (NSDictionary *section in sections) {
     for (NSDictionary *item in section[@"items"]) {
-      NSString *detail = item[@"detail"];
+      NSString *detail = UnwiredBridgeText(item[@"detail"]);
       if ([item[@"disabled"] boolValue] && detail.length == 0) continue;
-      CGFloat width = [item[@"title"] sizeWithAttributes:measure].width;
+      CGFloat width = [UnwiredBridgeText(item[@"title"]) sizeWithAttributes:measure].width;
       if (detail.length > 0) {
         details = YES;
         width += 24 + [detail sizeWithAttributes:measure].width;
@@ -1111,23 +1114,24 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
     if (menu.numberOfItems > 0) [menu addItem:[NSMenuItem separatorItem]];
     for (NSDictionary *item in section[@"items"]) {
       NSMenuItem *menuItem = UnwiredMenuItem(item, target, destructiveColor);
-      NSString *detail = item[@"detail"];
+      NSString *title = UnwiredBridgeText(item[@"title"]);
+      NSString *detail = UnwiredBridgeText(item[@"detail"]);
       if (detail.length > 0) {
         NSMutableAttributedString *line = [[NSMutableAttributedString alloc]
-            initWithString:[item[@"title"] stringByAppendingString:@"\t"]
+            initWithString:[title stringByAppendingString:@"\t"]
                 attributes:@{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph}];
         [line appendAttributedString:[[NSAttributedString alloc] initWithString:detail
             attributes:@{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph,
                          NSForegroundColorAttributeName: NSColor.secondaryLabelColor}]];
         menuItem.attributedTitle = line;
         if (item[@"accessibilityLabel"] == nil) {
-          menuItem.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", item[@"title"], detail];
+          menuItem.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", title, detail];
         }
       } else if (details && [item[@"disabled"] boolValue]
-                 && [item[@"title"] sizeWithAttributes:measure].width > column) {
+                 && [title sizeWithAttributes:measure].width > column) {
         NSMutableString *note = [NSMutableString string];
         NSString *line = @"";
-        for (NSString *word in [item[@"title"] componentsSeparatedByString:@" "]) {
+        for (NSString *word in [title componentsSeparatedByString:@" "]) {
           NSString *longer = line.length == 0 ? word : [line stringByAppendingFormat:@" %@", word];
           if (line.length > 0 && [longer sizeWithAttributes:@{NSFontAttributeName: small}].width > column) {
             [note appendFormat:@"%@\n", line];
@@ -1139,7 +1143,7 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
         [note appendString:line];
         menuItem.attributedTitle = [[NSAttributedString alloc] initWithString:note
             attributes:@{NSFontAttributeName: small, NSForegroundColorAttributeName: NSColor.secondaryLabelColor}];
-        menuItem.accessibilityLabel = item[@"accessibilityLabel"] ?: item[@"title"];
+        menuItem.accessibilityLabel = item[@"accessibilityLabel"] ?: title;
       }
       [menu addItem:menuItem];
     }
@@ -1163,10 +1167,9 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
 static UIMenu *UnwiredMenu(NSArray<NSDictionary *> *sections, void (^select)(NSString *identifier));
 
 // A `#RRGGBB` color.
-static UIColor *UnwiredHexColor(NSString *hex)
+static UIColor *UnwiredHexColor(id hex)
 {
-  unsigned int rgb = 0;
-  [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&rgb];
+  unsigned int rgb = UnwiredBridgeRGB(hex);
   return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0 green:((rgb >> 8) & 0xFF) / 255.0
                           blue:(rgb & 0xFF) / 255.0 alpha:1];
 }
@@ -1176,12 +1179,12 @@ static UIColor *UnwiredHexColor(NSString *hex)
 static UIImage *UnwiredMonogram(NSDictionary *monogram)
 {
   CGFloat size = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 24 : 28;
-  NSString *symbol = monogram[@"symbol"];
+  NSString *symbol = UnwiredBridgeText(monogram[@"symbol"]);
   UIImage *glyph = symbol.length == 0 ? nil : [[UIImage systemImageNamed:symbol
       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:ceil(size * 0.4)
                                                                          weight:UIImageSymbolWeightRegular]]
       imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-  NSAttributedString *letter = [[NSAttributedString alloc] initWithString:monogram[@"letter"]
+  NSAttributedString *letter = [[NSAttributedString alloc] initWithString:UnwiredBridgeText(monogram[@"letter"])
       attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:ceil(size * 0.45) weight:UIFontWeightSemibold],
                    NSForegroundColorAttributeName: UIColor.whiteColor}];
   CGSize content = glyph != nil ? glyph.size : letter.size;
@@ -1199,30 +1202,34 @@ static UIImage *UnwiredMonogram(NSDictionary *monogram)
   return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
+// An item without an `id` selects nothing.
 static UIMenuElement *UnwiredMenuElement(NSDictionary *item, void (^select)(NSString *identifier))
 {
-  NSString *symbol = item[@"symbol"];
+  NSString *title = UnwiredBridgeText(item[@"title"]);
+  NSString *symbol = UnwiredBridgeText(item[@"symbol"]);
   UIImage *image = symbol.length > 0 ? [UIImage systemImageNamed:symbol] : nil;
   // A colored symbol, such as a swatch, keeps its color instead of the menu's tint.
-  NSString *symbolColor = item[@"symbolColor"];
+  NSString *symbolColor = UnwiredBridgeText(item[@"symbolColor"]);
   if (image != nil && symbolColor.length == 7) {
     image = [image imageWithTintColor:UnwiredHexColor(symbolColor) renderingMode:UIImageRenderingModeAlwaysOriginal];
   }
-  if (item[@"monogram"] != nil) image = UnwiredMonogram(item[@"monogram"]);
+  if ([item[@"monogram"] isKindOfClass:NSDictionary.class]) image = UnwiredMonogram(item[@"monogram"]);
   NSArray<NSDictionary *> *sections = item[@"sections"];
   if (sections != nil) {
-    return [UIMenu menuWithTitle:item[@"title"] image:image identifier:nil options:0
+    return [UIMenu menuWithTitle:title image:image identifier:nil options:0
                         children:UnwiredMenu(sections, select).children];
   }
   NSArray<NSDictionary *> *items = item[@"items"];
   if (items != nil) {
     NSMutableArray<UIMenuElement *> *children = [NSMutableArray new];
     for (NSDictionary *child in items) [children addObject:UnwiredMenuElement(child, select)];
-    return [UIMenu menuWithTitle:item[@"title"] image:image identifier:nil options:0 children:children];
+    return [UIMenu menuWithTitle:title image:image identifier:nil options:0 children:children];
   }
   NSString *identifier = item[@"id"];
-  UIAction *action = [UIAction actionWithTitle:item[@"title"] image:image identifier:nil
-      handler:^(__unused UIAction *action) { select(identifier); }];
+  UIAction *action = [UIAction actionWithTitle:title image:image identifier:nil
+      handler:^(__unused UIAction *action) {
+        if (identifier != nil) select(identifier);
+      }];
   if ([item[@"destructive"] boolValue]) action.attributes |= UIMenuElementAttributesDestructive;
   if ([item[@"disabled"] boolValue]) action.attributes |= UIMenuElementAttributesDisabled;
   NSString *subtitle = item[@"subtitle"];
@@ -1595,18 +1602,18 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
     return;
   }
   NSArray<NSString *> *buttons = [RCTConvert NSStringArray:question[@"buttons"]];
-  id given = RCTNilIfNull(question[@"cancel"]);
-  NSInteger cancel = given ? [RCTConvert NSInteger:given] : (NSInteger)buttons.count - 1;
   NSAlert *alert = [NSAlert new];
-  alert.messageText = [RCTConvert NSString:question[@"title"]];
-  alert.informativeText = [RCTConvert NSString:question[@"detail"]];
-  for (NSString *button in buttons) [alert addButtonWithTitle:button];
-  if (RCTNilIfNull(question[@"destructive"])) {
-    alert.buttons[[RCTConvert NSInteger:question[@"destructive"]]].hasDestructiveAction = YES;
-  }
+  alert.messageText = UnwiredBridgeText(question[@"title"]);
+  alert.informativeText = UnwiredBridgeText(question[@"detail"]);
+  for (NSString *button in buttons) [alert addButtonWithTitle:UnwiredBridgeText(button)];
+  // An index beyond the buttons marks none.
+  NSInteger cancel = UnwiredBridgeIndex(RCTNilIfNull(question[@"cancel"]) ?: @((NSInteger)buttons.count - 1),
+                                        alert.buttons.count);
+  NSInteger destructive = UnwiredBridgeIndex(question[@"destructive"], alert.buttons.count);
+  if (destructive != NSNotFound) alert.buttons[destructive].hasDestructiveAction = YES;
   NSDictionary *symbol = RCTNilIfNull(question[@"symbol"]);
   if (symbol != nil) {
-    NSColor *color = [RCTConvert NSColor:symbol[@"color"]];
+    NSColor *color = [RCTConvert NSColor:symbol[@"color"]] ?: NSColor.labelColor;
     NSColor *tile = [RCTConvert NSColor:RCTNilIfNull(symbol[@"tile"])];
     // On a tile the outline alone: the second layer is a device's screen.
     NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:tile ? 21 : 40 weight:NSFontWeightRegular]
@@ -1624,7 +1631,7 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
       return YES;
     }];
   }
-  if (RCTNilIfNull(question[@"passage"])) alert.accessoryView = UnwiredPassage([RCTConvert NSString:question[@"passage"]]);
+  if (RCTNilIfNull(question[@"passage"])) alert.accessoryView = UnwiredPassage(UnwiredBridgeText(question[@"passage"]));
   NSTextField *field = nil;
   if (RCTNilIfNull(question[@"field"])) {
     field = [NSTextField textFieldWithString:@""];
@@ -1644,7 +1651,7 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
       [asked.buttons.firstObject performClick:nil];
       return nil;
     }];
-  } else {
+  } else if (cancel != NSNotFound) {
     alert.buttons[cancel].keyEquivalent = @"\033";
   }
   self.shown[request] = alert;
