@@ -747,14 +747,16 @@ function EvaluationEditor({
       before: string;
     }>
   >(undefined);
-  // Each choice that added its person to To, by the bodies before and after it, so that the
-  // page's Undo of that edit removes the person and its Redo adds them again.
+  // Each choice that added its person to To, oldest first, by the bodies before and after it, so
+  // that the page's Undo of that edit removes the person and its Redo adds them again. `applied`
+  // while the page shows the choice; `inserted` while this choice's To entry stands.
   const recipientEdits = useRef<
     Array<{
       readonly before: string;
       readonly after: string;
       readonly recipient: Recipient;
-      added: boolean;
+      applied: boolean;
+      inserted: boolean;
     }>
   >([]);
   // Choosing a person for the @ replaces it with the greeting, or in written text the name, in the
@@ -800,8 +802,9 @@ function EvaluationEditor({
     });
   };
   // Once the page reports a choice's edit, its person joins To unless already on the Draft. The
-  // page's Undo back to the body before a choice removes the person it added, and its Redo back
-  // to the body after it adds them again; an edit since an Undo leaves nothing to redo.
+  // page's Undo back to the body before the latest applied choice removes the person it added,
+  // and its Redo back to the body after the earliest undone one adds them again unless already
+  // on the Draft.
   const afterRecipient = (
     next: Readonly<{ replaced?: number; restored?: true }>,
   ) => {
@@ -809,6 +812,12 @@ function EvaluationEditor({
     recipientNext.current = undefined;
     const latest = authored.current;
     const now = bodyKey(latest.body);
+    // Any edit but an Undo or Redo leaves nothing to redo.
+    if (next.restored !== true) {
+      recipientEdits.current = recipientEdits.current.filter(
+        ({ applied }) => applied,
+      );
+    }
     if (pending !== undefined && pending.revision === next.replaced) {
       const present =
         recipientRole(latest, pending.recipient.address) !== undefined;
@@ -818,7 +827,8 @@ function EvaluationEditor({
           before: pending.before,
           after: now,
           recipient: pending.recipient,
-          added: true,
+          applied: true,
+          inserted: true,
         });
       }
       AccessibilityInfo.announceForAccessibility(
@@ -827,27 +837,31 @@ function EvaluationEditor({
       return;
     }
     if (next.restored !== true) {
-      recipientEdits.current = recipientEdits.current.filter(
-        ({ added }) => added,
-      );
       return;
     }
-    for (const edit of recipientEdits.current) {
-      const { current } = authored;
-      const { address } = edit.recipient;
-      if (edit.added && now === edit.before) {
-        edit.added = false;
+    // Choices apply in order, so the applied ones come first.
+    const edits = recipientEdits.current;
+    const first = edits.findIndex(({ applied }) => !applied);
+    const redone = edits[first];
+    const undone = edits[(first === -1 ? edits.length : first) - 1];
+    if (undone !== undefined && now === undone.before) {
+      undone.applied = false;
+      if (undone.inserted) {
+        undone.inserted = false;
+        const address = undone.recipient.address.toLowerCase();
         change({
-          ...current,
-          to: current.to.filter(
-            (each) => each.address.toLowerCase() !== address.toLowerCase(),
+          ...latest,
+          to: latest.to.filter(
+            (each) => each.address.toLowerCase() !== address,
           ),
         });
-      } else if (!edit.added && now === edit.after) {
-        edit.added = true;
-        if (recipientRole(current, address) === undefined) {
-          change({ ...current, to: [...current.to, edit.recipient] });
-        }
+      }
+    } else if (redone !== undefined && now === redone.after) {
+      redone.applied = true;
+      redone.inserted =
+        recipientRole(latest, redone.recipient.address) === undefined;
+      if (redone.inserted) {
+        change({ ...latest, to: [...latest.to, redone.recipient] });
       }
     }
   };

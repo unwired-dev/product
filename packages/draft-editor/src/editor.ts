@@ -1492,9 +1492,16 @@ if (draftEditor !== undefined && element !== null) {
       undo: editor.can().undo(),
       redo: editor.can().redo(),
       indents: indentsAt(editor),
+      // The @'s own line, measured just after it, even when its query wraps.
       ...(atQuery === undefined
         ? {}
-        : { caret: caretLine(editor, from, $from.start() + atQuery) }),
+        : {
+            caret: caretLine(
+              editor,
+              $from.start() + atQuery + 1,
+              $from.start() + atQuery,
+            ),
+          }),
       ...(slashLine === undefined
         ? {}
         : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),

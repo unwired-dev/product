@@ -1203,15 +1203,42 @@ describe('the Tiptap evaluation composer', () => {
       });
       expect(to()).toBeOnTheScreen();
 
+      // A second choice from the same typed body, by Down, Up and Tab: its Undo removes only
+      // that person.
+      const anders = () =>
+        screen.queryByRole('button', {
+          name: 'To: Anders Berg <anders@example.invalid>',
+        });
+      await clear();
+      await typeEach('', '@an');
+      await key('ArrowDown');
+      await key('ArrowUp');
+      await key('Tab');
+      const greetedAnders: SemanticDocument = [
+        paragraph('Hi Anders,'),
+        paragraph(''),
+        paragraph(''),
+      ];
+      await report({
+        document: greetedAnders,
+        selection: { start: 12, end: 12 },
+        replaced: revision(),
+      });
+      expect(anders()).toBeOnTheScreen();
+      await report({
+        document: typed,
+        selection: { start: 3, end: 3 },
+        restored: true,
+      });
+      expect(anders()).toBeNull();
+      expect(to()).toBeOnTheScreen();
+
       // A choice the page refused as stale changes nothing.
       await typeEach('', 'Hi Ana, @');
       await press('Anders Berg, anders@example.invalid');
+      expect(injectedScripts.at(-2)).toContain('"type":"replace"');
       await typeEach('Hi Ana, @', 'x');
-      expect(
-        screen.queryByRole('button', {
-          name: 'To: Anders Berg <anders@example.invalid>',
-        }),
-      ).toBeNull();
+      expect(anders()).toBeNull();
     } finally {
       appleContacts.granted = false;
       appleContacts.addresses = [];
