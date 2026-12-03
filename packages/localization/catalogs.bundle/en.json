@@ -189,6 +189,7 @@
     "hideSidebar": "Hide Sidebar",
     "view": "View",
     "commands": "Commands…",
+    "moveTo": "Move to…",
     "refresh": "Refresh",
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",

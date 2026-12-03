@@ -198,6 +198,7 @@ Inbox window does.
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
+| V                                      | Choose a folder to move the open message to         |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -243,6 +244,13 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+V opens the key Inbox window's Command Palette at its Move to… folder choice
+for the open message, exactly as the palette's Move to… command does, and does
+nothing while the reader offers no Move to…
+([#3446](https://github.com/unwired-dev/product/issues/3446)). Its View menu item
+is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
+windows, while a sheet is open and while a text field, text view or web view has
+focus, so the key still types there.
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.

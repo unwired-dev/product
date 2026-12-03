@@ -927,6 +927,23 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac Move to… shortcut journey
+
+The `testMoveShortcut` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3446](https://github.com/unwired-dev/product/issues/3446)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testMoveShortcut
+```
+
+With a message open, V opens the Command Palette at "Choose a folder" with
+keyboard focus; Escape goes back to "Type a command" and a second Escape closes
+it. Then v pressed in the search field types `v` there and opens no folder choice.
+
 ## Mac composer signature journey
 
 The `testComposerSignature` journey and its `Dark` variant use the same

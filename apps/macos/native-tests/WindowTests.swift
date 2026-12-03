@@ -44,6 +44,41 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3446: V opens the Command Palette at Move to…'s folder choice for the open message, Escape
+  // goes back to the commands as it does there, and v still types into a focused text field.
+  func testMoveShortcut() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let subject = "Gmail update 001"
+    window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch.click()
+    XCTAssertTrue(window.descendants(matching: .any)["Folders"].waitForExistence(timeout: 30))
+    app.typeKey("v", modifierFlags: [])
+    let choice = window.textFields["Choose a folder"]
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    waitForFocus(choice)
+    app.typeKey(.escape, modifierFlags: [])
+    let commands = window.textFields["Type a command"]
+    XCTAssertTrue(commands.waitForExistence(timeout: 10))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(commands.waitForNonExistence(timeout: 10))
+    // In the search field, v types and opens no folder choice.
+    runCommand("Search Mail", in: app)
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
+    waitForFocus(search)
+    app.typeKey("v", modifierFlags: [])
+    waitUntil { search.value as? String == "v" }
+    XCTAssertFalse(choice.exists)
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.

@@ -78,7 +78,9 @@ results never appear in the palette. The vocabulary lives in the
   the reader meanwhile shows No longer available instead of acting on another.
 - Move to… opens its folder or label picker inside the palette; typing narrows
   it, Back (or Escape on the Mac) returns to the command list, and nothing moves
-  until a destination is chosen.
+  until a destination is chosen. On the Mac, V opens the palette straight at
+  this picker for the open message, only while the reader offers Move to…
+  ([#3446](https://github.com/unwired-dev/product/issues/3446)).
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or

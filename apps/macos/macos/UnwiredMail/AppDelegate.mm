@@ -446,6 +446,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOpenCommandPalette" object:window.identifier];
 }
 
+// Move to… (V) opens the key Inbox window's Command Palette at Move to…'s folder choice; its
+// JavaScript opens it only while the reader offers Move to….
+- (void)chooseMoveDestination:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOpenCommandPalette" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"command": @"move"}];
+}
+
 // Command-N starts a Draft in the key Inbox window, as its New Message button does; its JavaScript
 // listens for the window. Chosen in another window, it first brings an Inbox forward as Show Inbox
 // does, or opens one that starts the Draft itself. An open sheet is answered first.
@@ -472,10 +480,29 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredUndo" object:NSApp.keyWindow.identifier];
 }
 
+// Whether the window's focus takes typing: a text field, text view or web view (a formatted message
+// body or the Draft editor page). It keeps the keys a menu item without a modifier would take.
+static BOOL UnwiredTypingFocus(NSWindow *window)
+{
+  if ([window.firstResponder isKindOfClass:NSText.class]) return YES;
+  Class webView = NSClassFromString(@"WKWebView");
+  for (NSView *view = (NSView *)window.firstResponder; [view isKindOfClass:NSView.class];
+       view = view.superview) {
+    if ([view isKindOfClass:webView]) return YES;
+  }
+  return NO;
+}
+
 // Undo is offered only in an Inbox window with no open sheet, never in the sheet itself. A focused
 // text field or text view keeps Command-Z: the item is unavailable, so the key reaches the field.
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+  // Move to… is offered in an Inbox window with no open sheet, outside typing.
+  if (item.action == @selector(chooseMoveDestination:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil && !UnwiredTypingFocus(window);
+  }
   if (item.action == @selector(increaseIndent:) || item.action == @selector(decreaseIndent:)) {
     return UnwiredComposerIndents(UnwiredFocusedComposerBody(), item.action == @selector(increaseIndent:));
   }
@@ -720,6 +747,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   viewItem.submenu = view;
   NSMenuItem *commands = [view addItemWithTitle:UnwiredNativeText(@"commands") action:@selector(showCommands:) keyEquivalent:@"k"];
   commands.target = self;
+  // Move to… (V) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts sheet
+  // (a later #849 slice) lists it. Without a modifier it is offered only outside typing: see
+  // validateMenuItem:.
+  NSMenuItem *move = [view addItemWithTitle:UnwiredNativeText(@"moveTo") action:@selector(chooseMoveDestination:) keyEquivalent:@"v"];
+  move.keyEquivalentModifierMask = 0;
+  move.target = self;
+  move.hidden = YES;
+  move.allowsKeyEquivalentWhenHidden = YES;
   NSMenuItem *refresh = [view addItemWithTitle:UnwiredNativeText(@"refresh") action:@selector(refresh:) keyEquivalent:@"r"];
   refresh.target = self;
   [view addItem:[NSMenuItem separatorItem]];

@@ -85,6 +85,7 @@
     "hideSidebar": "Seitenleiste ausblenden",
     "view": "Darstellung",
     "commands": "Befehle …",
+    "moveTo": "Bewegen nach …",
     "refresh": "Aktualisieren",
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",

@@ -3761,6 +3761,82 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('opens Move to…’s folder choice for the open message when View’s hidden Move to… is chosen in its window', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const travel = gmail.createLabel('Travel');
+    const id = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    const { registration } = await connectedRegistration();
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const choose = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window,
+          command: 'move',
+        });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      const row = await window.findByRole('button', { name: oliver });
+      // With no open message the reader offers no Move to…, so the palette stays closed.
+      await choose('inbox-window-first');
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+      expect(window.queryByPlaceholderText('Type a command')).toBeNull();
+      await fireEvent.press(row);
+      await window.findByRole('button', { name: 'Folders' });
+      // Another window's choice opens nothing here.
+      await choose('inbox-window-other');
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+      await choose('inbox-window-first');
+      const palette = within(window.getByTestId('command-palette'));
+      expect(window.getByPlaceholderText('Choose a folder')).toBeVisible();
+      expect(palette.getByText('Saturday, by the river?')).toBeVisible();
+      await act(async () => {
+        await fireEvent.press(palette.getByRole('button', { name: 'Travel' }));
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(id)).not.toContain('INBOX');
+      });
+      expect(gmail.labelsOf(id)).toContain(travel);
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+    }
+  });
+
   it('zooms the open message alone from More and the View menu, and drops it with the message', async () => {
     expect.hasAssertions();
     // The stored Message zoom is 100% until Use … for All Messages keeps another.
