@@ -14,7 +14,6 @@ import {
   displayOf,
   editableLinkAt,
   emptyDocument,
-  formatStyleOf,
   marksAt,
   plainText,
   setLink,
@@ -29,15 +28,9 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {
-  StyleSheet,
-  Text,
-  TextInput,
-  useColorScheme,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { kindStyles, LinkEditor, markStyle } from './composer-controls.tsx';
+import { DisplayLines, LinkEditor } from './composer-controls.tsx';
 import { Button, SFSymbol, ToolbarButton } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { SettingsGroup, SettingsRow, SettingsRowButton } from './settings.tsx';
@@ -86,7 +79,6 @@ function SignatureEditor({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
   const { busy } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [document, setDocument] = useState(signature ?? emptyDocument);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
@@ -263,30 +255,10 @@ function SignatureEditor({
               color: colors.textPrimary,
             },
           ]}>
-          {display.lines.map((line, index) => (
-            <Text
-              // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
-              key={index}
-              style={[
-                kindStyles[line.kind],
-                line.align === undefined ? null : { textAlign: line.align },
-              ]}>
-              {line.marker}
-              {line.spans.map((span, at) => (
-                <Text
-                  // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
-                  key={at}
-                  style={[
-                    markStyle(span.marks, 'link' in span),
-                    'link' in span ? { color: colors.accentInk } : null,
-                    formatStyleOf(span, appearance),
-                  ]}>
-                  {span.text}
-                </Text>
-              ))}
-              {index < display.lines.length - 1 ? '\n' : ''}
-            </Text>
-          ))}
+          <DisplayLines
+            lines={display.lines}
+            linkColor={colors.accentInk}
+          />
         </TextInput>
         <View style={styles.actions}>
           <Button

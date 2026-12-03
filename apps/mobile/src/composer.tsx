@@ -99,6 +99,7 @@ import {
   prepareFiles,
   withAsset,
   withSender,
+  withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
@@ -5949,7 +5950,13 @@ function Editor({
       draft={draft}
       editable={!sending}
       onChange={(mailbox) => {
-        change(withSender(authored.current, mailbox));
+        // This composer shows no signature, so From swaps only one the Mac put in, never adds one.
+        const { current } = authored;
+        change(
+          current.signature === undefined
+            ? withSender(current, mailbox)
+            : withSignedSender(current, mailbox),
+        );
       }}
     />
   );

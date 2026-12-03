@@ -58,8 +58,9 @@ measures text on the JavaScript thread, then matched that observer. The edit wai
 for the main queue, and the main thread waited for React Native's text-measure lock
 to lay out a SwiftUI host, so the app froze for good (#3239). The file wraps
 main-queue text storage observers: on the main thread they still run at once, and
-from other threads they are queued without waiting.
-`native/design/test/native.test.mjs` checks both cases.
+from other threads they are queued without waiting. Removing the observer drops a
+call still queued (#3400). `native/design/test/native.test.mjs` checks all three
+cases.
 
 The pinned `expo-glass-effect@58.0.6` patch keeps its internal effect/content views
 from claiming empty-space hits. React Native can then apply `pointerEvents` to

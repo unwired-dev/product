@@ -1,8 +1,10 @@
 import type { StoredMailTemplate } from '@private-email/mail-core/mail-templates';
 import type {
   BlockKind,
+  DisplayLine,
   Link,
   Mark,
+  Selection,
   SemanticDocument,
 } from '@private-email/mail-core/semantic-document';
 import type { ReactNode } from 'react';
@@ -14,7 +16,10 @@ import type {
 } from 'react-native';
 
 import { vettedHref } from '@private-email/mail-core/link-inspection';
-import { isLinkText } from '@private-email/mail-core/semantic-document';
+import {
+  formatStyleOf,
+  isLinkText,
+} from '@private-email/mail-core/semantic-document';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -141,6 +146,61 @@ export const markStyle = (
     ...(decoration === undefined ? {} : { textDecorationLine: decoration }),
   };
 };
+
+// Where the text view leaves the selection, without reporting it, when JavaScript replaces its
+// text (RCTTextInputComponentView's _setAttributedString on macOS): a caret stays as far from the
+// end, or goes to the end; a selection stays while it fits, else collapses to the end.
+export const keptByTextView = (
+  at: Selection,
+  before: number,
+  after: number,
+): Selection => {
+  if (at.start !== at.end) {
+    return at.end <= after ? at : { start: after, end: after };
+  }
+  const caret = after - before + at.start;
+  return caret < 0
+    ? { start: after, end: after }
+    : { start: caret, end: caret };
+};
+
+// A signature editor's lines as a text view's children, one per block, with `linkColor` on links.
+export function DisplayLines({
+  lines,
+  linkColor,
+}: {
+  readonly lines: readonly DisplayLine[];
+  readonly linkColor?: ColorValue | undefined;
+}) {
+  const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
+  // fallow-ignore-next-line code-duplication -- Mobile Settings keeps its own copy: the apps share no UI package.
+  return lines.map((line, index) => (
+    <Text
+      // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
+      key={index}
+      style={[
+        kindStyles[line.kind],
+        line.align === undefined ? null : { textAlign: line.align },
+      ]}>
+      {line.marker}
+      {line.spans.map((span, at) => (
+        <Text
+          // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
+          key={at}
+          style={[
+            markStyle(span.marks, 'link' in span),
+            'link' in span && linkColor !== undefined
+              ? { color: linkColor }
+              : null,
+            formatStyleOf(span, appearance),
+          ]}>
+          {span.text}
+        </Text>
+      ))}
+      {index < lines.length - 1 ? '\n' : ''}
+    </Text>
+  ));
+}
 
 type MarkName = `drafts.marks.${Mark}`;
 const markControls: ReadonlyArray<readonly [Mark, MarkName]> = [

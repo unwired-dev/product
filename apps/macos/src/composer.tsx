@@ -93,8 +93,9 @@ import {
   slashInserts,
   slashQuery,
   prepareFiles,
+  signatureChoice,
   withAsset,
-  withSender,
+  withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
@@ -172,6 +173,7 @@ import { RegisterCommands, useCloseGuard } from './command-palette.tsx';
 import {
   ComposerActions,
   FormatBar,
+  keptByTextView,
   kindStyles,
   LinkEditor,
   markStyle,
@@ -193,6 +195,7 @@ import {
   useOutcomeAnnouncement,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
+import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
 import { native } from './host.ts';
 import { useLocalization } from './localization.ts';
 import {
@@ -281,6 +284,9 @@ const styles = StyleSheet.create({
     paddingTop: spacing.m,
     paddingBottom: spacing.l,
   },
+  // The signature's caption ink starts 19pt below the body's, as the #850 frames draw it. A Mac
+  // text view insets its text by the smaller of its top and bottom padding, so the bottom keeps 17.
+  signedBody: { flexGrow: 0, minHeight: 0, paddingBottom: 17 },
   // Why Send waits for a file still importing, above the body as R2 of #2092 draws it.
   sendReason: {
     ...textStyles.subheadline,
@@ -841,23 +847,16 @@ const bodyKeys = (recipientKeys: typeof choosingKeys, tabs: boolean) => [
   ...recipientKeys,
   ...(tabs ? listTabs : []),
 ];
-
-// Where the text view leaves the selection, without reporting it, when JavaScript replaces its
-// text (RCTTextInputComponentView's _setAttributedString on macOS): a caret stays as far from the
-// end, or goes to the end; a selection stays while it fits, else collapses to the end.
-const keptByTextView = (
-  at: Selection,
-  before: number,
-  after: number,
-): Selection => {
-  if (at.start !== at.end) {
-    return at.end <= after ? at : { start: after, end: after };
-  }
-  const caret = after - before + at.start;
-  return caret < 0
-    ? { start: after, end: after }
-    : { start: caret, end: caret };
-};
+// Tab, which moves into the Draft's signature after the body, unless the body's `keys` already
+// take it for a list or a menu. Down Arrow from the body's last line moves there too, in
+// ComposerFormatting.m, which alone knows where the lines wrap.
+const toSignature = (
+  keys: ReadonlyArray<{ readonly key: string }>,
+  draft: Draft,
+) =>
+  draft.signature === undefined || keys.some(({ key }) => key === 'Tab')
+    ? []
+    : [{ key: 'Tab', ...plainKey }];
 
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
 // `empty` shows when none matches, and `note` beneath them.
@@ -4009,12 +4008,50 @@ function Editor({
   };
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
+  // The connection whose signature banner each Draft in history shows, as `offered` below.
+  const offers = useRef(
+    new WeakMap<Draft, string | undefined>([[opening, undefined]]),
+  );
+  // The connection a From change kept an edited signature for, whose banner offers its own; Undo
+  // and Redo bring back each Draft's from `offers`.
+  const [offered, setOffered] = useState<string>();
+  const signatureInput = useRef<TextInput>(null);
+  // `to`, remade from `from`, shows the same banner.
+  const carryOffer = useCallback((from: Draft | undefined, to: Draft) => {
+    if (
+      from !== undefined &&
+      !offers.current.has(to) &&
+      offers.current.has(from)
+    ) {
+      offers.current.set(to, offers.current.get(from));
+    }
+    return to;
+  }, []);
   const commitHistory = useCallback(
     (step: (current: typeof history) => typeof history) => {
-      historyNow.current = step(historyNow.current);
+      const previous = historyNow.current;
+      historyNow.current = step(previous);
+      const { past, present, future } = historyNow.current;
+      // A history remade in place, by a rebind or an import, has only new Drafts, each where the
+      // one it remade stood, and keeps their banners. A full history that records a step keeps its
+      // length but holds Drafts it already had.
+      if (
+        past.length === previous.past.length &&
+        future.length === previous.future.length &&
+        ![...past, ...future].some((each) => offers.current.has(each))
+      ) {
+        for (const [index, each] of past.entries()) {
+          carryOffer(previous.past[index], each);
+        }
+        for (const [index, each] of future.entries()) {
+          carryOffer(previous.future[index], each);
+        }
+      }
+      // An edit's Draft keeps the banner of the one it followed.
+      carryOffer(previous.present, present);
       setHistory(historyNow.current);
     },
-    [],
+    [carryOffer],
   );
   // Native events can arrive before React commits a rebind or an earlier edit.
   const authored = useRef(opening);
@@ -4023,22 +4060,22 @@ function Editor({
   const stored = useRef(initial);
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
   const unsaved = useRef(false);
-  const keepIdentity = useCallback((next: typeof history) => {
-    if (next.present.id === authored.current.id) {
-      return next;
-    }
-    const bound = (each: Draft): Draft => ({
-      ...each,
-      id: authored.current.id,
-      conflict: true,
-    });
-    return {
-      ...next,
-      past: next.past.map(bound),
-      present: bound(next.present),
-      future: next.future.map(bound),
-    };
-  }, []);
+  const keepIdentity = useCallback(
+    (next: typeof history) => {
+      if (next.present.id === authored.current.id) {
+        return next;
+      }
+      const bound = (each: Draft): Draft =>
+        carryOffer(each, { ...each, id: authored.current.id, conflict: true });
+      return {
+        ...next,
+        past: next.past.map(bound),
+        present: bound(next.present),
+        future: next.future.map(bound),
+      };
+    },
+    [carryOffer],
+  );
   // Keeps editing, discarding and closing this editor's own version as its conflicting copy.
   const lifetime = useRef({ mounted: true, finishing: 0 });
   const onRebindNow = useRef(onRebind);
@@ -4198,6 +4235,7 @@ function Editor({
   const subjectCaret = useRef<number | undefined>(undefined);
   const deletion = useRef<'backward' | 'forward' | undefined>(undefined);
   const draft = history.present;
+  const signed = useSignatureShown(draft, offered);
   const [closeRecord, journalNow] = useRecoveryJournal(
     draft,
     useCallback(() => {
@@ -4442,6 +4480,9 @@ function Editor({
     commitHistory((current) => keepIdentity(step(current)));
     placeTyping(undefined);
     update(historyNow.current.present);
+    if (offers.current.has(historyNow.current.present)) {
+      setOffered(offers.current.get(historyNow.current.present));
+    }
     selectionNow.current = keptByTextView(
       selectionNow.current,
       before,
@@ -4913,6 +4954,8 @@ function Editor({
     slashMenu.choosing,
     blockKindAt(textOf(draft.body), selection.start),
   );
+  const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
+  const toSignatureKeys = toSignature(keys, draft);
   const keyDown = ({ nativeEvent }: KeyEvent) => {
     deletion.current = undefined;
     if (pausedNow.current) {
@@ -4930,6 +4973,15 @@ function Editor({
       !nativeEvent.metaKey
     ) {
       indent(nativeEvent.shiftKey ? 'outdent' : 'indent');
+      return;
+    }
+    // Tab moves into the signature, as the #850 Notes ask.
+    if (
+      toSignatureKeys.length > 0 &&
+      nativeEvent.key === 'Tab' &&
+      plainEvent(nativeEvent)
+    ) {
+      signatureInput.current?.focus();
       return;
     }
     if (nativeEvent.key === 'Delete') {
@@ -5245,7 +5297,31 @@ function Editor({
       draft={draft}
       editable={!paused}
       onChange={(mailbox) => {
-        change(withSender(authored.current, mailbox));
+        // One edit changes From and the signature that follows it.
+        const before = authored.current;
+        const next = withSignedSender(before, mailbox);
+        if (next === before) {
+          return;
+        }
+        change(next);
+        // The banner's choice, or the warning when the signature cannot be read and the Draft has
+        // none.
+        const offer =
+          signatureChoice(next, mailbox) !== undefined ||
+          (mailbox.signatureUnreadable === true && next.signature === undefined)
+            ? mailbox.id
+            : undefined;
+        offers.current.set(historyNow.current.present, offer);
+        setOffered(offer);
+        if (
+          next.signature !== undefined &&
+          next.signature !== before.signature
+        ) {
+          AccessibilityInfo.announceForAccessibilityWithOptions(
+            t('drafts.signature.changed', { address: mailbox.address }),
+            { queue: true },
+          );
+        }
       }}
     />
   );
@@ -5595,10 +5671,7 @@ function Editor({
             },
             pastedTypes: ['fileUrl', 'image', 'string'],
           } satisfies TextInputMacOSProps)}
-          keyDownEvents={bodyKeys(
-            [...recipientMenu.keys, ...slashMenu.keys],
-            tabsIndent,
-          )}
+          keyDownEvents={[...keys, ...toSignatureKeys]}
           multiline
           onBlur={() => {
             recipientMenu.close();
@@ -5633,7 +5706,11 @@ function Editor({
           ref={bodyInput}
           scrollEnabled={false}
           selection={placed}
-          style={[styles.body, { color: colors.textPrimary }]}
+          style={[
+            styles.body,
+            signed ? styles.signedBody : null,
+            { color: colors.textPrimary },
+          ]}
           // ComposerFormatting.m shows formatting shortcuts and marked typing before this renders.
           testID={bodyID}
           textAlignVertical="top">
@@ -5671,6 +5748,29 @@ function Editor({
           titleOf={slashMenu.titleOf}
           labelOf={slashMenu.labelOf}
           onChoose={chooseSlash}
+        />
+        <DraftSignature
+          draft={draft}
+          getDraft={getDraft}
+          offered={offered}
+          editable={!paused}
+          onChange={(next, word) => {
+            change(next, word, 'signature');
+          }}
+          onMove={breakTyping}
+          onSettle={() => {
+            offers.current.set(historyNow.current.present, undefined);
+            setOffered(undefined);
+          }}
+          onUndo={(again) => {
+            travel(again ? redo : undo);
+          }}
+          onBack={() => {
+            bodyInput.current?.focus();
+          }}
+          input={signatureInput}
+          testID={bodyID.replace('composer-body', 'composer-signature')}
+          arrows={!keys.some(({ key }) => key === 'ArrowDown')}
         />
         <QuotedText quoted={draft.quoted} />
         <DraftAssets

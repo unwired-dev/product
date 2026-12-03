@@ -4,6 +4,7 @@ import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
+import * as Struct from 'effect/Struct';
 
 import type { Draft, OutboxEntry } from './draft-model.ts';
 import type { Drafts, DraftsState } from './drafts.ts';
@@ -844,7 +845,11 @@ async function savedReply(
           text,
         );
   const typed =
-    reply ?? ((each: Draft) => ({ ...each, body: typedBody(text) }));
+    reply ??
+    ((each: Draft) => ({
+      ...Struct.omit(each, ['signature']),
+      body: typedBody(text),
+    }));
   let prepared: Draft | undefined = undefined;
   const filled = await drafts.fill(
     draft,

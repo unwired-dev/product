@@ -2493,6 +2493,42 @@ describe('storing Drafts', () => {
     expect(sendingStateOf(draft, session.mailboxes())).toBe('authorization');
   });
 
+  it("starts a Draft with its From identity's signature only in a signed store", async () => {
+    expect.hasAssertions();
+    const signature = typed(emptyDocument, 'Alex');
+    const session = account({
+      kind: 'connected',
+      productAccountId: 'account-a',
+      signInProvider: 'google',
+      mailboxes: JSON.stringify([
+        { ...alex, state: 'connected', signature },
+        { ...other, state: 'connected', signatureUnreadable: true },
+      ]),
+    });
+    const storage = createSyntheticDrafts(session.productAccount);
+    const started = async (signed: boolean, sender: typeof alex) => {
+      const drafts = createDrafts(
+        storage.native,
+        session.registration,
+        undefined,
+        { signed },
+      );
+      await drafts.load();
+      const id = present(await drafts.create(sender), 'a new Draft');
+      return present(draftOf(drafts.getSnapshot(), id), 'the Draft');
+    };
+    const signed = await started(true, alex);
+    expect(signed.signature).toStrictEqual(signature);
+    expect(signed.signatureEdit).toBe('unedited');
+    expect(isEmptyDraft(signed)).toBe(true);
+    // A signature that cannot be read is not added; the composer says so.
+    const unreadable = await started(true, other);
+    expect(unreadable.signature).toBeUndefined();
+    // A host whose composer does not show signatures starts Drafts without one.
+    const unsigned = await started(false, alex);
+    expect(unsigned.signature).toBeUndefined();
+  });
+
   it('does not start a stale New Message when replacement Drafts are still opening', async () => {
     expect.hasAssertions();
     const session = account(connected('account-a'));

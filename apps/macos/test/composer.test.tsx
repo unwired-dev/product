@@ -18,6 +18,7 @@ import {
   defaultProfile,
   mailboxesOf,
 } from '@private-email/mail-core/registration';
+import { typedBody } from '@private-email/mail-core/responses';
 import {
   imageCharacter,
   imagesOf,
@@ -290,6 +291,8 @@ function scrollOf(
 }
 
 const ignore = () => undefined;
+// Reads the Inbox at once, as a test's refresh does.
+const refreshAtOnce = (load: () => Promise<void>) => load();
 
 // Only the window host boundary is substituted, answering as the native module does.
 const windowHostWith = (host: TurboModule) => {
@@ -353,6 +356,7 @@ function App({
   mailTemplates,
   sendReminders,
   pending,
+  refreshInbox = refreshAtOnce,
 }: {
   readonly mailboxes?: MailboxList;
   readonly registration: ReturnType<typeof account>;
@@ -365,6 +369,7 @@ function App({
   readonly profile?: string;
   // A menu item chosen as AppKit opened the window.
   readonly pending?: 'newMessage';
+  readonly refreshInbox?: (load: () => Promise<void>) => Promise<void>;
 }) {
   const { snapshot } = useSyncExternalStore(
     registration.subscribe,
@@ -398,7 +403,7 @@ function App({
           mailboxes: mailboxesOf(snapshot),
           openAccount,
           authorizeMailbox: () => Promise.resolve(),
-          refreshInbox: (load) => load(),
+          refreshInbox,
           account: 'synthetic-product-account',
           profiles: [],
           createProfile: () => Promise.resolve(undefined),
@@ -1570,6 +1575,534 @@ describe('composing Drafts', () => {
       'accessibilityState',
       expect.objectContaining({ disabled: false }),
     );
+  });
+
+  it("starts a Draft with its From identity's signature and follows From changes", async () => {
+    expect.hasAssertions();
+    const signed = (
+      signatures: Readonly<{ alex?: object; other?: object }>,
+    ): RegistrationSnapshot => ({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          ...signatures.alex,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          ...signatures.other,
+        },
+      ]),
+    });
+    const registration = account(
+      signed({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signature: typedBody('Other Person') },
+      }),
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    const banner = 'You edited this signature, so it wasn’t replaced.';
+    const plain = {
+      shiftKey: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    };
+    const changeFrom = async (from: string, to: string) => {
+      await press(`Send from ${from}`);
+      await chooseMenuItem(to);
+    };
+    // S1: the signature follows the body under a caption naming its identity.
+    await press('New Message');
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
+    expect(draftsOf(drafts.getSnapshot())[0]?.signature).toStrictEqual(
+      typedBody('Alex Morgan'),
+    );
+
+    // Tab moves into the signature and Shift-Tab returns.
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    const bodyField = screen.getByLabelText('Message body');
+    expect(bodyField.props.keyDownEvents).toContainEqual(
+      expect.objectContaining({ key: 'Tab', shiftKey: false }),
+    );
+    await fireEvent(bodyField, 'keyDown', { nativeEvent: { key: 'Tab' } });
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(focus).toHaveBeenCalledTimes(1);
+    await fireEvent(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'keyDown',
+      { nativeEvent: { key: 'Tab', ...plain, shiftKey: true } },
+    );
+    expect(focus).toHaveBeenCalledTimes(2);
+    focus.mockRestore();
+
+    // S2: changing From swaps an unedited signature, and one Undo restores both.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    // Editing the swapped signature offers nothing until From changes again.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other',
+    );
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    await press('Undo');
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    await press('Undo');
+    expect(
+      screen.getByRole('button', { name: 'Send from alex@example.invalid' }),
+    ).toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
+
+    // S3: an edited signature stays through a From change, which offers the identity's instead.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    // The banner stays through a body edit, and Undo past the answer brings it back.
+    await fireEvent.changeText(screen.getByLabelText('Message body'), 'Hi');
+    await press('Replace Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    // Undo brings the edited signature back with its banner; Redo replaces it again.
+    await press('Undo');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    await press('Redo');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toBeOnTheScreen();
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other',
+    );
+    await changeFrom('other@example.invalid', 'alex@example.invalid');
+    await press('Keep Edited Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    // Keep holds for the rest of the Draft.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    // Choosing the current sender again changes nothing.
+    await changeFrom('other@example.invalid', 'other@example.invalid');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    // Command-Z in the signature undoes the From change.
+    await fireEvent(screen.getByLabelText('Edited signature'), 'keyDown', {
+      nativeEvent: { key: 'z', ...plain, metaKey: true },
+    });
+    expect(
+      screen.getByRole('button', { name: 'Send from alex@example.invalid' }),
+    ).toBeOnTheScreen();
+    // Deleting all its text removes the signature.
+    await fireEvent.changeText(screen.getByLabelText('Edited signature'), '');
+    expect(screen.queryByLabelText('Edited signature')).not.toBeOnTheScreen();
+  });
+
+  it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
+    expect.hasAssertions();
+    // Try Again's read finishes once `reading` does.
+    let reading = Promise.resolve();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signatureUnreadable: true,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        refreshInbox={async (load) => {
+          await reading;
+          await load();
+        }}
+      />,
+    );
+    await press('New Message');
+    // S5: a warning where the signature would be.
+    expect(
+      screen.getByText('Your signature couldn’t be read, so it wasn’t added.'),
+    ).toBeOnTheScreen();
+    // S4: an identity without a signature shows nothing.
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(
+      screen.queryByText(
+        'Your signature couldn’t be read, so it wasn’t added.',
+      ),
+    ).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
+    await press('Undo');
+    // Try Again's read publishes the identity's signature before it finishes.
+    const publish = async (alexSignature: object) => {
+      await act(async () => {
+        registration.change({
+          ...connected([]),
+          mailboxes: JSON.stringify([
+            {
+              id: alex,
+              address: 'alex@example.invalid',
+              state: 'connected',
+              ...alexSignature,
+            },
+            { id: other, address: 'other@example.invalid', state: 'connected' },
+          ]),
+        });
+        await Promise.resolve();
+      });
+    };
+    let finish: () => void = ignore;
+    const holdRead = () => {
+      // oxlint-disable-next-line promise/avoid-new -- Holds Try Again's read until the test finishes it.
+      reading = new Promise((resolve) => {
+        finish = resolve;
+      });
+    };
+    holdRead();
+    await press('Try Again to add your signature');
+    await publish({ signature: typedBody('Alex Morgan') });
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toBeOnTheScreen();
+    // A read that lands while a failing Save pauses the Draft adds its signature once the Draft
+    // can change again, even after Settings cleared it.
+    await publish({ signatureUnreadable: true });
+    await press('Undo');
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Signed');
+    holdRead();
+    await press('Try Again to add your signature');
+    storage.hold();
+    storage.setLocked(true);
+    await saveAndClose();
+    await publish({ signature: typedBody('Alex Morgan') });
+    await act(async () => {
+      finish();
+      await reading;
+    });
+    await publish({});
+    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
+    await act(async () => {
+      storage.release();
+    });
+    await expect(
+      screen.findByLabelText('Signature for alex@example.invalid'),
+    ).resolves.toBeOnTheScreen();
+  });
+
+  it('warns after a From change to an unreadable signature, even once the Draft’s was deleted', async () => {
+    expect.hasAssertions();
+    const signed = (otherSignature: object): RegistrationSnapshot => ({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          ...otherSignature,
+        },
+      ]),
+    });
+    const registration = account(signed({ signatureUnreadable: true }));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        refreshInbox={async (load) => {
+          registration.change(signed({ signature: typedBody('Other Person') }));
+          await load();
+        }}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      '',
+    );
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(
+      screen.getByText('Your signature couldn’t be read, so it wasn’t added.'),
+    ).toBeOnTheScreen();
+    await press('Try Again to add your signature');
+    await expect(
+      screen.findByLabelText('Signature for other@example.invalid'),
+    ).resolves.toBeOnTheScreen();
+    // The read settles the From change: editing the added signature raises no banner.
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for other@example.invalid'),
+      'Other P.',
+    );
+    expect(
+      screen.queryByText('You edited this signature, so it wasn’t replaced.'),
+    ).not.toBeOnTheScreen();
+  });
+
+  it('asks for no signature after Keep Edited Signature, even from an unreadable one', async () => {
+    expect.hasAssertions();
+    const signed = (alexSignature: object): RegistrationSnapshot => ({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          ...alexSignature,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const registration = account(
+      signed({ signature: typedBody('Alex Morgan') }),
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      '',
+    );
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    await press('Keep Edited Signature');
+    await act(async () => {
+      registration.change(signed({ signatureUnreadable: true }));
+      await Promise.resolve();
+    });
+    await press('Send from other@example.invalid');
+    await chooseMenuItem('alex@example.invalid');
+    expect(
+      screen.queryByText(
+        'Your signature couldn’t be read, so it wasn’t added.',
+      ),
+    ).not.toBeOnTheScreen();
+  });
+
+  it('brings the signature banner back with Undo after the editor moves to a conflicting copy', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    const banner = 'You edited this signature, so it wasn’t replaced.';
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    await press('Replace Signature');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    // Another window's edit moves this editor's history to a conflicting copy.
+    const [shown] = draftsOf(drafts.getSnapshot());
+    ok(shown);
+    await act(async () => {
+      await drafts.update({ ...shown, subject: 'Other window' }, shown);
+    });
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'This window');
+    // While storage refuses the save, the editor stays open on its conflicting copy.
+    storage.setLocked(true);
+    await saveAndClose();
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'This window');
+    // Undo past the subject edit and Replace brings the banner back.
+    await press('Undo');
+    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
+    await press('Undo');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+  });
+
+  it('keeps the signature banner on Undo of a Markdown shortcut in a full history', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    const banner = 'You edited this signature, so it wasn’t replaced.';
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    // Fill the history, whose oldest steps then give way to new ones.
+    for (let step = 0; step < 100; step += 1) {
+      await fireEvent.changeText(screen.getByLabelText('Subject'), `${step}`);
+    }
+    await fireEvent.changeText(screen.getByLabelText('Message body'), '-');
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    // `- ` starts a list in two steps; Undo restores the typed marker under the same From.
+    await fireEvent.changeText(screen.getByLabelText('Message body'), '- ');
+    await press('Undo');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+  });
+
+  it('ends a signature typing step when the caret moves', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    const signature = () =>
+      screen.getByLabelText(
+        /^(?:Signature for alex@example\.invalid|Edited signature)$/u,
+      );
+    const select = async (start: number) => {
+      await fireEvent(signature(), 'selectionChange', {
+        nativeEvent: { selection: { start, end: start } },
+      });
+    };
+    await select(11);
+    await fireEvent.changeText(signature(), 'Alex MorganX');
+    // The caret following typed text continues the step.
+    await select(12);
+    await fireEvent.changeText(signature(), 'Alex MorganXY');
+    await select(0);
+    await fireEvent.changeText(signature(), 'ZAlex MorganXY');
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex MorganXY');
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex Morgan');
+    // Undo moves the caret without a selection event, so a word typed next stays one step.
+    await select(5);
+    await fireEvent.changeText(signature(), 'Alex XMorgan');
+    await select(6);
+    await fireEvent.changeText(signature(), 'Alex XYMorgan');
+    await select(7);
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex Morgan');
+    await fireEvent.changeText(signature(), 'Alex AMorgan');
+    await select(6);
+    await fireEvent.changeText(signature(), 'Alex ABMorgan');
+    await select(7);
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex Morgan');
   });
 
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
