@@ -356,12 +356,13 @@ describe('rich-reader review regressions', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
+    // Repairing the misnested formatting nests it past WebKit's parser depth (#3329).
     substitutePayload(
       gmail,
       id,
       textPart(
         'text/html',
-        `${'<div>'.repeat(6000)}Deep text${'</div>'.repeat(6000)}`,
+        `<p>Shallow text</p>${'<div>'.repeat(507)}${'<b><i><div>x</b>'.repeat(3)}`,
       ),
     );
     const inbox = createInboxStore(gmail.native);
@@ -370,29 +371,37 @@ describe('rich-reader review regressions', () => {
     expect(inbox.messageBody(id)).toMatchObject({
       kind: 'ready',
       presentation: {
-        rich: { document: expect.stringContaining('Deep text') },
+        rich: { document: expect.stringContaining('Shallow text') },
       },
     });
   });
 
   it('keeps hidden, quoted and narrow ancestors of deeply nested content', () => {
     expect.hasAssertions();
-    // Past 512 elements WebKit attaches each new element to the current one's parent (#3329).
-    const deep = (text: string) =>
-      `${'<div>'.repeat(5000)}${text}${'</div>'.repeat(5000)}`;
+    // With html and body, 511 divs reach the depth limit; elements below it are dropped (#3329).
+    const divs = (count: number) => '<div>'.repeat(count);
     const textOf = (html: string, omitQuoted = false) =>
-      sanitizeHtml(html, new Map(), { omitQuoted })
-        .readable.paragraphs.flat()
-        .map(({ text }) => text);
+      sanitizeHtml(html, new Map(), { omitQuoted }).readable.paragraphs.map(
+        (spans) => spans.map(({ text }) => text).join(''),
+      );
     expect([
-      textOf(deep('Deep text')),
-      textOf(`${'<table><tr><td>'.repeat(5000)}Cell`),
-      textOf(`<p>Visible</p><div style="display:none">${deep('Hidden')}</div>`),
+      textOf(`${divs(511)}Deep text`),
+      textOf(`<p>Visible</p>${divs(6000)}Dropped`),
       textOf(
-        `<p>Reply</p><blockquote type="cite">${deep('Quoted')}</blockquote>`,
+        `${divs(509)}<div style="display:none">Hidden<p>Child</p></div>Shown`,
+      ),
+      textOf(
+        `<p>Reply</p>${divs(509)}<blockquote type="cite">Quoted<p>Cited</p></blockquote>`,
         true,
       ),
-    ]).toStrictEqual([['Deep text'], ['Cell'], ['Visible'], ['Reply']]);
+      textOf(`${divs(510)}First<br>Second`),
+    ]).toStrictEqual([
+      ['Deep text'],
+      ['Visible'],
+      ['Shown'],
+      ['Reply'],
+      ['First\nSecond'],
+    ]);
     // Each nested box too narrow for text asks whether its subtree holds text, once.
     const narrow = sanitizeHtml(
       `${'<div style="width:2px">'.repeat(500)}${'<b> </b>'.repeat(1000)}<b>Narrow text</b>${'</div>'.repeat(500)}`,
