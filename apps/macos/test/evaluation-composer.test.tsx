@@ -1167,6 +1167,7 @@ describe('the Tiptap evaluation composer', () => {
         paragraph(''),
         paragraph(''),
       ];
+      const ana = revision();
       await key('Enter');
       expect(injectedScripts.slice(-2)).toStrictEqual([
         sent({
@@ -1182,17 +1183,19 @@ describe('the Tiptap evaluation composer', () => {
       await report({
         document: greeted,
         selection: { start: 9, end: 9 },
-        replaced: revision(),
+        replaced: ana,
       });
       expect(to()).toBeOnTheScreen();
       expect(announce).toHaveBeenLastCalledWith('Ana Kovač added to To');
 
-      // The page's Undo restores the query and removes the person; its Redo adds them again.
+      // The page's Undo of that replacement restores the query and removes the person; its Redo
+      // adds them again.
       await report({
         document: typed,
         selection: { start: 3, end: 3 },
         caret,
         restored: true,
+        replacements: [],
       });
       expect(to()).toBeNull();
       expect(menu()).toBeNull();
@@ -1200,7 +1203,7 @@ describe('the Tiptap evaluation composer', () => {
         document: greeted,
         selection: { start: 9, end: 9 },
         restored: true,
-        redone: true,
+        replacements: [ana],
       });
       expect(to()).toBeOnTheScreen();
 
@@ -1214,6 +1217,7 @@ describe('the Tiptap evaluation composer', () => {
       await typeEach('', '@an');
       await key('ArrowDown');
       await key('ArrowUp');
+      const chosen = revision();
       await key('Tab');
       const greetedAnders: SemanticDocument = [
         paragraph('Hi Anders,'),
@@ -1223,22 +1227,23 @@ describe('the Tiptap evaluation composer', () => {
       await report({
         document: greetedAnders,
         selection: { start: 12, end: 12 },
-        replaced: revision(),
+        replaced: chosen,
       });
       expect(anders()).toBeOnTheScreen();
       await report({
         document: typed,
         selection: { start: 3, end: 3 },
         restored: true,
+        replacements: [ana],
       });
       expect(anders()).toBeNull();
       expect(to()).toBeOnTheScreen();
-      // A Redo of another edit back to that body removes nobody.
+      // An Undo of another edit back to the same query removes nobody.
       await report({
         document: typed,
         selection: { start: 3, end: 3 },
         restored: true,
-        redone: true,
+        replacements: [ana],
       });
       expect(to()).toBeOnTheScreen();
 

@@ -56,7 +56,6 @@ import {
   textOf,
   withText,
 } from '@private-email/mail-core/semantic-document';
-import * as Predicate from 'effect/Predicate';
 import {
   use,
   useCallback,
@@ -242,13 +241,6 @@ function usePageIndentMenu(
     run({ type: 'indent', direction });
   });
 }
-
-// A body compared across the page's Undo and Redo, which restore its text and Inline Images while
-// an image's import can settle meanwhile.
-const bodyKey = (body: Draft['body']) =>
-  JSON.stringify(body, (key, value: unknown) =>
-    key === 'image' && Predicate.hasProperty(value, 'id') ? value.id : value,
-  );
 
 // A Command Palette handler while its control is available.
 const offered = (available: boolean, run: () => void) =>
@@ -744,16 +736,14 @@ function EvaluationEditor({
       revision: number;
       recipient: Recipient;
       inserted: string;
-      before: string;
     }>
   >(undefined);
-  // Each choice that added its person to To, oldest first, by the bodies before and after it, so
-  // that the page's Undo of that edit removes the person and its Redo adds them again. `applied`
-  // while the page shows the choice; `inserted` while this choice's To entry stands.
+  // Each choice that added its person to To, by the revision its replacement was computed from, so
+  // that the page's Undo of that replacement removes the To entry it added and its Redo adds the
+  // person again. `applied` while the page shows the choice; `inserted` while its To entry stands.
   const recipientEdits = useRef<
     Array<{
-      readonly before: string;
-      readonly after: string;
+      readonly revision: number;
       readonly recipient: Recipient;
       applied: boolean;
       inserted: boolean;
@@ -792,7 +782,6 @@ function EvaluationEditor({
       revision: reported.revision,
       recipient,
       inserted: onlyQueryIn(textOf(latest.body), query) ? greeting : name,
-      before: bodyKey(latest.body),
     };
     run({
       type: 'replace',
@@ -802,30 +791,21 @@ function EvaluationEditor({
     });
   };
   // Once the page reports a choice's edit, its person joins To unless already on the Draft. The
-  // page's Undo back to the body before the latest applied choice removes the To entry it added,
-  // and its Redo back to the body after the earliest undone one adds the person again unless
-  // already on the Draft.
+  // page's Undo of that edit removes the To entry it added, and its Redo adds the person again
+  // unless already on the Draft.
   const afterRecipient = (
-    next: Readonly<{ replaced?: number; restored?: true; redone?: true }>,
+    next: Readonly<{ replaced?: number; replacements?: readonly number[] }>,
   ) => {
     const pending = recipientNext.current;
     recipientNext.current = undefined;
-    const latest = authored.current;
-    const now = bodyKey(latest.body);
-    // Any edit but an Undo or Redo leaves nothing to redo.
-    if (next.restored !== true) {
-      recipientEdits.current = recipientEdits.current.filter(
-        ({ applied }) => applied,
-      );
-    }
     if (pending !== undefined && pending.revision === next.replaced) {
+      const latest = authored.current;
       const present =
         recipientRole(latest, pending.recipient.address) !== undefined;
       if (!present) {
         change({ ...latest, to: [...latest.to, pending.recipient] });
         recipientEdits.current.push({
-          before: pending.before,
-          after: now,
+          revision: pending.revision,
           recipient: pending.recipient,
           applied: true,
           inserted: true,
@@ -836,35 +816,27 @@ function EvaluationEditor({
       );
       return;
     }
-    if (next.restored !== true) {
+    const { replacements } = next;
+    if (replacements === undefined) {
       return;
     }
-    // Choices apply in order, so the applied ones come first.
-    const edits = recipientEdits.current;
-    const first = edits.findIndex(({ applied }) => !applied);
-    const redone = edits[first];
-    const undone = edits[(first === -1 ? edits.length : first) - 1];
-    if (next.redone !== true && undone !== undefined && now === undone.before) {
-      undone.applied = false;
-      if (undone.inserted) {
-        undone.inserted = false;
+    // Only the choices this Undo or Redo reverted or restored.
+    const changed = recipientEdits.current.filter(
+      (edit) => replacements.includes(edit.revision) !== edit.applied,
+    );
+    for (const edit of changed) {
+      const latest = authored.current;
+      const { recipient } = edit;
+      edit.applied = !edit.applied;
+      if (!edit.applied && edit.inserted) {
+        edit.inserted = false;
         // Only the entry the choice added, not the same person added again by hand.
-        const { recipient } = undone;
-        change({
-          ...latest,
-          to: latest.to.filter((each) => each !== recipient),
-        });
-      }
-    } else if (
-      next.redone === true &&
-      redone !== undefined &&
-      now === redone.after
-    ) {
-      redone.applied = true;
-      redone.inserted =
-        recipientRole(latest, redone.recipient.address) === undefined;
-      if (redone.inserted) {
-        change({ ...latest, to: [...latest.to, redone.recipient] });
+        change({ ...latest, to: latest.to.filter((each) => each !== recipient) });
+      } else if (edit.applied) {
+        edit.inserted = recipientRole(latest, recipient.address) === undefined;
+        if (edit.inserted) {
+          change({ ...latest, to: [...latest.to, recipient] });
+        }
       }
     }
   };

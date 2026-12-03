@@ -35,11 +35,7 @@ import Strike from '@tiptap/extension-strike';
 import Text from '@tiptap/extension-text';
 import Underline from '@tiptap/extension-underline';
 import { UndoRedo } from '@tiptap/extensions';
-import {
-  closeHistory,
-  isHistoryTransaction,
-  redoDepth,
-} from '@tiptap/pm/history';
+import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
 import { Fragment, Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
 import {
   NodeSelection,
@@ -1438,6 +1434,13 @@ const attachmentsOf = ({ doc }: EditorState | Transaction): string[] => {
   return Array.isArray(ids) ? ids.map(String) : [];
 };
 
+// The revisions the host's replacements in effect were computed from.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
+const replacementsOf = ({ doc }: EditorState | Transaction): number[] => {
+  const revisions: unknown = doc.attrs.replacements;
+  return Array.isArray(revisions) ? revisions.map(Number) : [];
+};
+
 const { draftEditor, ReactNativeWebView } = globalThis;
 const element = document.querySelector('#editor');
 if (draftEditor !== undefined && element !== null) {
@@ -1451,21 +1454,6 @@ if (draftEditor !== undefined && element !== null) {
     }
   }
   let revision = 0;
-  // How many edits Redo could restore at the last report: an Undo adds one, a Redo takes one.
-  let redos = 0;
-  // An Undo or Redo's edit, which the page tells apart for the host.
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
-  const restoredBy = (state: EditorState, transaction: Transaction) => {
-    const depth = Number(redoDepth(state));
-    const redid = depth < redos;
-    redos = depth;
-    if (!isHistoryTransaction(transaction)) {
-      return {};
-    }
-    return redid
-      ? { restored: true as const, redone: true as const }
-      : { restored: true as const };
-  };
   const post = (
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
     editor: TiptapEditor,
@@ -1496,7 +1484,12 @@ if (draftEditor !== undefined && element !== null) {
       type: 'update',
       revision,
       ...(frozen ? { frozen: true as const } : {}),
-      ...restoredBy(editor.state, transaction),
+      ...(isHistoryTransaction(transaction)
+        ? {
+            restored: true as const,
+            replacements: replacementsOf(editor.state),
+          }
+        : {}),
       ...(typeof replaced === 'number' ? { replaced } : {}),
       ...(transaction.docChanged || frozen
         ? {
@@ -1532,10 +1525,12 @@ if (draftEditor !== undefined && element !== null) {
   const editor = new Editor({
     element,
     extensions: [
-      // The Draft's Attachments, so one edit and one Undo step can change them with the body.
+      // The Draft's Attachments, so one edit and one Undo step can change them with the body, and
+      // the host's replacements in effect, so its Undo and Redo show which one they reverted.
       Document.extend({
         addAttributes: () => ({
           attachments: { default: [], rendered: false },
+          replacements: { default: [], rendered: false },
         }),
       }),
       // A pasted heading or code inside a quote or list item keeps its text as that line.
@@ -1620,6 +1615,7 @@ if (draftEditor !== undefined && element !== null) {
         ProseMirrorNode.fromJSON(state.schema, toEditor(body)).content,
       )
       .setMeta('replaced', base);
+    tr.setDocAttribute('replacements', [...replacementsOf(tr), base]);
     const lines = linesOfDocument(tr.doc);
     view.dispatch(
       tr.setSelection(

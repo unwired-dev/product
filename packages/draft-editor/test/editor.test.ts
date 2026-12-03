@@ -664,16 +664,23 @@ describe('the Tiptap evaluation page', () => {
     });
     expect(page.posted.at(-1)).toMatchObject({ replaced: base });
     page.command({ type: 'undo' });
+    // The Undo reverted that replacement, and the Redo restores it; other edits leave it alone.
     expect(page.posted.at(-1)).toMatchObject({
       restored: true,
+      replacements: [],
       document: paragraphs('Hi/'),
     });
-    expect(page.posted.at(-1)).not.toHaveProperty('redone');
-    // A Redo says so, for the host to tell it from an Undo.
     page.command({ type: 'redo' });
     expect(page.posted.at(-1)).toMatchObject({
       restored: true,
-      redone: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.type('!');
+    page.command({ type: 'undo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
       document: paragraphs('Hi'),
     });
     page.command({ type: 'undo' });

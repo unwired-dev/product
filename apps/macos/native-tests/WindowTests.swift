@@ -675,7 +675,7 @@ final class WindowTests: XCTestCase {
     // The menu's rows are its accessible elements, each read as name and address; the first is
     // the newest correspondent, and the menu hangs under the @.
     let row = window.buttons.matching(
-      NSPredicate(format: "label ENDSWITH %@", "@example.invalid")
+      NSPredicate(format: "label MATCHES %@", "[^.,]+, [^ ,]+@example\\.invalid")
     ).firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 10))
     let label = row.label
