@@ -1139,9 +1139,8 @@ export function Inbox({
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(
-    () =>
-      messageDateSections(messages, now, settings.timeZone, settings.locale),
-    [messages, now, settings.timeZone, settings.locale],
+    () => messageDateSections(messages, now, settings),
+    [messages, now, settings],
   );
   const outboxView = useOutboxView({
     chosen: view.outbox === true,
