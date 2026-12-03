@@ -562,7 +562,6 @@ function statusOf(
     signIn,
   }: Readonly<{
     unread: number;
-    // An online search that found a mail server unreachable.
     searchOffline: boolean;
     // The chosen connection while it waits for authorization, whose unread mail is unknown.
     waiting: Readonly<{ provider: MailProvider }> | undefined;

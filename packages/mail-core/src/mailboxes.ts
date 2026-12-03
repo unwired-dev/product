@@ -1360,7 +1360,7 @@ const imapSearchScope = (folders: readonly ImapFolder[] | undefined) =>
   folders === undefined ? undefined : JSON.stringify(searchedFolders(folders));
 
 // How long the query must stay unchanged before the mail servers are asked, so typing asks nothing.
-export const onlineSearchPause = 500;
+const onlineSearchPause = 500;
 
 // One view's online search. This composes Promise-returning Inbox actions without another Effect
 // run. Replacing the view's query or scope replaces this store, so an old answer cannot reappear.
