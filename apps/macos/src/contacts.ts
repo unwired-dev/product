@@ -19,7 +19,7 @@ type ContactsModule = TurboModule & {
 // Every email address of the Apple Contacts this app may read, under the contact's name. With
 // `ask`, they are read the first time `reading` is true, requesting Contacts access then; without
 // it, only contacts already readable are read, each time `reading` turns true or `attempt` changes
-// while it is, so access granted meanwhile counts. Until access is granted there are none; `failed` tells that
+// while it is, so access granted meanwhile counts, and they are dropped when it turns false. Until access is granted there are none; `failed` tells that
 // reading them failed, and `settled` that the read of this `attempt` finished. They stay in memory on this device,
 // never saved or synchronized.
 export function useContactAddresses(
@@ -41,22 +41,36 @@ export function useContactAddresses(
     if (!reading || (ask && asked.current)) {
       return;
     }
-    asked.current = true;
-    void (async () => {
+    asked.current ||= ask;
+    // A read still running when `reading` turns false or a newer attempt starts is dropped without asking.
+    let current = true;
+    const readAll = async () => {
       try {
-        setRead({
+        return {
           addresses:
             await TurboModuleRegistry.getEnforcing<ContactsModule>(
               'UnwiredContacts',
             ).addresses(ask),
           failed: false,
           attempt,
-        });
+        };
       } catch {
         // Unreadable contacts leave recent correspondents as the only suggestions.
-        setRead({ addresses: [], failed: true, attempt });
+        return { addresses: [], failed: true, attempt };
+      }
+    };
+    void (async () => {
+      const next = await readAll();
+      if (current || ask) {
+        setRead(next);
       }
     })();
+    return () => {
+      current = false;
+      if (!ask) {
+        setRead({ addresses: [], failed: false });
+      }
+    };
   }, [reading, ask, attempt]);
   // A new attempt is pending until its own read finishes.
   return {
