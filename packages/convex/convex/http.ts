@@ -420,7 +420,8 @@ async function hasValidVerificationToken(request: Request): Promise<boolean> {
   return (
     expected.reduce(
       (difference, byte, index) =>
-        difference + Math.abs(byte - (actual[index] ?? 0)),
+        // oxlint-disable-next-line no-bitwise -- XOR and OR compare bytes without value-dependent branches.
+        difference | (byte ^ (actual[index] ?? 0)),
       0,
     ) === 0
   );
