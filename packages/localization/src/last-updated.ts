@@ -1,5 +1,7 @@
 import type { TFunction } from 'i18next';
 
+import { parseInstant } from './message-date-format.ts';
+
 const minute = 60_000;
 
 // How long ago the shown Inboxes were last brought up to date: the oldest of their latest
@@ -12,7 +14,7 @@ export function lastUpdated(
   now: number,
 ) {
   const completed = synchronizedAt
-    .map((at) => Date.parse(at))
+    .map((at) => parseInstant(at))
     .filter((at) => !Number.isNaN(at));
   if (completed.length === 0) {
     return undefined;

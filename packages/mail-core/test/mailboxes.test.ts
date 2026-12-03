@@ -253,6 +253,26 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(
       messageDateSections([], at(4), { timeZone: 'UTC', locale: 'en' }),
     ).toStrictEqual([{ key: 'saved', data: [] }]);
+    // A malformed arrival sorts first as a string but follows the dated sections, undated.
+    const [newest] = unified;
+    expect(
+      messageDateSections(
+        [
+          {
+            ...newest,
+            message: { ...newest?.message, receivedAt: '99-02-01' },
+          },
+          ...unified,
+        ],
+        at(4),
+        { timeZone: 'UTC', locale: 'en' },
+      ).map(({ key }) => key),
+    ).toStrictEqual([
+      'saved\ntoday',
+      'saved\nyesterday',
+      'saved\nlastWeek',
+      'saved\n',
+    ]);
     // The same order holds on every render, and each connection can be shown alone.
     expect(inboxMessages(mailboxes.getSnapshot(), everything)).toStrictEqual(
       unified,

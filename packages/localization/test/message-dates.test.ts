@@ -25,16 +25,13 @@ describe('message list days', () => {
     expect.hasAssertions();
     const formats = createMessageDateFormats('en-GB', 'UTC');
     expect(
-      ['', 'not a date'].map((at) => [
+      ['', 'not a date', '99-02-01', '2026-02-31T12:00:00Z'].map((at) => [
         messageDay(at, now, 'UTC'),
         messageMonth(at, 'UTC', 'en-GB'),
         formats.row(english, at, now),
-        formats.month(new Date(at), now),
+        formats.month(at, now),
       ]),
-    ).toStrictEqual([
-      ['earlier', '', '', ''],
-      ['earlier', '', '', ''],
-    ]);
+    ).toStrictEqual(Array.from({ length: 4 }, () => ['earlier', '', '', '']));
   });
 
   it('counts days across years before 100 without moving them into the 1900s', () => {
@@ -61,7 +58,7 @@ describe('message list days', () => {
         '2026-10-12T12:00:00Z',
       ].map((at) => [
         messageMonth(at, 'UTC', 'en-GB-u-ca-hebrew'),
-        hebrew.month(new Date(at), now),
+        hebrew.month(at, now),
       ]),
     ).toStrictEqual([
       ['Elul 5786', 'Elul 5786'],
@@ -96,7 +93,7 @@ describe('message list days', () => {
     ]);
     expect(
       ['2026-09-03T12:00:00Z', '2025-12-03T12:00:00Z'].map((at) =>
-        formats.month(new Date(at), now),
+        formats.month(at, now),
       ),
     ).toStrictEqual(['September', 'December 2025']);
   });
@@ -254,7 +251,7 @@ describe('last update', () => {
 
   it('leaves out a malformed synchronization rather than naming NaN days', () => {
     expect.hasAssertions();
-    expect(updated('not a date')).toBeUndefined();
+    expect(updated('not a date', '99-02-01')).toBeUndefined();
     expect(updated('', '2026-10-27T08:41:30Z')).toBe('Updated 1 hour ago');
   });
 

@@ -15,6 +15,32 @@ export function createMessageDateFormat(locale: string) {
 
 const dayLength = 86_400_000;
 
+const isoInstant =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/u;
+
+// The milliseconds of an ISO instant as the stores write it, with a four-digit year, a real
+// calendar date and a zone; NaN for anything else. The engine's own parser reads a two-digit year
+// as 19xx and rolls 31 February into March.
+export function parseInstant(value: string) {
+  const {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second = '0',
+  } = isoInstant.exec(value)?.groups ?? {};
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  return date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day) &&
+    Number(hour) < 24 &&
+    Number(minute) < 60 &&
+    Number(second) < 60
+    ? Date.parse(value)
+    : Number.NaN;
+}
+
 // Reads `read(at)` once per arrival, so regrouping a loaded list every minute formats only new
 // ones.
 function remembered<T>(read: (at: number) => T) {
@@ -92,7 +118,7 @@ export function messageDay(
   now: number,
   timeZone: string,
 ): MessageDay {
-  const at = Date.parse(receivedAt);
+  const at = parseInstant(receivedAt);
   // A malformed arrival has no day: it waits with the earlier mail rather than throwing.
   if (Number.isNaN(at)) {
     return 'earlier';
@@ -117,7 +143,7 @@ export function messageMonth(
   timeZone: string,
   locale: string,
 ) {
-  const at = Date.parse(receivedAt);
+  const at = parseInstant(receivedAt);
   if (Number.isNaN(at)) {
     return '';
   }
@@ -183,7 +209,7 @@ function messageDateFormats(locale: string, timeZone: string) {
   const date = format({ month: 'short', day: 'numeric' });
   // Years of the display calendar, which System default takes from the device.
   const year = format({ year: 'numeric' });
-  const sameYear = (at: Date, now: number) =>
+  const sameYear = (at: Date | number, now: number) =>
     year.format(at) === year.format(now);
   // A row's time: the clock today, Yesterday, the day's name within the last week and the date
   // before that.
@@ -195,9 +221,9 @@ function messageDateFormats(locale: string, timeZone: string) {
       receivedAt: string,
       now: number,
     ) => {
-      const at = new Date(receivedAt);
+      const at = parseInstant(receivedAt);
       // A malformed arrival names no time rather than throwing.
-      if (Number.isNaN(at.getTime())) {
+      if (Number.isNaN(at)) {
         return '';
       }
       const day = messageDay(receivedAt, now, timeZone);
@@ -214,10 +240,12 @@ function messageDateFormats(locale: string, timeZone: string) {
       messageDay(receivedAt, now, timeZone),
     time,
     // A malformed arrival's divider names no month.
-    month: (at: Date, now: number) =>
-      Number.isNaN(at.getTime())
+    month(receivedAt: string, now: number) {
+      const at = parseInstant(receivedAt);
+      return Number.isNaN(at)
         ? ''
-        : (sameYear(at, now) ? thisYear : otherYear).format(at),
+        : (sameYear(at, now) ? thisYear : otherYear).format(at);
+    },
     row: row(weekday),
     // iPhone's compact message header names the day as its row does, the weekday in short.
     compact: row(shortWeekday),

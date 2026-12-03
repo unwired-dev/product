@@ -1158,6 +1158,12 @@ export function messageDateSections<
       group.push(entry);
     }
   }
+  // A malformed arrival sorts above every date; its undated section follows the dated ones.
+  const undated = groups.get('saved\n');
+  if (undated !== undefined) {
+    groups.delete('saved\n');
+    groups.set('saved\n', undated);
+  }
   return groups.size === 0
     ? [{ key: 'saved', data: messages }]
     : [...groups].map(([key, data]) => ({ key, data }));

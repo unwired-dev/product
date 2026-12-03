@@ -277,9 +277,7 @@ export function DateDivider({
   const formats = useMessageDateFormats();
   const day = formats.day(receivedAt, now);
   const label =
-    day === 'earlier'
-      ? formats.month(new Date(receivedAt), now)
-      : t(`inbox.${day}`);
+    day === 'earlier' ? formats.month(receivedAt, now) : t(`inbox.${day}`);
   const colors = usePalette();
   return (
     <View
@@ -347,7 +345,7 @@ export function DownloadingOlder({
     oldest === undefined
       ? undefined
       : t('inbox.downloadingOlderDetail', {
-          month: formats.month(new Date(oldest.message.receivedAt), now),
+          month: formats.month(oldest.message.receivedAt, now),
         });
   return (
     <View
