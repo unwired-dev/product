@@ -24,7 +24,12 @@ import { ComposerLayoutContext } from '../src/composer.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { TranslationContext } from '../src/translation.tsx';
 import { App, alex, registration } from './evaluation-app.tsx';
-import { lastCommand, press, simulatedPage } from './evaluation-page.ts';
+import {
+  chooseClose,
+  lastCommand,
+  press,
+  simulatedPage,
+} from './evaluation-page.ts';
 import { injectedScripts } from './webview.tsx';
 import { chooseWritingTool, writingToolChoice } from './writing-tools.ts';
 
@@ -140,8 +145,7 @@ describe('tables in the Tiptap evaluation composer', () => {
     await page.report({ document: edited, table: true });
     await page.report({ document: [paragraph('Plan'), ...body.slice(2)] });
     await page.report({ document: edited, table: true });
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await app.unmount();
     const reopened = createDrafts(storage.native, registration);
     await reopened.load();
@@ -157,8 +161,7 @@ describe('tables in the Tiptap evaluation composer', () => {
     const { page } = await openDraft(drafts);
     const left = [paragraph('Plan'), ...body.slice(2)] as const;
     await page.report({ document: left });
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual(left);
   });
 

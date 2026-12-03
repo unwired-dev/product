@@ -35,11 +35,16 @@ import { App, alex, registration } from './evaluation-app.tsx';
 import {
   lastAdded,
   lastCommand,
+  chooseClose,
   lastSent,
   press,
   simulatedPage,
 } from './evaluation-page.ts';
-import { choose as chooseFrom } from './system-menu.tsx';
+import {
+  answerAlert,
+  choose as chooseFrom,
+  queuedChoice,
+} from './system-menu.tsx';
 import {
   chooseTemplateItem,
   saveAsTemplate,
@@ -142,10 +147,9 @@ async function settledImport(action: 'save' | 'delete' | 'unchanged') {
       );
     });
   }
-  await press('Close');
-  if (action !== 'unchanged') {
-    await press(action === 'save' ? 'Save Draft' : 'Delete Draft');
-  }
+  await (action === 'unchanged'
+    ? press('Close')
+    : chooseClose(action === 'save' ? 'Save Draft' : 'Delete Draft'));
   return { drafts, id };
 }
 
@@ -197,18 +201,16 @@ describe('the Tiptap evaluation composer', () => {
         },
       });
     });
-    // Close asks first; a Save Draft that storage refuses keeps the editor open to try again.
-    await press('Close');
+    // Close's menu saves at once; a Save Draft that storage refuses keeps the editor open.
     storage.setLocked(true);
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     expect(screen.getByText(saveBlocked)).toBeOnTheScreen();
     expect(page).toBeOnTheScreen();
     // Editing again clears the notice, and the unsaved edit still asks on Close.
     await typed('Hello from Tiptap, again');
     expect(screen.queryByText(saveBlocked)).not.toBeOnTheScreen();
     storage.setLocked(false);
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     // WebKit can queue a callback before Close removes the page. Retired pages cannot edit.
     await act(async () => {
@@ -245,7 +247,15 @@ describe('the Tiptap evaluation composer', () => {
       screen.getByTestId('message-webview').props
         .injectedJavaScriptBeforeContentLoaded,
     ).toContain('"spans":[{"text":"Hello from Tiptap, again"}]');
-    // An unchanged Draft closes without asking.
+    // An unchanged Draft closes without asking, also after an edit is undone by hand.
+    const subject: unknown = screen.getByLabelText('Subject').props.value;
+    ok(typeof subject === 'string', 'Expected the Subject');
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Subject'), 'Temporary');
+    });
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Subject'), subject);
+    });
     await press('Close');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(reopened.getSnapshot())).toHaveLength(1);
@@ -260,8 +270,7 @@ describe('the Tiptap evaluation composer', () => {
     const page = simulatedPage();
     await page.typed('Before Close');
     storage.hold();
-    await press('Close');
-    await press('Save Draft', false);
+    await chooseClose('Save Draft', false);
     // WebKit may still have a text update queued when the native Save control is pressed.
     await page.typed('Last queued edit');
     await page.report({ frozen: true });
@@ -279,23 +288,42 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
-  it('asks to save a queued edit instead of discarding an apparently empty Draft', async () => {
-    expect.hasAssertions();
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await render(<App drafts={drafts} />);
-    await press('New Message');
-    const page = simulatedPage();
-    await page.report({});
-    await press('Close', false);
-    await page.typed('Queued before Close');
-    await page.report({ frozen: true });
-    expect(
-      screen.getByRole('button', { name: 'Save Draft' }),
-    ).toBeOnTheScreen();
-    await press('Delete Draft');
-    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-  });
+  it.each([
+    ['Delete Draft', []],
+    [
+      'Save Draft',
+      [[{ kind: 'paragraph', spans: [{ text: 'Queued before Close' }] }]],
+    ],
+  ] as const)(
+    'asks in a system alert about a queued edit instead of discarding an apparently empty Draft, then chooses %s',
+    async (answer, bodies) => {
+      expect.hasAssertions();
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await render(<App drafts={drafts} />);
+      await press('New Message');
+      const page = simulatedPage();
+      await page.report({});
+      const alert = answerAlert(answer);
+      await press('Close', false);
+      await page.typed('Queued before Close');
+      await page.report({ frozen: true });
+      // The answer freezes the page again before it finishes.
+      await page.report({ frozen: true });
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      expect(alert).toHaveBeenCalledWith(
+        'Do you want to save this message as a draft?',
+        'If you don’t save, this draft is deleted.',
+        expect.any(Array),
+        expect.any(Object),
+      );
+      expect(
+        draftsOf(drafts.getSnapshot()).map(({ body }) => body),
+      ).toStrictEqual(bodies);
+    },
+  );
 
   it.each([
     ['save', ['Edited after import']],
@@ -330,8 +358,7 @@ describe('the Tiptap evaluation composer', () => {
 
     await press('New Message');
     await simulatedPage().typed('Never mind');
-    await press('Close');
-    await press('Delete Draft');
+    await chooseClose('Delete Draft');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
 
@@ -357,8 +384,7 @@ describe('the Tiptap evaluation composer', () => {
     jest
       .spyOn(drafts, 'discard')
       .mockRejectedValueOnce(new Error('Storage refused'));
-    await press('Close');
-    await press('Delete Draft');
+    await chooseClose('Delete Draft');
     expect(
       screen.getByText(
         'This Draft wasn’t discarded, so it stays open. Choose Try again to discard it, or keep editing.',
@@ -393,9 +419,8 @@ describe('the Tiptap evaluation composer', () => {
     await app.rerender(view('personal'));
     expect(screen.queryByText(syntheticRewrite)).toBeNull();
     expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-    await press('Close', false);
+    await chooseClose('Save Draft', false);
     await page.report({ frozen: true });
-    await press('Save Draft');
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Keep this unsaved body' }] },
     ]);
@@ -538,8 +563,7 @@ describe('the Tiptap evaluation composer', () => {
     await report({
       document: [{ kind: 'quote', spans: [{ text: replaced }] }],
     });
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'quote', spans: [{ text: replaced }] },
     ]);
@@ -770,8 +794,7 @@ describe('the Tiptap evaluation composer', () => {
       );
       // The page's next update carries the link, which Save Draft stores for reopening.
       await report({ document: linked });
-      await press('Close');
-      await press('Save Draft');
+      await chooseClose('Save Draft');
       const reopened = createDrafts(storage.native, registration);
       await reopened.load();
       expect(draftsOf(reopened.getSnapshot())[0]?.body).toStrictEqual(linked);
@@ -888,8 +911,7 @@ describe('the Tiptap evaluation composer', () => {
       expect(screen.queryByTestId('message-webview')).toBeNull();
       expect(injectedScripts).toHaveLength(scripts);
       // The body the page last reported can still be saved.
-      await press('Close');
-      await press('Save Draft');
+      await chooseClose('Save Draft');
       expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
         { kind: 'paragraph', spans: [{ text: 'Keep this body' }] },
       ]);
@@ -1516,8 +1538,7 @@ describe('the Tiptap evaluation composer', () => {
     await simulatedPage().report({
       document: [{ kind: 'paragraph', spans: [{ text: syntheticReply }] }],
     });
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     const reopened = createDrafts(storage.native, registration);
     await reopened.load();
     const [saved] = draftsOf(reopened.getSnapshot());
@@ -1661,8 +1682,7 @@ describe('the Tiptap evaluation composer', () => {
     });
     await press('Remove plan.pdf');
     const removed = lastSent();
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     expect({
       attached: attached.images,
       converted,
@@ -1743,8 +1763,7 @@ describe('the Tiptap evaluation composer', () => {
       attachments: [],
     });
     // Save Draft waits only for the save; the import completes into the stored Draft.
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await act(async () => {
       storage.releaseImports();
     });
@@ -1792,8 +1811,7 @@ describe('the Tiptap evaluation composer', () => {
       ],
       attachments: [],
     });
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     // Reopened while private storage is locked, the image cannot be checked yet.
     storage.setLocked(true);
     injectedScripts.length = 0;
@@ -1873,12 +1891,11 @@ describe('the Tiptap evaluation composer', () => {
     const cancel = await screen.findByRole('button', {
       name: 'Cancel adding chart.png',
     });
-    await press('Close');
     // A Cancel queued before React disables the row arrives after Save has started.
     const queued: (event: object) => void = cancel.props.onClick;
-    const save = await screen.findByRole('button', { name: 'Save Draft' });
+    const save = queuedChoice('Close', 'Save Draft');
     await act(async () => {
-      fireEvent.press(save);
+      save();
       queued({ nativeEvent: {} });
     });
     await report({ frozen: true });
