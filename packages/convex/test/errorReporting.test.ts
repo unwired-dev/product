@@ -4,6 +4,8 @@ import { createReportingTest } from '@private-email/convex/testing';
 import * as Predicate from 'effect/Predicate';
 import * as Schema from 'effect/Schema';
 
+import { internal } from '../convex/_generated/api.js';
+
 const modules = import.meta.glob('../convex/**/*.ts');
 const identity = {
   installationId: '12345678-1234-4123-8123-123456789abc',
@@ -425,6 +427,35 @@ describe('anonymous error reporting HTTP capability', () => {
       body(t, 'capture', { reports: [report()], metadata }),
     ).resolves.toStrictEqual({ status: 'accepted' });
     expect(outbound).toHaveLength(2);
+  });
+
+  it('expires a lease written before leases carried an expiry, and ignores its late release', async () => {
+    expect.hasAssertions();
+    configure();
+    vi.useFakeTimers();
+    const entered = Promise.withResolvers<undefined>();
+    const outbound: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(evictedCapture(outbound, entered)));
+    const t = createReportingTest(modules);
+    await post(t, 'enable');
+    const legacy = await t.backend.run((ctx) =>
+      ctx.db.insert('errorReportingDeliveries', {
+        installationId: identity.installationId,
+      }),
+    );
+    await expect(
+      status(t, 'capture', { reports: [report()], metadata }),
+    ).resolves.toBe(429);
+    await vi.advanceTimersByTimeAsync(31 * 60_000 + 1);
+    void post(t, 'capture', { reports: [report()], metadata });
+    await entered.promise;
+    await t.backend.mutation(internal.errorReportingState.releaseDelivery, {
+      leaseId: legacy,
+    });
+    // The stalled capture's own lease survives the old lease's release.
+    await expect(
+      status(t, 'capture', { reports: [report()], metadata }),
+    ).resolves.toBe(429);
   });
 
   it('waits for a capture that never settled only until its lease expires, then deletes', async () => {
