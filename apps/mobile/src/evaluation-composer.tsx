@@ -1026,7 +1026,7 @@ function EvaluationEditor({
   // Stores this editor's version, then saves it; a Draft that changed elsewhere since it was
   // opened becomes a conflicting copy. One the store declines, as one moving into another Mail
   // Profile, stays unstored, so the editor and its recovery record stay open.
-  // fallow-ignore-next-line code-duplication -- Each host keeps its own page composer; the Mac repeats this save.
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this save.
   const storeAndSave = async () => {
     if (!finishEntries()) {
       setClosing('recipients');
@@ -1046,6 +1046,7 @@ function EvaluationEditor({
     unsaved.current = false;
     return true;
   };
+  // fallow-ignore-end code-duplication
   const saveDraft = () => finishing(storeAndSave);
   // Any failure, including a stopped page or a storage rejection, offers to try discarding again.
   const deleteDraft = async () => {
