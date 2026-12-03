@@ -159,9 +159,11 @@ const recoveredRecord = Schema.decodeUnknownOption(
 // A pragmatic addr-spec: one @, a dotted domain, and no spaces, quotes, brackets or separators.
 const addressPattern =
   /^[^\s@<>()[\]\\,;:"]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]{2,}$/u;
-// A quoted or plain display name, then the address in angle brackets.
+// A quoted or plain display name, then the address in angle brackets. Each part has one way to
+// match, so an entry without angle brackets fails in linear time; a plain name keeps the space
+// before the address, which is trimmed before unescaping (#3329).
 const named =
-  /^\s*(?:"(?<quoted>(?:\\.|[^"\\])*)"|(?<plain>[^"<]*?))\s*<(?<address>[^<>]*)>\s*$/u;
+  /^\s*(?!\s)(?:"(?<quoted>(?:\\.|[^"\\])*)"\s*|(?<plain>[^"<]*))<(?<address>[^<>]*)>\s*$/u;
 
 // One entry as a recipient, or undefined when it is not a valid address.
 const recipientOf = (entry: string): Recipient | undefined => {
@@ -171,7 +173,7 @@ const recipientOf = (entry: string): Recipient | undefined => {
   if (!addressPattern.test(address)) {
     return undefined;
   }
-  const name = (quoted ?? plain ?? '')
+  const name = (quoted ?? plain?.trimEnd() ?? '')
     .replaceAll(/\\(?<char>.)/gu, '$1')
     .trim();
   return name === '' ? { address } : { name, address };
