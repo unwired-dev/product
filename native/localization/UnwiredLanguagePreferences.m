@@ -22,15 +22,29 @@ static id catalog(NSString *name)
   }
 }
 
+// The chosen interface language, if it is still offered.
+static NSString *preferredLanguage(void)
+{
+  NSString *preference = [NSUserDefaults.standardUserDefaults stringForKey:preferenceKey];
+  return [[catalog(@"languages") valueForKey:@"code"] containsObject:preference] ? preference : nil;
+}
+
+// The chosen language, otherwise the best match for the system's languages.
+static NSString *interfaceLanguage(NSString *preference)
+{
+  return preference ?: [NSBundle preferredLocalizationsFromArray:[catalog(@"languages") valueForKey:@"code"]
+      forPreferences:NSLocale.preferredLanguages].firstObject ?: @"en";
+}
+
 NSDictionary *UnwiredLanguageSettings(void)
 {
-  NSArray *languages = [catalog(@"languages") valueForKey:@"code"];
-  NSString *preference = [NSUserDefaults.standardUserDefaults stringForKey:preferenceKey];
-  if (![languages containsObject:preference]) preference = nil;
-  NSString *language = preference ?: [NSBundle preferredLocalizationsFromArray:languages
-      forPreferences:NSLocale.preferredLanguages].firstObject ?: @"en";
+  NSString *preference = preferredLanguage();
+  NSString *language = interfaceLanguage(preference);
   NSLocale *current = NSLocale.currentLocale;
-  NSMutableArray<NSString *> *components = [NSMutableArray arrayWithObject:current.languageCode];
+  // A locale without a language, such as `_US`, takes the interface language's.
+  NSString *languageCode = current.languageCode;
+  NSMutableArray<NSString *> *components =
+      [NSMutableArray arrayWithObject:languageCode.length > 0 ? languageCode : language];
   if (current.scriptCode) [components addObject:current.scriptCode];
   if (current.regionCode) [components addObject:current.regionCode];
   NSDictionary<NSString *, NSString *> *keywords =
@@ -67,7 +81,8 @@ NSDictionary *UnwiredLanguageSettings(void)
     [components addObjectsFromArray:extensions];
   }
   NSString *locale = preference ?: [components componentsJoinedByString:@"-"];
-  // Foundation caches the system time zone until it is reset, so a change while running shows.
+  // Foundation caches the system time zone until it is reset, so a change while running shows. Only
+  // a settings read resets it: the reset is not thread-safe, and native text needs no time zone.
   [NSTimeZone resetSystemTimeZone];
   return @{@"preference": preference ?: NSNull.null, @"language": language, @"locale": locale,
       @"timeZone": NSTimeZone.systemTimeZone.name};
@@ -85,8 +100,8 @@ BOOL UnwiredSetLanguage(NSString *language)
   return YES;
 }
 
+// A key missing from every catalog, or with no catalogs at all, reads as the key itself.
 NSString *UnwiredNativeText(NSString *key)
 {
-  NSString *language = UnwiredLanguageSettings()[@"language"];
-  return catalog(language)[@"native"][key] ?: catalog(@"en")[@"native"][key];
+  return catalog(interfaceLanguage(preferredLanguage()))[@"native"][key] ?: catalog(@"en")[@"native"][key] ?: key;
 }

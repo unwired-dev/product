@@ -330,6 +330,87 @@ extension PrivateInboxTests {
     #expect(silent.requests.count == 1)
   }
 
+  // An exchange cancelled before its connection starts still settles, sending nothing.
+  @Test(.timeLimit(.minutes(1))) func remoteContentExchangeCancelledBeforeStartupSettles()
+    async throws
+  {
+    let server = try ImageServer(answers: false)
+    defer { server.stop() }
+    let destination = Self.loopbackDestination(port: try await server.start())
+    let exchange = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await RemoteTransport(timeout: .seconds(30)).exchange(destination)
+    }
+    await #expect(throws: CancellationError.self) { try await exchange.value }
+    #expect(server.requests.isEmpty)
+  }
+
+  // Trust evaluation that stalls delays neither the exchange's timeout nor its cancellation.
+  @Test func remoteContentExchangeStopsWhileTrustEvaluationStalls() async throws {
+    let server = try ImageServer()
+    defer { server.stop() }
+    let destination = Self.loopbackDestination(port: try await server.start())
+    let release = DispatchSemaphore(value: 0)
+    defer { (0..<2).forEach { _ in release.signal() } }
+    // An exchange whose trust evaluation stalls for 10 s, and whether that evaluation began.
+    func stalled(timeout: Duration) -> (Task<Data, any Error>, AsyncStream<Void>) {
+      let (evaluating, entered) = AsyncStream.makeStream(of: Void.self)
+      let exchange = Task {
+        defer { entered.finish() }
+        return try await RemoteTransport(
+          timeout: timeout,
+          evaluateTrust: { _ in
+            entered.yield()
+            _ = release.wait(timeout: .now() + 10)
+            return false
+          }
+        ).exchange(destination)
+      }
+      return (exchange, evaluating)
+    }
+    let clock = ContinuousClock()
+    var started = clock.now
+    let (timedOut, timedOutEvaluation) = stalled(timeout: .seconds(1))
+    await #expect(throws: RemoteContentError.unavailable) { try await timedOut.value }
+    #expect(started.duration(to: clock.now) < .seconds(5))
+    #expect(await timedOutEvaluation.first { _ in true } != nil)
+    let (cancelled, cancelledEvaluation) = stalled(timeout: .seconds(30))
+    #expect(await cancelledEvaluation.first { _ in true } != nil)
+    started = clock.now
+    cancelled.cancel()
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    #expect(started.duration(to: clock.now) < .seconds(5))
+  }
+
+  // Lookups block their thread, so more of them than the Swift concurrency pool has threads can
+  // all wait at once.
+  @Test func remoteContentResolvesConcurrently() async throws {
+    let count = ProcessInfo.processInfo.activeProcessorCount + 2
+    let arrivals = OSAllocatedUnfairLock(initialState: 0)
+    let lookup: @Sendable (String) throws -> [IPAddress] = { _ in
+      arrivals.withLock { $0 += 1 }
+      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      while arrivals.withLock({ $0 }) < count {
+        guard ContinuousClock.now < deadline else { throw RemoteContentError.unavailable }
+        usleep(1000)
+      }
+      return [IPv4Address("8.8.8.8")!]
+    }
+    try await withThrowingTaskGroup(of: [IPAddress].self) { group in
+      for _ in 0..<count {
+        group.addTask { try await RemoteAddress.resolve("images.test", with: lookup) }
+      }
+      for try await addresses in group { #expect(addresses.count == 1) }
+    }
+  }
+
+  static func loopbackDestination(port: UInt16) -> RemoteContentFetcher.Destination {
+    RemoteContentFetcher.Destination(
+      address: IPv4Address("127.0.0.1")!, host: "images.test", port: port,
+      request: Data(
+        RemoteContentFetcher.imageRequest(target: "/pixel.png", authority: "images.test").utf8))
+  }
+
   // Entries are sealed to their account, mailbox, message and destination; least recently shown
   // entries go first, displayed resources stay, and clearing or removing the mailbox deletes them.
   @Test @MainActor func authorizedRemoteContentCacheIsScopedAndBounded() async throws {

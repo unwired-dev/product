@@ -51,8 +51,8 @@ extension PrivateInboxTests {
     _ = try await store.commitMailbox(
       connection: second, address: "other@example.invalid", expectedRevision: 0,
       document: "second", generation: store.generation("synthetic-other-mailbox"))
-    #expect(try store.openMailbox(first)["document"] as? String == "first")
-    #expect(try store.openMailbox(second)["document"] as? String == "second")
+    #expect(try await store.openMailbox(first)["document"] as? String == "first")
+    #expect(try await store.openMailbox(second)["document"] as? String == "second")
 
     // Gmail refuses one connection's grant; the other stays connected and its mail stays open.
     google.refusedSubjects = ["synthetic-other-mailbox"]
@@ -64,8 +64,8 @@ extension PrivateInboxTests {
           ("synthetic-product-subject", "same@example.invalid", "connected"),
           ("synthetic-other-mailbox", "other@example.invalid", "authorization"),
         ]))
-    #expect(try store.openMailbox(first)["document"] as? String == "first")
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try store.openMailbox(second) }
+    #expect(try await store.openMailbox(first)["document"] as? String == "first")
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(second) }
     google.gmailRequests = []
     await #expect(throws: RegistrationError.gmailUnavailable) {
       _ = try await store.gmail(
@@ -82,7 +82,7 @@ extension PrivateInboxTests {
     google.subject = "synthetic-other-mailbox"
     #expect(try await store.authorizeGmail(connection: second) == both)
     #expect(google.hints.last == "synthetic-other-mailbox")
-    #expect(try store.openMailbox(second)["document"] as? String == "second")
+    #expect(try await store.openMailbox(second)["document"] as? String == "second")
 
     // Removing one connection removes its credential and cache; the other is untouched.
     let removed = try await store.flowRemoveMailbox(second)
@@ -93,7 +93,7 @@ extension PrivateInboxTests {
     #expect(
       !FileManager.default.fileExists(
         atPath: directory.appendingPathComponent("mailboxes/\(second)").path))
-    #expect(try store.openMailbox(first)["document"] as? String == "first")
+    #expect(try await store.openMailbox(first)["document"] as? String == "first")
     await #expect(throws: RegistrationError.unavailable) { try await store.flowRemoveMailbox(second) }
     await #expect(throws: RegistrationError.unavailable) {
       try await store.authorizeGmail(connection: second)
@@ -103,7 +103,7 @@ extension PrivateInboxTests {
     _ = try await store.authorizeGmail(chooseAccount: true)
     #expect(try store.load()?.mailboxRemovals?.map(\.subject) == ["synthetic-other-mailbox"])
     #expect(try store.load()?.connection(second)?.epoch != nil)
-    #expect(try store.openMailbox(second)["document"] is NSNull)
+    #expect(try await store.openMailbox(second)["document"] is NSNull)
   }
 
   // A record and cache written before Mailbox Connections become that mailbox's connection, so
@@ -157,7 +157,7 @@ extension PrivateInboxTests {
     #expect(try mailboxDisplay(restored["mailboxes"]) == mailboxList([(subject, "same@example.invalid", "connected")]))
     #expect(try relaunched.load()?.mailbox == nil)
     #expect(
-      try relaunched.openMailbox(id)["document"] as? String == "saved with a pending change")
+      try await relaunched.openMailbox(id)["document"] as? String == "saved with a pending change")
     #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailbox.enc").path))
     #expect(
       try await relaunched.openMessageBody(
@@ -182,7 +182,7 @@ extension PrivateInboxTests {
     google.subject = subject
     google.address = "same@example.invalid"
     _ = try await relaunched.authorizeGmail()
-    #expect(try relaunched.openMailbox(id)["document"] is NSNull)
+    #expect(try await relaunched.openMailbox(id)["document"] is NSNull)
 
     // A legacy setup reason beside the saved mailbox meant Gmail needed authorizing again.
     var refused = try #require(try relaunched.load())
@@ -239,7 +239,7 @@ extension PrivateInboxTests {
     #expect(try writer.load()?.connections.isEmpty == true)
     #expect(try writer.load()?.mailboxCacheRemovals == [id])
     #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("mailboxes/\(id)").path))
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try writer.openMailbox(id) }
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await writer.openMailbox(id) }
     try FileManager.default.removeItem(at: lock)
     let resumed = try await store().restore()
     #expect(resumed["mailboxes"] == nil)
@@ -301,7 +301,7 @@ extension PrivateInboxTests {
       _ = try await store.openSavedMailboxes([first, second])
     }
     #expect(revocationQueries == 2)
-    #expect(throws: RegistrationError.gmailUnavailable) { _ = try store.openMailbox(first) }
+    await #expect(throws: RegistrationError.gmailUnavailable) { _ = try await store.openMailbox(first) }
   }
 
   // Mailbox descriptor synchronization moved to TypeScript
