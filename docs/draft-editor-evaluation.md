@@ -58,7 +58,7 @@ their controls stop accepting input and leave VoiceOver immediately.
 
 - **Saving.** Nothing is saved while editing, and no save status is shown. The
   Draft is stored only when the person chooses **Save Draft** (**Save** on Mac) or
-  **Send**, as in Mail.
+  **Send**, as in Mail, or on iPhone and iPad sets a Send Reminder.
 - **Close.** An unchanged Draft closes at once, and an empty one is removed. Otherwise
   **Delete Draft** and **Save Draft** grow out of **Close** on iPhone and iPad, and the
   Mac asks **Do you want to save this message as a draft?** with **Save**,
@@ -80,6 +80,13 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Discard Draft**, which asks first.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
   no recipients, keeps the editor open with its reason; the Draft stays stored.
+  On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
+  ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
+  **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,
+  which saves the Draft as **Save Draft** does, keeping the editor open, then stores
+  its Send Reminder. The editor shows the reminder in the current composer's banner
+  with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
+  empty Draft removes it.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the

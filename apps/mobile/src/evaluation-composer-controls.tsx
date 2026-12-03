@@ -1,7 +1,7 @@
 import type { Command, Update } from '@private-email/draft-editor/messages';
 import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
-import type { Asset, Link } from '@private-email/mail-core/semantic-document';
+import type { Link } from '@private-email/mail-core/semantic-document';
 import type { ReactNode, RefObject } from 'react';
 import type { ViewInstance } from 'react-native';
 
@@ -29,7 +29,6 @@ import {
   fieldSlop,
   layoutStyles,
   Recipients,
-  SendButton,
   WritingTools,
 } from './composer.tsx';
 import {
@@ -510,27 +509,25 @@ export function DraftFields({
 export function EditorHeader({
   subject,
   busy,
-  waiting,
   closeOpen,
   closeAnchor,
   sender,
+  send,
   expanded = false,
   onExpand,
   onClose,
-  onSend,
 }: {
   readonly subject: string;
   // Save Draft, Delete Draft or Send is running.
   readonly busy: boolean;
-  // A file still importing, which Send waits for.
-  readonly waiting: Asset | undefined;
   readonly closeOpen: boolean;
   readonly closeAnchor: RefObject<ViewInstance | null>;
   readonly sender: ReactNode;
+  // The Send control.
+  readonly send: ReactNode;
   readonly expanded?: boolean | undefined;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
-  readonly onSend: () => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -586,15 +583,7 @@ export function EditorHeader({
         </View>
         <View style={styles.headerTrailing}>
           {regular ? <View style={styles.sender}>{sender}</View> : null}
-          <SendButton
-            disabled={busy || waiting !== undefined}
-            hint={
-              waiting === undefined
-                ? undefined
-                : t('drafts.assets.stillImporting', { name: waiting.name })
-            }
-            onPress={onSend}
-          />
+          {send}
         </View>
       </View>
       {regular ? null : (

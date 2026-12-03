@@ -3742,15 +3742,31 @@ export function useRecoveryOffer(
   return { recovered: restored?.record, follow };
 }
 
-// The Mail Profile owning Draft `draft` on `connection`, and so its Send Reminder, and that
-// reminder once read: one read before the editor moved to a conflict copy or another Profile
-// belongs to that Draft.
-function useDraftReminder(draft: string, connection: Draft['connection']) {
+// An editor's Send Reminder for the Draft `draft` sent from `connection`, which belongs to the Mail
+// Profile owning that connection: the stored one, read again after each stored change such as one
+// another device synchronized, and the reminder change that last failed. One read before the
+// editor moved to a conflict copy or another Profile belongs to that Draft. The editor guards each
+// change against its own Save Draft, Send and Discard.
+export function useDraftReminder(
+  draft: string,
+  connection: Draft['connection'],
+) {
   const sendReminders = useSendReminders();
+  const store = useDraftStore();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
   const [read, setRead] = useState<SendReminder>();
-  // Read again after each stored change, such as one another device synchronized; only the
-  // latest read applies.
+  const [failed, setFailed] = useState<'set' | 'remove'>();
+  // A pending Remove Reminder, which a reminder change waits for.
+  const removing = useRef(false);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // Only the latest read applies.
+  // fallow-ignore-next-line code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   useEffect(() => {
     let latest = 0;
     const load = async () => {
@@ -3770,11 +3786,91 @@ function useDraftReminder(draft: string, connection: Draft['connection']) {
   }, [sendReminders, profile, draft]);
   const reminder =
     read?.draft === draft && read.profile === profile ? read : undefined;
-  return { sendReminders, profile, reminder, setRead };
+  return {
+    reminder,
+    failed,
+    removing,
+    // Stores the reminder at `dueAt` once `save` saved the Draft and answered its id, while
+    // storage still holds that Draft: an unchanged one another editor removed saves nothing.
+    remind: async (
+      dueAt: number,
+      timeZone: string,
+      save: () => Promise<string | undefined>,
+    ) => {
+      setFailed(undefined);
+      let set: SendReminder | undefined = undefined;
+      try {
+        const saved = await save();
+        const state = store.getSnapshot();
+        if (
+          saved !== undefined &&
+          state.kind === 'ready' &&
+          draftOf(state, saved) !== undefined
+        ) {
+          const next = { draft: saved, dueAt, timeZone };
+          if (await sendReminders.remind(profile, next)) {
+            set = { ...next, profile };
+          }
+        }
+      } catch {
+        // An unexpected storage rejection leaves the reminder as it was, to set again.
+      }
+      if (mounted.current) {
+        if (set === undefined) {
+          setFailed('set');
+        } else {
+          setRead(set);
+        }
+      }
+    },
+    // Removes the reminder shown.
+    remove: async () => {
+      if (reminder === undefined || removing.current) {
+        return;
+      }
+      setFailed(undefined);
+      removing.current = true;
+      let removed = false;
+      try {
+        removed = await sendReminders.cancel(reminder.profile, reminder.draft);
+      } catch {
+        // An unexpected storage rejection keeps the reminder, to remove again.
+      }
+      removing.current = false;
+      if (mounted.current) {
+        if (removed) {
+          setRead(undefined);
+        } else {
+          setFailed('remove');
+        }
+      }
+    },
+    // A Draft that Send, Discard or an empty Close removed needs no reminder. `target` reads the
+    // Draft id `current` names for the store, which removes the one read last; a rebinding after
+    // that moves the editor to a conflict copy keeping its own reminder. `forget` runs whatever
+    // the operation resolved, as a removal stored before a later write failed still removed the
+    // Draft. One storage could not remove stays harmless, as it names a Draft that no longer
+    // exists.
+    cleanup: (current: () => string) => {
+      let id = current();
+      return {
+        target: () => {
+          id = current();
+          return id;
+        },
+        forget: () => {
+          const state = store.getSnapshot();
+          if (state.kind === 'ready' && draftOf(state, id) === undefined) {
+            void sendReminders.cancel(profile, id);
+          }
+        },
+      };
+    },
+  };
 }
 
 // The Draft's Send Reminder banner, and the reminder change that last failed.
-function DraftReminder({
+export function DraftReminder({
   reminder,
   failed,
   ...banner
@@ -5045,16 +5141,11 @@ function Editor({
   // A control that also waits while Send is pending.
   const lockedUnless = (available: boolean) => sending || !available;
   const outbox = useOutbox();
-  const {
-    sendReminders,
-    profile: draftProfile,
-    reminder,
-    setRead: setReadReminder,
-  } = useDraftReminder(history.present.id, history.present.connection);
-  // Which reminder change last failed.
-  const [reminderFailed, setReminderFailed] = useState<'set' | 'remove'>();
-  // A pending Remove Reminder, which a reminder change waits for.
-  const removingReminder = useRef(false);
+  const draftReminder = useDraftReminder(
+    history.present.id,
+    history.present.connection,
+  );
+  const { reminder } = draftReminder;
   const caret = useRef<number | undefined>(undefined);
   const typingField = useRef<string | undefined>(undefined);
   const subjectSelection = useRef<Selection>({ start: 0, end: 0 });
@@ -5681,32 +5772,15 @@ function Editor({
     return true;
   };
   const saveDraft = () => finish(storeAndSave);
-  // A Draft that Send, Discard or an empty Close removed needs no reminder. `target` reads the
-  // Draft id for the store, which removes the one read last; a rebinding after that moves the
-  // editor to a conflict copy keeping its own reminder. `forget` runs whatever the operation
-  // resolved, as a removal stored before a later write failed still removed the Draft. One storage
-  // could not remove stays harmless, as it names a Draft that no longer exists.
-  const reminderCleanup = () => {
-    let { id } = authored.current;
-    return {
-      target: () => {
-        ({ id } = authored.current);
-        return id;
-      },
-      forget: () => {
-        const drafts = store.getSnapshot();
-        if (drafts.kind === 'ready' && draftOf(drafts, id) === undefined) {
-          void sendReminders.cancel(draftProfile, id);
-        }
-      },
-    };
-  };
+  // Follows the Draft a Send, Discard or an empty Close removes, to remove its reminder too.
+  const reminderCleanup = () =>
+    draftReminder.cleanup(() => authored.current.id);
   // Saves the Draft as Save Draft does, keeping it open, then stores its reminder at `dueAt`.
   const remind = async (dueAt: number, timeZone: string) => {
     if (
       discarded.current ||
       lifetime.current.finishing > 0 ||
-      removingReminder.current
+      draftReminder.removing.current
     ) {
       return;
     }
@@ -5714,54 +5788,21 @@ function Editor({
       setClosing('recipients');
       return;
     }
-    setReminderFailed(undefined);
     lifetime.current.finishing += 1;
-    let set: SendReminder | undefined = undefined;
-    try {
-      if (await storeAndSave()) {
-        journalNow();
-        const next = { draft: authored.current.id, dueAt, timeZone };
-        if (await sendReminders.remind(draftProfile, next)) {
-          set = { ...next, profile: draftProfile };
-        }
+    await draftReminder.remind(dueAt, timeZone, async () => {
+      if (!(await storeAndSave())) {
+        return undefined;
       }
-    } catch {
-      // An unexpected storage rejection leaves the reminder as it was, to set again.
-    }
+      journalNow();
+      return authored.current.id;
+    });
     finishOperation();
-    if (lifetime.current.mounted) {
-      if (set === undefined) {
-        setReminderFailed('set');
-      } else {
-        setReadReminder(set);
-      }
-    }
   };
   // Waits for no pending Save Draft, Send or reminder change, so the reminder stored is the one
   // shown.
   const removeReminder = async () => {
-    if (
-      reminder === undefined ||
-      lifetime.current.finishing > 0 ||
-      removingReminder.current
-    ) {
-      return;
-    }
-    setReminderFailed(undefined);
-    removingReminder.current = true;
-    let removed = false;
-    try {
-      removed = await sendReminders.cancel(reminder.profile, reminder.draft);
-    } catch {
-      // An unexpected storage rejection keeps the reminder, to remove again.
-    }
-    removingReminder.current = false;
-    if (lifetime.current.mounted) {
-      if (removed) {
-        setReadReminder(undefined);
-      } else {
-        setReminderFailed('remove');
-      }
+    if (lifetime.current.finishing === 0) {
+      await draftReminder.remove();
     }
   };
   const discard = () =>
@@ -6354,7 +6395,7 @@ function Editor({
             />
             <DraftReminder
               reminder={reminder}
-              failed={reminderFailed}
+              failed={draftReminder.failed}
               popover={regular}
               disabled={lockedUnless(closing !== 'saving')}
               onRemind={(dueAt, timeZone) => {
