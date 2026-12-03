@@ -385,9 +385,9 @@ struct RemoteTransport: Sendable {
       ?? .ipv6(destination.address as! IPv6Address)
     let connection = NWConnection(to: .hostPort(host: host, port: port), using: parameters)
     let exchange = Exchange(connection: connection, request: destination.request, budget: budget)
-    let limit = min(timeout, budget?.timeLeft ?? timeout)
+    let deadline = ContinuousClock.now.advanced(by: min(timeout, budget?.timeLeft ?? timeout))
     return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { exchange.start($0, timeout: limit) }
+      try await withCheckedThrowingContinuation { exchange.start($0, deadline: deadline) }
     } onCancel: {
       exchange.cancel()
     }
@@ -413,14 +413,16 @@ struct RemoteTransport: Sendable {
       self.budget = budget
     }
 
-    func start(_ continuation: CheckedContinuation<Data, any Error>, timeout: Duration) {
+    func start(
+      _ continuation: CheckedContinuation<Data, any Error>, deadline: ContinuousClock.Instant
+    ) {
       queue.async { [self] in
         // Cancellation can arrive before startup; the continuation still resumes.
         guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
         self.continuation = continuation
         // The continuous clock keeps counting while the device sleeps, as the budget's does.
         Task { [weak self] in
-          try? await Task.sleep(for: timeout)
+          try? await Task.sleep(until: deadline, clock: .continuous)
           guard let self else { return }
           queue.async { self.finish(.failure(RemoteContentError.unavailable)) }
         }
