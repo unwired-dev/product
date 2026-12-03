@@ -86,6 +86,8 @@
     "view": "Darstellung",
     "commands": "Befehle …",
     "refresh": "Aktualisieren",
+    "nextMessage": "Nächste E-Mail",
+    "previousMessage": "Vorherige E-Mail",
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",
     "actualSize": "Tatsächliche Größe",

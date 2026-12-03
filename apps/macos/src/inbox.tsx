@@ -6,7 +6,7 @@ import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { OutboxSnapshotEntry } from '@private-email/mail-core/outbox';
 import type { MailProvider } from '@private-email/mail-core/registration';
 import type { ComponentProps, ContextType, ReactNode, RefObject } from 'react';
-import type { TextInput } from 'react-native';
+import type { TextInput, ViewToken } from 'react-native';
 
 import { lastUpdated } from '@private-email/localization';
 import { inboxCommands } from '@private-email/mail-core/commands';
@@ -32,6 +32,7 @@ import {
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
   use,
+  useCallback,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -168,6 +169,8 @@ const keepView = () => undefined;
 // While the list is scrolled, synchronization keeps its topmost visible row in place; at the top,
 // new mail, Drafts and the Outbox appear above what was shown.
 const keepTopRow = { minIndexForVisible: 0 };
+// A row counts as in view only when all of it shows.
+const wholeRows = { itemVisiblePercentThreshold: 100 };
 
 // A list row's identity, which a row keeps while it leaves and when it returns.
 const rowKey = (
@@ -1195,6 +1198,74 @@ export function Inbox({
   });
   // The rows the list shows, with leaving rows beside their former neighbours.
   const placed = motion.place();
+  const list =
+    useRef<
+      SectionList<
+        (typeof placed)[number]['data'][number],
+        (typeof placed)[number]
+      >
+    >(null);
+  // The rows wholly in view, which Next Message and Previous Message leave unscrolled.
+  const visible = useRef(new Set<string>());
+  const viewed = useCallback(
+    ({ viewableItems }: { readonly viewableItems: readonly ViewToken[] }) => {
+      visible.current = new Set(viewableItems.map(({ key }) => key));
+    },
+    [],
+  );
+  // Opens a message row as clicking it does; a server result names no folder.
+  const openRow = (
+    item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
+    server: boolean,
+  ) => {
+    motion.interrupt();
+    void select({
+      mailbox: item.mailbox.id,
+      id: item.message.id,
+      ...(server ? {} : selectionOf(item.mailbox.id, item.message.id)),
+    });
+  };
+  // View › Next Message (J) and Previous Message (K) open the message row below or above the
+  // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
+  useMenuCommand('moveSelection', (direction) => {
+    const next = direction === 'next';
+    const messageRows = sections.flatMap(({ key, data }) =>
+      data.flatMap((item) =>
+        'outbox' in item || 'draft' in item
+          ? []
+          : [{ item, server: key === 'gmail' }],
+      ),
+    );
+    const at = messageRows.findIndex(
+      ({ item }) =>
+        selected?.mailbox === item.mailbox.id &&
+        selected.id === item.message.id,
+    );
+    if (at === -1 && !next) {
+      return;
+    }
+    const target = messageRows[at === -1 ? 0 : at + (next ? 1 : -1)];
+    if (target === undefined) {
+      return;
+    }
+    openRow(target.item, target.server);
+    const key = rowKey(target.item);
+    if (visible.current.has(key)) {
+      return;
+    }
+    const sectionIndex = placed.findIndex(({ data }) =>
+      data.some((row) => rowKey(row) === key),
+    );
+    const itemIndex =
+      placed[sectionIndex]?.data.findIndex((row) => rowKey(row) === key) ?? -1;
+    // A section's header takes its first index; a row moving down clears the floating search bar.
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: itemIndex + 1,
+      viewPosition: next ? 1 : 0,
+      viewOffset: next ? -styles.list.paddingBottom : 0,
+    });
+  });
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
@@ -1457,6 +1528,15 @@ export function Inbox({
           )}
         </View>
         <SectionList
+          ref={list}
+          onViewableItemsChanged={viewed}
+          viewabilityConfig={wholeRows}
+          // A far row is not measured yet: scroll near it by the average row height instead.
+          onScrollToIndexFailed={({ averageItemLength, index }) => {
+            list.current
+              ?.getScrollResponder()
+              ?.scrollTo({ y: averageItemLength * index });
+          }}
           accessibilityLabel={t('inbox.messages')}
           maintainVisibleContentPosition={keepPosition}
           onScroll={({ nativeEvent }) => {
@@ -1577,14 +1657,7 @@ export function Inbox({
                   }
                   now={now}
                   onSelect={() => {
-                    motion.interrupt();
-                    void select({
-                      mailbox: item.mailbox.id,
-                      id: item.message.id,
-                      ...(section.key === 'gmail'
-                        ? {}
-                        : selectionOf(item.mailbox.id, item.message.id)),
-                    });
+                    openRow(item, section.key === 'gmail');
                   }}
                   selected={
                     selected?.mailbox === item.mailbox.id &&

@@ -190,6 +190,8 @@
     "view": "View",
     "commands": "Commands…",
     "refresh": "Refresh",
+    "nextMessage": "Next Message",
+    "previousMessage": "Previous Message",
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",
     "actualSize": "Actual Size",

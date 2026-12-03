@@ -927,6 +927,24 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac Next Message journey
+
+The `testNextAndPreviousMessage` journey uses the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#3436](https://github.com/unwired-dev/product/issues/3436)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testNextAndPreviousMessage
+```
+
+With no selection, View's **Next Message** and **Previous Message** are available, K
+selects nothing and J selects one message row. J selects another, K the first again,
+and the menu's Next Message the second. After a click into the Inbox search field,
+typing j and k enters "jk" there and both items are unavailable. The list's ends
+and events for another window are covered by Jest.
+
 ## Mac composer signature journey
 
 The `testComposerSignature` journey and its `Dark` variant use the same

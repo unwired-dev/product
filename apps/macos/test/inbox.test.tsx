@@ -20,6 +20,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import { useState } from 'react';
 import {
   AccessibilityInfo,
   DeviceEventEmitter,
@@ -399,6 +400,63 @@ describe('message list', () => {
       await cleanup();
       inbox.forget();
       frames.mockRestore();
+    }
+  });
+
+  it('opens the next and previous message with View › Next Message and Previous Message', async () => {
+    expect.hasAssertions();
+    const commands = commandEvents();
+    const gmail = createSyntheticGmail();
+    const now = Date.now();
+    gmail.deliver({ subject: 'Oldest', at: now - 3000 });
+    gmail.deliver({ subject: 'Middle', at: now - 2000 });
+    gmail.deliver({ subject: 'Newest', at: now - 1000 });
+    const inbox = createInboxStore(gmail.native);
+    const mailboxes = singleMailbox(inbox, 'work-mailbox');
+    function Selecting() {
+      const [selected, setSelected] = useState<Selection>();
+      return (
+        <InboxProvider mailboxes={mailboxes}>
+          <Inbox
+            onSelect={setSelected}
+            selected={selected}
+          />
+        </InboxProvider>
+      );
+    }
+    const move = async (direction: string, window = 'inbox-window-') => {
+      await act(async () => {
+        DeviceEventEmitter.emit('moveSelection', { window, direction });
+        await Promise.resolve();
+      });
+    };
+    const selectedRow = () =>
+      screen.queryByRole('button', {
+        selected: true,
+        name: /Oldest|Middle|Newest/u,
+      });
+    try {
+      await render(<Selecting />);
+      await screen.findByText('Oldest');
+      // Without a selection, Previous Message opens nothing and Next Message the first message.
+      await move('previous');
+      expect(selectedRow()).toBeNull();
+      await move('next', 'inbox-window-other');
+      expect(selectedRow()).toBeNull();
+      await move('next');
+      expect(selectedRow()).toHaveAccessibleName(/Newest/u);
+      await move('next');
+      await move('next');
+      expect(selectedRow()).toHaveAccessibleName(/Oldest/u);
+      // At the end of the list nothing changes.
+      await move('next');
+      expect(selectedRow()).toHaveAccessibleName(/Oldest/u);
+      await move('previous');
+      expect(selectedRow()).toHaveAccessibleName(/Middle/u);
+    } finally {
+      await cleanup();
+      inbox.forget();
+      commands.mockRestore();
     }
   });
 

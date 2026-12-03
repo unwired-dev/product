@@ -44,6 +44,60 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3436: View › Next Message (J) and Previous Message (K) step through the list's messages, and
+  // J and K still type into a focused text field, where both items are unavailable.
+  func testNextAndPreviousMessage() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let view = app.menuBars.menuBarItems["View"]
+    func nextAvailable() -> Bool {
+      view.click()
+      let next = view.menuItems["Next Message"]
+      XCTAssertTrue(next.waitForExistence(timeout: 5))
+      XCTAssertEqual(
+        view.menuItems["Previous Message"].isEnabled, next.isEnabled)
+      let enabled = next.isEnabled
+      app.typeKey(.escape, modifierFlags: [])
+      return enabled
+    }
+    let selected = window.buttons.matching(
+      NSPredicate(format: "selected == YES AND label CONTAINS %@", " update "))
+    func selectedLabel() -> String? {
+      waitUntil { selected.count == 1 }
+      return selected.firstMatch.label
+    }
+    XCTAssertEqual(selected.count, 0)
+    XCTAssertTrue(nextAvailable())
+    // Previous Message opens nothing without a selection; Next Message opens the first message.
+    app.typeKey("k", modifierFlags: [])
+    XCTAssertEqual(selected.count, 0)
+    app.typeKey("j", modifierFlags: [])
+    let first = try XCTUnwrap(selectedLabel())
+    app.typeKey("j", modifierFlags: [])
+    waitUntil { selected.firstMatch.label != first }
+    let second = try XCTUnwrap(selectedLabel())
+    XCTAssertNotEqual(second, first)
+    app.typeKey("k", modifierFlags: [])
+    waitUntil { selected.firstMatch.label == first }
+    view.click()
+    view.menuItems["Next Message"].click()
+    waitUntil { selected.firstMatch.label == second }
+    // In the search field, J and K type and both items are unavailable.
+    let search = window.textFields["Search senders and subjects"]
+    search.click()
+    waitForFocus(search)
+    app.typeText("jk")
+    XCTAssertEqual(search.value as? String, "jk")
+    XCTAssertFalse(nextAvailable())
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.

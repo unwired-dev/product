@@ -484,6 +484,22 @@ extern "C" void UnwiredInstallComposerFormatting(void);
     return UnwiredMessageZoomable(NSApp.mainWindow.identifier) &&
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
   }
+  // Next Message and Previous Message are offered in an Inbox window with no open sheet, while no
+  // text field, text view or web view (a formatted message body or the Draft editor page) has
+  // focus, which keeps J and K.
+  if (item.action == @selector(moveSelection:)) {
+    NSWindow *window = NSApp.keyWindow;
+    if (![window.identifier hasPrefix:@"inbox-window-"] || window.sheetParent != nil ||
+        window.attachedSheet != nil || [window.firstResponder isKindOfClass:NSText.class]) {
+      return NO;
+    }
+    Class webView = NSClassFromString(@"WKWebView");
+    for (NSView *view = (NSView *)window.firstResponder;
+         [view isKindOfClass:NSView.class]; view = view.superview) {
+      if ([view isKindOfClass:webView]) return NO;
+    }
+    return YES;
+  }
   if (item.action != @selector(undoOrganizing:)) return YES;
   NSWindow *window = NSApp.keyWindow;
   return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
@@ -517,6 +533,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// View › Next Message (J) and Previous Message (K) open the message row below or above the key
+// Inbox window's selected one; its JavaScript listens for the window.
+- (void)moveSelection:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredMoveSelection" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
 }
 
 // View › Zoom In (Command-+ or Command-=), Zoom Out (Command-−) and Actual Size (Command-0) zoom
@@ -722,6 +746,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   commands.target = self;
   NSMenuItem *refresh = [view addItemWithTitle:UnwiredNativeText(@"refresh") action:@selector(refresh:) keyEquivalent:@"r"];
   refresh.target = self;
+  [view addItem:[NSMenuItem separatorItem]];
+  // J and K carry no modifier, so they are offered only outside text: see validateMenuItem:.
+  for (NSArray<NSString *> *move in @[@[@"nextMessage", @"j", @"next"], @[@"previousMessage", @"k", @"previous"]]) {
+    NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(move[0]) action:@selector(moveSelection:) keyEquivalent:move[1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = self;
+    item.representedObject = move[2];
+  }
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.
   NSArray<NSArray<NSString *> *> *zooms = @[@[@"zoomIn", @"+", @"in"], @[@"zoomIn", @"=", @"in"],

@@ -197,6 +197,8 @@ Inbox window does.
 | Dock/Finder reopen                     | Focus an existing Inbox or create one               |
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
+| View > Next Message, J                 | Open the message below the selected one             |
+| View > Previous Message, K             | Open the message above the selected one             |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
@@ -243,6 +245,14 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+View › Next Message (J) and Previous Message (K) open the message row below or
+above the key Inbox window's selected one, as clicking that row does, and scroll
+it into view; Drafts and Outbox rows are skipped, and with no selection Next
+Message opens the first message. They carry no modifier, so they are available
+only in an Inbox window with no open sheet and no focused text field, text view
+or web view (a formatted message body or the Draft editor page), which keep J
+and K for typing
+([#3436](https://github.com/unwired-dev/product/issues/3436)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
