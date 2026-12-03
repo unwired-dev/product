@@ -54,7 +54,8 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
   Worklets and Reanimated web implementations that Reanimated's own Jest resolver
   selects, matching package directories exactly because pnpm names Worklets in
   other packages' directories; native motion still needs device qualification.
-  Fallow scans the root and mobile entry points separately.
+  The root Fallow configuration covers the mobile and Mac apps with the shared
+  packages, so the blocking audit gate also checks app changes.
 - Types use React Native's Strict TypeScript API, the default since React Native
   0.87: refs use instance types such as `ViewInstance` and `TextInputInstance`,
   and optional props accept `undefined`. React Native removes the legacy types after
@@ -301,7 +302,6 @@ does not substitute for that gate. Run the additional mobile checks from `apps/m
 ```sh
 mise exec -- pnpm check-types
 mise exec -- pnpm test
-mise exec -- pnpm fallow
 mise exec -- pnpm exec expo install --check
 mise exec -- pnpm build
 mise exec -- pnpm verify:bundle
@@ -317,7 +317,7 @@ The primary CI job lints and formats the whole repository from the root, and
 runs types and tests for mobile, core, contracts and the retained Convex backend,
 plus the Effect import-policy tests. Formatting skips `AGENTS.md` files, whose
 managed blocks agent tools rewrite, and the generated Icon Composer `icon.json`.
-The Mobile workflow checks Fallow, Expo compatibility and the production bundle.
+The Mobile workflow checks Expo compatibility and the production bundle.
 Its native jobs also build the Release app once and run the iPhone and iPad
 interaction journeys in parallel `Expo native E2E` jobs on pull requests ready
 for review and pushes to `main`.
