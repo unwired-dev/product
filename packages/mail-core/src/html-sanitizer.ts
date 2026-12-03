@@ -2797,6 +2797,22 @@ const pruneDepth = (root: Element) => {
   }
 };
 
+// The levels of elements below `element`, so an optional wrapper takes a level only when its
+// content still fits below WebKit's parser depth.
+const heights = new WeakMap<Element, number>();
+const heightOf = (element: Element): number => {
+  let height = heights.get(element);
+  if (height === undefined) {
+    height = element.childNodes.reduce(
+      (most, node) =>
+        isElement(node) ? Math.max(most, heightOf(node) + 1) : most,
+      0,
+    );
+    heights.set(element, height);
+  }
+  return height;
+};
+
 function walk(
   body: Element | undefined,
   { images, preserveImages, remote, omitQuoted }: SanitizeOptions,
@@ -2972,9 +2988,11 @@ function walk(
     if (link !== undefined && visibleNow() && hasVisibleText(normalized)) {
       link.visible = true;
     }
-    // Break hints add up to two levels; at the limit the text stays without them.
-    output += fits(2)
-      ? breakableText(normalized, fewestGlyphs(node))
+    // A long word's wrapping span and the break hints inside it each take a level; at the limit
+    // the text stays without them.
+    const glyphs = fewestGlyphs(node);
+    output += fits(1)
+      ? breakableText(normalized, fits(2) ? glyphs : Infinity)
       : escapeText(normalized);
   };
 
@@ -3132,7 +3150,8 @@ function walk(
     link = { href, text: '', description: '', visible: false };
     const opened = link;
     // A separate underline preserves the anchor's sender decoration, including `inherit`.
-    const underline = style.retained.has('text-decoration') && fits(2);
+    const underline =
+      style.retained.has('text-decoration') && fits(2 + heightOf(element));
     nestedChildren(underline ? 2 : 1, element);
     link = undefined;
     if (!opened.visible) {
@@ -3172,7 +3191,7 @@ function walk(
     const underline =
       link !== undefined &&
       style.retained.get('display')?.toLowerCase() === 'inline-block' &&
-      fits(2);
+      fits(2 + heightOf(node));
     output += underline ? '<span class="link-underline">' : '';
     marker(name);
     nestedChildren(underline ? 2 : 1, node);
