@@ -26,3 +26,15 @@ static inline unsigned int UnwiredBridgeRGB(id hex)
   if ([text hasPrefix:@"#"]) [[NSScanner scannerWithString:[text substringFromIndex:1]] scanHexInt:&rgb];
   return rgb;
 }
+
+// Whether RCTConvert can read a color without throwing: it reads an array's first three
+// components, and an alpha after them, unchecked.
+static inline BOOL UnwiredBridgeColorIsReadable(id value)
+{
+  if (![value isKindOfClass:NSArray.class]) return YES;
+  if ([value count] < 3) return NO;
+  for (id component in value) {
+    if (![component isKindOfClass:NSNumber.class]) return NO;
+  }
+  return YES;
+}

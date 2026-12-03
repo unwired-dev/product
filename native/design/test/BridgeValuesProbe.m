@@ -16,8 +16,13 @@ int main(void)
     }
     NSMutableArray *indexes = [NSMutableArray arrayWithObject:index(nil, 2)];
     for (id value in @[NSNull.null, @"1", @-1, @0, @1, @2]) [indexes addObject:index(value, 2)];
+    NSMutableArray *readableColors = [NSMutableArray new];
+    for (id value in @[@0xFF8000, @[@1, @0.5, @0], @[@1, @0.5, @0, @1], @[], @[@1, @0.5],
+                       @[@1, NSNull.null, @0], @[@1, @0.5, @0, NSNull.null]]) {
+      [readableColors addObject:@(UnwiredBridgeColorIsReadable(value))];
+    }
     NSDictionary *result = @{@"texts": texts, @"colors": colors, @"indexes": indexes,
-      @"noButtons": index(@0, 0)};
+      @"noButtons": index(@0, 0), @"readableColors": readableColors};
     NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
     [NSFileHandle.fileHandleWithStandardOutput writeData:data];
   }

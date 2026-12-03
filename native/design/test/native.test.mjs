@@ -74,6 +74,8 @@ test('missing and malformed menu and alert values read as safe values instead of
         // Alert buttons: only a number within the two buttons marks one.
         indexes: [null, null, null, null, 0, 1, null],
         noButtons: null,
+        // Converted colors: a number, or three or four numeric components.
+        readableColors: [true, true, true, false, false, false, false],
       },
     );
   } finally {

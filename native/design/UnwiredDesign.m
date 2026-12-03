@@ -1010,11 +1010,10 @@ RCT_EXPORT_VIEW_PROPERTY(onCompose, RCTDirectEventBlock)
 @end
 
 #if TARGET_OS_OSX
-// A bridged color, or nil. RCTConvert reads an array's first three components unchecked.
+// A bridged color, or nil.
 static NSColor *UnwiredColor(id value)
 {
-  if ([value isKindOfClass:NSArray.class] && [value count] < 3) return nil;
-  return [RCTConvert NSColor:value];
+  return UnwiredBridgeColorIsReadable(value) ? [RCTConvert NSColor:value] : nil;
 }
 
 static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections, id target, NSColor *destructiveColor);
