@@ -99,10 +99,9 @@ than Convex's 30-minute action limit, so a hard-killed request cannot hold back
 later captures or deletion; the next capture or deletion poll clears it. The
 durable worker polls person deletion status, backing off from one minute to one
 hour, and verifies the profile's absence only after a completed, verified
-deletion record. A profile still absent a day after the request, with no live
-lease, means the vendor holds no reports, so deletion completes; a first capture
-that failed before any profile existed no longer leaves deletion pending.
-Background polling of such a request stops after about 31 hours.
+deletion record. While no profile has appeared, background polling stops after
+about a day; an absent profile never proves deletion, so the request stays
+pending and the client's status requests keep checking.
 
 ## Backend health budget
 

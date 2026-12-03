@@ -469,7 +469,7 @@ describe('anonymous error reporting HTTP capability', () => {
     ).resolves.toHaveLength(0);
   });
 
-  it('ends deletion polling a day after a failed first capture when no vendor profile appears', async () => {
+  it('stops background deletion polling when a failed first capture never creates a vendor profile', async () => {
     expect.hasAssertions();
     configure();
     vi.useFakeTimers();
@@ -480,20 +480,16 @@ describe('anonymous error reporting HTTP capability', () => {
     await expect(
       body(t, 'capture', { reports: [report()], metadata }),
     ).resolves.toMatchObject({ status: 'retry' });
-    const requestedAt = Date.now();
     await expect(body(t, 'delete', { generation: 2 })).resolves.toMatchObject({
       status: 'pending',
     });
-    // Within the grace window an absent profile can be ingestion lag.
+    // Background polls end on their own; before #3334 this loop never finished.
+    await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
+    expect(lookups.length).toBeLessThanOrEqual(33);
+    // An absent profile never proves deletion, so the request stays pending.
     await expect(body(t, 'status', { generation: 2 })).resolves.toMatchObject({
       status: 'pending',
     });
-    await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
-    await expect(body(t, 'status', { generation: 2 })).resolves.toStrictEqual({
-      status: 'complete',
-    });
-    expect(Date.now() - requestedAt).toBeGreaterThanOrEqual(86_400_000);
-    expect(lookups.length).toBeLessThan(40);
   });
 
   it('bounds requests and fails closed without server configuration', async () => {

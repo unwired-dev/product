@@ -179,7 +179,7 @@ async function deleteReports({
     return { status: 200, state: record.state };
   }
   const state = record.deliveryAttempted
-    ? { kind: 'pending' as const, requestedAt: Date.now() }
+    ? { kind: 'pending' as const }
     : { kind: 'complete' as const };
   await ctx.db.patch('errorReportingInstallations', record._id, {
     generation: args.generation,
@@ -267,13 +267,10 @@ const deletionTransitions: Partial<
 > = {
   verifying: (update) =>
     update.complete === true ? { kind: 'complete' } : undefined,
-  pending: (update) => {
-    if (update.personUuid !== undefined) {
-      return { kind: 'verifying', personUuid: update.personUuid };
-    }
-    // Only after the grace window, when the vendor confirms no profile exists.
-    return update.complete === true ? { kind: 'complete' } : undefined;
-  },
+  pending: (update) =>
+    update.personUuid === undefined
+      ? undefined
+      : { kind: 'verifying', personUuid: update.personUuid },
 };
 
 export const advanceDeletion = internalMutation({
@@ -294,9 +291,10 @@ export const advanceDeletion = internalMutation({
   },
 });
 
-// Polls back off from a minute to an hour. A profile that never appears stops
-// background polling after about 31 hours, 7 hours past the deletion grace window.
-const pendingPolls = 36;
+// Polls back off from a minute to an hour. Without a vendor profile, background
+// polling stops after about a day; deletion stays pending and status requests
+// still advance it, because an absent profile never proves reports were deleted.
+const pendingPolls = 30;
 
 export const rescheduleDeletion = internalMutation({
   args: { installationId: v.string(), attempt: v.optional(v.number()) },
@@ -304,15 +302,6 @@ export const rescheduleDeletion = internalMutation({
     const record = await installation(ctx, args.installationId);
     await liveDelivery(ctx, args.installationId);
     const attempt = args.attempt ?? 0;
-    if (
-      record?.state.kind === 'pending' &&
-      record.state.requestedAt === undefined
-    ) {
-      // A deletion requested before the grace window was recorded starts it now.
-      await ctx.db.patch('errorReportingInstallations', record._id, {
-        state: { kind: 'pending', requestedAt: Date.now() },
-      });
-    }
     if (
       record?.state.kind === 'verifying' ||
       (record?.state.kind === 'pending' && attempt < pendingPolls)
