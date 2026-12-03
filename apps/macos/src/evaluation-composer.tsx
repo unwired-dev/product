@@ -20,7 +20,7 @@ import type { TranslationLanguage } from '@private-email/mail-core/translation';
 import {
   commandScript,
   decodeMessage,
-  freezeLimit,
+  frozenPage,
   knownAssets,
   linkAt,
 } from '@private-email/draft-editor/messages';
@@ -796,17 +796,14 @@ function EvaluationEditor({
         pageStopped.current || pageNow.current === undefined
           ? true
           : view.current !== null &&
-            // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
-            (await new Promise<boolean>((resolve) => {
-              const limit = setTimeout(() => {
-                paused.current?.(false);
-              }, freezeLimit);
-              paused.current = (confirmed) => {
-                clearTimeout(limit);
-                resolve(confirmed);
-              };
-              run({ type: 'editable', editable: false });
-            }));
+            (await frozenPage(
+              (answer) => {
+                paused.current = answer;
+              },
+              () => {
+                run({ type: 'editable', editable: false });
+              },
+            ));
       paused.current = undefined;
       closed = pageReady && (await finish());
     } catch {

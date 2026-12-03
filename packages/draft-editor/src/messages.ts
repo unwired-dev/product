@@ -130,7 +130,26 @@ export type Command =
 
 // How long a host waits for the page to confirm `editable: false` before Close, Save Draft or Send
 // fails instead: a page that never answers, as a hung script, must not keep the editor saving.
-export const freezeLimit = 5000;
+const freezeLimit = 5000;
+
+// Sends the page `editable: false` through `freeze` and resolves whether it confirmed in time.
+// `hold` receives the answer, which the host calls when the page reports `frozen`, stops or goes
+// away.
+export const frozenPage = (
+  hold: (answer: (confirmed: boolean) => void) => void,
+  freeze: () => void,
+) =>
+  // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
+  new Promise<boolean>((resolve) => {
+    const limit = setTimeout(() => {
+      resolve(false);
+    }, freezeLimit);
+    hold((confirmed) => {
+      clearTimeout(limit);
+      resolve(confirmed);
+    });
+    freeze();
+  });
 
 // The script that runs a command in the page; the page defines `draftCommand`.
 export const commandScript = (command: Command) =>
