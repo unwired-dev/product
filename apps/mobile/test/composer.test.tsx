@@ -1107,6 +1107,111 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.signature).toBeUndefined();
   });
 
+  it('moves between the body and its signature with a hardware keyboard, where Command-Z undoes a From change with its signature swap', async () => {
+    expect.hasAssertions();
+    const registration = account(
+      signedMailboxes({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signature: typedBody('Other Person') },
+      }),
+    );
+    await render(
+      <ComposerLayoutContext
+        value={{ size: 'compact', avoidKeyboard: true, top: 0 }}>
+        <App
+          drafts={signedDrafts(registration)}
+          registration={registration}
+        />
+      </ComposerLayoutContext>,
+    );
+    await press('New Message');
+    const body = screen.getByLabelText('Message body');
+    const signature = screen.getByLabelText(
+      'Signature for alex@example.invalid',
+    );
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    // Tab outside a list and Down Arrow from the body's last line move into the signature, and
+    // Shift-Tab moves back.
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    expect(arrowKeysAround(body).props).toHaveProperty('down', true);
+    focus.mockClear();
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+      arrowKeysAround(body).props.onDown();
+      arrowKeysAround(signature).props.onTab({ nativeEvent: { shift: true } });
+    });
+    expect(
+      focus.mock.contexts.map(
+        (field: { props: { accessibilityLabel?: string } }) =>
+          field.props.accessibilityLabel,
+      ),
+    ).toStrictEqual([
+      'Signature for alex@example.invalid',
+      'Signature for alex@example.invalid',
+      'Message body',
+    ]);
+    focus.mockRestore();
+    // The signature holds no Inline Image.
+    await fireEvent(signature, 'focus');
+    expect(menuGroups('Add files')?.[0]?.[2]).toStrictEqual([
+      'Insert Image',
+      'photo.on.rectangle',
+      true,
+    ]);
+    await fireEvent(signature, 'blur');
+    expect(menuGroups('Add files')?.[0]?.[2]?.[2]).toBe(false);
+    // Command-Z undoes a From change and its signature swap as one step; Shift-Command-Z redoes it.
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    await act(async () => {
+      arrowKeysAround(body).props.onUndo({ nativeEvent: { redo: false } });
+    });
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toHaveTextContent('Alex Morgan');
+    expect(
+      screen.getByLabelText('Send from alex@example.invalid'),
+    ).toBeOnTheScreen();
+    await act(async () => {
+      arrowKeysAround(
+        screen.getByLabelText('Signature for alex@example.invalid'),
+      ).props.onUndo({ nativeEvent: { redo: true } });
+    });
+    expect(
+      screen.getByLabelText('Signature for other@example.invalid'),
+    ).toHaveTextContent('Other Person');
+  });
+
+  it('announces each From change that keeps an edited signature', async () => {
+    expect.hasAssertions();
+    const registration = account(
+      signedMailboxes({
+        alex: { signature: typedBody('Alex Morgan') },
+        other: { signature: typedBody('Other Person') },
+      }),
+    );
+    await render(
+      <App
+        drafts={signedDrafts(registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    const announce = jest.spyOn(
+      AccessibilityInfo,
+      'announceForAccessibilityWithOptions',
+    );
+    await changeFrom('alex@example.invalid', 'other@example.invalid');
+    await changeFrom('other@example.invalid', 'alex@example.invalid');
+    expect(
+      announce.mock.calls.filter(([words]) => words === signatureKept),
+    ).toHaveLength(2);
+    announce.mockRestore();
+  });
+
   it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
     expect.hasAssertions();
     const registration = account(
@@ -4588,10 +4693,10 @@ describe('composing Drafts', () => {
     expect(screen.queryByRole('button', { name: 'Bold' })).toBeNull();
     expect(menuGroups('Add files')).toStrictEqual([
       [
-        ['Attach File', 'doc', undefined],
-        ['Attach Photo', 'photo', undefined],
-        ['Insert Image', 'photo.on.rectangle', undefined],
-        ['Paste Image', 'doc.on.doc', undefined],
+        ['Attach File', 'doc', false],
+        ['Attach Photo', 'photo', false],
+        ['Insert Image', 'photo.on.rectangle', false],
+        ['Paste Image', 'doc.on.doc', false],
       ],
       [['Insert Template…', 'doc.on.doc', undefined]],
     ]);

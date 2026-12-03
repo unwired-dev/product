@@ -1,8 +1,8 @@
-// fallow-ignore-file code-duplication -- The Mac's draft-signature.tsx is this view for AppKit: the apps share no UI package.
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { Selection } from '@private-email/mail-core/semantic-document';
-import type { StyleProp, ViewStyle } from 'react-native';
+import type { RefObject } from 'react';
+import type { StyleProp, TextInputInstance, ViewStyle } from 'react-native';
 
 import {
   keepSignature,
@@ -21,7 +21,7 @@ import { use, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { DisplayLines } from './composer-controls.tsx';
-import { SFSymbol, useOutcomeAnnouncement } from './design.tsx';
+import { ArrowKeys, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { BannerButton } from './message-body.tsx';
 import { AccountContext } from './registration-gate.tsx';
@@ -77,6 +77,7 @@ const styles = StyleSheet.create({
   },
 });
 
+// fallow-ignore-start code-duplication -- The Mac's DraftSignature is this view for AppKit: the apps share no UI package.
 // Whether the signature area shows anything for `draft`, after a From change to `offered`.
 export const useSignatureShown = (draft: Draft, offered: string | undefined) =>
   signatureArea(
@@ -97,9 +98,13 @@ export function DraftSignature({
   editable,
   size,
   style,
+  input,
   onChange,
   onMove,
   onSettle,
+  onFocusChange,
+  onTab,
+  onUndo,
 }: {
   readonly draft: Draft;
   // The latest Draft, ahead of rendering.
@@ -116,6 +121,13 @@ export function DraftSignature({
   readonly onMove: () => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
+  readonly input: RefObject<TextInputInstance | null>;
+  // Whether the caret is in the signature.
+  readonly onFocusChange: (focused: boolean) => void;
+  // A hardware keyboard's Tab or Shift-Tab in the signature.
+  readonly onTab: (shift: boolean) => void;
+  // Command-Z, or Shift-Command-Z as `redo`, in the signature.
+  readonly onUndo: (redo: boolean) => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -172,7 +184,13 @@ export function DraftSignature({
     }, 0);
   };
   const kept = t('drafts.signature.kept');
-  useOutcomeAnnouncement(choice === undefined ? undefined : kept, true);
+  // Each From change that raises the banner is heard, even when the last one raised it too.
+  useOutcomeAnnouncement(
+    choice === undefined ? undefined : kept,
+    true,
+    offered,
+  );
+  // fallow-ignore-end code-duplication
   if (!shown) {
     return null;
   }
@@ -200,49 +218,63 @@ export function DraftSignature({
               {label}
             </Text>
           </View>
-          <TextInput
-            accessibilityLabel={label}
-            editable={editable}
-            accessibilityState={{ disabled: !editable }}
-            multiline
-            onChangeText={(text) => {
-              const latest = getDraft();
-              const previous = latest.signature ?? emptyDocument;
-              const before = displayOf(previous).text;
-              const at = selectionNow.current;
-              const result = applyText(previous, text, { selection: at });
-              const next = withEditedSignature(latest, result.document);
-              if (next === undefined) {
-                return;
-              }
-              caret.current = at.end + text.length - before.length;
-              if (result.selection !== undefined) {
-                selectionNow.current = result.selection;
-                caret.current = result.selection.start;
-                setPlaced(result.selection);
-              }
-              // One character added at a caret continues a typing step until a word ends.
-              const added =
-                at.start === at.end && text.length === before.length + 1;
-              onChange(next, added && !/\s/u.test(text[at.start] ?? ' '));
-            }}
-            onSelectionChange={({ nativeEvent }) => {
-              const next = nativeEvent.selection;
-              if (next.start !== next.end || next.start !== caret.current) {
-                onMove();
-              }
-              caret.current = undefined;
-              selectionNow.current = next;
-              setPlaced(undefined);
-            }}
-            scrollEnabled={false}
-            selection={placed}
-            style={[sizedStyles.text, { color: colors.textPrimary }]}>
-            <DisplayLines
-              lines={display.lines}
-              linkColor={colors.accentInk}
-            />
-          </TextInput>
+          <ArrowKeys
+            tabs
+            onTab={onTab}
+            onUndo={onUndo}>
+            <TextInput
+              ref={input}
+              accessibilityLabel={label}
+              editable={editable}
+              accessibilityState={{ disabled: !editable }}
+              multiline
+              onFocus={() => {
+                onFocusChange(true);
+              }}
+              onBlur={() => {
+                onFocusChange(false);
+              }}
+              // fallow-ignore-start code-duplication -- The Mac's DraftSignature edits the signature the same way.
+              onChangeText={(text) => {
+                const latest = getDraft();
+                const previous = latest.signature ?? emptyDocument;
+                const before = displayOf(previous).text;
+                const at = selectionNow.current;
+                const result = applyText(previous, text, { selection: at });
+                const next = withEditedSignature(latest, result.document);
+                if (next === undefined) {
+                  return;
+                }
+                caret.current = at.end + text.length - before.length;
+                if (result.selection !== undefined) {
+                  selectionNow.current = result.selection;
+                  caret.current = result.selection.start;
+                  setPlaced(result.selection);
+                }
+                // One character added at a caret continues a typing step until a word ends.
+                const added =
+                  at.start === at.end && text.length === before.length + 1;
+                onChange(next, added && !/\s/u.test(text[at.start] ?? ' '));
+              }}
+              onSelectionChange={({ nativeEvent }) => {
+                const next = nativeEvent.selection;
+                if (next.start !== next.end || next.start !== caret.current) {
+                  onMove();
+                }
+                caret.current = undefined;
+                selectionNow.current = next;
+                setPlaced(undefined);
+              }}
+              // fallow-ignore-end code-duplication
+              scrollEnabled={false}
+              selection={placed}
+              style={[sizedStyles.text, { color: colors.textPrimary }]}>
+              <DisplayLines
+                lines={display.lines}
+                linkColor={colors.accentInk}
+              />
+            </TextInput>
+          </ArrowKeys>
         </View>
       )}
       {choice === undefined || identity === undefined ? null : (

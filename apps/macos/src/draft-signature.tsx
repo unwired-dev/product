@@ -194,7 +194,12 @@ export function DraftSignature({
     }, 0);
   };
   const kept = t('drafts.signature.kept');
-  useOutcomeAnnouncement(choice === undefined ? undefined : kept, true);
+  // Each From change that raises the banner is heard, even when the last one raised it too.
+  useOutcomeAnnouncement(
+    choice === undefined ? undefined : kept,
+    true,
+    offered,
+  );
   if (!shown) {
     return null;
   }

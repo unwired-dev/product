@@ -457,8 +457,8 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.m,
   },
   // The #850 frames draw the signature right after the body's last line, so the body keeps no
-  // empty lines of its own.
-  signedBody: { minHeight: 0 },
+  // empty lines of its own and the space after the signature grows instead.
+  signedBody: { minHeight: 0, flexGrow: 0 },
   // The toggle's 44pt target already leaves the frames' gap above the quote (#3258).
   quoted: { marginHorizontal: inset, marginBottom: spacing.m },
   // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
@@ -4732,10 +4732,10 @@ const bodyMenuKeys = (
   handleEscape: slash.shown === undefined ? undefined : slash.close,
 });
 
-// In a list, a hardware keyboard's Tab and Shift-Tab indent and outdent its items, unless Tab
-// chooses a Recipient Suggestion.
-const listTabs = (kind: BlockKind, choosing: boolean) =>
-  !choosing && isListKind(kind);
+// A hardware keyboard's Tab and Shift-Tab indent and outdent a list's items, and outside a list Tab
+// moves into the signature, unless Tab chooses a Recipient Suggestion.
+const bodyTabs = (kind: BlockKind, choosing: boolean, signed: boolean) =>
+  !choosing && (isListKind(kind) || signed);
 
 // On iPhone the Draft fills the editor's visible area and Subject, To and Cc follow below it: the
 // body, or the space after quoted text, grows until the fields start below the fold, and up to the
@@ -4866,9 +4866,9 @@ function useFieldsBelowBody({
     },
     body: filled && !followed && styles.filling,
     // In a reply or a signed Draft the space after the quoted text grows, not the space around the
-    // body.
-    bodyKeys: filled && followed && styles.fixed,
-    afterQuoted: filled && followed && styles.filling,
+    // body; on iPad too a signature follows the body's last line.
+    bodyKeys: (filled ? followed : signed) && styles.fixed,
+    afterQuoted: (filled ? followed : signed) && styles.filling,
     pillClear: filled && pillShown && styles.pillClear,
   };
 }
@@ -4906,12 +4906,15 @@ function Editor({
   const [history, setHistory] = useState(() => historyOf(opening));
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
-  // fallow-ignore-start code-duplication -- The Mac composer keeps its history the same way: the apps share no UI package.
   // The signature banner each Draft in history shows, as `offered` below.
   const offers = useRef(signatureOffers(opening));
   // The connection a From change kept an edited signature for, whose banner offers its own; Undo
   // and Redo bring back each Draft's from `offers`.
   const [offered, setOffered] = useState<string>();
+  const signatureInput = useRef<TextInputInstance>(null);
+  // Whether the caret is in the signature, where photos cannot go.
+  const [inSignature, setInSignature] = useState(false);
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its history the same way: the apps share no UI package.
   const commitHistory = useCallback(
     (step: (current: typeof history) => typeof history) => {
       const previous = historyNow.current;
@@ -4921,6 +4924,7 @@ function Editor({
     },
     [],
   );
+  // fallow-ignore-end code-duplication
   // Native events can arrive before React commits a rebind or an earlier edit.
   const authored = useRef(opening);
   const getDraft = useCallback(() => authored.current, []);
@@ -4933,6 +4937,7 @@ function Editor({
       unsaved.current = false;
     }
   }, [state]);
+  // fallow-ignore-start code-duplication -- The Mac composer rebinds its history the same way: the apps share no UI package.
   const keepIdentity = useCallback((next: typeof history) => {
     if (next.present.id === authored.current.id) {
       return next;
@@ -6111,7 +6116,8 @@ function Editor({
     key: label,
     title: t(label),
     symbol: icon,
-    disabled: sending,
+    // A signature holds no Inline Image.
+    disabled: sending || (inline && inSignature),
     run: () => {
       void choose(from, inline);
     },
@@ -6259,6 +6265,7 @@ function Editor({
                 title: t(label),
                 // The paperclip opens this menu, so its Attach File row shows a document.
                 symbol: from === 'files' ? 'doc' : icon,
+                disabled: inline && inSignature,
                 run: () => {
                   void choose(from, inline);
                 },
@@ -6459,10 +6466,25 @@ function Editor({
                   );
                 }
               }}
-              tabs={listTabs(kind, menuKeys.choosing)}
+              tabs={bodyTabs(
+                kind,
+                menuKeys.choosing,
+                draft.signature !== undefined,
+              )}
               onEscape={menuKeys.handleEscape}
+              down={draft.signature !== undefined}
+              onDown={() => {
+                signatureInput.current?.focus();
+              }}
+              onUndo={(again) => {
+                travel(again ? redo : undo);
+              }}
               onTab={(shift) => {
-                indent(shift ? 'outdent' : 'indent');
+                if (isListKind(kind)) {
+                  indent(shift ? 'outdent' : 'indent');
+                } else if (!shift) {
+                  signatureInput.current?.focus();
+                }
               }}
               onLayout={({ nativeEvent }) => {
                 setBodyTop(nativeEvent.layout.y);
@@ -6577,6 +6599,16 @@ function Editor({
               editable={!sending}
               size={layout.size}
               style={sized.signature}
+              input={signatureInput}
+              onFocusChange={setInSignature}
+              onTab={(shift) => {
+                if (shift) {
+                  bodyInput.current?.focus();
+                }
+              }}
+              onUndo={(again) => {
+                travel(again ? redo : undo);
+              }}
               onChange={(next, word) => {
                 change(next, word, 'signature');
               }}

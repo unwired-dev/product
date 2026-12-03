@@ -1104,10 +1104,12 @@ export function OnDeviceMarker({
 
 // VoiceOver hears an assistance outcome once when it appears, since iOS and macOS ignore live
 // regions and the alert role: a ready result after current speech, a failure at once. React
-// Native macOS treats any queue option as low priority, so only the plain call interrupts.
+// Native macOS treats any queue option as low priority, so only the plain call interrupts. A new
+// `occasion` repeats the same words.
 export function useOutcomeAnnouncement(
   words: string | undefined,
   queue: boolean,
+  occasion?: unknown,
 ) {
   useEffect(() => {
     if (words !== undefined) {
@@ -1119,7 +1121,8 @@ export function useOutcomeAnnouncement(
         AccessibilityInfo.announceForAccessibility(words);
       }
     }
-  }, [words, queue]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new occasion speaks again.
+  }, [words, queue, occasion]);
 }
 
 // Alert-role text that VoiceOver hears at once when it appears or its words change.

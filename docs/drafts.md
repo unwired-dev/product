@@ -265,7 +265,8 @@ transport and known native exit gaps.
   typed text and formatted selections also wait for the redraw until a character
   typed since has been redrawn.
 - **Undo** and **Redo** step through the composer's edits, a word of typing at a
-  time; on Mac, Command-Z and Shift-Command-Z do the same in the body.
+  time; with a hardware keyboard, Command-Z and Shift-Command-Z do the same in
+  the body, and in the signature.
   Each activation moves one step, including repeated commands before the
   composer redraws.
 
@@ -531,7 +532,10 @@ Signature, and Keep Edited Signature; it closes once answered and is not raised
 by later signature edits. When the From identity's signature cannot be read and
 the Draft has none, a warning with Try Again stands where the signature would
 be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
-signature once it reads, and Send stays available.
+signature once it reads, and Send stays available. With a hardware keyboard, Tab
+outside a list and Down Arrow from the body's last line move into the signature,
+and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
+unavailable while it has the caret.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
