@@ -214,15 +214,33 @@ interface DeletionTarget {
   headers: { authorization: string };
 }
 
+// Ingestion lag is far shorter: a profile still absent a day after the
+// request, with every delivery settled, holds no reports to delete.
+const deletionGraceMs = 86_400_000;
+
 const beginDeletion = Effect.fn('ErrorReporting.beginDeletion')(function* (
   ctx: ActionCtx,
   target: DeletionTarget,
+  requestedAt: number | undefined,
 ) {
   const { installationId, base, headers } = target;
   const response = yield* vendor(`${base}?distinct_id=${installationId}`, {
     headers,
   });
   const persons = decodePersons(yield* call(() => response.json()));
+  if (
+    requestedAt !== undefined &&
+    Date.now() - requestedAt >= deletionGraceMs &&
+    absentProfile(persons)
+  ) {
+    yield* call(() =>
+      ctx.runMutation(internal.errorReportingState.advanceDeletion, {
+        installationId,
+        complete: true,
+      }),
+    );
+    return;
+  }
   if (Option.isNone(persons) || (persons.value.next ?? null) !== null) {
     return;
   }
@@ -312,6 +330,7 @@ const deleteStep = Effect.fn('ErrorReporting.deleteStep')(function* (
   const current = yield* call(() =>
     ctx.runQuery(internal.errorReportingState.deletionState, {
       installationId,
+      now: Date.now(),
     }),
   );
   if (
@@ -327,7 +346,7 @@ const deleteStep = Effect.fn('ErrorReporting.deleteStep')(function* (
     headers: { authorization: `Bearer ${config.personKey}` },
   };
   yield* current.state.kind === 'pending'
-    ? beginDeletion(ctx, target)
+    ? beginDeletion(ctx, target, current.state.requestedAt)
     : verifyDeletion(ctx, target, current.state.personUuid);
 });
 
@@ -342,7 +361,7 @@ async function progressDeletion(
 }
 
 export const pollDeletion = internalAction({
-  args: { installationId: v.string() },
+  args: { installationId: v.string(), attempt: v.optional(v.number()) },
   handler: async (ctx, args) => {
     await progressDeletion(ctx, args.installationId);
     await ctx.runMutation(
@@ -505,7 +524,7 @@ export const handle = httpAction(async (ctx, request) => {
     await progressDeletion(ctx, args.installationId);
     const updated = await ctx.runQuery(
       internal.errorReportingState.deletionState,
-      { installationId: args.installationId },
+      { installationId: args.installationId, now: Date.now() },
     );
     return stateResponse(updated.state.kind);
   }

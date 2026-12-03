@@ -20,6 +20,8 @@ export default defineSchema({
   }).index('by_installationId', ['installationId']),
   errorReportingDeliveries: defineTable({
     installationId: v.string(),
+    // Absent on leases written before leases expired.
+    expiresAt: v.optional(v.number()),
   }).index('by_installationId', ['installationId']),
   productAccounts: defineTable({
     createdAt: v.number(),

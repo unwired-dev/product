@@ -94,9 +94,15 @@ enable, which rotates the reporting identity.
 
 Receiver mutations authenticate capability digests and serialize consent changes.
 A delivery lease precedes each external vendor request; deletion waits for every
-lease before checking the vendor. The durable worker polls person deletion status
-and verifies the profile's absence only after a completed, verified deletion record.
-A hard-killed request with an unsettled lease remains pending for operator review.
+live lease before checking the vendor. A lease expires after 31 minutes, longer
+than Convex's 30-minute action limit, so a hard-killed request cannot hold back
+later captures or deletion; the next capture or deletion poll clears it. The
+durable worker polls person deletion status, backing off from one minute to one
+hour, and verifies the profile's absence only after a completed, verified
+deletion record. A profile still absent a day after the request, with no live
+lease, means the vendor holds no reports, so deletion completes; a first capture
+that failed before any profile existed no longer leaves deletion pending.
+Background polling of such a request stops after about 31 hours.
 
 ## Backend health budget
 

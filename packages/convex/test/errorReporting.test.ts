@@ -156,6 +156,28 @@ function delayedCapture(
   };
 }
 
+// The first capture's vendor request never settles, like an action Convex evicted.
+function evictedCapture(
+  outbound: string[],
+  entered: PromiseWithResolvers<undefined>,
+  downstream: ReturnType<typeof provider> = provider(
+    { visible: false, deleted: false, verified: false, failDelete: false },
+    [],
+  ),
+) {
+  return (input: string, init?: RequestInit) => {
+    if (!input.includes('/batch/')) {
+      return downstream(input, init);
+    }
+    outbound.push(input);
+    if (outbound.length === 1) {
+      entered.resolve(undefined);
+      return new Promise<Response>(() => {});
+    }
+    return Promise.resolve(Response.json({ status: 1 }));
+  };
+}
+
 /* oxlint-disable vitest/max-expects -- Each HTTP journey proves a complete privacy or consent transition. */
 describe('anonymous error reporting HTTP capability', () => {
   // oxlint-disable-next-line vitest/no-hooks -- Restore isolated provider and environment seams after each HTTP journey.
@@ -374,6 +396,102 @@ describe('anonymous error reporting HTTP capability', () => {
       status: 'complete',
     });
     expect(state.deleted).toBe(true);
+  });
+
+  it('lets a later capture reclaim the lease of a capture that never settled', async () => {
+    expect.hasAssertions();
+    configure();
+    vi.useFakeTimers();
+    const entered = Promise.withResolvers<undefined>();
+    const outbound: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(evictedCapture(outbound, entered)));
+    const t = createReportingTest(modules);
+    await post(t, 'enable');
+    void post(t, 'capture', { reports: [report()], metadata });
+    await entered.promise;
+    await expect(
+      status(t, 'capture', { reports: [report()], metadata }),
+    ).resolves.toBe(429);
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    await expect(
+      body(t, 'capture', { reports: [report()], metadata }),
+    ).resolves.toStrictEqual({ status: 'accepted' });
+    expect(outbound).toHaveLength(2);
+  });
+
+  it('waits for a capture that never settled only until its lease expires, then deletes', async () => {
+    expect.hasAssertions();
+    configure();
+    vi.useFakeTimers();
+    const entered = Promise.withResolvers<undefined>();
+    const outbound: string[] = [];
+    const state = {
+      visible: true,
+      deleted: false,
+      verified: true,
+      failDelete: false,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(evictedCapture(outbound, entered, provider(state, outbound))),
+    );
+    const t = createReportingTest(modules);
+    await post(t, 'enable');
+    void post(t, 'capture', { reports: [report()], metadata });
+    await entered.promise;
+    await expect(body(t, 'delete', { generation: 2 })).resolves.toMatchObject({
+      status: 'pending',
+    });
+    await expect(body(t, 'status', { generation: 2 })).resolves.toMatchObject({
+      status: 'pending',
+    });
+    expect(outbound.filter((url) => url.includes('/persons/'))).toHaveLength(0);
+    await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
+    await expect(body(t, 'status', { generation: 2 })).resolves.toStrictEqual({
+      status: 'complete',
+    });
+    expect(state.deleted).toBe(true);
+    await expect(
+      t.backend.run((ctx) =>
+        ctx.db.query('errorReportingDeliveries').collect(),
+      ),
+    ).resolves.toHaveLength(0);
+  });
+
+  it('ends deletion polling a day after a failed first capture when no vendor profile appears', async () => {
+    expect.hasAssertions();
+    configure();
+    vi.useFakeTimers();
+    const lookups: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        if (input.includes('/batch/')) {
+          return new Response(null, { status: 503 });
+        }
+        lookups.push(input);
+        return Response.json({ results: [], next: null });
+      }),
+    );
+    const t = createReportingTest(modules);
+    await post(t, 'enable');
+    await expect(
+      body(t, 'capture', { reports: [report()], metadata }),
+    ).resolves.toMatchObject({ status: 'retry' });
+    const requestedAt = Date.now();
+    await expect(body(t, 'delete', { generation: 2 })).resolves.toMatchObject({
+      status: 'pending',
+    });
+    // Within the grace window an absent profile can be ingestion lag.
+    await expect(body(t, 'status', { generation: 2 })).resolves.toMatchObject({
+      status: 'pending',
+    });
+    await t.backend.finishAllScheduledFunctions(() => vi.runAllTimers());
+    await expect(body(t, 'status', { generation: 2 })).resolves.toStrictEqual({
+      status: 'complete',
+    });
+    expect(Date.now() - requestedAt).toBeGreaterThanOrEqual(86_400_000);
+    expect(lookups.length).toBeLessThan(40);
   });
 
   it('bounds requests and fails closed without server configuration', async () => {
