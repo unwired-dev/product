@@ -197,9 +197,9 @@ Inbox window does.
 | Dock/Finder reopen                     | Focus an existing Inbox or create one               |
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
+| Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
 | View > Next Message, J                 | Open the message below the selected one             |
 | View > Previous Message, K             | Open the message above the selected one             |
-| Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
