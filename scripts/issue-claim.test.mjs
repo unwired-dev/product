@@ -521,7 +521,6 @@ test('a stale marker whose owner retries in the meantime wins', (t) => {
       body.includes(marker('claim', repo.owner)),
     ),
   );
-  assert.ok(result.issues[7].comments.at(-1).includes(marker('claim', other)));
 });
 
 test('a retired owner that claims again before the readback wins', (t) => {
@@ -563,25 +562,6 @@ test('a label from a later parallel claim does not withdraw a claim that retired
     '7',
   );
   assert.equal(result.status, 0, result.stderr);
-});
-
-test('a claim that retired a stale one restores nothing once another claim won', (t) => {
-  const repo = checkout(t);
-  const third = { branch: 't3/third', worktree: '/third' };
-  const issues = { 7: open({ comments: [marker('claim', other)] }) };
-  const result = run(
-    repo,
-    {
-      postedAt: '2026-01-01T00:00:00Z',
-      reclaim: marker('claim', third),
-      labelledFromRead: 2,
-      issues,
-    },
-    'claim',
-    '7',
-  );
-  assert.equal(result.status, 1);
-  assert.ok(result.issues[7].comments.at(-1).includes(marker('claim', third)));
 });
 
 test('a rerun of a claim that lost the race still withdraws', (t) => {

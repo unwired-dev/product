@@ -104,15 +104,10 @@ case $command in
         post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
       done <<<"$others"
       # A label added since the first read is a concurrent claim, such as a
-      # retired owner retrying: this claim fails, restoring the claims it
-      # retired unless another claim is active.
-      if [[ $retired == true && $(read_issue | cut -d'|' -f3) != false ]]; then
-        current=$(comments "$repo#$issue")
-        [[ -n $(active_claims "$current") ]] || while IFS= read -r previous; do
-          post_once "$repo#$issue" "Claim restored." "<!-- issue-claim $previous -->" "<!-- issue-release $previous -->"
-        done <<<"$others"
+      # retired owner retrying. Restoring its marker could race further claims,
+      # so this claim only fails; stale-claims flags a label left unclaimed.
+      [[ $retired == false || $(read_issue | cut -d'|' -f3) == false ]] ||
         fail "#$issue is being claimed concurrently by other work"
-      fi
     fi
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
