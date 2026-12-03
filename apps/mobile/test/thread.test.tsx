@@ -681,38 +681,44 @@ describe('thread view', () => {
     const capture = jest
       .spyOn(errorReporting, 'capture')
       .mockReturnValue(undefined);
-    jest.spyOn(console, 'error').mockReturnValue(undefined);
-    await render(
-      <InboxProvider mailboxes={singleMailbox(store, alex)}>
-        <ThreadView
-          id={middle}
-          mailbox={alex}
-        />
-      </InboxProvider>,
-    );
-    await act(store.load);
-    await layOut(['Sam Lee', 'Alex Rivera', 'Maya Chen']);
-
-    // Only the failing message's body is replaced; its header and the Thread's other messages stay.
-    await expect(
-      within(messageBy('Alex Rivera')).findByText(
-        'This message didn’t open. Your saved mail has been kept. Choose Try Again to open it again.',
-      ),
-    ).resolves.toBeVisible();
-    expect(capture).toHaveBeenCalledWith(fault);
-    await expect(screen.findByText('See you then.')).resolves.toBeVisible();
-
-    heal();
-    await act(async () => {
-      await fireEvent.press(
-        within(messageBy('Alex Rivera')).getByRole('button', {
-          name: 'Try Again',
-        }),
+    // React logs the caught failure.
+    const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(store, alex)}>
+          <ThreadView
+            id={middle}
+            mailbox={alex}
+          />
+        </InboxProvider>,
       );
-    });
-    const document = await screen.findByTestId('message-webview');
-    expect(document.props.source.html).toContain('Tuesday works for me.');
-    expect(screen.queryByText(/This message didn’t open/u)).toBeNull();
+      await act(store.load);
+      await layOut(['Sam Lee', 'Alex Rivera', 'Maya Chen']);
+
+      // Only the failing message's body is replaced; its header and the Thread's other messages stay.
+      await expect(
+        within(messageBy('Alex Rivera')).findByText(
+          'This message didn’t open. Your saved mail has been kept. Choose Try Again to open it again.',
+        ),
+      ).resolves.toBeVisible();
+      expect(capture).toHaveBeenCalledWith(fault);
+      await expect(screen.findByText('See you then.')).resolves.toBeVisible();
+
+      heal();
+      await act(async () => {
+        await fireEvent.press(
+          within(messageBy('Alex Rivera')).getByRole('button', {
+            name: 'Try Again',
+          }),
+        );
+      });
+      const document = await screen.findByTestId('message-webview');
+      expect(document.props.source.html).toContain('Tuesday works for me.');
+      expect(screen.queryByText(/This message didn’t open/u)).toBeNull();
+    } finally {
+      capture.mockRestore();
+      logged.mockRestore();
+    }
   });
 
   it('keeps Back, the cached unread count and the truncated subject on a landscape iPhone', async () => {

@@ -220,30 +220,38 @@ describe('mac thread reader', () => {
     const capture = jest
       .spyOn(errorReporting, 'capture')
       .mockReturnValue(undefined);
-    jest.spyOn(console, 'error').mockReturnValue(undefined);
-    await open(0);
-    await waitFor(async () => {
-      await answerAll();
-      expect(screen.getAllByText(/^Body \d$/u)).toHaveLength(4);
-    });
-    expect(
-      screen.getByText(
-        'This message didn’t open. Your saved mail has been kept. Choose Try Again to open it again.',
-      ),
-    ).toBeOnTheScreen();
-    expect(capture).toHaveBeenCalledWith(fault);
-    // The Thread's other messages, and the failing message's sender, stay.
-    expect(senders()).toHaveLength(6);
+    // React logs the caught failure.
+    const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
+    try {
+      await open(0);
+      await waitFor(async () => {
+        await answerAll();
+        expect(screen.getAllByText(/^Body \d$/u)).toHaveLength(4);
+      });
+      expect(
+        screen.getByText(
+          'This message didn’t open. Your saved mail has been kept. Choose Try Again to open it again.',
+        ),
+      ).toBeOnTheScreen();
+      expect(capture).toHaveBeenCalledWith(fault);
+      // The Thread's other messages, and the failing message's sender, stay.
+      expect(senders()).toHaveLength(6);
 
-    heal();
-    await act(async () => {
-      await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
-    });
-    await waitFor(async () => {
-      await answerAll();
-      expect(screen.getByText('Body 1')).toBeOnTheScreen();
-    });
-    expect(screen.queryByText(/This message didn’t open/u)).toBeNull();
+      heal();
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', { name: 'Try Again' }),
+        );
+      });
+      await waitFor(async () => {
+        await answerAll();
+        expect(screen.getByText('Body 1')).toBeOnTheScreen();
+      });
+      expect(screen.queryByText(/This message didn’t open/u)).toBeNull();
+    } finally {
+      capture.mockRestore();
+      logged.mockRestore();
+    }
   });
 
   it('shows a message without other Thread messages alone, as before', async () => {
