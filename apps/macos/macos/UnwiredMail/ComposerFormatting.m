@@ -209,6 +209,22 @@ static BOOL showMark(NSTextView *view, NSEventModifierFlags flags, NSString *key
   return YES;
 }
 
+static NSTextView *textViewIn(NSView *view, NSString *identifier, BOOL inside);
+
+// Down Arrow on the body's last line moves into the Draft's signature after it, as the #850 Notes
+// ask. The composer names the signature "composer-signature<composer>" only while no menu takes the
+// arrow keys.
+static BOOL toSignature(NSTextView *view, NSEventModifierFlags flags, NSEvent *event)
+{
+  if (flags != 0 || event.keyCode != 125 || view.hasMarkedText) return NO;
+  NSRect caret = [view firstRectForCharacterRange:NSMakeRange(NSMaxRange(view.selectedRange), 0) actualRange:NULL];
+  NSRect end = [view firstRectForCharacterRange:NSMakeRange(view.string.length, 0) actualRange:NULL];
+  if (fabs(NSMidY(caret) - NSMidY(end)) >= 1) return NO;
+  NSString *signature = [@"composer-signature" stringByAppendingString:[composer substringFromIndex:13]];
+  NSTextView *next = textViewIn(view.window.contentView, signature, NO);
+  return next != nil && [view.window makeFirstResponder:next];
+}
+
 static NSEvent *keyDown(NSEvent *event)
 {
   NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask
@@ -220,7 +236,7 @@ static NSEvent *keyDown(NSEvent *event)
                   : (flags & NSEventModifierFlagCommand) && !showMark(view, flags, event.charactersIgnoringModifiers)) {
     forget(TypingAwaitingText);
   }
-  return event;
+  return view != nil && toSignature(view, flags, event) ? nil : event;
 }
 
 // The composer's JavaScript is handling a control or Undo that changes the body or the marks typed

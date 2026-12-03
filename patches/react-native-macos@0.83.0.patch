@@ -1,3 +1,31 @@
+diff --git a/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m b/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
+index d716f199955e3b63f7e43dbc70e72f67223309a3..9d9dfb7e3f205ae75b7e8195128b852cd2c88bfd 100644
+--- a/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
++++ b/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
+@@ -54,6 +54,9 @@ - (instancetype)initWithFrame:(CGRect)frame
+     }
+     
+     _scrollView.documentView = _forwardingTextView;
++    // The text view sized itself to one line of the default font before the clip view took it as
++    // a flipped document, which left it that line (14pt) above the clip's top, clipping its text.
++    [_forwardingTextView setFrameOrigin:NSZeroPoint];
+     _scrollView.contentView.postsBoundsChangedNotifications = YES;
+     
+     // Enable the focus ring by default
+@@ -218,4 +221,13 @@
+   }
+ }
+ 
++#pragma mark - Accessibility
++
++// The text view takes focus, so VoiceOver reads its label rather than this wrapper's.
++- (void)setAccessibilityLabel:(NSString *)accessibilityLabel
++{
++  [super setAccessibilityLabel:accessibilityLabel];
++  [_forwardingTextView setAccessibilityLabel:accessibilityLabel];
++}
++
+ @end
 diff --git a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 index 6f332dc..cc43162 100644
 --- a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
@@ -48,7 +76,23 @@ diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponen
 index d229217..6174c30 100644
 --- a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
-@@ -1203,7 +1203,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -484,7 +484,15 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+ 
+   if (_mostRecentEventCount == _state->getData().mostRecentEventCount) {
+     _comingFromJS = YES;
++    BOOL hadText = _backedTextInputView.attributedText.length > 0;
+     [self _setAttributedString:RCTNSAttributedStringFromAttributedStringBox(data.attributedStringBox)];
++    // Text JS set reaches this state after Fabric measured the previous text, so report the text
++    // view's own text, and the input is measured as shown. A non-empty report is an opaque box;
++    // an empty one is reported only when JS cleared the text.
++    if (data.attributedStringBox.getMode() == AttributedStringBox::Mode::Value &&
++        (!data.attributedStringBox.getValue().isEmpty() || (hadText && _backedTextInputView.attributedText.length == 0))) {
++      [self _updateState];
++    }
+     _comingFromJS = NO;
+   }
+ }
+@@ -1203,7 +1211,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
    if (!_state) {
      return;
    }
@@ -59,7 +103,7 @@ index d229217..6174c30 100644
    auto data = _state->getData();
    _lastStringStateWasUpdatedWith = attributedString;
    data.attributedStringBox = RCTAttributedStringBoxFromNSAttributedString(attributedString);
-@@ -1297,6 +1299,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -1297,6 +1307,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
      NSInteger newOffset = _backedTextInputView.attributedText.length - offsetFromEnd;
      [_backedTextInputView setSelectedTextRange:NSMakeRange(newOffset, 0)
                                        notifyDelegate:YES];

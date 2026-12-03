@@ -709,6 +709,161 @@ final class WindowTests: XCTestCase {
     shows(0)
   }
 
+  // #3366: a New Message starts with its From identity's signature, which From changes swap,
+  // remove or, once edited, offer to replace. The captures are named after the #850 frames.
+  func testComposerSignature() throws {
+    try composerSignature(appearance: "Light")
+  }
+
+  func testComposerSignatureDark() throws {
+    try composerSignature(appearance: "Dark")
+  }
+
+  private func composerSignature(appearance: String) throws {
+    continueAfterFailure = false
+    // Typing into two text views and visiting Settings twice outlasts the 2-minute default under load.
+    executionTimeAllowance = 600
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    // The #850 frames draw the New Message window, so the captures come from it.
+    var composer = window
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: composer.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    // A multiline text input's label is on its wrapper, around an unlabelled text view.
+    func textView(_ root: XCUIElement, _ label: String) -> XCUIElement {
+      root.otherElements[label].textViews.firstMatch
+    }
+    let casey = "casey@example.invalid"
+    let other = "other@example.invalid"
+    // Settings › Signatures stores a signature once its editor is left, here by closing Settings.
+    func sign(_ address: String, _ signature: String) {
+      app.typeKey(",", modifierFlags: .command)
+      let settings = app.windows["settings-window"]
+      XCTAssertTrue(settings.waitForExistence(timeout: 15))
+      settings.buttons["Signatures"].click()
+      let row = settings.buttons[address]
+      XCTAssertTrue(row.waitForExistence(timeout: 15))
+      row.click()
+      let editor = textView(settings, "Signature for \(address)")
+      XCTAssertTrue(editor.waitForExistence(timeout: 15))
+      editor.click()
+      editor.typeText(signature)
+      app.typeKey("w", modifierFlags: .command)
+      XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+    }
+    sign(casey, "Casey Lee\n+420 601 234 567")
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    window.buttons["Expand"].click()
+    composer = app.windows["composer-window-1"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15))
+    let body = composer.textViews.firstMatch
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    body.click()
+    body.typeText("Hi Maya,")
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Thursday at 6 pm works for me.")
+    let from = composer.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
+      .firstMatch
+    func send(from address: String) {
+      from.click()
+      let item = app.menuItems[address]
+      XCTAssertTrue(item.waitForExistence(timeout: 5))
+      item.click()
+      waitUntil { from.label == "Send from \(address)" }
+    }
+    // The signature by its text; VoiceOver reads its label on the text view itself.
+    func signature(_ text: String) -> XCUIElement {
+      composer.textViews.matching(NSPredicate(format: "value BEGINSWITH %@", text)).firstMatch
+    }
+    let caseySignature = signature("Casey Lee")
+    XCTAssertTrue(caseySignature.waitForExistence(timeout: 15))
+    XCTAssertEqual(caseySignature.label, "Signature for \(casey)")
+    attach("S1 Signature inserted")
+    let signedFrame = caseySignature.frame
+    // S4: an identity without a signature shows none; one Undo restores From and the signature.
+    send(from: other)
+    XCTAssertTrue(caseySignature.waitForNonExistence(timeout: 10))
+    attach("S4 Identity without signature")
+    app.typeKey("z", modifierFlags: .command)
+    waitUntil { from.label == "Send from \(casey)" }
+    XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
+    // S2: the identity's own signature replaces an unedited one.
+    sign(other, "Other Person")
+    send(from: other)
+    XCTAssertTrue(signature("Other Person").waitForExistence(timeout: 10))
+    attach("S2 From changed, signature swapped")
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
+    // The restored two-line signature takes its full height again, not the one-line swap's.
+    waitUntil { caseySignature.frame == signedFrame }
+    // Tab moves from the body into the signature and Shift-Tab returns; Down Arrow from the body's
+    // last line moves into it too.
+    body.click()
+    app.typeKey("\t", modifierFlags: [])
+    waitForFocus(caseySignature)
+    app.typeKey("\t", modifierFlags: .shift)
+    waitForFocus(body)
+    XCTAssertEqual(body.value as? String, "Hi Maya,\nThursday at 6 pm works for me.")
+    app.typeKey(.upArrow, modifierFlags: .command)
+    app.typeKey(.downArrow, modifierFlags: [])
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitForFocus(caseySignature)
+    // S3: an edited signature stays through a From change, and the banner offers the identity's.
+    app.typeKey(.upArrow, modifierFlags: .command)
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeText(" · away until 2 December")
+    let edited = signature("Casey Lee · away until 2 December")
+    XCTAssertTrue(edited.waitForExistence(timeout: 10))
+    waitUntil { edited.label == "Edited signature" }
+    send(from: other)
+    let replace = composer.buttons["Replace Signature"]
+    XCTAssertTrue(replace.waitForExistence(timeout: 10))
+    XCTAssertTrue(composer.buttons["Keep Edited Signature"].exists)
+    attach("S3 Edited signature kept")
+    composer.buttons["Keep Edited Signature"].click()
+    XCTAssertTrue(replace.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(edited.exists)
+    // Settings › Signatures › Delete empties a saved signature taller than the editor's minimum
+    // and shrinks the editor back to it.
+    let settings = app.windows["settings-window"]
+    let editor = textView(settings, "Signature for \(casey)")
+    func openSignature() {
+      app.typeKey(",", modifierFlags: .command)
+      XCTAssertTrue(settings.waitForExistence(timeout: 15))
+      settings.buttons["Signatures"].click()
+      settings.buttons[casey].click()
+      XCTAssertTrue(editor.waitForExistence(timeout: 15))
+    }
+    openSignature()
+    waitUntil { editor.value as? String == "Casey Lee\n+420 601 234 567" }
+    let minimumHeight = editor.frame.height
+    editor.click()
+    app.typeKey(.downArrow, modifierFlags: .command)
+    editor.typeText("\nNorthwind Traders\nPrague")
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+    openSignature()
+    waitUntil { (editor.value as? String)?.hasSuffix("Prague") == true }
+    XCTAssertGreaterThan(editor.frame.height, minimumHeight)
+    settings.buttons["Delete"].click()
+    waitUntil { editor.value as? String == "" }
+    waitUntil { editor.frame.height == minimumHeight }
+  }
+
   // #3261: the Draft editor page nests list items as the current composer does: the format bar,
   // Format › Increase Indent and Decrease Indent, and Tab and Shift-Tab, one Undo step each.
   func testDraftEditorListIndent() throws {

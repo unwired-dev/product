@@ -148,10 +148,13 @@ export function createHost(
     reportingNative,
     initialReportingState,
     translate = () => english,
+    signed = false,
   }: Readonly<{
     reportingNative?: (() => NativeErrorReporting) | undefined;
     initialReportingState?: unknown;
     translate?: () => Translate;
+    // Whether new Drafts start with their From identity's signature, which the composer shows.
+    signed?: boolean;
   }> = {},
 ) {
   const reportingBridge = () => {
@@ -624,6 +627,7 @@ export function createHost(
           native().downloadDraftAsset(owner, asset),
       },
     },
+    { signed },
   );
 
   // Each Mail Profile's Mail Templates, stored encrypted on this device and synchronized through
