@@ -1183,7 +1183,7 @@ describe('scheduled Send after Product Account deletion begins', () => {
       const fixture = await claimFixture();
       await fixture.asUser.mutation(api.pushRelay.registerDevice, {
         apnsEnvironment: 'sandbox',
-        apnsToken: 'second-token',
+        apnsToken: apnsToken('second-token'),
         trustedDeviceId: fixture.secondDevice.trustedDeviceId,
       });
       const origin = claimArgs(
@@ -1252,7 +1252,7 @@ describe('scheduled Send after Product Account deletion begins', () => {
     const fixture = await claimFixture();
     await fixture.asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'second-token',
+      apnsToken: apnsToken('second-token'),
       trustedDeviceId: fixture.secondDevice.trustedDeviceId,
     });
     await fixture.t.run(async (ctx) => {
@@ -1284,6 +1284,8 @@ describe('scheduled Send after Product Account deletion begins', () => {
         revision: 1,
         scheduleDocumentId: fixture.schedule._id,
       }),
-    ).resolves.toMatchObject({ recipients: [{ apnsToken: 'second-token' }] });
+    ).resolves.toMatchObject({
+      recipients: [{ apnsToken: apnsToken('second-token') }],
+    });
   });
 });
