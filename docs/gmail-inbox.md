@@ -1291,7 +1291,9 @@ retained readable text without resolving inline images. The sanitized document
 nests no deeper than WebKit's 512-element parser depth, so WebKit keeps every
 element inside its hidden or quoted ancestors. An element nested past it is
 replaced by a space, and the rest of the message renders without exhausting the
-call stack. Conflicting normalized Content-ID values remain unresolved. Image parts with children and
+call stack. Near the limit, wrapping and break-hint markup gives way to the text,
+and a link or inline block that has no room for an underline wrapper is
+underlined itself. Conflicting normalized Content-ID values remain unresolved. Image parts with children and
 descendants of unrecognized or conflicting MIME containers are never fetched.
 
 Admit only complete, signature-valid, single-frame PNG, JPEG, GIF or WebP images.
