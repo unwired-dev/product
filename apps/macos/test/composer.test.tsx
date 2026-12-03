@@ -2128,13 +2128,16 @@ describe('composing Drafts', () => {
   });
 
   it('keeps the other window’s recovery record when Save Drafts moves both windows to a conflicting copy (#3409)', async () => {
+    expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
     let refusing = false;
+    // Storage refuses every commit while armed, as an unavailable store does.
     const drafts = createDrafts(
       {
         ...storage.native,
         commitDrafts: async (...args) => {
+          // oxlint-disable-next-line vitest/no-conditional-in-test -- Storage refuses only while armed.
           if (refusing) {
             throw Object.assign(new Error('unavailable'), {
               code: 'unavailable',
