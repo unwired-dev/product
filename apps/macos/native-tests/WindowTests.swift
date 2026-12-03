@@ -44,6 +44,38 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3442: R starts a Reply to the open message, as the reader's Reply button does, and R and F
+  // still type into a focused text field, where neither responds.
+  func testResponseShortcuts() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch.click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+    // In the search field, R and F type and start no other response.
+    runCommand("Search Mail", in: app)
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
+    waitForFocus(search)
+    app.typeText("rf")
+    XCTAssertEqual(search.value as? String, "rf")
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.

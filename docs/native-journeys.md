@@ -927,6 +927,22 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac response shortcuts journey
+
+The `testResponseShortcuts` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3442](https://github.com/unwired-dev/product/issues/3442)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testResponseShortcuts
+```
+
+With a message open, R opens a Reply whose Subject starts with "Re: ". Then
+`rf` typed into the search field lands there and starts no other response.
+
 ## Mac composer signature journey
 
 The `testComposerSignature` journey and its `Dark` variant use the same
