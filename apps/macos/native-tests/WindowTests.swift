@@ -1451,7 +1451,8 @@ final class WindowTests: XCTestCase {
     }
     let ratio = { inline.frame.width / inline.frame.height }
     resize(to: "Small")
-    waitUntil { abs(inline.frame.width - 320) < 1 }
+    // WebKit reports frames rounded out to whole points, so 320 can read as 321.
+    waitUntil { abs(inline.frame.width - 320) <= 1.5 }
     XCTAssertEqual(ratio(), 1.5, accuracy: 0.02)
     capture("Draft editor page inline image at Small")
     resize(to: "Large")
@@ -1460,8 +1461,8 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(ratio(), 1.5, accuracy: 0.02)
     capture("Draft editor page inline image at Large")
     resize(to: "Original")
-    waitUntil { abs(inline.frame.width - thumbnail.width) < 1 }
-    XCTAssertEqual(inline.frame.height, thumbnail.height, accuracy: 1)
+    waitUntil { abs(inline.frame.width - thumbnail.width) <= 1.5 }
+    XCTAssertEqual(inline.frame.height, thumbnail.height, accuracy: 1.5)
 
     row.rightClick()
     let toAttachment = app.menuItems["Attach Instead"]
