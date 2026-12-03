@@ -2628,7 +2628,7 @@ const templateId = () => {
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
 // read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
 // it, when chosen, as a new template under the name asked for. The Draft itself does not change.
-function DraftTemplates({
+export function DraftTemplates({
   connection,
   disabled,
   getDraft,

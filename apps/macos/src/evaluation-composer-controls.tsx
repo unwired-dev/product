@@ -1,6 +1,7 @@
 import type { Command, Update } from '@private-email/draft-editor/messages';
 import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
+import type { MailTemplate } from '@private-email/mail-core/mail-templates';
 import type { Link } from '@private-email/mail-core/semantic-document';
 import type { TranslationLanguage } from '@private-email/mail-core/translation';
 import type { ReactNode, Ref } from 'react';
@@ -12,7 +13,12 @@ import type { WritingToolsHandle } from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { FormatBar, LinkEditor } from './composer-controls.tsx';
-import { composerStyles, Recipients, WritingTools } from './composer.tsx';
+import {
+  composerStyles,
+  DraftTemplates,
+  Recipients,
+  WritingTools,
+} from './composer.tsx';
 import { ToolbarButton } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { usePalette } from './theme.ts';
@@ -37,11 +43,14 @@ const pickers = [
 ] as const;
 
 // The current composer's format bar, with Writing tools in place of its separate assistance
-// buttons; each control is one page command.
+// buttons; each control is one page command. Writing tools and Templates are unavailable while the
+// selection is in a table.
 export function PageFormatBar({
   draft,
   page,
   run,
+  getDraft,
+  onTemplate,
   onAdd,
   onCapture,
   onLink,
@@ -50,6 +59,8 @@ export function PageFormatBar({
   readonly draft: Draft;
   readonly page: PageState;
   readonly run: (command: Command) => void;
+  readonly getDraft: () => Draft;
+  readonly onTemplate: (template: MailTemplate) => void;
   readonly onAdd: (source: PickSource, inline: boolean) => void;
   readonly onCapture: Capture;
   readonly onLink: (link: Link, text: string, href?: string) => void;
@@ -118,6 +129,12 @@ export function PageFormatBar({
           }}
         />
       ))}
+      <DraftTemplates
+        connection={draft.connection}
+        disabled={page.table === true}
+        getDraft={getDraft}
+        onInsert={onTemplate}
+      />
     </FormatBar>
   );
 }
