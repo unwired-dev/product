@@ -16,18 +16,22 @@
     "packages/mail-core/src/testing/assistance-qualification.ts",
     // Agents run this script in Figma through use_figma.
     "packages/mail-core/scripts/export-figma-variables.js",
-    // The client apps' Jest suites, and the scripts and configuration their
-    // tooling runs outside the import graph.
+    // The client apps' Jest suites, and the React Native CLI configuration.
     "apps/mobile/test/**/*.test.tsx",
-    "apps/mobile/scripts/*.ts",
     "apps/macos/react-native.config.cjs",
     "apps/macos/test/**/*.test.tsx",
-    "apps/macos/scripts/*.ts",
   ],
   "ignorePatterns": [
     "oxfmt.config.ts",
     "oxlint.config.ts",
     "**/convex/_generated/**",
+  ],
+  // Fail on a new duplicate block in the client apps, not only warn.
+  "overrides": [
+    {
+      "files": ["apps/mobile/**", "apps/macos/**"],
+      "rules": { "introduced-clone-group": "error" },
+    },
   ],
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
   "ignoreDependencies": [
