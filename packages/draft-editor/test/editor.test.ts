@@ -3103,7 +3103,11 @@ describe('tables in the Tiptap page', () => {
       document: [handover],
       selection: { start: 0, end: 0 },
     });
-    expect(caret()).toStrictEqual([true, 'Item']);
+    expect([nth(page.posted, -1).replaced, ...caret()]).toStrictEqual([
+      1,
+      true,
+      'Item',
+    ]);
   });
 
   it('applies the host’s edits at their place in the text around a table', async () => {
