@@ -59,6 +59,10 @@ const interceptGraph = (
   },
 });
 
+// Graph refuses every read outside a delta round as gone.
+const goneOutsideDelta = (url: string) =>
+  url.includes('/delta?') ? undefined : { status: 410, body: '{}' };
+
 const pair = <A>(values: readonly A[]): readonly [A, A] => {
   const [first, second] = values;
   if (first === undefined || second === undefined) {
@@ -375,24 +379,19 @@ describe('reading Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const id = graph.deliver({ subject: 'Listed after the refusal' });
-    let gone = true;
-    const inbox = createInboxStore(
-      interceptGraph(graph, (url) =>
-        gone && !url.includes('/delta?')
-          ? { status: 410, body: '{}' }
-          : undefined,
-      ),
-      { provider: 'microsoft-graph' },
-    );
+    const inbox = createInboxStore(interceptGraph(graph, goneOutsideDelta), {
+      provider: 'microsoft-graph',
+    });
 
     await inbox.load();
     expect(ready(inbox.getSnapshot())).toMatchObject({
       sync: 'retry',
       messages: [],
     });
-    gone = false;
-    await inbox.load();
-    expect(ready(inbox.getSnapshot())).toMatchObject({
+    inbox.forget();
+    const relaunched = microsoftInbox(graph);
+    await relaunched.load();
+    expect(ready(relaunched.getSnapshot())).toMatchObject({
       sync: 'current',
       messages: [{ id }],
     });
