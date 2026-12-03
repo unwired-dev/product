@@ -63,8 +63,9 @@ import type { MailboxList } from '../src/private-storage.ts';
 
 import RootLayout from '../app/_layout.tsx';
 import { InboxPreferencesContext } from '../src/list-density.tsx';
-import { windowPlaces } from '../src/profile-choices.ts';
 import { AccountContext } from '../src/registration-gate.tsx';
+import { inboxPreferences } from '../src/registration.ts';
+import { windowPlaces } from '../src/scene-place.ts';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Observe only the external animation boundary; the shell, Inbox and stores stay real.
 jest.mock('react-native-reanimated', () => {
@@ -2532,6 +2533,93 @@ describe('the mobile Profile Switcher', () => {
     }
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('keeps a restored message until the list can tell, and lets a link opened meanwhile win (#3406)', async () => {
+    expect.hasAssertions();
+    const account = 'synthetic-product-account';
+    const stored = { revision: 0, document: null as string | null };
+    // While set, runs as the relaunch's read of the saved place answers.
+    let answering: (() => void) | undefined = undefined;
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      openWindowPlaces: () => {
+        answering?.();
+        return Promise.resolve({ owner: account, ...stored });
+      },
+      commitWindowPlaces: (owner: string, expected: number, next: string) => {
+        Object.assign(stored, { revision: expected + 1, document: next });
+        return Promise.resolve({ owner, revision: stored.revision });
+      },
+    });
+    const gmail = createSyntheticGmail();
+    const garden = gmail.deliver({ subject: 'Garden plan' });
+    const launch = async (profile: string) => {
+      await windowPlaces.save(account, `scene\n${profile}`, {
+        profile,
+        view: {},
+        selected: { mailbox: 'garden', id: garden },
+      });
+      showMailboxes(
+        singleMailbox(createInboxStore(gmail.native), 'garden'),
+        'work',
+      );
+      route.setParams({});
+    };
+    try {
+      jest
+        .spyOn(Linking, 'addEventListener')
+        .mockImplementation((type, listener) =>
+          DeviceEventEmitter.addListener(type, listener),
+        );
+      savedPreferences(new Map([['window-profile', 'work']]));
+      // A link that arrives while the place is read wins, though its route has not landed yet.
+      await launch('work');
+      answering = () => {
+        DeviceEventEmitter.emit('url', {
+          url: 'unwired-mail://?profileId=work',
+        });
+      };
+      const linked = await render(view());
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      expect(route.params()).not.toHaveProperty('id');
+      await linked.unmount();
+      answering = undefined;
+      // All Inboxes lists nothing until the Profile's preferences are read, which removes nothing.
+      const unread = jest
+        .spyOn(inboxPreferences, 'sections')
+        .mockReturnValue(undefined);
+      await launch('work');
+      const reading = await render(view());
+      await expect(
+        screen.findByRole('header', { name: 'Garden plan' }),
+      ).resolves.toBeVisible();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(route.params()).toMatchObject({ id: garden });
+      unread.mockRestore();
+      await reading.unmount();
+      // A Profile that lost its last mailbox has no message left to show.
+      savedPreferences(new Map([['window-profile', defaultProfile]]));
+      await launch(defaultProfile);
+      await render(view());
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, `scene\n${defaultProfile}`),
+        ).resolves.toStrictEqual({ profile: defaultProfile, view: {} });
+      });
+      expect(route.params()).not.toHaveProperty('id');
+    } finally {
+      jest.restoreAllMocks();
+      for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
+    }
+  });
 
   it.each([false, true])(
     'drops the previous Product Account’s switched Profile after signing into another account, after link %s',

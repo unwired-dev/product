@@ -280,11 +280,13 @@ last chose. A relaunch without a link also shows that Profile's chosen view and
 selected message again ([#3406](https://github.com/unwired-dev/product/issues/3406)).
 The app keeps one place for each Profile in the encrypted, never-synchronized
 `window-places.enc` the Mac windows use, so a Profile shown meanwhile neither
-restores nor replaces another Profile's place, and a link or notification
-target shows instead of it. Restoring reads only mail this device holds: a
+restores nor replaces another Profile's place, and a link, notification or
+Draft opened while the place is read shows instead of it. Restoring reads only mail this device holds: a
 removed mailbox or folder falls back as it does during a session, a restored
 IMAP folder is read again once its mailbox opens, and a message the list no
-longer has leaves nothing selected. Independent iPad windows, each with its own Profile, are tracked in
+longer has leaves nothing selected. The list decides once its mailboxes and the
+Profile's Inbox preferences are read; a Profile with no mailbox left, on the
+Mac too, keeps no selected message. Independent iPad windows, each with its own Profile, are tracked in
 [#1200](https://github.com/unwired-dev/product/issues/1200).
 
 Settings › Profiles, which the Profile Menu's **Manage Profiles…** opens

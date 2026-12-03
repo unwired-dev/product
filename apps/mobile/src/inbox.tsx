@@ -978,6 +978,48 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
   };
 }
 
+// Tells the scene's restored message whether the list, read from this device, still has it: once
+// its mailboxes and the Profile's preferences are read, or at once when the Profile has no mailbox.
+function useRestoredSelection(
+  onRestoredSelection: InboxProps['onRestoredSelection'],
+  {
+    selected,
+    listed,
+    unlisted,
+    reading,
+    unreadable,
+    shown,
+    connections,
+  }: Readonly<{
+    selected: Selection | undefined;
+    listed: ReadonlyArray<
+      Readonly<{
+        mailbox: Readonly<{ id: string }>;
+        message: Readonly<{ id: string }>;
+      }>
+    >;
+    unlisted: boolean;
+    reading: boolean;
+    unreadable: boolean;
+    shown: number;
+    connections: number;
+  }>,
+) {
+  const has =
+    onRestoredSelection !== undefined &&
+    listed.some(
+      ({ mailbox, message }) =>
+        mailbox.id === selected?.mailbox && message.id === selected.id,
+    );
+  const settled =
+    !unlisted && !reading && !unreadable && (shown > 0 || connections === 0);
+  useEffect(() => {
+    if (settled) {
+      onRestoredSelection?.(has);
+    }
+  }, [onRestoredSelection, settled, has]);
+}
+
 export function Inbox({
   visible,
   selected,
@@ -1087,16 +1129,15 @@ export function Inbox({
     folderOf: listedFolder,
     showOlder,
   } = useListedMailbox(searchedMailboxes, inboxListed, { view, onView });
-  useEffect(() => {
-    if (onRestoredSelection !== undefined && !unlisted && shown.length > 0) {
-      onRestoredSelection(
-        listed.some(
-          ({ mailbox, message }) =>
-            mailbox.id === selected?.mailbox && message.id === selected.id,
-        ),
-      );
-    }
-  }, [onRestoredSelection, unlisted, shown, listed, selected]);
+  useRestoredSelection(onRestoredSelection, {
+    selected,
+    listed,
+    unlisted,
+    reading,
+    unreadable,
+    shown: shown.length,
+    connections: connections.length,
+  });
   const searchState = useInboxSearch(search, {
     mailboxes: unhidden,
     shown: searchedMailboxes,

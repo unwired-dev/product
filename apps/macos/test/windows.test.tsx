@@ -4434,7 +4434,7 @@ describe('mac windows of different Mail Profiles', () => {
     }
   });
 
-  /* oxlint-disable vitest/max-expects -- Three restored windows cover each way a saved place applies. */
+  /* oxlint-disable vitest/max-expects -- Restored windows cover each way a saved place applies. */
   it('restores each window’s view and message for the Profile it was saved for (#3369)', async () => {
     expect.hasAssertions();
     const account = 'synthetic-product-account';
@@ -4504,6 +4504,12 @@ describe('mac windows of different Mail Profiles', () => {
       });
       const retired = { profile: 'retired', view: { mailbox: alex } };
       await windowPlaces.save(account, 'retired', retired);
+      // And one saved in a Profile that has since lost its last mailbox.
+      await windowPlaces.save(account, 'emptied', {
+        profile: 'work',
+        view: {},
+        selected: { mailbox: alex, id: 'INBOX:1:1' },
+      });
       // A relaunch's provider requests never answer here.
       // oxlint-disable-next-line promise/avoid-new -- Holds every IMAP session the relaunch opens.
       const unanswered = new Promise(() => {
@@ -4533,6 +4539,11 @@ describe('mac windows of different Mail Profiles', () => {
               windowId="other"
               profile="retired"
               place="retired"
+            />
+            <InboxWindow
+              windowId="emptied"
+              profile="work"
+              place="emptied"
             />
           </View>
         </WithWork>,
@@ -4568,6 +4579,12 @@ describe('mac windows of different Mail Profiles', () => {
       await expect(
         windowPlaces.read(account, 'retired'),
       ).resolves.toStrictEqual(retired);
+      // The emptied Profile's window has no message left to select.
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'emptied'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
       await app.unmount();
     } finally {
       jest.restoreAllMocks();

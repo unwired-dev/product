@@ -139,8 +139,9 @@ startAssistanceQualification(() => ({
 
 // A tapped New Mail Notification opens its message once Registration admits the shell; its Reply
 // then starts a reply as soon as the message's reader offers one. Open Draft on a typed reply's
-// notification opens that Draft in the composer.
-function OpenedNotifications() {
+// notification opens that Draft in the composer. Either ends restoring the scene's place before it
+// navigates, so the place never replaces it.
+function OpenedNotifications({ onTarget }: Readonly<{ onTarget: () => void }>) {
   const leave = useLeaveComposer();
   const registry = useCommandRegistry();
   const { close } = useCommandPalette();
@@ -156,6 +157,7 @@ function OpenedNotifications() {
         leave,
         open: (target, reply, current) => {
           closing.current();
+          onTarget();
           router.navigate({
             pathname: '/message/[id]',
             params: {
@@ -177,7 +179,7 @@ function OpenedNotifications() {
         },
       });
     }
-  }, [leave, registry]);
+  }, [leave, registry, onTarget]);
   useEffect(() => {
     let stopped = false;
     const stop = followOpenedDrafts((draft, profile) => {
@@ -187,6 +189,7 @@ function OpenedNotifications() {
           const profileId = stopped ? undefined : profile();
           if (profileId !== undefined) {
             closing.current();
+            onTarget();
             router.navigate({
               pathname: '/compose/[draft]',
               params: { draft, profileId },
@@ -199,7 +202,7 @@ function OpenedNotifications() {
       stopped = true;
       stop();
     };
-  }, [leave]);
+  }, [leave, onTarget]);
   return null;
 }
 
@@ -841,9 +844,12 @@ function MailShell({
 
 export default function RootLayout() {
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
-  // The launch restores the scene's place once, above the gate.
+  // The launch restores the scene's place once, above the gate. A notification, Draft or link
+  // opened meanwhile ends restoring at once, before its navigation lands.
   const [restoring, setRestoring] = useState(true);
+  const stillRestoring = useRef(true);
   const restored = useCallback(() => {
+    stillRestoring.current = false;
     setRestoring(false);
   }, []);
   const params = useGlobalSearchParams<{
@@ -862,12 +868,13 @@ export default function RootLayout() {
   useEffect(() => {
     // Router reuses params for identical URLs; a delivered link has no preceding account owner.
     const subscription = Linking.addEventListener('url', () => {
+      restored();
       setRouteAccount(undefined);
     });
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [restored]);
   const link =
     profileId === undefined && id !== undefined ? defaultProfile : profileId;
   return (
@@ -876,7 +883,7 @@ export default function RootLayout() {
       <RegistrationGate>
         <InboxProvider>
           <CommandPaletteProvider>
-            <OpenedNotifications />
+            <OpenedNotifications onTarget={restored} />
             {/* A message or Thread link from before Profiles names none and opens in the Default
                 Profile, which owns every mailbox it can name. */}
             <WindowProfileScope
@@ -892,6 +899,7 @@ export default function RootLayout() {
               link={link}>
               <RestoringMailShell
                 restoring={restoring}
+                stillRestoring={stillRestoring}
                 linked={link !== undefined}
                 onRestored={restored}
               />

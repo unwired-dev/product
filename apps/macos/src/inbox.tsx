@@ -1111,7 +1111,12 @@ export function Inbox({
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
   useEffect(() => {
-    if (onRestoredSelection !== undefined && !unlisted && shown.length > 0) {
+    // A Profile that lost its last mailbox lists nothing, so its restored message is gone too.
+    if (
+      onRestoredSelection !== undefined &&
+      !unlisted &&
+      (shown.length > 0 || connections.length === 0)
+    ) {
       onRestoredSelection(
         listed.some(
           ({ mailbox, message }) =>
@@ -1119,7 +1124,14 @@ export function Inbox({
         ),
       );
     }
-  }, [onRestoredSelection, unlisted, shown, listed, selected]);
+  }, [
+    onRestoredSelection,
+    unlisted,
+    shown,
+    connections.length,
+    listed,
+    selected,
+  ]);
   // A message chosen outside the Inbox names its folder, which its actions can take it out of.
   const selectionOf = (mailbox: string, id: string) => {
     const listedIn = folderOf(mailbox, id);

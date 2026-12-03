@@ -653,14 +653,14 @@ export function useOutboxView({
   const outbox = useProfileOutbox();
   const { t } = useLocalization();
   useOutboxAnnouncements(canCompose ? outbox : noOutbox);
-  const empty = outbox.length === 0;
   // Until its Drafts load, an Outbox restored with the scene is not known to be empty.
-  const loaded = useDrafts().kind === 'ready';
+  const emptied = useDrafts().kind === 'ready' && outbox.length === 0;
+  const empty = outbox.length === 0;
   useEffect(() => {
-    if (chosen && empty && loaded) {
+    if (chosen && emptied) {
       onEmptied();
     }
-  }, [chosen, empty, loaded, onEmptied]);
+  }, [chosen, emptied, onEmptied]);
   return chosen && canCompose && !empty && !searching
     ? {
         entries: outbox,

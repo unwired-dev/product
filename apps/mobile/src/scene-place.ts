@@ -1,15 +1,24 @@
 import type { WindowPlace } from '@private-email/mail-core/profile-windows';
+import type { RefObject } from 'react';
 
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import { listedFolder } from '@private-email/mail-core/mailboxes';
+import { createWindowPlaces } from '@private-email/mail-core/profile-windows';
 import { router } from 'expo-router';
 import { use, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { MailboxView } from './sidebar.tsx';
 
+import { native } from './host.ts';
 import { useMailboxes, useProfile } from './mailbox.tsx';
-import { windowPlaces } from './profile-choices.ts';
 import { AccountContext } from './registration-gate.tsx';
+
+// The scene's chosen view and selected message in each Mail Profile, which a relaunch shows again.
+export const windowPlaces = createWindowPlaces({
+  openWindowPlaces: () => native().openWindowPlaces(),
+  commitWindowPlaces: (owner, revision, document) =>
+    native().commitWindowPlaces(owner, revision, document),
+});
 
 // The app's one scene keeps a place in each Mail Profile, under that Profile's token.
 const sceneToken = (profile: string) => `scene\n${profile}`;
@@ -21,6 +30,9 @@ const sceneToken = (profile: string) => `scene\n${profile}`;
  *
  * @param {object} options When the launch restores.
  * @param {boolean} options.restoring Whether the launch has not yet restored.
+ * @param {object} options.stillRestoring Whether it still restores now: a
+ *   notification, Draft or link opened meanwhile ends it before the next
+ *   render.
  * @param {boolean} options.linked Whether the route targets a Profile or
  *   message.
  * @param {Function} options.onRestored Ends restoring for this launch.
@@ -28,9 +40,15 @@ const sceneToken = (profile: string) => `scene\n${profile}`;
  */
 export function useScenePlace({
   restoring,
+  stillRestoring,
   linked,
   onRestored,
-}: Readonly<{ restoring: boolean; linked: boolean; onRestored: () => void }>) {
+}: Readonly<{
+  restoring: boolean;
+  stillRestoring: Readonly<RefObject<boolean>>;
+  linked: boolean;
+  onRestored: () => void;
+}>) {
   const account = use(AccountContext)?.account ?? '';
   const profile = useProfile();
   const reads = restoring && !linked && account !== '';
@@ -48,7 +66,7 @@ export function useScenePlace({
     let current = true;
     const read = async () => {
       const place = await windowPlaces.read(account, sceneToken(profile));
-      if (!current) {
+      if (!current || !stillRestoring.current) {
         return;
       }
       if (place?.profile === profile && place.selected !== undefined) {
@@ -63,7 +81,7 @@ export function useScenePlace({
     return () => {
       current = false;
     };
-  }, [reads, account, profile]);
+  }, [reads, account, profile, stillRestoring]);
   const read = saved?.account === account && saved.profile === profile;
   const reading = reads && !read;
   useEffect(() => {
