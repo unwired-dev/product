@@ -269,7 +269,7 @@ final class UnwiredRegistration: RCTEventEmitter {
   @MainActor private static func launchMailCache() async throws -> PrivateInboxStore? {
     let cache = try? UnwiredPrivateInbox.store()
     if let cache {
-      try await Task.detached(priority: .userInitiated) { try cache.removeAttachments() }.value
+      try await cache.perform { try $0.removeAttachments() }
     }
     // Picked files an earlier process did not import have no Draft left to add them to.
     try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
@@ -1921,7 +1921,7 @@ extension UnwiredRegistration {
   ) {
     mailbox("openMailbox", resolve, reject: reject) {
       try await $0.prepareMailbox(connection)
-      return try $0.openMailbox(connection)
+      return try await $0.openMailbox(connection)
     }
   }
 
@@ -1931,7 +1931,7 @@ extension UnwiredRegistration {
     _ connection: String, resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
-    mailbox("openCachedMailbox", resolve, reject: reject) { try $0.openMailbox(connection) }
+    mailbox("openCachedMailbox", resolve, reject: reject) { try await $0.openMailbox(connection) }
   }
 
   // Resolves with each connection's `cache`, as `openMailbox` resolves, or the `code` it would

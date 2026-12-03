@@ -132,6 +132,18 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   func isProtectedDataAvailable() -> Bool { protectedDataAvailable() }
 
+  // File-locked work can wait for another process's lock and full sync, so callers run it on one
+  // serial queue, off the main actor and the cooperative pool.
+  static let queue = DispatchQueue(label: "dev.unwired.private-inbox", qos: .userInitiated)
+
+  func perform<Value: Sendable>(_ work: @escaping @Sendable (PrivateInboxStore) throws -> Value)
+    async throws -> Value
+  {
+    try await withCheckedThrowingContinuation { continuation in
+      Self.queue.async { continuation.resume(with: Result { try work(self) }) }
+    }
+  }
+
   private func requireProtectedData() throws {
     guard protectedDataAvailable() else { throw PrivateInboxError.locked }
   }
@@ -1336,6 +1348,15 @@ public final class PrivateInboxStore: @unchecked Sendable {
     }
   }
 
+  // A signal can interrupt the wait for another holder's lock; that wait is not a failure.
+  static func lockExclusively(
+    _ descriptor: Int32, _ lock: (Int32, Int32) -> Int32 = { flock($0, $1) }
+  ) -> Bool {
+    var result: Int32
+    repeat { result = lock(descriptor, LOCK_EX) } while result != 0 && errno == EINTR
+    return result == 0
+  }
+
   private func unlockedTransaction<T>(_ operation: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true,
@@ -1348,7 +1369,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       directory.appendingPathComponent("store.lock").path, O_CREAT | O_RDWR, 0o600)
     guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
     defer { close(descriptor) }
-    guard flock(descriptor, LOCK_EX) == 0 else { throw PrivateInboxError.unavailable }
+    guard Self.lockExclusively(descriptor) else { throw PrivateInboxError.unavailable }
     defer { flock(descriptor, LOCK_UN) }
     return try operation()
   }
