@@ -1739,7 +1739,15 @@ describe('mac window selection with the shared mock mailbox', () => {
     await choose('allInboxes', 'first');
     expect(allInboxes(first)).toBeSelected();
     expect(allInboxes(second)).not.toBeSelected();
-    // Edit › Search, Command-F, focuses that window's search field.
+    // Edit › Search, Command-F, focuses that window's search field, told apart by its query.
+    await fireEvent.changeText(
+      first.getByLabelText('Search senders and subjects'),
+      'first',
+    );
+    await fireEvent.changeText(
+      second.getByLabelText('Search senders and subjects'),
+      'second',
+    );
     const focus = jest.spyOn(TextInput.prototype, 'focus');
     try {
       await choose('search', 'other');
@@ -1748,7 +1756,10 @@ describe('mac window selection with the shared mock mailbox', () => {
       // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
       expect(focus).toHaveBeenCalledTimes(1);
       expect(focus.mock.contexts[0]).toMatchObject({
-        props: { accessibilityLabel: 'Search senders and subjects' },
+        props: {
+          accessibilityLabel: 'Search senders and subjects',
+          value: 'second',
+        },
       });
     } finally {
       focus.mockRestore();
