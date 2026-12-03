@@ -363,7 +363,7 @@ e519ba6304903b31e5e3d74c6d1a5fe9a96c745e. Published CLI binaries contain their
 own telemetry, so build the pinned source in Release with POSTHOG_API_TOKEN absent
 and a fresh target directory. `scripts/build-posthog-cli.zsh` is that recipe; it
 first installs Rust 1.100.0 into its temporary directory with rustup-init 1.29.3,
-checked against a pinned SHA-256:
+checked against a pinned SHA-256, then builds with that toolchain:
 
 ```sh
 cli_source=$(mktemp -d)/posthog
@@ -371,7 +371,7 @@ git clone --filter=blob:none --sparse --no-checkout https://github.com/PostHog/p
 git -C "$cli_source" sparse-checkout set cli
 git -C "$cli_source" checkout --detach e519ba6304903b31e5e3d74c6d1a5fe9a96c745e
 env -u POSTHOG_API_TOKEN CARGO_TARGET_DIR="$cli_source/cli-target" \
-  cargo build --release --locked --manifest-path "$cli_source/cli/Cargo.toml"
+  cargo +1.100.0 build --release --locked --manifest-path "$cli_source/cli/Cargo.toml"
 "$cli_source/cli-target/release/posthog-cli" --version
 ```
 
