@@ -3821,8 +3821,9 @@ describe('product registration', () => {
     ).toBeNull();
     // The system closing the alert without a choice dismisses it, so it opens again.
     const dismissed = await block();
-    await act(async () => {
-      await fireEvent(dismissed, 'accessibilityEscape');
+    const escape = dismissed.parent?.props.onAccessibilityEscape as () => void;
+    await act(() => {
+      escape();
     });
     expect(
       screen.queryByRole('header', { name: 'Block oliver@example.invalid?' }),
