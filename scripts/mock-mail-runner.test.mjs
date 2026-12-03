@@ -568,7 +568,6 @@ test('build selection resolves only explicit test scenarios and production keeps
     ['registration-removal', 'normal'],
     ['registration-draft-editor', 'normal'],
     ['registration-thread', 'normal'],
-    ['categorization-spike', 'sourceFile'],
     ['assistance-qualification', 'sourceFile'],
   ]);
   // Only the assistance qualification substitutes its corpus run for the empty default.
@@ -586,17 +585,6 @@ test('build selection resolves only explicit test scenarios and production keeps
     ['', 'normal'],
     ['registration-apple', 'normal'],
     ['registration-draft-editor', 'sourceFile'],
-  ]);
-  // Only the categorization spike substitutes its research page for the empty default.
-  expectResolutions('./categorization-spike.ts', 'macos', [
-    ['', 'normal'],
-    ['open-read-relaunch', 'normal'],
-    ['categorization-spike', 'sourceFile'],
-  ]);
-  expectResolutions('../src/categorization-spike.ts', 'ios', [
-    ['', 'normal'],
-    ['open-read-relaunch', 'normal'],
-    ['categorization-spike', 'sourceFile'],
   ]);
   // Registration scenarios answer the native vault from the synthetic layers.
   expectResolutions('@private-email/mail-core/synthetic-registration', 'ios', [

@@ -3098,7 +3098,7 @@ const templateId = () => {
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens and after it saves one, and saving the Draft as `getDraft` gives it, when
 // chosen, as a new template under the name asked for. The Draft itself does not change.
-function useTemplateItems({
+export function useTemplateItems({
   connection,
   getDraft,
   onInsert,

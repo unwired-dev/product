@@ -242,11 +242,7 @@ original as an older version, follows **Show Latest**, and captures each supplie
 walkthrough failure. CI
 does not run this scenario; it is local native evidence for the Mac, iPhone and iPad
 in Light and Dark.
-The Mac, iPhone and iPad `categorization-spike` builds reuse the `open-read-relaunch`
-mailbox and add the [DeBERTa categorization spike](categorization-spike.md) page to
-the empty reader; iPhone opens on it. They have no native journey; their evidence
-comes from the page and the Swift package's golden tests.
-The `assistance-qualification` build also reuses the `open-read-relaunch` mailbox, but
+The `assistance-qualification` build reuses the `open-read-relaunch` mailbox, but
 compiles Apple's model and Translation into its native binding and runs the
 [assistance qualification](assistance-qualification.md) corpus at launch. It has no
 native journey; its evidence is the corpus run's JSON lines.
