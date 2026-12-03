@@ -56,7 +56,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.s,
   },
-  regularHeaderLeading: { flexBasis: '50%' },
+  // A minimum rather than a 50% basis: Yoga keeps a resolved basis after the style changes, so
+  // narrowing the window to compact width kept the regular width's half and pushed Send out (#2924).
+  regularHeaderLeading: { minWidth: '50%' },
   headerTrailing: {
     flexDirection: 'row',
     alignItems: 'center',
