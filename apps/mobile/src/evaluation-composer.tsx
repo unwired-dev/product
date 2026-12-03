@@ -1081,6 +1081,10 @@ function EvaluationEditor({
     if (!changes) {
       return closed;
     }
+    // An editor that went away while the page froze asks nothing.
+    if (!mounted.current) {
+      return false;
+    }
     // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
     const answer = await new Promise<'save' | 'delete' | undefined>(
       (resolve) => {
