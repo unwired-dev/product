@@ -856,22 +856,37 @@ export function InboxWindow({
   const { launch, launched } = useLaunch(draft, profile);
   const { restoring, restored } = usePlaceRestore();
   // Above the gate, so contents remounted after a lock or a Profile switch never take it again.
-  // The link belongs to the Product Account signed in when it arrived, if any: after that account
-  // signs out it is dropped rather than given to the next one.
-  const waitingLink = useRef(
+  // The link belongs to the Startup Profile of the first Product Account signed in when it arrived
+  // or afterwards, as by cold-launch restoration: that account's signing out, or choosing another
+  // Profile in the window, drops it rather than giving it to another.
+  const waitingLink = useRef<{ owner: string | undefined } | undefined>(
     mailLink === true ? { owner: accountOwner() } : undefined,
+  );
+  useEffect(
+    () =>
+      registration.subscribe(() => {
+        const waiting = waitingLink.current;
+        const current = accountOwner();
+        if (waiting?.owner === undefined) {
+          waitingLink.current = waiting && { owner: current };
+        } else if (current !== waiting.owner) {
+          waitingLink.current = undefined;
+        }
+      }),
+    [],
   );
   const takeLink = useCallback(async () => {
     const waiting = waitingLink.current;
     waitingLink.current = undefined;
-    const link =
-      waiting === undefined
-        ? undefined
-        : await windowHost()?.takeMailLink(`inbox-window-${windowId}`);
-    return waiting?.owner === undefined || waiting.owner === accountOwner()
-      ? (link ?? undefined)
-      : undefined;
+    return waiting === undefined
+      ? undefined
+      : ((await windowHost()?.takeMailLink(`inbox-window-${windowId}`)) ??
+          undefined);
   }, [windowId]);
+  const choose = useCallback((next: ProfileChoice) => {
+    waitingLink.current = undefined;
+    setChoice(next);
+  }, []);
   // The window's Command Palette stays above the gate, so the account page keeps it.
   return (
     <CommandPaletteProvider
@@ -891,7 +906,7 @@ export function InboxWindow({
             onLaunched={launched}
             choice={choice}
             savedChoices={savedChoices}
-            onChoose={setChoice}
+            onChoose={choose}
           />
         </RegistrationGate>
       </MailLinkContext>

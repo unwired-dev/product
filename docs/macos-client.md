@@ -249,7 +249,8 @@ of the Startup Profile, whose New Message starts a Draft from the
 Subject and Body; other fields, such as `from`, are ignored, and nothing is
 sent ([#1943](https://github.com/unwired-dev/product/issues/1943)). The link
 waits in that window's memory until New Message is available; if the Product
-Account signed in when it arrived signs out first, it is dropped.
+Account it arrived for signs out first, or another Profile is chosen in that
+window, it is dropped.
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.

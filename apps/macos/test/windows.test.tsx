@@ -4795,15 +4795,46 @@ describe('mac windows of different Mail Profiles', () => {
     }
   });
 
-  it('drops a waiting mailto link when its Product Account signs out (#3438)', async () => {
+  type Leave = (
+    app: Awaited<ReturnType<typeof render>>,
+    store: Registration,
+    recoveryKey: string | undefined,
+  ) => Promise<void>;
+  // Another Product Account signs in, or the window shows another Profile, before Drafts load.
+  const signOut: Leave = async (app, store, recoveryKey) => {
+    await act(async () => {
+      await store.signOut();
+      await store.register('apple');
+      await store.addMailbox();
+      ok(recoveryKey !== undefined);
+      await store.confirmRecoveryKey(recoveryKey.slice(-4));
+    });
+    await fireEvent.press(
+      await app.findByRole('button', { name: 'Open Inbox' }),
+    );
+  };
+
+  const chooseAnother: Leave = async (app) => {
+    await chooseProfile(app.getByLabelText('Profile, Work'), 'Primary Profile');
+  };
+
+  it.each([
+    ['its Product Account signs out', signOut],
+    ['another Profile is chosen in its window', chooseAnother],
+  ])('drops a waiting mailto link when %s (#3438)', async (_, leave) => {
     expect.hasAssertions();
-    const { vault, work, device } = await createTwoProfileRegistration();
+    const {
+      vault,
+      work,
+      device,
+      registration: previous,
+    } = await createTwoProfileRegistration();
+    // A cold launch: the window opens before the registration restores.
     const store = createRegistration({
       ...vault,
       registration: () => vault.registration(),
     });
-    await store.restore();
-    const { snapshot } = store.getSnapshot();
+    const { snapshot } = previous.getSnapshot();
     ok(snapshot.kind !== 'signed-out');
     const owner = snapshot.productAccountId;
     const backend = createSyntheticDrafts(() => signedInAccount(store)).native;
@@ -4852,18 +4883,11 @@ describe('mac windows of different Mail Profiles', () => {
           />
         </MailboxesContext>,
       );
-      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
       await act(async () => {
-        await store.signOut();
-        await store.register('apple');
-        await store.addMailbox();
-        const key = device.productSync.vault?.recoveryKey;
-        ok(key !== undefined);
-        await store.confirmRecoveryKey(key.slice(-4));
+        await store.restore();
       });
-      const next = store.getSnapshot().snapshot;
-      ok(next.kind !== 'signed-out');
-      expect(next.productAccountId).not.toBe(owner);
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      await leave(app, store, device.productSync.vault?.recoveryKey);
       await act(async () => {
         release();
         await drafts.load();
