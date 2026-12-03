@@ -80,7 +80,8 @@ type ApnsRecipient = Readonly<{
 }>;
 
 const gmailPushVerificationSignalLifetimeMs = 10 * 60 * 1000;
-const apnsTokenMaximumLength = 256;
+// APNs device tokens are hex; the relay keeps them lowercase and at most 256 digits.
+const apnsTokenPattern = /^[0-9a-f]{1,256}$/u;
 const devicePushRouteInactivityLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const devicePushRouteReconciliationBatchSize = 10;
 const devicePushTokenCleanupBatchSize = 10;
@@ -1223,12 +1224,10 @@ export const registerDevice = mutation({
     apnsToken: v.string(),
     trustedDeviceId: v.id('trustedDevices'),
   },
-  handler: async (ctx, args) => {
-    if (args.apnsToken.length === 0) {
-      throw new Error('APNs token required');
-    }
-    if (args.apnsToken.length > apnsTokenMaximumLength) {
-      throw new Error('APNs token exceeds maximum length');
+  handler: async (ctx, request) => {
+    const args = { ...request, apnsToken: request.apnsToken.toLowerCase() };
+    if (!apnsTokenPattern.test(args.apnsToken)) {
+      throw new Error('APNs token must be 1 to 256 hexadecimal digits');
     }
 
     const device = await registeredTrustedDevice(

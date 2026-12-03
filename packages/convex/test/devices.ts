@@ -40,6 +40,11 @@ export function deviceEncryptionPublicKey(installation: string): string {
   return createHash('sha256').update(installation).digest('base64');
 }
 
+// An APNs device token as the native hosts send it, 64 lowercase hex digits, named by a label.
+export function apnsToken(label: string): string {
+  return createHash('sha256').update(label).digest('hex');
+}
+
 // Connects a device that the account has already admitted. A device after the account's first
 // would wait as a Pending Device; for tests whose subject is not admission, its approval is stood
 // in for by storing the Trusted Device that a confirmed approval at the newest epoch creates.

@@ -9,12 +9,15 @@ import type { Doc, Id } from '../convex/_generated/dataModel.js';
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
 import {
+  apnsToken,
   connectTrusted,
   deviceEncryptionPublicKey,
   recoveryVerifier,
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
+
+const apnsResponse = vi.hoisted(() => ({ body: '', status: 500 }));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- This partial transport fake exercises an individual APNs rejection.
 vi.mock('node:http2', async () => {
@@ -35,8 +38,13 @@ vi.mock('node:http2', async () => {
             },
             end() {
               queueMicrotask(() => {
-                request.emit('response', { ':status': 500 });
-                setImmediate(() => request.emit('end'));
+                request.emit('response', { ':status': apnsResponse.status });
+                setImmediate(() => {
+                  if (apnsResponse.body.length > 0) {
+                    request.emit('data', apnsResponse.body);
+                  }
+                  request.emit('end');
+                });
               });
             },
             setEncoding() {
@@ -325,7 +333,7 @@ describe('scheduled Send admission', () => {
     const { asUser, device, payload, t } = await fixture();
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'scheduled-send-token',
+      apnsToken: apnsToken('scheduled-send-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     await asUser.mutation(api.scheduledSend.registerDeliveryCapability, {
@@ -388,7 +396,7 @@ describe('scheduled Send admission', () => {
     const { asUser, device, schedule, t } = await claimFixture();
     await asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'scheduled-send-token',
+      apnsToken: apnsToken('scheduled-send-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
     const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -422,17 +430,75 @@ describe('scheduled Send admission', () => {
     }
   });
 
+  it.each([
+    {
+      apnsToken: undefined,
+      reason: 'BadDeviceToken',
+      retried: false,
+    },
+    {
+      apnsToken: apnsToken('scheduled-send-token'),
+      reason: 'IdleTimeout',
+      retried: true,
+    },
+  ])(
+    'retries a wakeup refused with APNs 400 $reason only while the token may still be valid',
+    async (rejection) => {
+      expect.assertions(3);
+      const errors = vi.spyOn(console, 'error').mockReturnValue();
+      const { asUser, device, schedule, t } = await claimFixture();
+      await asUser.mutation(api.pushRelay.registerDevice, {
+        apnsEnvironment: 'sandbox',
+        apnsToken: apnsToken('scheduled-send-token'),
+        trustedDeviceId: device.trustedDeviceId,
+      });
+      const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      vi.stubEnv('APNS_KEY_ID', 'key-id');
+      vi.stubEnv('APNS_TEAM_ID', 'team-id');
+      vi.stubEnv(
+        'APNS_PRIVATE_KEY',
+        privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+      );
+      vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+      apnsResponse.body = JSON.stringify({ reason: rejection.reason });
+      apnsResponse.status = 400;
+      try {
+        await t.action(internal.apns.deliverScheduledSendWakeup, {
+          revision: 1,
+          scheduleDocumentId: schedule._id,
+        });
+        const [attempted, rejectedDevice] = await t.run(async (ctx) =>
+          Promise.all([
+            ctx.db.get('scheduledSends', schedule._id),
+            ctx.db.get('trustedDevices', device.trustedDeviceId),
+          ]),
+        );
+
+        expect(attempted?.state).toBe('active');
+        expect(attempted?.scheduledFunctionId !== undefined).toBe(
+          rejection.retried,
+        );
+        expect(rejectedDevice?.apnsToken).toBe(rejection.apnsToken);
+      } finally {
+        apnsResponse.body = '';
+        apnsResponse.status = 500;
+        vi.unstubAllEnvs();
+        errors.mockRestore();
+      }
+    },
+  );
+
   it('stops wakeup pagination at the requested device limit', async () => {
     expect.assertions(4);
     const fixture = await claimFixture();
     await fixture.asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'origin-token',
+      apnsToken: apnsToken('origin-token'),
       trustedDeviceId: fixture.device.trustedDeviceId,
     });
     await fixture.asUser.mutation(api.pushRelay.registerDevice, {
       apnsEnvironment: 'sandbox',
-      apnsToken: 'second-token',
+      apnsToken: apnsToken('second-token'),
       trustedDeviceId: fixture.secondDevice.trustedDeviceId,
     });
 
