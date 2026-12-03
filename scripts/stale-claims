@@ -31,8 +31,10 @@ branch_date() {
 for issue in $issues; do
   comments=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp | jq -c '[.[][] | {body, created_at}]')
   # Active claims as {owner: claim date}, read like scripts/issue-claim reads them.
+  # A marker whose owner is not JSON naming a branch is skipped.
   claims=$(jq -c 'reduce (.[] | .created_at as $at | .body
-      | capture("<!-- issue-(?<kind>claim|release) (?<owner>\\{.*?\\}) -->"; "g") | .at = $at) as $m
+      | capture("<!-- issue-(?<kind>claim|release) (?<owner>\\{.*?\\}) -->"; "g")
+      | select([.owner | fromjson? | .branch? | strings] != []) | .at = $at) as $m
     ({}; if $m.kind == "claim" then .[$m.owner] = $m.at else del(.[$m.owner]) end)' <<<"$comments")
   labelled=$(gh api "repos/$repo/issues/$issue/events" --paginate --slurp |
     jq -c '[.[][] | select(.event == "labeled" and .label.name == "in progress") | .created_at]')
