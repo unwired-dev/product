@@ -2771,6 +2771,32 @@ interface Walked extends Omit<SanitizedHtml, 'document'> {
   readonly emitted: ReadonlyMap<Element, ReadonlyMap<string, string>>;
 }
 
+// WebKit's HTML parser nests at most this many elements (its `maximumHTMLParserDOMTreeDepth`) and
+// attaches deeper ones elsewhere, which could move kept text out of a hidden or quoted box (#3329).
+const webKitDepth = 512;
+// An element nested past WebKit's parser depth, with html at 1, becomes a space before the
+// recursive passes below, so they stay within the call stack and the words around it stay apart;
+// every kept node keeps its ancestors and order.
+const pruneDepth = (root: Element) => {
+  const pending: Array<readonly [Element, number]> = [[root, 1]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [element, depth] = next;
+    if (depth === webKitDepth) {
+      element.childNodes = element.childNodes.map((node) =>
+        isElement(node)
+          ? { ...defaultTreeAdapter.createTextNode(' '), parentNode: element }
+          : node,
+      );
+    } else {
+      for (const child of element.childNodes) {
+        if (isElement(child)) {
+          pending.push([child, depth + 1]);
+        }
+      }
+    }
+  }
+};
+
 function walk(
   body: Element | undefined,
   { images, preserveImages, remote, omitQuoted }: SanitizeOptions,
@@ -2788,6 +2814,15 @@ function walk(
   const links: BodyLink[] = [];
   let hidesImages = false;
   let output = '';
+  // Elements open in the output, with html and body. WebKit attaches one past `webKitDepth`
+  // elsewhere, out of its hidden or quoted ancestors (#3329).
+  let depth = 2;
+  const fits = (levels: number) => depth + levels <= webKitDepth;
+  const nestedChildren = (levels: number, parent: Element) => {
+    depth += levels;
+    children(parent);
+    depth -= levels;
+  };
   const emitted = new Map<Element, ReadonlyMap<string, string>>();
   const attributesOf = (node: Element, style: FilteredStyle) => {
     const shown = emittedStyle(node, style);
@@ -2937,7 +2972,10 @@ function walk(
     if (link !== undefined && visibleNow() && hasVisibleText(normalized)) {
       link.visible = true;
     }
-    output += breakableText(normalized, fewestGlyphs(node));
+    // Break hints add up to two levels; at the limit the text stays without them.
+    output += fits(2)
+      ? breakableText(normalized, fewestGlyphs(node))
+      : escapeText(normalized);
   };
 
   // Descriptions stay in the readable fallback. Only placeholder descriptions are painted;
@@ -3084,7 +3122,7 @@ function walk(
       links.length >= messageLinkLimit
     ) {
       output += `<span${attributesOf(element, style)}>`;
-      children(element);
+      nestedChildren(1, element);
       output += '</span>';
       return;
     }
@@ -3093,14 +3131,15 @@ function walk(
     // A link is offered only when something visible is rendered inside it.
     link = { href, text: '', description: '', visible: false };
     const opened = link;
-    children(element);
+    // A separate underline preserves the anchor's sender decoration, including `inherit`.
+    const underline = style.retained.has('text-decoration') && fits(2);
+    nestedChildren(underline ? 2 : 1, element);
     link = undefined;
     if (!opened.visible) {
       output = `${before}<span${attributesOf(element, style)}>${output}</span>`;
       return;
     }
-    // A separate underline preserves the anchor's sender decoration, including `inherit`.
-    const content = style.retained.has('text-decoration')
+    const content = underline
       ? `<span class="link-underline">${output}</span>`
       : output;
     output = `${before}<a${attributesOf(element, style)} href="${messageLinkHref(links.length)}" rel="noreferrer noopener">${content}</a>`;
@@ -3132,10 +3171,11 @@ function walk(
     // A link's underline does not reach into inline blocks, such as newsletter buttons.
     const underline =
       link !== undefined &&
-      style.retained.get('display')?.toLowerCase() === 'inline-block';
+      style.retained.get('display')?.toLowerCase() === 'inline-block' &&
+      fits(2);
     output += underline ? '<span class="link-underline">' : '';
     marker(name);
-    children(node);
+    nestedChildren(underline ? 2 : 1, node);
     output += underline ? '</span>' : '';
     if (link !== undefined && visibleContent === content) {
       // Empty boxes can accumulate thousands of pixels with individually ordinary sizes.
@@ -3381,6 +3421,12 @@ function walk(
     if (droppedColumnGroup(node)) {
       return;
     }
+    if (!fits(1)) {
+      // Past WebKit's parser depth an element is a space, which keeps the words around it apart.
+      output += ' ';
+      addReadableText(' ', false);
+      return;
+    }
     if (name === 'table') {
       collapseCells(node, style);
     }
@@ -3534,49 +3580,22 @@ const responsiveLayout = (
   };
 };
 
-// WebKit's HTML parser nests at most this many elements (its `maximumHTMLParserDOMTreeDepth`) and
-// attaches deeper ones elsewhere, which could move kept text out of a hidden or quoted box (#3329).
-const webKitDepth = 512;
-// The depth of the deepest element under `root`, with html at 1. An element nested past `limit` is
-// replaced by a space, so the recursive passes below stay within the call stack and the words
-// around it stay apart; every kept node keeps its ancestors and order.
-const deepest = (root: Element, limit = Infinity) => {
-  let max = 0;
-  const pending: Array<readonly [Element, number]> = [[root, 1]];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    const [element, depth] = next;
-    max = Math.max(max, depth);
-    if (depth === limit) {
-      element.childNodes = element.childNodes.map((node) =>
-        isElement(node)
-          ? { ...defaultTreeAdapter.createTextNode(' '), parentNode: element }
-          : node,
-      );
-    } else {
-      for (const child of element.childNodes) {
-        if (isElement(child)) {
-          pending.push([child, depth + 1]);
-        }
-      }
-    }
-  }
-  return max;
-};
-
-const sanitizeWithin = (
+// Turns untrusted HTML into a passive document: allowlisted elements, attributes, CSS and URLs,
+// sender colors removed, remote images replaced by non-loading placeholders, and only admitted
+// inline images shown, as `data:` sources the app generated from validated bytes.
+export function sanitizeHtml(
   html: string,
-  images: ReadonlyMap<string, InlineImage>,
+  images: ReadonlyMap<string, InlineImage> = new Map(),
   {
     preserveImages = false,
     remote = new Map(),
     omitQuoted = false,
-    limit,
-  }: Partial<Omit<SanitizeOptions, 'images'>> & Readonly<{ limit: number }>,
-): SanitizedHtml => {
+  }: Partial<Omit<SanitizeOptions, 'images'>> = {},
+): SanitizedHtml {
   const document = parse(html);
   const root = document.childNodes.find(isElement);
   if (root !== undefined) {
-    deepest(root, limit);
+    pruneDepth(root);
   }
   const body = root?.childNodes.find(
     (node): node is Element => isElement(node) && node.tagName === 'body',
@@ -3607,25 +3626,4 @@ const sanitizeWithin = (
       `<style>${readerStyle}${media}${buttonStyle}</style></head><body>${output}</body></html>`,
     ...walked,
   };
-};
-
-// Turns untrusted HTML into a passive document: allowlisted elements, attributes, CSS and URLs,
-// sender colors removed, remote images replaced by non-loading placeholders, and only admitted
-// inline images shown, as `data:` sources the app generated from validated bytes.
-export function sanitizeHtml(
-  html: string,
-  images: ReadonlyMap<string, InlineImage> = new Map(),
-  options: Partial<Omit<SanitizeOptions, 'images'>> = {},
-): SanitizedHtml {
-  // A kept element can emit more than one, so a deep message is sanitized again with fewer levels
-  // until WebKit nests what it emits as written.
-  for (let limit = webKitDepth; ;) {
-    const sanitized = sanitizeWithin(html, images, { ...options, limit });
-    const emitted = parse(sanitized.document).childNodes.find(isElement);
-    const depth = emitted === undefined ? 0 : deepest(emitted);
-    if (depth <= webKitDepth || limit <= 2) {
-      return sanitized;
-    }
-    limit = Math.min(limit - 1, Math.floor((limit * webKitDepth) / depth));
-  }
 }

@@ -434,13 +434,32 @@ describe('rich-reader review regressions', () => {
 
   it('emits no deeper nesting than WebKit parses as written', () => {
     expect.hasAssertions();
-    // Each inline block in a link adds an underline span; WebKit would attach elements past 512
-    // levels elsewhere, out of the hidden box (#3329).
-    const { document } = sanitizeHtml(
-      `<a href="https://x.example">${'<span style="display:inline-block">'.repeat(300)}<span style="visibility:hidden">Secret</span></a>`,
-    );
-    expect(elementDepth(document)).toBeLessThanOrEqual(512);
-    expect(document).not.toContain('Secret');
+    // Inline blocks in a link add underline spans and long URLs add break hints; WebKit would
+    // attach elements past 512 levels elsewhere, out of the hidden box (#3329).
+    const inlineBlocks = (count: number, content: string) =>
+      `<a href="https://x.example">${'<span style="display:inline-block">'.repeat(count)}${content}</a>`;
+    const url = 'https://example.com/a/very/long/path/with/many/segments';
+    expect(
+      [
+        inlineBlocks(300, '<span style="visibility:hidden">Secret</span>'),
+        inlineBlocks(255, 'Linked'),
+        `${'<div>'.repeat(510)}${url}`,
+      ].map((html) => {
+        const { document, readable } = sanitizeHtml(html);
+        return [
+          elementDepth(document) <= 512,
+          document.includes('Secret'),
+          readable.paragraphs
+            .flat()
+            .map(({ text }) => text)
+            .join(''),
+        ];
+      }),
+    ).toStrictEqual([
+      [true, false, ''],
+      [true, false, 'Linked'],
+      [true, false, url],
+    ]);
   });
 
   it('keeps the blocked-image notice when rich HTML has a retained plain alternative', async () => {
