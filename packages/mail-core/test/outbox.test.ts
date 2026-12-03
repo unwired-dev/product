@@ -259,6 +259,23 @@ describe('sending a Draft through the Outbox', () => {
     sending.outbox.dispose();
   });
 
+  it('writes a full-length MIME boundary when the random value is short', async () => {
+    expect.hasAssertions();
+    let phone: Device | undefined = undefined;
+    const { server, gmail } = sharedAccount(() => phone);
+    const sending = await sender(server, gmail, 'phone');
+    phone = sending;
+    const id = await addressed(sending);
+    // 0.5 is "0.i" in base 36: a boundary sliced from it would be one character long.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    await sending.outbox.send(() => sending.draft(id));
+    random.mockRestore();
+    later(undoSendWindow);
+    await sending.outbox.process();
+    expect(gmail.sends[0]?.raw).toContain('boundary="=_iiiiiiiiiiii_');
+    sending.outbox.dispose();
+  });
+
   it('returns the same usable Draft with Undo before anything is claimed or sent', async () => {
     expect.hasAssertions();
     let phone: Device | undefined = undefined;
@@ -967,6 +984,24 @@ describe('sending a Draft through the Outbox', () => {
     await expect(
       send({ ...draft, to: [{ address: 'žofie@example.invalid' }] }),
     ).resolves.toBe('addresses');
+    // An address carries no whitespace, controls or syntax that would delimit or quote another.
+    for (const address of [
+      'sam@example.invalid, jo@example.invalid',
+      'sam@example.invalid,jo@example.invalid',
+      'sam@example.invalid;jo@example.invalid',
+      'sam@example.invalid>',
+      '"sam"@example.invalid',
+      'sam@example.invalid\njo@example.invalid',
+      'sam\u0007@example.invalid',
+      'sam@jo@example.invalid',
+    ]) {
+      await expect(send({ ...draft, to: [{ address }] })).resolves.toBe(
+        'addresses',
+      );
+      await expect(send({ ...draft, from: address })).resolves.toBe(
+        'addresses',
+      );
+    }
     await expect(
       send({ ...draft, connection: 'connection-gone' }),
     ).resolves.toBe('sender');

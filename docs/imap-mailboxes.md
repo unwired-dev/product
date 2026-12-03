@@ -113,7 +113,10 @@ Every IMAP server uses port 993. On 14 November 2026 each endpoint completed a T
 handshake whose certificate verified for its host name.
 
 **Connect** logs in to IMAP, then to SMTP on its own, and adds or repairs the connection
-only when both accept. Native code owns password custody. Passwords are supplied only
+only when both accept. The address must be one SMTP can carry as its envelope sender,
+as the [Outbox](outbox.md) requires of every address it sends to or from; the form stays
+incomplete otherwise, and native code refuses it again before connecting and before each
+submission. Native code owns password custody. Passwords are supplied only
 when connecting or repairing a connection; they are never returned to JavaScript or
 sent to Convex, Private Sync or Google. Hosts may receive the address and reviewed
 endpoints, without passwords.
@@ -173,6 +176,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
 - A message is identified by its folder, UIDVALIDITY and UID together. A new
   UIDVALIDITY lists the folder again; nothing read under the earlier one is reused.
   A server that omits UIDVALIDITY or reports zero is refused before message reads;
+  native code refuses a read that names an empty folder, a folder name with a control
+  character, or a zero UIDVALIDITY or UID before it reaches the server;
   the encrypted cache also refuses that unestablished identity.
   An unreadable cache document stays intact and shows an unavailable Inbox;
   synchronization does not replace it with an empty listing.

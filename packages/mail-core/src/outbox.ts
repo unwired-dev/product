@@ -35,6 +35,7 @@ import {
   graphMessageLimit,
   messageIdOf,
   outgoingMessage,
+  randomBoundary,
   sendableAddress,
 } from './outgoing-message.ts';
 import { mailboxesOf } from './registration-snapshot.ts';
@@ -269,7 +270,7 @@ const limitOf = (provider: MailProvider | undefined) =>
 // Outlook draft that its files are attached to; its size stays the whole message's.
 const messageOf = (draft: Draft, provider: MailProvider | undefined) => {
   const date = Date.now();
-  const boundary = Math.random().toString(36).slice(2, 14);
+  const boundary = randomBoundary();
   const options = {
     date,
     boundary,

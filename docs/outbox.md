@@ -98,7 +98,9 @@ it.
   - has no recipient;
   - has text that is not a valid address;
   - has a sender or recipient address that is not plain ASCII, which native code
-    cannot send;
+    cannot send, or that is not a single plain address: one `@`, and no space,
+    control character, comma, semicolon, colon, quote, backslash, angle bracket,
+    parenthesis or square bracket;
   - sends from a mailbox that cannot send, or whose address changed since the Draft
     chose it;
   - has a file that is still importing, failed, or does not verify on this device;

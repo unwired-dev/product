@@ -136,11 +136,13 @@ extension RegistrationStore {
     return (smtp, connection.smtpCredential.map { String(decoding: $0, as: UTF8.self) } ?? password)
   }
 
-  // An envelope address SMTP can carry: ASCII, one `@`, no spaces, brackets or controls.
-  private nonisolated static func envelopeAddress(_ address: String) -> Bool {
-    address.count <= 320
-      && address.range(of: "^[!-~]+@[!-~]+$", options: .regularExpression) != nil
-      && !address.contains(where: { "<>()[],;:\\\"".contains($0) })
+  // An envelope address SMTP can carry: printable ASCII with one `@`, and no spaces, controls or
+  // characters that delimit or quote addresses. TypeScript's sendableAddress is the same check.
+  nonisolated static func envelopeAddress(_ address: String) -> Bool {
+    address.utf8.count <= 320
+      && address.range(of: #"\A[!-~]+\z"#, options: .regularExpression) != nil
+      && address.range(
+        of: #"\A[^@<>()\[\]\\,;:"]+@[^@<>()\[\]\\,;:"]+\z"#, options: .regularExpression) != nil
   }
 
   // Submits a message TypeScript composed, without its Bcc field, from the connection's address to
@@ -151,7 +153,8 @@ extension RegistrationStore {
     generation: String
   ) async throws -> [String: Any] {
     let product = try mailboxAccount(id)
-    guard (1...1_000).contains(recipients.count), recipients.allSatisfy(Self.envelopeAddress)
+    guard (1...1_000).contains(recipients.count), recipients.allSatisfy(Self.envelopeAddress),
+      Self.envelopeAddress(address)
     else { throw RegistrationError.unavailable }
     let message = try await outgoingMessage(segments: segments, owner: product.productAccountId)
     guard mailboxGeneration(id).uuidString == generation else {

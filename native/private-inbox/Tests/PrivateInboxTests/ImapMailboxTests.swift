@@ -248,6 +248,19 @@ extension PrivateInboxTests {
     }
     #expect(try store.saved().connections.isEmpty)
     imap.failure = nil
+    // An address SMTP could not carry as its envelope sender reaches no server.
+    let attempts = imap.requests().count
+    for address in [
+      "alex@example.invalid, sam@example.invalid", "\"alex\"@example.invalid",
+      "<alex@example.invalid>", "alex@example.invalid\n", "alex\u{7}@example.invalid",
+    ] {
+      await #expect(throws: RegistrationError.unavailable) {
+        _ = try await store.connectImap(
+          address: address, account: account, password: "app-password", smtp: smtp,
+          smtpPassword: nil)
+      }
+    }
+    #expect(imap.requests().count == attempts)
     let reply = try await store.connectImap(
       address: "alex@example.invalid", account: account, password: "app-password", smtp: smtp,
       smtpPassword: nil)
@@ -311,11 +324,28 @@ extension PrivateInboxTests {
       folder: "INBOX", for: .text("Synthetic"), newest: 50)
     #expect(matches["uidValidity"] as? Double == 7 && matches["uids"] as? [Double] == [11])
     #expect(matches["total"] as? Double == 2)
+    // A folder name carries no control characters.
+    await #expect(throws: RegistrationError.unavailable) {
+      _ = try await store.imapExamine(
+        connection: id, address: "alex@example.invalid", generation: generation, session: session,
+        folder: "INBOX\u{1B}")
+    }
     store.imapClose(connection: id, session: session)
     let message = try await store.imapMessage(
       connection: id, address: "alex@example.invalid", generation: generation, folder: "INBOX",
       uidValidity: 7, uid: 11)
     #expect(message["data"] as? String == Data("Subject: Synthetic\r\n\r\nBody".utf8).base64EncodedString())
+    // A fetch names a folder without control characters and positive identifiers.
+    for (folder, uidValidity, uid) in [
+      ("INBOX\r\nA1 LOGOUT", UInt32(7), UInt32(11)), ("INBOX\u{0}", 7, 11), ("", 7, 11),
+      ("INBOX", 0, 11), ("INBOX", 7, 0),
+    ] {
+      await #expect(throws: RegistrationError.unavailable) {
+        _ = try await store.imapMessage(
+          connection: id, address: "alex@example.invalid", generation: generation,
+          folder: folder, uidValidity: uidValidity, uid: uid)
+      }
+    }
     let headers = try await store.imapHeaders(
       connection: id, address: "alex@example.invalid", generation: generation, folder: "INBOX",
       uidValidity: 7, uids: [11])

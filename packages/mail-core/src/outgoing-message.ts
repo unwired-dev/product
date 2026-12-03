@@ -116,13 +116,18 @@ const quotedName = (name: string) =>
   printable.test(name) && name.length <= 60
     ? `"${name.replaceAll(/["\\]/gu, String.raw`\$&`)}"`
     : encodedWords(name).join(`${crlf} `);
-// An address or message identifier in a header is printable ASCII without spaces; native code
-// sends ASCII text only.
+// A message identifier in a header is printable ASCII without spaces; native code sends ASCII
+// text only.
+const visible = /^[\u0021-\u007E]+$/u;
+// An address is a printable ASCII addr-spec with one `@` and none of the characters that delimit
+// or quote addresses in a header, the same check native SMTP applies to its envelope.
 export const sendableAddress = (address: string) =>
-  /^[\u0021-\u007E]+$/u.test(address);
+  address.length <= 320 &&
+  visible.test(address) &&
+  /^[^@<>()[\]\\,;:"]+@[^@<>()[\]\\,;:"]+$/u.test(address);
 // Received identifiers that are not printable ASCII are left out of the reply's headers.
 const messageIds = (ids: readonly string[]) =>
-  ids.map(headerText).filter(sendableAddress);
+  ids.map(headerText).filter((id) => visible.test(id));
 
 const mailbox = ({ name, address }: Recipient) => {
   const shown = name === undefined ? '' : headerText(name);
@@ -587,6 +592,12 @@ export const withoutBcc = (
     ...rest,
   ];
 };
+
+// A random MIME boundary of 12 base-36 characters, never shorter.
+export const randomBoundary = () =>
+  Array.from({ length: 12 }, () =>
+    Math.floor(Math.random() * 36).toString(36),
+  ).join('');
 
 // The Message-ID `outgoingMessage` wrote, without angle brackets, which identifies the message's
 // copy in Microsoft's Sent Items.

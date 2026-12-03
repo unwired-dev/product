@@ -17,7 +17,11 @@ import type { MailProvider } from './registration-snapshot.ts';
 
 import { imapPresetOf } from './imap-setup.ts';
 import { listedMessage } from './inbox-store.ts';
-import { boundaryOf, outgoingMessage } from './outgoing-message.ts';
+import {
+  boundaryOf,
+  outgoingMessage,
+  randomBoundary,
+} from './outgoing-message.ts';
 import { windowsZones } from './windows-zones.ts';
 
 // The response a person chooses for a meeting invitation, as its iCalendar participation status.
@@ -937,7 +941,7 @@ const responseMessage = (
   }>,
   at: number,
 ) => {
-  const boundary = Math.random().toString(36).slice(2, 14);
+  const boundary = randomBoundary();
   const { messageId } = invitation;
   const draft: Draft = {
     id:
