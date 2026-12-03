@@ -593,7 +593,8 @@ function RichDocument({
     }
     let active = true;
     let measurement = 0;
-    const shown = live.current;
+    // The view this render shows, even when the effect runs after a resize replaced it.
+    const shown = layout;
     const request = () => {
       if (live.current !== shown) {
         return;
@@ -634,7 +635,7 @@ function RichDocument({
       near.current = undefined;
       unsubscribe();
     };
-  }, [viewport, height, positions, rich, onNear]);
+  }, [viewport, height, positions, rich, onNear, layout]);
   // Wider content, such as unwrappable text, scrolls sideways inside the view.
   const wide = width !== undefined && contentWidth > width;
   const choose = ({ url, navigationType }: ShouldStartLoadRequest) => {
