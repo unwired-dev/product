@@ -1,7 +1,6 @@
 import { english } from '@private-email/localization';
 
 import type { GmailInboxState, MessageBodyState } from '../src/inbox-store.ts';
-import type { GmailMessage } from '../src/mailbox-message.ts';
 
 import { sendingMailboxes } from '../src/drafts.ts';
 import { quickActions } from '../src/gmail-actions.ts';
@@ -470,9 +469,12 @@ describe('reading Microsoft mail through Graph', () => {
     graph.requests.length = 0;
     await inbox.load();
     expect(reads(graph)).toContain('changes');
-    const marked = (messages: readonly GmailMessage[]) =>
-      messages.map(({ id, attachment }) => [id, attachment]);
-    expect(marked(ready(inbox.getSnapshot()).messages)).toStrictEqual([
+    expect(
+      ready(inbox.getSnapshot()).messages.map(({ id, attachment }) => [
+        id,
+        attachment,
+      ]),
+    ).toStrictEqual([
       [changed, true],
       [inline, undefined],
       [listed, true],

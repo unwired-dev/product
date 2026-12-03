@@ -3084,11 +3084,11 @@ describe('connected Gmail Inbox', () => {
       attachments: [{ ...file, isInline: true, contentId: 'logo@example' }],
     });
     await renderConnected(graph.native, 'microsoft-graph');
-    expect(
-      await screen.findByRole('button', {
+    await expect(
+      screen.findByRole('button', {
         name: 'Unread. Rowan Hale. Garden plans. Attachment',
       }),
-    ).toBeVisible();
+    ).resolves.toBeVisible();
     expect(
       screen.getByRole('button', { name: 'Unread. Rowan Hale. Logo' }),
     ).toBeVisible();

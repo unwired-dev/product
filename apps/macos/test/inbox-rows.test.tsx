@@ -7,7 +7,7 @@ const [message] = fixtureMessages;
 
 type Node = {
   readonly props: { name?: unknown };
-  readonly children: readonly (Node | string)[];
+  readonly children: ReadonlyArray<Node | string>;
 };
 const symbols = (node: Node): unknown[] => [
   node.props.name,
@@ -16,22 +16,26 @@ const symbols = (node: Node): unknown[] => [
   ),
 ];
 
-describe('Mac Inbox rows', () => {
+describe('inbox rows on Mac', () => {
   it.each([
-    [true, 'Unread. Maya Chen. A little more room to think. Attachment', 1],
-    [false, 'Unread. Maya Chen. A little more room to think', 0],
+    [
+      { ...message!, attachment: true as const },
+      'Unread. Maya Chen. A little more room to think. Attachment',
+      1,
+    ],
+    [message!, 'Unread. Maya Chen. A little more room to think', 0],
   ])(
-    'draws a paperclip and names it only when the message has an attachment (%s)',
-    async (attachment, name, paperclips) => {
+    'draws a paperclip and names it only when the message has an attachment (%#)',
+    async (shown, name, paperclips) => {
       expect.hasAssertions();
       await render(
         <MessageRow
-          message={{ ...message!, ...(attachment ? { attachment } : {}) }}
+          message={shown}
           mailbox={undefined}
           status={undefined}
           selected={false}
           onSelect={jest.fn()}
-          now={Date.parse(message!.receivedAt)}
+          now={Date.parse(shown.receivedAt)}
         />,
       );
       const row = screen.getByRole('button', { name });

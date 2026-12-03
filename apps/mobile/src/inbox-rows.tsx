@@ -9,7 +9,10 @@ import {
   readerRowMenu,
   rowContextMenu,
 } from '@private-email/mail-core/context-menu';
-import { matchedRanges } from '@private-email/mail-core/mailboxes';
+import {
+  matchedRanges,
+  messageRowLabel,
+} from '@private-email/mail-core/mailboxes';
 import { radius } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
@@ -111,23 +114,8 @@ export function MessageRow({
     reader === undefined ? noSubscription : registry.subscribe,
     () => (reader === undefined ? noCommands : registry.getSnapshot()),
   );
-  const attachment = 'attachment' in message && message.attachment === true;
-  const label = t('inbox.rowLabel', {
-    context: [
-      pinned ? 'pinned' : undefined,
-      mailbox === undefined ? undefined : 'mailbox',
-      status === undefined ? undefined : 'status',
-    ]
-      .filter((part) => part !== undefined)
-      .join('_'),
-    row: t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
-      ...(attachment ? { context: 'attachment' } : {}),
-      sender: message.sender,
-      subject: message.subject,
-    }),
-    mailbox,
-    status,
-  });
+  const attachment = 'attachment' in message && message.attachment;
+  const label = messageRowLabel(t, message, { pinned, mailbox, status });
   return (
     <ContextMenu
       // iPhone lifts the row as its 22pt contextual preview, which holds the text 16pt in on both
