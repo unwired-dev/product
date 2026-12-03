@@ -24,7 +24,11 @@ import {
   FavoriteEntriesSchema,
   SectionFoldersSchema,
 } from './mailbox-views.ts';
-import { mailboxesOf, profilesOf } from './registration-snapshot.ts';
+import {
+  defaultProfile,
+  mailboxesOf,
+  profilesOf,
+} from './registration-snapshot.ts';
 
 // How tightly a Thread list lays out its rows. Comfortable is the default.
 export const ListDensitySchema = Schema.Literals(['comfortable', 'compact']);
@@ -330,6 +334,45 @@ export function createInboxPreferences(
       listener();
     }
   };
+  // The sections of connections removed everywhere that storage does not hold forgotten yet: the
+  // Product Account they were removed from, the Profiles it had then, and as of when.
+  let forgetting: ReadonlyArray<
+    Readonly<{
+      account: string;
+      connections: readonly string[];
+      profiles: readonly string[];
+      at: number;
+    }>
+  > = [];
+  // `profiles` with the sections `forgotten` names forgotten in each Profile it names, even one
+  // only Private Sync holds them for yet: a field chosen by then is chosen again as the default,
+  // after the value it replaces, so Private Sync does not bring it back; one chosen since stands.
+  const forget = (
+    profiles: readonly ProfilePreferences[],
+    forgotten: (typeof forgetting)[number],
+  ) =>
+    forgotten.profiles.reduce((next, profile) => {
+      const fields = fieldsOf(next, profile);
+      const due = forgotten.connections
+        .flatMap((connection) => [
+          [shownField(connection), true] as const,
+          [foldersField(connection), noFolders] as const,
+        ])
+        .filter(([name]) => (fields[name]?.at ?? 0) <= forgotten.at);
+      return withFields(next, profile, {
+        ...fields,
+        ...Object.fromEntries(
+          due.map(([name, value]) => [
+            name,
+            {
+              value,
+              at: Math.max(forgotten.at, (fields[name]?.at ?? 0) + 1),
+              ...(sync === undefined ? {} : { unpublished: true as const }),
+            },
+          ]),
+        ),
+      });
+    }, profiles);
   const show = (account: string, profiles: readonly ProfilePreferences[]) => {
     shown = { account, profiles };
     failed.delete(account);
@@ -358,8 +401,8 @@ export function createInboxPreferences(
       return { owner, revision, profiles: document?.profiles ?? [] };
     });
 
-  // Stores what `change` makes of the stored preferences and shows them; returning the same array
-  // writes nothing.
+  // Stores what `change` makes of the stored preferences, once the account's sections waiting to be
+  // forgotten are, and shows them; returning the same array writes nothing.
   const changed = (
     account: string | undefined,
     change: (
@@ -368,7 +411,8 @@ export function createInboxPreferences(
   ) =>
     Effect.gen(function* () {
       const { owner, revision, profiles } = yield* opened(account);
-      const next = change(profiles);
+      const due = forgetting.filter((forgotten) => forgotten.account === owner);
+      const next = change(due.reduce(forget, profiles));
       if (next !== profiles) {
         const document = yield* Schema.encodeEffect(DocumentSchema)({
           profiles: next,
@@ -381,6 +425,7 @@ export function createInboxPreferences(
           return yield* ownerMismatch();
         }
       }
+      forgetting = forgetting.filter((forgotten) => !due.includes(forgotten));
       show(owner, next);
       return next;
     }).pipe(semaphore.withPermit);
@@ -523,17 +568,47 @@ export function createInboxPreferences(
     sync,
   );
 
-  // What a change made here keeps until a pass publishes it.
-  const pending = sync === undefined ? {} : { unpublished: true as const };
-  // Stores what `change` makes of the stored preferences. Resolves whether storage holds it, and
-  // then publishes it.
-  const store = async (
-    change: (
-      profiles: readonly ProfilePreferences[],
-    ) => readonly ProfilePreferences[],
+  // Sets field `name` of each of `profiles` to `value`, or to what `value` makes of the stored
+  // value, after the value it replaces even when the clock went back. Resolves whether storage
+  // holds it, and then publishes it.
+  const choose = async (
+    profiles: readonly string[],
+    name: string,
+    value:
+      | ListDensity
+      | PreviewLines
+      | MarkRead
+      | boolean
+      | ((stored: unknown) => FavoriteEntries | SectionFolders | undefined),
   ) => {
+    const scopes = profiles.filter((profile) => profile !== '');
+    if (scopes.length === 0) {
+      return false;
+    }
     const stored = await runLogged(
-      changed(signedIn(), change).pipe(
+      changed(signedIn(), (kept) =>
+        scopes.reduce((next, profile) => {
+          const fields = fieldsOf(next, profile);
+          const field = fields[name];
+          const chosen =
+            typeof value === 'function' ? value(field?.value) : value;
+          if (
+            chosen === undefined ||
+            JSON.stringify(field?.value) === JSON.stringify(chosen)
+          ) {
+            return next;
+          }
+          return withFields(next, profile, {
+            ...fields,
+            [name]: {
+              value: chosen,
+              at: Math.max(Date.now(), (field?.at ?? 0) + 1),
+              ...(typeof value === 'function' ? madeFrom(field) : {}),
+              ...(sync === undefined ? {} : { unpublished: true as const }),
+            },
+          });
+        }, kept),
+      ).pipe(
         Effect.as(true),
         Effect.catchTag('DraftStorageFailure', (error) =>
           report(error).pipe(Effect.as(false)),
@@ -546,46 +621,18 @@ export function createInboxPreferences(
     return stored;
   };
 
-  // Sets field `name` of each of `profiles` to `value`, or to what `value` makes of the stored
-  // value, after the value it replaces even when the clock went back. Resolves whether storage
-  // holds it, and then publishes it.
-  const choose = (
-    profiles: readonly string[],
-    name: string,
-    value:
-      | ListDensity
-      | PreviewLines
-      | MarkRead
-      | boolean
-      | ((stored: unknown) => FavoriteEntries | SectionFolders | undefined),
-  ) => {
-    const scopes = profiles.filter((profile) => profile !== '');
-    if (scopes.length === 0) {
-      return Promise.resolve(false);
+  // Reads the signed-in account's preferences for `listDensity`, `previewLines`, `favorites` and
+  // `sections`; signed out, there are none.
+  const load = async () => {
+    const account = signedIn();
+    if (account !== undefined) {
+      await runLogged(
+        changed(account, (profiles) => profiles).pipe(
+          Effect.asVoid,
+          Effect.catchTag('DraftStorageFailure', report),
+        ),
+      );
     }
-    return store((kept) =>
-      scopes.reduce((next, profile) => {
-        const fields = fieldsOf(next, profile);
-        const field = fields[name];
-        const chosen =
-          typeof value === 'function' ? value(field?.value) : value;
-        if (
-          chosen === undefined ||
-          JSON.stringify(field?.value) === JSON.stringify(chosen)
-        ) {
-          return next;
-        }
-        return withFields(next, profile, {
-          ...fields,
-          [name]: {
-            value: chosen,
-            at: Math.max(Date.now(), (field?.at ?? 0) + 1),
-            ...(typeof value === 'function' ? madeFrom(field) : {}),
-            ...pending,
-          },
-        });
-      }, kept),
-    );
   };
 
   return {
@@ -604,18 +651,52 @@ export function createInboxPreferences(
           : undefined;
       return isListDensity(value) ? value : 'comfortable';
     },
-    // Reads the signed-in account's preferences for `listDensity`, `previewLines`, `favorites` and
-    // `sections`; signed out, there are none.
-    load: async () => {
-      const account = signedIn();
-      if (account !== undefined) {
-        await runLogged(
-          changed(account, (profiles) => profiles).pipe(
-            Effect.asVoid,
-            Effect.catchTag('DraftStorageFailure', report),
-          ),
-        );
+    load,
+    // Removes `connections` everywhere with `remove`, and forgets the section of each one removed
+    // in every Profile, here and through Private Sync, so one added again shows, with its folders
+    // in the server's order. As of the removal: a choice made since stands. Until storage holds
+    // that, each read, choice and pass of the same account forgets it; removing the last connection
+    // closes the account's preferences until one is added again.
+    forgetRemoved: async (
+      connections: readonly string[],
+      remove: () => Promise<void>,
+    ) => {
+      const { snapshot } = registration.getSnapshot();
+      const account = ownerOf(snapshot);
+      const held =
+        shown.account === account
+          ? shown.profiles.flatMap(({ fields }) =>
+              connections.flatMap((connection) => [
+                fields[shownField(connection)]?.at ?? 0,
+                fields[foldersField(connection)]?.at ?? 0,
+              ]),
+            )
+          : [];
+      // Later than every choice held then, even one made the same millisecond or before the clock
+      // went back.
+      const at = Math.max(Date.now(), ...held);
+      await remove();
+      const kept = mailboxesOf(registration.getSnapshot().snapshot);
+      const gone = connections.filter(
+        (connection) => !kept.some(({ id }) => id === connection),
+      );
+      if (account === undefined || gone.length === 0) {
+        return;
       }
+      forgetting = [
+        ...forgetting,
+        {
+          account,
+          connections: gone,
+          profiles: [
+            defaultProfile,
+            ...profilesOf(snapshot).map(({ id }) => id),
+          ],
+          at,
+        },
+      ];
+      await load();
+      void synchronize();
     },
     // `profile`'s preview length as last read; undefined until it is read, while storage cannot read
     // it, or when none was chosen.
@@ -699,47 +780,6 @@ export function createInboxPreferences(
       choose([profile], foldersField(connection), (stored) =>
         change(isSectionFolders(stored) ? stored : noFolders),
       ),
-    // Forgets the section of `connection`, removed everywhere at `at`, in `profile` and in every
-    // Profile that keeps one, so added again it shows, with its folders in the server's order. A
-    // field chosen by `at` is chosen again as that default, after the value it replaces, rather
-    // than dropped, so Private Sync does not bring it back; one chosen since stands, here and on
-    // other devices. Resolves as `setListDensity` does.
-    forgetSection: (profile: string, connection: string, at: number) => {
-      const defaults = {
-        [shownField(connection)]: true,
-        [foldersField(connection)]: noFolders,
-      };
-      return store((kept) =>
-        Arr.dedupe([
-          profile,
-          ...kept
-            .filter(({ fields }) =>
-              Object.keys(defaults).some((name) => Object.hasOwn(fields, name)),
-            )
-            .map((preferences) => preferences.profile),
-        ]).reduce((next, scoped) => {
-          const fields = fieldsOf(next, scoped);
-          const forgotten = Object.entries(defaults).filter(
-            ([name]) => (fields[name]?.at ?? Number.NEGATIVE_INFINITY) <= at,
-          );
-          return forgotten.length === 0
-            ? next
-            : withFields(next, scoped, {
-                ...fields,
-                ...Object.fromEntries(
-                  forgotten.map(([name, value]) => [
-                    name,
-                    {
-                      value,
-                      at: Math.max(at, (fields[name]?.at ?? 0) + 1),
-                      ...pending,
-                    },
-                  ]),
-                ),
-              });
-        }, kept),
-      );
-    },
     // When opening a message of `profile` marks it read: Immediately when none was chosen, when
     // signed out, or once storage failed to read the choice; undefined until the first read.
     markRead: (profile: string): MarkRead | undefined => {
