@@ -11,7 +11,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -118,10 +117,20 @@ test('incremental Expo generation removes retired synthetic sources', async () =
       'PrivateInbox/SyntheticRegistration.swift',
     ];
     const unrelated = 'PrivateInbox/HostOwned.swift';
-    for (const file of [...retired, unrelated]) {
+    // A project last generated for the removed categorization spike.
+    const spike = 'CategorizationSpike/Candidate.swift';
+    mkdirSync(path.join(ios, 'CategorizationSpike'));
+    for (const file of [...retired, unrelated, spike]) {
       project.addSourceFile(file, { target: 'TARGET' }, 'GROUP');
       writeFileSync(path.join(ios, file), '// Previous generated source\n');
     }
+    project.addBuildPhase(
+      [],
+      'PBXShellScriptBuildPhase',
+      'Bundle categorization spike',
+      'TARGET',
+      { shellPath: '/bin/sh', shellScript: 'cp golden-v1.json "$spike/"' },
+    );
     const config = privateInbox({ name: 'Test', slug: 'test' });
     // An earlier generated project has the same package URL at an obsolete revision,
     // but no product linked to this app target.
@@ -144,6 +153,10 @@ test('incremental Expo generation removes retired synthetic sources', async () =
       assert.equal(existsSync(path.join(ios, file)), false, file);
       assert.ok(!project.writeSync().includes(path.basename(file)), file);
     }
+    assert.equal(existsSync(path.join(ios, 'CategorizationSpike')), false);
+    assert.ok(!project.writeSync().includes('Candidate.swift'));
+    assert.doesNotMatch(project.writeSync(), /golden-v1/u);
+    assert.match(project.writeSync(), /rm -rf .*CategorizationSpike/u);
     assert.equal(existsSync(path.join(ios, unrelated)), true);
     assert.ok(project.hasFile(unrelated));
     assert.match(project.writeSync(), /PrivateInboxStore\.swift in Sources/u);
@@ -285,81 +298,5 @@ test('Mac Podfile rejects a computed pod name with an allowed prefix', () => {
     });
     assert.notEqual(result.status, 0, declaration);
     assert.match(result.stderr, /Mac Podfile scope/u);
-  }
-});
-
-test('switching away from the categorization spike removes sources and incremental bundle resources', async () => {
-  const mobile = path.join(root, 'apps/mobile');
-  const requireMobile = createRequire(path.join(mobile, 'package.json'));
-  const { IOSConfig } = requireMobile('expo/config-plugins');
-  const fixture = mkdtempSync(path.join(tmpdir(), 'categorization-build-'));
-  const ios = path.join(fixture, 'ios');
-  const projectDirectory = path.join(ios, 'Test.xcodeproj');
-  const pluginPath = requireMobile.resolve(
-    './plugins/categorization-spike.cjs',
-  );
-  const buildPath = requireMobile.resolve('../../scripts/mock-mail-build.cjs');
-  const previous = process.env.UNWIRED_MOCK_SCENARIO;
-  try {
-    mkdirSync(projectDirectory, { recursive: true });
-    writeFileSync(path.join(projectDirectory, 'project.pbxproj'), xcodeFixture);
-    const project = IOSConfig.XcodeUtils.getPbxproj(fixture);
-    const resources = path.join(fixture, 'Test.app/CategorizationSpike');
-    const unrelated = path.join(fixture, 'Test.app/keep.txt');
-    mkdirSync(resources, { recursive: true });
-    writeFileSync(path.join(resources, 'prior-model'), 'previous spike build');
-    writeFileSync(unrelated, 'ordinary resource');
-    for (const scenario of [
-      'categorization-spike',
-      '',
-      '',
-      'categorization-spike',
-      'open-read-relaunch',
-    ]) {
-      process.env.UNWIRED_MOCK_SCENARIO = scenario;
-      Reflect.deleteProperty(requireMobile.cache, pluginPath);
-      Reflect.deleteProperty(requireMobile.cache, buildPath);
-      const plugin = requireMobile(pluginPath);
-      const config = plugin({ name: 'Test', slug: 'test' });
-      await config.mods.ios.xcodeproj({
-        ...config,
-        modResults: project,
-        modRequest: { projectRoot: mobile, platformProjectRoot: ios },
-      });
-      const spike = scenario === 'categorization-spike';
-      assert.equal(
-        Boolean(project.hasFile('CategorizationSpike/Candidate.swift')),
-        spike,
-      );
-      const phases = Object.values(
-        project.hash.project.objects.PBXShellScriptBuildPhase,
-      ).filter((phase) => phase?.isa === 'PBXShellScriptBuildPhase');
-      assert.equal(phases.length, 1);
-      const script = Schema.decodeUnknownSync(
-        Schema.fromJsonString(Schema.String),
-      )(phases[0].shellScript.replaceAll('\n', String.raw`\n`));
-      if (!spike) {
-        const result = spawnSync('/bin/sh', ['-c', script], {
-          env: {
-            ...process.env,
-            TARGET_BUILD_DIR: fixture,
-            UNLOCALIZED_RESOURCES_FOLDER_PATH: 'Test.app',
-          },
-          encoding: 'utf8',
-        });
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(existsSync(resources), false);
-        assert.equal(readFileSync(unrelated, 'utf8'), 'ordinary resource');
-      }
-    }
-  } finally {
-    if (previous === undefined) {
-      delete process.env.UNWIRED_MOCK_SCENARIO;
-    } else {
-      process.env.UNWIRED_MOCK_SCENARIO = previous;
-    }
-    Reflect.deleteProperty(requireMobile.cache, pluginPath);
-    Reflect.deleteProperty(requireMobile.cache, buildPath);
-    rmSync(fixture, { recursive: true, force: true });
   }
 });

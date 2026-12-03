@@ -69,10 +69,14 @@ sources were unchanged by those OCR fixes.
 
 ## Method
 
+The spike's code was removed in [#2516](https://github.com/unwired-dev/product/issues/2516).
+The commands, scripts and scenario below exist at revision
+`005ce243025d04fa69ddf86969be89327555e1a2`; check it out to rerun them.
+
 The iPhone runs the same Swift runner, tokenizer and category policy as the Mac
 host through the same bridge; the page shows them in a native SwiftUI form. The
 page's launch-selected unattended run drove the actions its buttons perform, from
-[`probe/device-autorun.zsh`](probe/device-autorun.zsh):
+[`probe/device-autorun.zsh`](https://github.com/unwired-dev/product/blob/005ce243025d04fa69ddf86969be89327555e1a2/tools/deberta-mac-spike/probe/device-autorun.zsh):
 
 ```sh
 cd apps/mobile

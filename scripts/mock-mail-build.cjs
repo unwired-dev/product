@@ -22,12 +22,9 @@ const relayed = scenario?.startsWith('registration-');
 const substitutes = {
   ...(seeded && {
     '@private-email/mail-core/registration-mode': testing('registration-mode'),
-    // The spike and the assistance qualification reuse the persistence journey's mailbox.
+    // The assistance qualification reuses the persistence journey's mailbox.
     '@private-email/mail-core/inbox-seed': testing(
-      scenario === 'categorization-spike' ||
-        scenario === 'assistance-qualification'
-        ? 'open-read-relaunch'
-        : scenario,
+      scenario === 'assistance-qualification' ? 'open-read-relaunch' : scenario,
     ),
   }),
   ...(scenario === 'assistance-qualification' && {
@@ -43,17 +40,6 @@ const substitutes = {
   // Built before Metro crawls, so the substitute exists in its file map.
   ...(scenario === 'registration-draft-editor' && {
     '@private-email/draft-editor/page': buildPage(),
-  }),
-  // Each client imports its page stub by its own path: the Mac window and the mobile root layout.
-  ...(scenario === 'categorization-spike' && {
-    './categorization-spike.ts': path.resolve(
-      __dirname,
-      '../apps/macos/src/categorization-spike-page.tsx',
-    ),
-    '../src/categorization-spike.ts': path.resolve(
-      __dirname,
-      '../apps/mobile/src/categorization-spike-page.tsx',
-    ),
   }),
   // Every Mock Mail Session build also offers the German test catalog, which its native build bundles.
   ...(scenario && {
