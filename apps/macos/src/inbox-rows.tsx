@@ -223,10 +223,9 @@ export function DateDivider({
   const { t } = useLocalization();
   const formats = useMessageDateFormats();
   const day = formats.day(receivedAt, now);
+  // fallow-ignore-next-line code-duplication -- iPhone, iPad and Mac each render this list in their own React Native client, which no shared package may hold, so both name dates the same way.
   const label =
-    day === 'earlier'
-      ? formats.month(new Date(receivedAt), now)
-      : t(`inbox.${day}`);
+    day === 'earlier' ? formats.month(receivedAt, now) : t(`inbox.${day}`);
   const colors = usePalette();
   return (
     <View style={styles.divider}>
@@ -294,12 +293,12 @@ export function DownloadingOlder({
   const formats = useMessageDateFormats();
   const colors = usePalette();
   const title = t('inbox.downloadingOlder');
+  // A malformed arrival names no month, so the detail is left out.
+  // fallow-ignore-next-line code-duplication -- iPhone, iPad and Mac each render this list in their own React Native client, which no shared package may hold, so both name dates the same way.
+  const month =
+    oldest === undefined ? '' : formats.month(oldest.message.receivedAt, now);
   const detail =
-    oldest === undefined
-      ? undefined
-      : t('inbox.downloadingOlderDetail', {
-          month: formats.month(new Date(oldest.message.receivedAt), now),
-        });
+    month === '' ? undefined : t('inbox.downloadingOlderDetail', { month });
   return (
     <View
       accessible

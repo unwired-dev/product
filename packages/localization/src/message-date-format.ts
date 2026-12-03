@@ -14,69 +14,96 @@ export function createMessageDateFormat(locale: string) {
 }
 
 const dayLength = 86_400_000;
-type CalendarDate = Readonly<{ days: number; month: string }>;
-const calendars = new Map<
-  string,
-  {
-    format: Intl.DateTimeFormat;
-    arrivals: Map<number, CalendarDate>;
-    now?: Readonly<{ at: number; date: CalendarDate }>;
-  }
->();
 
-function zoneCalendar(timeZone: string) {
-  let calendar = calendars.get(timeZone);
-  if (calendar === undefined) {
-    calendar = {
-      format: new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        year: 'numeric',
-        month: 'numeric',
-        day: 'numeric',
-      }),
-      arrivals: new Map(),
-    };
-    calendars.set(timeZone, calendar);
-  }
-  return calendar;
+const isoInstant =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/u;
+
+// The milliseconds of an ISO instant as the stores write it, with a four-digit year, a real
+// calendar date and a zone; NaN for anything else. The engine's own parser reads a two-digit year
+// as 19xx and rolls 31 February into March.
+export function parseInstant(value: string) {
+  const {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second = '0',
+  } = isoInstant.exec(value)?.groups ?? {};
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  return date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day) &&
+    Number(hour) < 24 &&
+    Number(minute) < 60 &&
+    Number(second) < 60
+    ? Date.parse(value)
+    : Number.NaN;
 }
 
-// The Gregorian calendar date `at` falls on: its days since the epoch and its month.
-function readDate(format: Readonly<Intl.DateTimeFormat>, at: number) {
-  const parts = new Map(
-    format.formatToParts(at).map(({ type, value }) => [type, Number(value)]),
-  );
-  const year = parts.get('year') ?? 0;
-  const month = parts.get('month') ?? 1;
-  return {
-    days: Date.UTC(year, month - 1, parts.get('day') ?? 1) / dayLength,
-    month: `${year}-${month}`,
+// Reads `read(at)` once per arrival, so regrouping a loaded list every minute formats only new
+// ones.
+function remembered<T>(read: (at: number) => T) {
+  const known = new Map<number, T>();
+  return (at: number) => {
+    let value = known.get(at);
+    if (value === undefined) {
+      value = read(at);
+      if (known.size >= 50_000) {
+        known.clear();
+      }
+      known.set(at, value);
+    }
+    return value;
   };
 }
 
-// The calendar date a message arrived on in `timeZone`. Each zone keeps the arrivals it has read,
-// so regrouping a loaded list every minute formats only new ones.
-function arrivalDate(at: number, timeZone: string) {
-  const { format, arrivals } = zoneCalendar(timeZone);
-  const known = arrivals.get(at);
-  if (known !== undefined) {
-    return known;
-  }
-  const date = readDate(format, at);
-  if (arrivals.size >= 50_000) {
-    arrivals.clear();
-  }
-  arrivals.set(at, date);
-  return date;
+// The Gregorian calendar day `at` falls on, as days since the epoch.
+function readDay(format: Readonly<Intl.DateTimeFormat>, at: number) {
+  const parts = new Map(
+    format.formatToParts(at).map(({ type, value }) => [type, Number(value)]),
+  );
+  // setUTCFullYear keeps the years before 100 that Date.UTC would move into the 1900s.
+  return (
+    new Date(0).setUTCFullYear(
+      parts.get('year') ?? 0,
+      (parts.get('month') ?? 1) - 1,
+      parts.get('day') ?? 1,
+    ) / dayLength
+  );
 }
 
-// The calendar date of `now`, read once for every row of a pass and kept apart from the arrivals.
-function currentDate(now: number, timeZone: string) {
-  const calendar = zoneCalendar(timeZone);
-  if (calendar.now?.at !== now) {
-    calendar.now = { at: now, date: readDate(calendar.format, now) };
+const zones = new Map<
+  string,
+  {
+    format: Intl.DateTimeFormat;
+    arrival: (at: number) => number;
+    now?: Readonly<{ at: number; day: number }>;
   }
-  return calendar.now.date;
+>();
+
+function zoneDays(timeZone: string) {
+  let zone = zones.get(timeZone);
+  if (zone === undefined) {
+    const format = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    });
+    zone = { format, arrival: remembered((at) => readDay(format, at)) };
+    zones.set(timeZone, zone);
+  }
+  return zone;
+}
+
+// The calendar day of `now`, read once for every row of a pass and kept apart from the arrivals.
+function currentDay(now: number, timeZone: string) {
+  const zone = zoneDays(timeZone);
+  if (zone.now?.at !== now) {
+    zone.now = { at: now, day: readDay(zone.format, now) };
+  }
+  return zone.now.day;
 }
 
 // The day group of a listed message, relative to `now`: the list's date dividers, the row's time
@@ -84,14 +111,19 @@ function currentDate(now: number, timeZone: string) {
 export type MessageDay = 'today' | 'yesterday' | 'lastWeek' | 'earlier';
 
 const daysBefore = (at: number, now: number, timeZone: string) =>
-  currentDate(now, timeZone).days - arrivalDate(at, timeZone).days;
+  currentDay(now, timeZone) - zoneDays(timeZone).arrival(at);
 
 export function messageDay(
   receivedAt: string,
   now: number,
   timeZone: string,
 ): MessageDay {
-  const days = daysBefore(Date.parse(receivedAt), now, timeZone);
+  const at = parseInstant(receivedAt);
+  // A malformed arrival has no day: it waits with the earlier mail rather than throwing.
+  if (Number.isNaN(at)) {
+    return 'earlier';
+  }
+  const days = daysBefore(at, now, timeZone);
   if (days <= 0) {
     return 'today';
   }
@@ -101,9 +133,33 @@ export function messageDay(
   return days < 7 ? 'lastWeek' : 'earlier';
 }
 
-// The month an earlier message's divider names, in the device's time zone.
-export const messageMonth = (receivedAt: string, timeZone: string) =>
-  arrivalDate(Date.parse(receivedAt), timeZone).month;
+const months = new Map<string, (at: number) => string>();
+
+// The month an earlier message's divider names, in the device's time zone and the display
+// calendar its divider is written in, so a Hebrew month is one section. Empty for a malformed
+// arrival.
+export function messageMonth(
+  receivedAt: string,
+  timeZone: string,
+  locale: string,
+) {
+  const at = parseInstant(receivedAt);
+  if (Number.isNaN(at)) {
+    return '';
+  }
+  const key = `${locale}\n${timeZone}`;
+  let month = months.get(key);
+  if (month === undefined) {
+    const format = new Intl.DateTimeFormat(locale, {
+      timeZone,
+      year: 'numeric',
+      month: 'long',
+    });
+    month = remembered((each) => format.format(each));
+    months.set(key, month);
+  }
+  return month(at);
+}
 
 const formatSets = new Map<string, ReturnType<typeof messageDateFormats>>();
 
@@ -153,7 +209,7 @@ function messageDateFormats(locale: string, timeZone: string) {
   const date = format({ month: 'short', day: 'numeric' });
   // Years of the display calendar, which System default takes from the device.
   const year = format({ year: 'numeric' });
-  const sameYear = (at: Date, now: number) =>
+  const sameYear = (at: Date | number, now: number) =>
     year.format(at) === year.format(now);
   // A row's time: the clock today, Yesterday, the day's name within the last week and the date
   // before that.
@@ -165,7 +221,11 @@ function messageDateFormats(locale: string, timeZone: string) {
       receivedAt: string,
       now: number,
     ) => {
-      const at = new Date(receivedAt);
+      const at = parseInstant(receivedAt);
+      // A malformed arrival names no time rather than throwing.
+      if (Number.isNaN(at)) {
+        return '';
+      }
       const day = messageDay(receivedAt, now, timeZone);
       if (day === 'today') {
         return time.format(at);
@@ -179,8 +239,13 @@ function messageDateFormats(locale: string, timeZone: string) {
     day: (receivedAt: string, now: number) =>
       messageDay(receivedAt, now, timeZone),
     time,
-    month: (at: Date, now: number) =>
-      (sameYear(at, now) ? thisYear : otherYear).format(at),
+    // A malformed arrival's divider names no month.
+    month(receivedAt: string, now: number) {
+      const at = parseInstant(receivedAt);
+      return Number.isNaN(at)
+        ? ''
+        : (sameYear(at, now) ? thisYear : otherYear).format(at);
+    },
     row: row(weekday),
     // iPhone's compact message header names the day as its row does, the weekday in short.
     compact: row(shortWeekday),
