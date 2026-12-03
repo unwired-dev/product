@@ -1739,17 +1739,10 @@ const withProperties = (
   };
 };
 
-// Adds an underline to the sender's text decoration lines, keeping overline and line-through.
-const underlined = (style: FilteredStyle) => {
-  const sender = `${style.retained.get('text-decoration') ?? ''} ${style.retained.get('text-decoration-line') ?? ''}`;
-  const lines = new Set([
-    'underline',
-    ...(sender.toLowerCase().match(/\b(?:overline|line-through)\b/gu) ?? []),
-  ]);
-  return withProperties(style, [
-    ['text-decoration-line', [...lines].join(' ')],
-  ]);
-};
+// The element's own lines become an underline; decorations its ancestors draw still reach an
+// inline element.
+const underlined = (style: FilteredStyle) =>
+  withProperties(style, [['text-decoration-line', 'underline']]);
 
 const zeroOffsets = ['margin', 'padding', 'border'].flatMap((box) =>
   ['left', 'right'].map(

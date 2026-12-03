@@ -444,7 +444,7 @@ describe('rich-reader review regressions', () => {
       [
         inlineBlocks(300, '<span style="visibility:hidden">Secret</span>'),
         inlineBlocks(256, 'Linked'),
-        `${'<div>'.repeat(508)}<a href="https://x.example" style="text-decoration:line-through"><strong>Agenda</strong></a>`,
+        `${'<div>'.repeat(508)}<a href="https://x.example" style="text-decoration:none"><strong>Agenda</strong></a>`,
         `${'<div>'.repeat(509)}${url}`,
         `${'<div>'.repeat(508)}<div style="width:32px">Acknowledgement</div>`,
       ].map((html) => {
@@ -453,7 +453,7 @@ describe('rich-reader review regressions', () => {
           elementDepth(document) <= 512,
           document.includes('Secret'),
           document.includes('<wbr>'),
-          /class="link-underline"|text-decoration-line: underline line-through/u.test(
+          /class="link-underline"|text-decoration-line: underline/u.test(
             document,
           ),
           document.includes('overflow-wrap: anywhere'),

@@ -1293,7 +1293,7 @@ element inside its hidden or quoted ancestors. An element nested past it is
 replaced by a space, and the rest of the message renders without exhausting the
 call stack. Near the limit, wrapping and break-hint markup gives way to the text,
 and a link or inline block that has no room for an underline wrapper is
-underlined itself. Conflicting normalized Content-ID values remain unresolved. Image parts with children and
+underlined itself, in place of its own strike-through or overline. Conflicting normalized Content-ID values remain unresolved. Image parts with children and
 descendants of unrecognized or conflicting MIME containers are never fetched.
 
 Admit only complete, signature-valid, single-frame PNG, JPEG, GIF or WebP images.
