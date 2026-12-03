@@ -68,6 +68,9 @@ decide='
     elif .reviewThreads.totalCount != (.reviewThreads.nodes | length) then "wait: too many review threads to verify"
     elif any(.reviewThreads.nodes[]; .isResolved | not) then "wait: unresolved review threads"
     elif .reviews.totalCount != (.reviews.nodes | length) then "wait: too many reviews to verify"
+    # Only CodeRabbit change requests can go stale; anyone else'"'"'s latest decisive review must not request changes.
+    elif [.reviews.nodes[] | select(.author.login != "coderabbitai" and (.state | IN("APPROVED", "CHANGES_REQUESTED", "DISMISSED")))]
+      | group_by(.author.login) | any(last.state == "CHANGES_REQUESTED") then "wait: a reviewer requests changes"
     elif all(.reactions.nodes[]; .user.login != "chatgpt-codex-connector[bot]") then "wait: no Codex 👍"
     elif any(.reviews.nodes[]; .author.login == "chatgpt-codex-connector" and .commit.oid == $head) then "wait: Codex has findings on the head commit"
     elif all($codexSha, $codexSummarySha; . as $sha | $sha == "" or ($head | startswith($sha) | not)) then "wait: Codex has not cleared the head commit"
