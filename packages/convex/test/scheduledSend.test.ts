@@ -1180,4 +1180,44 @@ describe('scheduled Send after Product Account deletion begins', () => {
       ).resolves.toBe(false);
     },
   );
+
+  it('keeps delivering while a deletion still waits on sign-in revocation', async () => {
+    expect.assertions(2);
+    const fixture = await claimFixture();
+    await fixture.asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: 'second-token',
+      trustedDeviceId: fixture.secondDevice.trustedDeviceId,
+    });
+    await fixture.t.run(async (ctx) => {
+      const account = requireValue(
+        await ctx.db.get('productAccounts', fixture.device.productAccountId),
+      );
+      await ctx.db.insert('productAccountDeletionRequests', {
+        phase: 'revocation-pending',
+        productAccountId: account._id,
+        requestedAt: Date.now(),
+        tokenIdentifier: account.tokenIdentifier,
+        updatedAt: Date.now(),
+      });
+    });
+
+    await expect(
+      fixture.t.mutation(
+        api.scheduledSend.claim,
+        claimArgs(
+          fixture.originAuthorization.authorization,
+          fixture.device.trustedDeviceId,
+        ),
+      ),
+    ).resolves.toMatchObject({ status: 'claimed' });
+    await expect(
+      fixture.t.mutation(internal.scheduledSend.claimWakeup, {
+        cursor: null,
+        remainingDeviceCount: 10,
+        revision: 1,
+        scheduleDocumentId: fixture.schedule._id,
+      }),
+    ).resolves.toMatchObject({ recipients: [{ apnsToken: 'second-token' }] });
+  });
 });
