@@ -11,6 +11,10 @@ NSNotificationName const UnwiredOpenCommandPalette = @"UnwiredOpenCommandPalette
 NSNotificationName const UnwiredRefresh = @"UnwiredRefresh";
 // View › Zoom In, Zoom Out and Actual Size tell the key window's JavaScript to zoom its open message.
 NSNotificationName const UnwiredZoom = @"UnwiredZoom";
+// Command-1, View's hidden All Inboxes, tells an Inbox window's JavaScript to show All Inboxes.
+NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
+// Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
+NSNotificationName const UnwiredSearch = @"UnwiredSearch";
 // File › New Message, Command-N, tells an Inbox window's JavaScript to start a Draft.
 NSNotificationName const UnwiredNewMessage = @"UnwiredNewMessage";
 // Edit › Undo, Command-Z, tells an Inbox window's JavaScript to undo its last organizing action.
@@ -129,7 +133,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"newMessage", @"undo", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"allInboxes", @"search", @"newMessage", @"undo", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -139,6 +143,10 @@ RCT_EXPORT_MODULE()
       name:UnwiredRefresh object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(zoom:)
       name:UnwiredZoom object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(allInboxes:)
+      name:UnwiredAllInboxes object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(search:)
+      name:UnwiredSearch object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(newMessage:)
       name:UnwiredNewMessage object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(undo:)
@@ -170,6 +178,16 @@ RCT_EXPORT_MODULE()
 {
   [self sendEventWithName:@"zoom" body:@{@"window": notification.object ?: @"",
       @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)allInboxes:(NSNotification *)notification
+{
+  [self sendEventWithName:@"allInboxes" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)search:(NSNotification *)notification
+{
+  [self sendEventWithName:@"search" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)newMessage:(NSNotification *)notification
