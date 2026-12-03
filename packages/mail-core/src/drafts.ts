@@ -1637,14 +1637,17 @@ export function createDrafts(
   // Every open editor by the version it edits, saved or not, so a version that synchronization
   // moves to a conflicting copy takes its editor along.
   const editors = new Map<string, Set<(id: string) => void>>();
-  // The editor that journaled each Draft's record last, which may since have moved to a copy.
-  const writers = new Map<string, (id: string) => void>();
+  // The editors that journaled each Draft's record and have not forgotten it since, which may
+  // have moved to a copy; the record may hold any one's edits.
+  const writers = new Map<string, Set<(id: string) => void>>();
   // Whether an editor other than `editor` still open needs Draft `id`'s record: one open on that
-  // Draft, or the one that journaled the record last.
+  // Draft, or one that journaled the record.
   const neededBesides = (id: string, editor: (id: string) => void) =>
     [...editors].some(([bound, bindings]) =>
       [...bindings].some(
-        (each) => each !== editor && (bound === id || each === writers.get(id)),
+        (each) =>
+          each !== editor &&
+          (bound === id || (writers.get(id)?.has(each) ?? false)),
       ),
     );
   const bindEditor = (id: string, moved: (id: string) => void) => {
@@ -3580,10 +3583,11 @@ export function createDrafts(
       if (!known.has(draft.id)) {
         return Promise.resolve(false);
       }
-      if (editor === undefined) {
-        writers.delete(draft.id);
-      } else {
-        writers.set(draft.id, editor);
+      if (editor !== undefined) {
+        writers.set(
+          draft.id,
+          new Set([...(writers.get(draft.id) ?? []), editor]),
+        );
       }
       callRecord(draft.id);
       unrecorded.delete(draft.id);
@@ -3597,10 +3601,13 @@ export function createDrafts(
     },
     // Removes Draft `id`'s recovery record, also while the device is locked; resolves whether it did
     // or a later `journal` took the record over. A closing `editor` leaves the record to another
-    // editor still open on that Draft or still open after journaling it last, as one a conflict
-    // moved to a copy along with `editor`, and a record the previous run left stays until `take`
-    // while its Draft is listed.
+    // editor still open on that Draft or still open after journaling it, as one a conflict moved to
+    // a copy along with `editor`, and a record the previous run left stays until `take` while its
+    // Draft is listed.
     forget: (id: string, editor?: (id: string) => void) => {
+      if (editor !== undefined) {
+        writers.get(id)?.delete(editor);
+      }
       if (
         (editor !== undefined && neededBesides(id, editor)) ||
         (!recordedThisRun.has(id) &&
