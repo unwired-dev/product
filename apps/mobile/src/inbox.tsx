@@ -160,6 +160,9 @@ interface InboxProps {
     | undefined;
   // Closes the reader when a row action takes its message out of the Inbox.
   readonly onClose?: (() => void) | undefined;
+  // Told, once the list has read this device's mail, whether it lists the selected message the
+  // scene restored.
+  readonly onRestoredSelection?: ((listed: boolean) => void) | undefined;
   // iPhone's single column, whose navigation bar shows the title and returns to Mailboxes.
   readonly bar?: boolean;
   // Opens a Draft in the composer; without it the Inbox offers no Drafts.
@@ -975,12 +978,60 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
   };
 }
 
+// Tells the scene's restored message whether the list, read from this device, still has it: once
+// its mailboxes and the Profile's preferences are read, or at once when its mailbox cannot open.
+function useRestoredSelection(
+  onRestoredSelection: InboxProps['onRestoredSelection'],
+  {
+    selected,
+    listed,
+    unlisted,
+    reading,
+    unreadable,
+    shown,
+    connections,
+  }: Readonly<{
+    selected: Selection | undefined;
+    listed: ReadonlyArray<
+      Readonly<{
+        mailbox: Readonly<{ id: string }>;
+        message: Readonly<{ id: string }>;
+      }>
+    >;
+    unlisted: boolean;
+    reading: boolean;
+    unreadable: boolean;
+    shown: number;
+    connections: ReadonlyArray<Readonly<{ id: string; state: string }>>;
+  }>,
+) {
+  // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
+  // holds no message to restore.
+  const connected = connections.some(
+    ({ id, state }) => id === selected?.mailbox && state !== 'authorization',
+  );
+  const has =
+    connected &&
+    listed.some(
+      ({ mailbox, message }) =>
+        mailbox.id === selected?.mailbox && message.id === selected.id,
+    );
+  const settled =
+    !connected || (!unlisted && !reading && !unreadable && shown > 0);
+  useEffect(() => {
+    if (settled) {
+      onRestoredSelection?.(has);
+    }
+  }, [onRestoredSelection, settled, has]);
+}
+
 export function Inbox({
   visible,
   selected,
   onSelect,
   onSelectBehindComposer,
   onClose,
+  onRestoredSelection,
   bar,
   onCompose,
   composing,
@@ -1083,6 +1134,15 @@ export function Inbox({
     folderOf: listedFolder,
     showOlder,
   } = useListedMailbox(searchedMailboxes, inboxListed, { view, onView });
+  useRestoredSelection(onRestoredSelection, {
+    selected,
+    listed,
+    unlisted,
+    reading,
+    unreadable,
+    shown: shown.length,
+    connections,
+  });
   const searchState = useInboxSearch(search, {
     mailboxes: unhidden,
     shown: searchedMailboxes,
