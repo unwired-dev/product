@@ -1,5 +1,7 @@
 import { ok } from 'node:assert/strict';
 
+import type { Draft } from '@private-email/mail-core/drafts';
+
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
@@ -44,7 +46,16 @@ const paragraph = (text: string) => ({
 
 // A stored Draft to Sam, this device's Outbox and its Send Reminder storage, which accepts every
 // write.
-const device = async (to = ['sam@example.invalid']) => {
+const device = async ({
+  to = ['sam@example.invalid'],
+  attachments = [],
+  beforeWrite = () => Promise.resolve(),
+}: Readonly<{
+  to?: readonly string[];
+  attachments?: Draft['attachments'];
+  // Runs before each reminder write is stored.
+  beforeWrite?: () => Promise<void>;
+}> = {}) => {
   const storage = createSyntheticDrafts(() => account);
   const drafts = createDrafts(storage.native, registration);
   await drafts.load();
@@ -52,7 +63,7 @@ const device = async (to = ['sam@example.invalid']) => {
   const [created] = draftsOf(drafts.getSnapshot());
   ok(created, 'Expected the created Draft');
   await drafts.update(
-    { ...created, to: to.map((address) => ({ address })) },
+    { ...created, to: to.map((address) => ({ address })), attachments },
     created,
   );
   const mailboxes = createMailboxes(
@@ -70,9 +81,10 @@ const device = async (to = ['sam@example.invalid']) => {
   const reminders = createSendReminders(
     {
       openSendReminders: () => Promise.resolve({ owner: account, ...saved }),
-      commitSendReminders: (owner, revision, document) => {
+      commitSendReminders: async (owner, revision, document) => {
+        await beforeWrite();
         Object.assign(saved, { revision: revision + 1, document });
-        return Promise.resolve({ owner, revision: saved.revision });
+        return { owner, revision: saved.revision };
       },
     },
     registration,
@@ -136,12 +148,59 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     jest.useRealTimers();
   });
 
-  it('dims Send Now while Send can’t send', async () => {
+  it.each([
+    { why: 'no recipients', with: { to: [] } },
+    {
+      why: 'a file that was not added',
+      with: {
+        attachments: [
+          {
+            id: 'failed',
+            name: 'chart.png',
+            type: 'image/png',
+            state: 'failed' as const,
+          },
+        ],
+      },
+    },
+  ])('dims Send Now while Send can’t send, for $why', async (each) => {
     expect.hasAssertions();
-    const sender = await device([]);
+    const sender = await device(each.with);
     try {
       await open(sender);
       expect(sendMenuItem('Send Now').disabled).toBe(true);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('ignores another reminder until the pending one is stored', async () => {
+    expect.hasAssertions();
+    const held = Promise.withResolvers<undefined>();
+    const writing = Promise.withResolvers<undefined>();
+    let writes = 0;
+    const sender = await device({
+      beforeWrite: async () => {
+        writes += 1;
+        writing.resolve(undefined);
+        await held.promise;
+      },
+    });
+    try {
+      await open(sender);
+      await chooseTomorrow();
+      await writing.promise;
+      await remindFromSendMenu();
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', { name: /^Tomorrow Morning, /u }),
+        );
+      });
+      await act(async () => {
+        held.resolve(undefined);
+      });
+      await screen.findByText(/^Reminder for tomorrow/u);
+      expect(writes).toBe(1);
     } finally {
       sender.outbox.dispose();
     }

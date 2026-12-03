@@ -91,6 +91,7 @@ import {
   composerStyles,
   DraftAssets,
   DraftReminder,
+  finishedEntries,
   isSlashInsert,
   isSlashTool,
   padFieldInset,
@@ -102,7 +103,6 @@ import {
   sendNowOf,
   slashPickers,
   SlashMenuPanel,
-  useBlockedSend,
   useDraftReminder,
   useRecoveryJournal,
   useSlashMenu,
@@ -122,6 +122,7 @@ import {
   useMailAssistanceLifetime,
 } from './mail-assistance-lifetime.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
+import { useMailboxList } from './mailbox-state.ts';
 import {
   useComposerNavigation,
   useDraftStore,
@@ -388,7 +389,12 @@ function PageSend({
   const { t } = useLocalization();
   const store = useDraftStore();
   const running = useSyncExternalStore(store.subscribe, store.getImports);
-  const { blocked } = useBlockedSend({ shown: draft, draft, docked: false });
+  // This editor asks no question about files that were not added, so they keep Send from sending.
+  const outbox = useOutbox();
+  const mailboxList = useMailboxList();
+  const blocked = useSyncExternalStore(mailboxList.subscribe, () =>
+    outbox.refusal(finishedEntries(draft)),
+  );
   const waiting = addingAsset(draft, running);
   return (
     <SendMenu
@@ -1061,9 +1067,6 @@ function EvaluationEditor({
   // Saves the Draft as Save Draft does, keeping the editor open, then stores its reminder at
   // `dueAt`.
   const remind = (dueAt: number, timeZone: string) => {
-    if (draftReminder.removing.current) {
-      return;
-    }
     if (busy.current) {
       return;
     }

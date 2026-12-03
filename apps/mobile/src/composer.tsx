@@ -2372,7 +2372,7 @@ export const textToolSymbols: Readonly<Record<TextTool, string>> = {
 
 // The Draft with the entries still being typed in To, Cc and Bcc finished, as Send finishes them;
 // invalid text stays in its field.
-const finishedEntries = (draft: Draft) => {
+export const finishedEntries = (draft: Draft) => {
   let finished = draft;
   for (const field of ['to', 'cc', 'bcc'] as const) {
     finished = addRecipients(finished, {
@@ -2503,7 +2503,7 @@ const askLeftOut = (
     );
   });
 
-export function useBlockedSend({
+function useBlockedSend({
   shown,
   draft,
   docked,
@@ -3758,6 +3758,8 @@ export function useDraftReminder(
   const [failed, setFailed] = useState<'set' | 'remove'>();
   // A pending Remove Reminder, which a reminder change waits for.
   const removing = useRef(false);
+  // A pending reminder change, which another change waits for.
+  const setting = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -3797,6 +3799,10 @@ export function useDraftReminder(
       timeZone: string,
       save: () => Promise<string | undefined>,
     ) => {
+      if (removing.current || setting.current) {
+        return;
+      }
+      setting.current = true;
       setFailed(undefined);
       let set: SendReminder | undefined = undefined;
       try {
@@ -3815,6 +3821,7 @@ export function useDraftReminder(
       } catch {
         // An unexpected storage rejection leaves the reminder as it was, to set again.
       }
+      setting.current = false;
       if (mounted.current) {
         if (set === undefined) {
           setFailed('set');
@@ -3825,7 +3832,7 @@ export function useDraftReminder(
     },
     // Removes the reminder shown.
     remove: async () => {
-      if (reminder === undefined || removing.current) {
+      if (reminder === undefined || removing.current || setting.current) {
         return;
       }
       setFailed(undefined);
