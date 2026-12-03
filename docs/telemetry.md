@@ -361,18 +361,13 @@ protected release check. The tool never invokes vendor commands automatically.
 Use PostHog CLI 0.18.10 from revision
 e519ba6304903b31e5e3d74c6d1a5fe9a96c745e. Published CLI binaries contain their
 own telemetry, so build the pinned source in Release with POSTHOG_API_TOKEN absent
-and a fresh target directory. `scripts/build-posthog-cli.zsh` is that recipe; it
-first installs Rust 1.100.0 into its temporary directory with rustup-init 1.29.3,
-checked against a pinned SHA-256, then builds with that toolchain:
+and a fresh target directory. `scripts/build-posthog-cli.zsh` is that recipe. It
+installs Rust 1.100.0 into its temporary directory with rustup-init 1.29.3,
+checked against a pinned SHA-256, builds the pinned revision with that
+toolchain and checks the version:
 
 ```sh
-cli_source=$(mktemp -d)/posthog
-git clone --filter=blob:none --sparse --no-checkout https://github.com/PostHog/posthog.git "$cli_source"
-git -C "$cli_source" sparse-checkout set cli
-git -C "$cli_source" checkout --detach e519ba6304903b31e5e3d74c6d1a5fe9a96c745e
-env -u POSTHOG_API_TOKEN CARGO_TARGET_DIR="$cli_source/cli-target" \
-  cargo +1.100.0 build --release --locked --manifest-path "$cli_source/cli/Cargo.toml"
-"$cli_source/cli-target/release/posthog-cli" --version
+zsh scripts/build-posthog-cli.zsh "$HOME/.cache/unwired-posthog-cli/posthog-cli"
 ```
 
 The pinned [build script](https://github.com/PostHog/posthog/blob/e519ba6304903b31e5e3d74c6d1a5fe9a96c745e/cli/build.rs)
