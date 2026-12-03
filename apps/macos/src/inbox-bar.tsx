@@ -143,7 +143,11 @@ function NewMessageButton({
       const link = await takeLink();
       id = await navigation.create(
         store,
-        sender,
+        // A link's Draft sends from the Startup Profile's Default Sending Identity, whichever
+        // mailbox the window shows.
+        link === undefined
+          ? sender
+          : (newMessageSender(account.mailboxes, windowProfile) ?? sender),
         link === undefined
           ? undefined
           : {

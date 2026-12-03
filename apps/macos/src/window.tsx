@@ -862,19 +862,7 @@ export function InboxWindow({
   const waitingLink = useRef<{ owner: string | undefined } | undefined>(
     mailLink === true ? { owner: accountOwner() } : undefined,
   );
-  useEffect(
-    () =>
-      registration.subscribe(() => {
-        const waiting = waitingLink.current;
-        const current = accountOwner();
-        if (waiting?.owner === undefined) {
-          waitingLink.current = waiting && { owner: current };
-        } else if (current !== waiting.owner) {
-          waitingLink.current = undefined;
-        }
-      }),
-    [],
-  );
+  // Taking the link also removes AppKit's copy, so a dropped link is gone from memory too.
   const takeLink = useCallback(async () => {
     const waiting = waitingLink.current;
     waitingLink.current = undefined;
@@ -883,10 +871,26 @@ export function InboxWindow({
       : ((await windowHost()?.takeMailLink(`inbox-window-${windowId}`)) ??
           undefined);
   }, [windowId]);
-  const choose = useCallback((next: ProfileChoice) => {
-    waitingLink.current = undefined;
-    setChoice(next);
-  }, []);
+  useEffect(
+    () =>
+      registration.subscribe(() => {
+        const waiting = waitingLink.current;
+        const current = accountOwner();
+        if (waiting?.owner === undefined) {
+          waitingLink.current = waiting && { owner: current };
+        } else if (current !== waiting.owner) {
+          void takeLink();
+        }
+      }),
+    [takeLink],
+  );
+  const choose = useCallback(
+    (next: ProfileChoice) => {
+      void takeLink();
+      setChoice(next);
+    },
+    [takeLink],
+  );
   // The window's Command Palette stays above the gate, so the account page keeps it.
   return (
     <CommandPaletteProvider

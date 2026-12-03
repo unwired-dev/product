@@ -175,7 +175,8 @@ const commandModule = (menu: TurboModule) => {
     );
 };
 
-// The native menu boundary of a window AppKit opened for `link`, which it hands over once.
+// The native menu boundary of a window AppKit opened for `link`, which it hands over once; the
+// result reads the link AppKit still holds.
 const mailLinkModule = (link: string) => {
   let kept: string | null = link;
   const host: TurboModule &
@@ -203,7 +204,8 @@ const mailLinkModule = (link: string) => {
       return taken;
     },
   };
-  return commandModule(host);
+  commandModule(host);
+  return () => kept;
 };
 
 // The Product Account signed in to `store`, if any.
@@ -4872,7 +4874,9 @@ describe('mac windows of different Mail Profiles', () => {
         value: key === `startup-profile:${owner}` ? work : null,
       }),
     );
-    mailLinkModule('mailto:maya@example.com?subject=Garden%20plan');
+    const held = mailLinkModule(
+      'mailto:maya@example.com?subject=Garden%20plan',
+    );
     try {
       // The account page that signing in shows lists every Profile's mailboxes.
       const app = await render(
@@ -4888,6 +4892,8 @@ describe('mac windows of different Mail Profiles', () => {
       });
       await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
       await leave(app, store, device.productSync.vault?.recoveryKey);
+      // AppKit no longer holds the dropped link either.
+      expect(held()).toBeNull();
       await act(async () => {
         release();
         await drafts.load();
