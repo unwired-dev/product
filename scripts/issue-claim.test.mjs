@@ -77,6 +77,12 @@ else if (args[0] === 'api') {
   }
 } else if (args[0] === 'issue' && args[1] === 'edit') {
   const it = issue(args[2], flag('--repo'));
+  // store.restoreRace: after this claim's check, a retired copy of it is
+  // restored behind a newer claim, as a claimant that retired it might.
+  if (args.includes('--add-label') && store.restoreRace) {
+    it.comments.push(store.restoreRace.release, store.restoreRace.claim, store.restoreRace.own);
+    delete store.restoreRace;
+  }
   if (args.includes('--add-label') && !store.dropLabels && !it.labels.includes(flag('--add-label'))) it.labels.push(flag('--add-label'));
   if (args.includes('--remove-label')) it.labels = it.labels.filter((name) => name !== flag('--remove-label'));
 } else if (args[0] === 'issue' && args[1] === 'comment') {
@@ -583,6 +589,26 @@ test('a rerun of a claim that lost the race still withdraws', (t) => {
     }),
   };
   const result = run(repo, { issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.ok(
+    result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
+  );
+});
+
+test('a claim that is no longer the earliest at the final readback withdraws', (t) => {
+  const repo = checkout(t);
+  const restoreRace = {
+    release: marker('release', repo.owner),
+    claim: marker('claim', other),
+    own: marker('claim', repo.owner),
+  };
+  const result = run(
+    repo,
+    { restoreRace, issues: { 7: open() } },
+    'claim',
+    '7',
+  );
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claimed concurrently/u);
   assert.ok(

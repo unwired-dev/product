@@ -115,16 +115,18 @@ case $command in
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
     # Of concurrent claims the first posted wins: unless parallel, a claim that
-    # is not the earliest active one withdraws before adding the label.
-    if [[ $mode != parallel ]]; then
-      posted=$(comments "$repo#$issue")
-      first=$(active_claims "$posted")
-      first=${first%%$'\n'*}
-      if [[ $first != "$owner" ]]; then
-        post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"
-        fail "#$issue was claimed concurrently by other work"
-      fi
-    fi
+    # is not the earliest active one withdraws, before adding the label and
+    # again at the final readback.
+    withdraw_unless_first() {
+      [[ $mode != parallel ]] || return 0
+      local first
+      first=$(active_claims "$1")
+      [[ ${first%%$'\n'*} == "$owner" ]] && return 0
+      post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"
+      fail "#$issue was claimed concurrently by other work"
+    }
+    posted=$(comments "$repo#$issue")
+    withdraw_unless_first "$posted"
     gh issue edit "$issue" --repo "$repo" --add-label "in progress" >/dev/null
     [[ -z $parent ]] || post_once "$parent" "Sub-issue $repo#$issue is in progress on branch \`$branch\` in worktree \`$worktree\`." \
       "<!-- issue-sub-claim $repo#$issue $owner -->" "<!-- issue-sub-release $repo#$issue $owner -->"
@@ -132,6 +134,7 @@ case $command in
     after=$(comments "$repo#$issue")
     [[ $(cut -d'|' -f3 <<<"$state") == true ]] && grep -qxF "$owner" <<<"$(active_claims "$after")" ||
       fail "claim on #$issue did not read back"
+    withdraw_unless_first "$after"
     echo "claimed #$issue"
     ;;
   release)
