@@ -957,9 +957,9 @@ function EvaluationEditor({
               const limit = setTimeout(() => {
                 paused.current?.(false);
               }, freezeLimit);
-              paused.current = (ready) => {
+              paused.current = (confirmed) => {
                 clearTimeout(limit);
-                resolve(ready);
+                resolve(confirmed);
               };
               run({ type: 'editable', editable: false });
             }));
