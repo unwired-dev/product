@@ -2034,6 +2034,55 @@ describe('composing Drafts', () => {
     expect(screen.getByText(banner)).toBeOnTheScreen();
   });
 
+  it('keeps the signature banner on Undo of a Markdown shortcut in a full history', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    const banner = 'You edited this signature, so it wasn’t replaced.';
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+      'Alex',
+    );
+    // Fill the history, whose oldest steps then give way to new ones.
+    for (let step = 0; step < 100; step += 1) {
+      await fireEvent.changeText(screen.getByLabelText('Subject'), `${step}`);
+    }
+    await fireEvent.changeText(screen.getByLabelText('Message body'), '-');
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+    // `- ` starts a list in two steps; Undo restores the typed marker under the same From.
+    await fireEvent.changeText(screen.getByLabelText('Message body'), '- ');
+    await press('Undo');
+    expect(screen.getByText(banner)).toBeOnTheScreen();
+  });
+
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

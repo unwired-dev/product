@@ -4048,10 +4048,13 @@ function Editor({
       const previous = historyNow.current;
       historyNow.current = step(previous);
       const { past, present, future } = historyNow.current;
-      // A history remade in place, by a rebind or an import, keeps each Draft's banner.
+      // A history remade in place, by a rebind or an import, has only new Drafts, each where the
+      // one it remade stood, and keeps their banners. A full history that records a step keeps its
+      // length but holds Drafts it already had.
       if (
         past.length === previous.past.length &&
-        future.length === previous.future.length
+        future.length === previous.future.length &&
+        ![...past, ...future].some((each) => offers.current.has(each))
       ) {
         for (const [index, each] of past.entries()) {
           carryOffer(previous.past[index], each);
