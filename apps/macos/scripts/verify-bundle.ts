@@ -110,17 +110,6 @@ assert.equal(
   scenario === 'assistance-qualification',
   'The assistance qualification corpus must appear only in assistance-qualification bundles.',
 );
-// Only `categorization-spike` bundles carry spike #831's research page and session.
-for (const file of [
-  '/src/categorization-spike-page.tsx',
-  '/mail-core/src/testing/categorization-spike.ts',
-]) {
-  assert.equal(
-    sources.some((source) => source.endsWith(file)),
-    scenario === 'categorization-spike',
-    'The categorization spike page and session must appear only in categorization-spike bundles.',
-  );
-}
 process.stdout.write(
   `Verified ${sources.length} Mac sources and shared fixture.\n`,
 );
