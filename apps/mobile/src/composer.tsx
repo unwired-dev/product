@@ -3099,6 +3099,15 @@ export function WritingTools({
   );
 }
 
+// A template menu's heading row.
+const heading = (title: string) => ({
+  key: 'heading',
+  title,
+  symbol: '',
+  disabled: true,
+  run: () => undefined,
+});
+
 // A new Mail Template's identifier: random lowercase letters and digits.
 const templateId = () => {
   let id = '';
@@ -3109,8 +3118,10 @@ const templateId = () => {
 };
 
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
-// when the composer opens, after it saves one and on Try Again when they could not be, and saving the Draft as `getDraft` gives it, when
-// chosen, as a new template under the name asked for. The Draft itself does not change.
+// when the composer opens, after it saves one and on Try Again when they could not be, and saving
+// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
+// Draft itself does not change.
+// fallow-ignore-start code-duplication -- The Mac composer reads its templates the same way: the apps share no UI package.
 export function useTemplateItems({
   connection,
   getDraft,
@@ -3161,6 +3172,7 @@ export function useTemplateItems({
   useLayoutEffect(() => {
     profileNow.current = profile;
   });
+  // fallow-ignore-end code-duplication
   const notSaved = (detail: string) => {
     SystemAlert.alert(t('drafts.templates.notSaved'), detail, [
       { text: t('common.ok') },
@@ -3214,13 +3226,6 @@ export function useTemplateItems({
   };
   // None show until the first read settles.
   const list = templates.has(profile) ? templates.get(profile) : [];
-  const heading = (title: string) => ({
-    key: 'heading',
-    title,
-    symbol: '',
-    disabled: true,
-    run: () => undefined,
-  });
   return {
     // iPad's menu starts with Insert Template; an unreadable list's own heading says so instead.
     heading: list === undefined ? [] : [heading(t('drafts.templates.insert'))],

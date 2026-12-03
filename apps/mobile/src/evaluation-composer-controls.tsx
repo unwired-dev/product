@@ -87,7 +87,7 @@ const templateItems = (templates: Templates, page: PageState) =>
   templates.templates.map((item) => ({
     ...item,
     disabled:
-      item.disabled === true ||
+      ('disabled' in item && item.disabled) ||
       (page.table === true && item.key.startsWith('template-')),
   }));
 
