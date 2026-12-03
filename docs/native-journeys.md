@@ -950,8 +950,9 @@ the signature. Once the Gmail mailbox has a signature too, changing From swaps i
 in, and Command-Z restores the two-line signature at its first frame. Tab, or Down Arrow from the body's last line, moves from the body into the
 signature, and Shift-Tab returns. After the signature is edited, changing From
 keeps it under "Edited signature" and offers **Replace Signature** and **Keep Edited Signature**; Keep closes the
-banner. Last, **Delete** in Settings › Signatures empties the Microsoft mailbox's
-editor, which shrinks below the two-line signature's height. The captures "S1 Signature inserted", "S2 From changed, signature swapped",
+banner. Last, Settings › Signatures saves a four-line Microsoft mailbox signature,
+taller than its editor's minimum height; after Settings reopens, **Delete** empties
+the editor, which shrinks back to that height. The captures "S1 Signature inserted", "S2 From changed, signature swapped",
 "S3 Edited signature kept" and "S4 Identity without signature" are named with the
 appearance, after the #850 frames. The unreadable signature (S5) has no mock
 session, so Jest covers it.

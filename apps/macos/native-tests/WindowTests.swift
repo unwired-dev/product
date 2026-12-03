@@ -837,20 +837,28 @@ final class WindowTests: XCTestCase {
     composer.buttons["Keep Edited Signature"].click()
     XCTAssertTrue(replace.waitForNonExistence(timeout: 10))
     XCTAssertTrue(edited.exists)
-    // Settings › Signatures › Delete empties an editor grown past its minimum and shrinks it back.
-    app.typeKey(",", modifierFlags: .command)
+    // Settings › Signatures › Delete empties a saved signature taller than the editor's minimum
+    // and shrinks the editor back to it.
     let settings = app.windows["settings-window"]
-    XCTAssertTrue(settings.waitForExistence(timeout: 15))
-    settings.buttons["Signatures"].click()
-    settings.buttons[casey].click()
     let editor = textView(settings, "Signature for \(casey)")
-    XCTAssertTrue(editor.waitForExistence(timeout: 15))
+    func openSignature() {
+      app.typeKey(",", modifierFlags: .command)
+      XCTAssertTrue(settings.waitForExistence(timeout: 15))
+      settings.buttons["Signatures"].click()
+      settings.buttons[casey].click()
+      XCTAssertTrue(editor.waitForExistence(timeout: 15))
+    }
+    openSignature()
     waitUntil { editor.value as? String == "Casey Lee\n+420 601 234 567" }
     let minimumHeight = editor.frame.height
     editor.click()
     app.typeKey(.downArrow, modifierFlags: .command)
     editor.typeText("\nNorthwind Traders\nPrague")
-    waitUntil { editor.frame.height > minimumHeight }
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+    openSignature()
+    waitUntil { (editor.value as? String)?.hasSuffix("Prague") == true }
+    XCTAssertGreaterThan(editor.frame.height, minimumHeight)
     settings.buttons["Delete"].click()
     waitUntil { editor.value as? String == "" }
     waitUntil { editor.frame.height == minimumHeight }
