@@ -264,7 +264,7 @@ test('TestFlight keeps the symbol key out of the archive and the CLI build', () 
   // The secret-bearing job only downloads the built binary.
   assert.doesNotMatch(
     uploadJob,
-    /build-posthog-cli|actions\/cache|rustup|cargo/u,
+    /build-posthog-cli|unwired-posthog-cli|rustup|cargo/u,
   );
   assert.match(
     uploadJob,
@@ -291,7 +291,10 @@ test('TestFlight keeps the symbol key out of the archive and the CLI build', () 
     symbol,
     /ARCHIVE_STEP_OUTCOME: \$\{\{ steps\.archive\.outcome \}\}/u,
   );
-  assert.match(symbol, /if: \$\{\{ !cancelled\(\) \}\}/u);
+  assert.match(
+    symbol,
+    /if: \$\{\{ !cancelled\(\) && steps\.posthog-cli\.outcome == 'success' \}\}/u,
+  );
   assert.match(uploadJob, /\["ios","macos"\]/u);
   assert.match(release, /POSTHOG_CLI_\*/u);
   assert.doesNotMatch(

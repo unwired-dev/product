@@ -141,8 +141,7 @@ The wrapper refuses certificates with less than an hour remaining; rerun all
 jobs to prepare a fresh certificate if retrying an old run. Signing helpers,
 the upload runner and the What to Test notes helper come from the workflow
 revision even when building an older ref, so older build refs also receive the
-archive identity check and never run their own scripts with the App Store
-Connect key loaded. Local invocations
+archive identity check. Local invocations
 continue using the developer's existing Xcode signing identity and skip the
 archive identity check, so their `status.txt` has no `Signed:` line.
 

@@ -137,7 +137,8 @@ jobs:
           name: posthog-cli
           path: ~/.cache/unwired-posthog-cli/posthog-cli
           if-no-files-found: error
-          retention-days: 1
+          # A single-host rerun reuses this job's artifact for up to 30 days.
+          retention-days: 30
           overwrite: true
 
   upload:
@@ -223,15 +224,14 @@ jobs:
       # Notes can fail after the build is already on App Store Connect. Still upload symbols.
       - name: Take the PostHog CLI from its build job
         if: ${{ !cancelled() }}
+        id: posthog-cli
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: posthog-cli
           path: ${{ runner.temp }}/posthog-cli
-      - name: Make the PostHog CLI executable
-        if: ${{ !cancelled() }}
-        run: chmod 755 "$RUNNER_TEMP/posthog-cli/posthog-cli"
+      # A failed download, digest check included, never runs the binary.
       - name: Upload Hermes source maps and dSYMs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.posthog-cli.outcome == 'success' }}
         env:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
           POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID }}
@@ -239,6 +239,7 @@ jobs:
           ARCHIVE_STEP_OUTCOME: ${{ steps.archive.outcome }}
           HOST: ${{ matrix.host }}
         run: |
+          chmod 755 "$RUNNER_TEMP/posthog-cli/posthog-cli"
           node artifacts/testflight/signing-tools/scripts/upload-release-symbols.mjs \
             --platform "$HOST" \
             --evidence-path "$RUNNER_TEMP/current-testflight-evidence" \
