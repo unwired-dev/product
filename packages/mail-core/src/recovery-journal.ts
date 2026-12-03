@@ -44,9 +44,9 @@ export function createRecoveryJournal(
     scheduled?.abort();
     scheduled = undefined;
   };
-  const forget = async (ids = [...journaled.keys()]) => {
+  const forget = async () => {
     await Promise.allSettled(
-      ids.map(async (id) => {
+      [...journaled.keys()].map(async (id) => {
         const attempt = {};
         journaled.set(id, attempt);
         if (
@@ -65,18 +65,8 @@ export function createRecoveryJournal(
       void forget();
       return;
     }
-    // Records of Drafts the editor moved from, retired once the record replacing them is stored.
-    const superseded = [...journaled].filter(([id]) => id !== kept.version.id);
     journaled.set(kept.version.id, {});
-    void (async () => {
-      if (await drafts.journal(kept.version, kept.base, editor)) {
-        await forget(
-          superseded.flatMap(([id, attempt]) =>
-            journaled.get(id) === attempt ? [id] : [],
-          ),
-        );
-      }
-    })();
+    void drafts.journal(kept.version, kept.base, editor);
   };
   return {
     adopt: () => {

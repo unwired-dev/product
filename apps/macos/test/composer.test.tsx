@@ -2232,21 +2232,6 @@ describe('composing Drafts', () => {
       await drafts.save();
     });
     expect(journaled('Second')).toBe(true);
-    // Once the second window's edits are journaled for the copy, the original record goes.
-    await fireEvent.press(first.getByRole('button', { name: 'Close' }));
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().get(copy)?.document).toContain(
-          'Second, edited later',
-        );
-      },
-      { timeout: 4000 },
-    );
-    const reopened = createDrafts(storage.native, registration);
-    await reopened.load();
-    await expect(reopened.recovered()).resolves.toMatchObject([
-      { version: { id: copy, subject: 'Second, edited later' } },
-    ]);
   });
 
   it('tries a refused recovery record removal again while the composer stays open, after an earlier one it replaced', async () => {
