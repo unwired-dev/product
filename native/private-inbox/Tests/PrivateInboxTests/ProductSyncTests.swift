@@ -277,7 +277,6 @@ extension PrivateInboxTests {
       ProductSyncKeyRing(current: 1, keys: [first, second]),
     ]
     #expect(held.isWellFormed)
-    #expect(!malformed.contains(where: \.isWellFormed))
 
     let key = RecoveryKey.generate()
     #expect(
@@ -290,6 +289,7 @@ extension PrivateInboxTests {
       account: "account-a", device: "device-b",
       deviceKey: Curve25519.KeyAgreement.PrivateKey().publicKey)
     for ring in malformed {
+      #expect(!ring.isWellFormed)
       let recovery = try KeyRingEnvelope.recovery(ring, key: key, account: "account-a")
       #expect(throws: ProductSyncError.rejected) {
         try KeyRingEnvelope.openRecovery(recovery, key: key, account: "account-a")
@@ -305,10 +305,12 @@ extension PrivateInboxTests {
     let device = Curve25519.KeyAgreement.PrivateKey()
     let recipient = KeyRingEnvelope.RotationRecipient(
       account: "account-a", device: "device-a", publicKey: device.publicKey)
-    func adopt(_ ring: ProductSyncKeyRing) throws -> ProductSyncKeyRing {
+    func adopt(_ ring: ProductSyncKeyRing, holding current: ProductSyncKeyRing = held) throws
+      -> ProductSyncKeyRing
+    {
       try KeyRingEnvelope.openRotation(
         KeyRingEnvelope.rotation(ring, to: recipient), with: device, recipient: recipient,
-        current: held)
+        current: current)
     }
     let next = ProductSyncKeyRing(current: 3, keys: held.keys + [entry(3)])
     #expect(try adopt(next) == next)
@@ -328,7 +330,10 @@ extension PrivateInboxTests {
     }
     // A root below the one held is refused even where every held key is kept.
     let late = ProductSyncKeyRing(current: 3, keys: [second, entry(3)])
-    #expect(!ProductSyncKeyRing(current: 4, keys: [first] + late.keys + [entry(4)]).rotates(late))
+    #expect(throws: ProductSyncError.rejected) {
+      try adopt(
+        ProductSyncKeyRing(current: 4, keys: [first] + late.keys + [entry(4)]), holding: late)
+    }
   }
 
   // The native half of enrollment, recovery, key rotation and removal, which TypeScript sequences
@@ -543,7 +548,15 @@ extension PrivateInboxTests {
     // confirmed replacement Recovery Key opens; a different epoch is refused.
     try creatorKeys.remove("product-sync-device-key." + account)
     #expect(throws: ProductSyncError.rejected) { try creator.settleRevocation(keyEpoch: 3) }
-    #expect(try creator.loadVault(account)?.revocation != nil)
+    let submitted = try #require(try creator.loadVault(account)?.revocation)
+    try creator.settleRevocation(keyEpoch: 2)
+    #expect(try creator.loadVault(account)?.ring.current == 2)
+    #expect(try creator.loadVault(account)?.revocation == nil)
+    // A retry that finds the removal's ring already held, saved before the proposal cleared,
+    // settles it.
+    var interrupted = try #require(try creator.loadVault(account))
+    interrupted.revocation = submitted
+    try creator.saveVault(interrupted)
     try creator.settleRevocation(keyEpoch: 2)
     #expect(try creator.loadVault(account)?.ring.current == 2)
     #expect(try creator.loadVault(account)?.revocation == nil)
