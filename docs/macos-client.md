@@ -353,15 +353,14 @@ Run relevant [shared validation commands](../README.md#validation) once from the
 root, then the Mac-specific checks:
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos fallow
 mise exec -- pnpm --filter @private-email/macos check-types
 mise exec -- pnpm --filter @private-email/macos test
 mise exec -- pnpm --filter @private-email/macos build
 mise exec -- pnpm --filter @private-email/macos verify:bundle
 ```
 
-The [Mac CI workflow](../.github/workflows/macos.yml) runs Fallow and the production
-bundle/autolinking check. The root TypeScript job runs repository lint and format, plus Mac types and
+The [Mac CI workflow](../.github/workflows/macos.yml) runs the production
+bundle/autolinking check; the root Fallow audit covers the Mac sources. The root TypeScript job runs repository lint and format, plus Mac types and
 component tests. Native desktop automation currently runs locally.
 
 Three component integration scenarios exercise independent selections, closing one

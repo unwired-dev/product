@@ -54,7 +54,6 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
-      - run: pnpm --filter @private-email/mobile fallow
       - run: pnpm --filter @private-email/mobile exec expo install --check
       - name: Export production Hermes bundle
         run: pnpm --filter @private-email/mobile build
