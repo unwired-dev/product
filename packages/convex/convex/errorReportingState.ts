@@ -3,7 +3,7 @@ import type { Infer } from 'convex/values';
 import { v } from 'convex/values';
 
 import type { Doc, Id } from './_generated/dataModel.js';
-import type { MutationCtx } from './_generated/server.js';
+import type { MutationCtx, QueryCtx } from './_generated/server.js';
 
 import { internal } from './_generated/api.js';
 import { internalMutation, internalQuery } from './_generated/server.js';
@@ -41,6 +41,34 @@ async function installation(ctx: MutationCtx, installationId: string) {
     .unique();
 }
 
+// Longer than Convex's 30-minute action limit, so an expired lease's request has ended.
+const leaseMs = 31 * 60_000;
+const live = (lease: Doc<'errorReportingDeliveries'>, now: number) =>
+  (lease.expiresAt ?? lease._creationTime + leaseMs) > now;
+
+// A capture claims a lease only when none is live, so an installation has at most one.
+function leases(ctx: QueryCtx, installationId: string) {
+  return ctx.db
+    .query('errorReportingDeliveries')
+    .withIndex('by_installationId', (q) =>
+      q.eq('installationId', installationId),
+    )
+    .take(10);
+}
+
+// Clears expired leases and reports whether a live one remains.
+async function liveDelivery(ctx: MutationCtx, installationId: string) {
+  const now = Date.now();
+  const all = await leases(ctx, installationId);
+  const expired = all.filter((lease) => !live(lease, now));
+  await Promise.all(
+    expired.map((lease) =>
+      ctx.db.delete('errorReportingDeliveries', lease._id),
+    ),
+  );
+  return expired.length < all.length;
+}
+
 async function claimCapture(
   ctx: MutationCtx,
   record: Doc<'errorReportingInstallations'>,
@@ -49,17 +77,12 @@ async function claimCapture(
   if (record.state.kind !== 'enabled' || generation !== record.generation) {
     return { status: 409, state: record.state };
   }
-  const active = await ctx.db
-    .query('errorReportingDeliveries')
-    .withIndex('by_installationId', (q) =>
-      q.eq('installationId', record.installationId),
-    )
-    .first();
-  if (active !== null) {
+  if (await liveDelivery(ctx, record.installationId)) {
     return { status: 429, state: record.state };
   }
   const leaseId = await ctx.db.insert('errorReportingDeliveries', {
     installationId: record.installationId,
+    expiresAt: Date.now() + leaseMs,
   });
   await ctx.db.patch('errorReportingInstallations', record._id, {
     deliveryAttempted: true,
@@ -165,6 +188,7 @@ async function deleteReports({
   if (state.kind === 'pending') {
     await ctx.scheduler.runAfter(5000, internal.errorReporting.pollDeletion, {
       installationId: args.installationId,
+      verifying: false,
     });
   }
   return { status: 200, state };
@@ -208,12 +232,15 @@ export const control = internalMutation({
 export const releaseDelivery = internalMutation({
   args: { leaseId: v.id('errorReportingDeliveries') },
   handler: async (ctx, args) => {
-    await ctx.db.delete('errorReportingDeliveries', args.leaseId);
+    // Gone when it expired and a later capture or deletion poll cleared it.
+    if ((await ctx.db.get('errorReportingDeliveries', args.leaseId)) !== null) {
+      await ctx.db.delete('errorReportingDeliveries', args.leaseId);
+    }
   },
 });
 
 export const deletionState = internalQuery({
-  args: { installationId: v.string() },
+  args: { installationId: v.string(), now: v.number() },
   handler: async (ctx, args) => {
     const record = await ctx.db
       .query('errorReportingInstallations')
@@ -221,15 +248,10 @@ export const deletionState = internalQuery({
         q.eq('installationId', args.installationId),
       )
       .unique();
-    const active = await ctx.db
-      .query('errorReportingDeliveries')
-      .withIndex('by_installationId', (q) =>
-        q.eq('installationId', args.installationId),
-      )
-      .first();
+    const all = await leases(ctx, args.installationId);
     return {
       state: record?.state ?? { kind: 'disabled' as const },
-      active: active !== null,
+      active: all.some((lease) => live(lease, args.now)),
     };
   },
 });
@@ -267,21 +289,56 @@ export const advanceDeletion = internalMutation({
     if (state !== undefined) {
       await ctx.db.patch('errorReportingInstallations', record._id, { state });
     }
-  },
-});
-
-export const rescheduleDeletion = internalMutation({
-  args: { installationId: v.string() },
-  handler: async (ctx, args) => {
-    const record = await installation(ctx, args.installationId);
-    if (
-      record?.state.kind === 'pending' ||
-      record?.state.kind === 'verifying'
-    ) {
+    // Verification runs in the background even when a status request found the
+    // profile after pending polls stopped.
+    if (state?.kind === 'verifying') {
       await ctx.scheduler.runAfter(
         60_000,
         internal.errorReporting.pollDeletion,
-        args,
+        { installationId: args.installationId, verifying: true },
+      );
+    }
+  },
+});
+
+// Polls back off from a minute to an hour. Without a vendor profile, background
+// polling stops after about a day; deletion stays pending and status requests
+// still advance it, because an absent profile never proves reports were deleted.
+const pendingPolls = 30;
+
+// The pending chain ends when deletion leaves pending: advanceDeletion starts
+// the verifying chain. A chain scheduled before chains were marked continues.
+function continues(
+  kind: Installation['state']['kind'] | undefined,
+  verifying: boolean | undefined,
+  attempt: number,
+) {
+  if (kind === 'verifying') {
+    return verifying !== false;
+  }
+  return kind === 'pending' && verifying !== true && attempt < pendingPolls;
+}
+
+export const rescheduleDeletion = internalMutation({
+  args: {
+    installationId: v.string(),
+    attempt: v.optional(v.number()),
+    verifying: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const record = await installation(ctx, args.installationId);
+    await liveDelivery(ctx, args.installationId);
+    const attempt = args.attempt ?? 0;
+    const kind = record?.state.kind;
+    if (continues(kind, args.verifying, attempt)) {
+      await ctx.scheduler.runAfter(
+        Math.min(60_000 * 2 ** attempt, 3_600_000),
+        internal.errorReporting.pollDeletion,
+        {
+          installationId: args.installationId,
+          attempt: attempt + 1,
+          verifying: kind === 'verifying',
+        },
       );
     }
   },
