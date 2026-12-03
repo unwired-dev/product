@@ -5430,10 +5430,11 @@ describe('composing Drafts', () => {
     await press('New Message');
     await answer('Save');
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Kept');
-    // The next attempt is not blocked by the failed one; it asks again, and saving now closes.
+    // The next attempt is not blocked by the failed one: storage holds the shown version by now.
     await press('New Message');
-    await answer('Save');
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    await waitFor(() => {
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    });
     expect(draftsOf(drafts.getSnapshot())).toMatchObject([
       { subject: '' },
       { subject: 'Kept' },
