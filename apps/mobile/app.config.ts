@@ -144,7 +144,6 @@ const config: ExpoConfig = {
     './plugins/third-party-notices.cjs',
     './plugins/localization.cjs',
     './plugins/design.cjs',
-    './plugins/categorization-spike.cjs',
     'expo-background-task',
     [
       'expo-contacts',

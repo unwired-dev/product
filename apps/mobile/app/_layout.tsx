@@ -38,7 +38,6 @@ import type { Selection } from '../src/inbox.tsx';
 import type { MailboxView } from '../src/sidebar.tsx';
 
 import { restoreAppearance } from '../src/appearance-settings.tsx';
-import { CategorizationSpike } from '../src/categorization-spike.ts';
 import {
   CommandPaletteProvider,
   useCommandRegistry,
@@ -68,7 +67,7 @@ import {
   WindowProfileScope,
 } from '../src/mailbox.tsx';
 import { createWindowProfileChoices } from '../src/profile-choices.ts';
-import { ReaderPane, ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
+import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
 import {
@@ -211,31 +210,12 @@ function coversList(expanded: boolean, draft: string | undefined) {
   return expanded && draft !== undefined;
 }
 
-// Only the categorization-spike build has a page; it fills the reading column until a message
-// replaces it.
-function ReadingColumn({
-  spike,
-  reader,
-  compact,
-}: {
-  readonly spike: boolean;
-  readonly reader: string | undefined;
-  readonly compact: boolean;
-}) {
+function ReadingColumn() {
   const colors = usePalette();
-  const showingSpike =
-    spike && reader === undefined && CategorizationSpike !== undefined;
   // The reader's surface also fills beneath the status bar and the home indicator.
   return (
     <View style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
-      <View style={showingSpike ? styles.hidden : styles.fill}>
-        <Slot />
-      </View>
-      {showingSpike && CategorizationSpike !== undefined ? (
-        <ReaderPane>
-          <CategorizationSpike compact={compact} />
-        </ReaderPane>
-      ) : null}
+      <Slot />
     </View>
   );
 }
@@ -473,9 +453,7 @@ function MailShell() {
   useLayoutEffect(() => {
     composing.current = draft;
   }, [draft]);
-  // On iPhone, Back from the categorization spike page leaves it for the session.
-  const [spike, setSpike] = useState(CategorizationSpike !== undefined);
-  const reading = spike || showsReader(id, overlay, collapsed);
+  const reading = showsReader(id, overlay, collapsed);
   const [inboxVisible, setInboxVisible] = useState(false);
   // The Mailboxes column's choice, which the message list column shows.
   const [view, setView] = useState<MailboxView>({});
@@ -567,9 +545,6 @@ function MailShell() {
   // A collapsed split view pops the reader by its system Back or edge swipe, and the column beneath
   // appears; a cancelled swipe never does. The route then leaves the reader too.
   function followBack() {
-    if (collapsed) {
-      setSpike(false);
-    }
     if (
       collapsed &&
       reader.current.id !== undefined &&
@@ -759,11 +734,7 @@ function MailShell() {
                     </SafeAreaProvider>
                   </Split.Column>
                   <Split.Column>
-                    <ReadingColumn
-                      spike={spike}
-                      reader={id}
-                      compact={collapsed}
-                    />
+                    <ReadingColumn />
                   </Split.Column>
                 </Split.Host>
               </SidebarToggleContext>

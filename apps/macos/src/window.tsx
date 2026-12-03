@@ -33,7 +33,6 @@ import type { DomainSender } from './settings-window-client.ts';
 import type { MailboxView } from './sidebar.tsx';
 
 import { BlockDomainSheet } from './block-domain.tsx';
-import { CategorizationSpike } from './categorization-spike.ts';
 import {
   CommandBar,
   CommandPaletteProvider,
@@ -553,36 +552,30 @@ function WindowContents({
                         styles.detail,
                         { backgroundColor: colors.surfaceContent },
                       ]}>
-                      {/* Only the categorization-spike build has a page for the empty reader. */}
-                      {selected === undefined &&
-                      CategorizationSpike !== undefined ? (
-                        <CategorizationSpike />
-                      ) : (
-                        <ReaderToolbarWidthContext value={setToolbarWidth}>
-                          {/* Another message of the same mailbox replaces the reader's, beneath an
+                      <ReaderToolbarWidthContext value={setToolbarWidth}>
+                        {/* Another message of the same mailbox replaces the reader's, beneath an
                             open composer. */}
-                          <OpenMessageContext
-                            value={(id) => {
-                              if (selected !== undefined) {
-                                setSelected({ mailbox: selected.mailbox, id });
-                              }
+                        <OpenMessageContext
+                          value={(id) => {
+                            if (selected !== undefined) {
+                              setSelected({ mailbox: selected.mailbox, id });
+                            }
+                          }}>
+                          <ShowOutboxContext
+                            value={() => {
+                              setView({ outbox: true });
+                              setOutboxShown({});
                             }}>
-                            <ShowOutboxContext
-                              value={() => {
-                                setView({ outbox: true });
-                                setOutboxShown({});
-                              }}>
-                              <MessageDetail
-                                id={selected?.id}
-                                mailbox={selected?.mailbox}
-                                folder={selected?.folder}
-                                onClose={close}
-                                onCompose={compose}
-                              />
-                            </ShowOutboxContext>
-                          </OpenMessageContext>
-                        </ReaderToolbarWidthContext>
-                      )}
+                            <MessageDetail
+                              id={selected?.id}
+                              mailbox={selected?.mailbox}
+                              folder={selected?.folder}
+                              onClose={close}
+                              onCompose={compose}
+                            />
+                          </ShowOutboxContext>
+                        </OpenMessageContext>
+                      </ReaderToolbarWidthContext>
                       {composing === undefined ? null : (
                         <View
                           testID="composer-overlay"
