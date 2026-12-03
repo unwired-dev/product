@@ -785,6 +785,7 @@ function EvaluationEditor({
     }
     busy.current = true;
     asked.current = false;
+    // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
     setOpen(undefined);
     setClosing('saving');
     let closed = false;
@@ -793,19 +794,15 @@ function EvaluationEditor({
       // receive its final document before storing or admitting exactly that version. Without a
       // view, or without its answer in time, the finish fails and editing resumes.
       const pageReady =
-        pageStopped.current || pageNow.current === undefined
-          ? true
-          : view.current !== null &&
-            (await frozenPage(
-              (answer) => {
-                paused.current = answer;
-              },
-              () => {
-                run({ type: 'editable', editable: false });
-              },
-            ));
+        pageStopped.current ||
+        pageNow.current === undefined ||
+        (view.current !== null &&
+          (await frozenPage((answer) => {
+            paused.current = answer;
+          }, run)));
       paused.current = undefined;
       closed = pageReady && (await finish());
+      // fallow-ignore-end code-duplication
     } catch {
       // An unexpected storage rejection keeps the composer open and retryable too.
     }

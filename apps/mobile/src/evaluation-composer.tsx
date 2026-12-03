@@ -949,17 +949,12 @@ function EvaluationEditor({
       // receive its final document before storing or admitting exactly that version. Without a
       // view, or without its answer in time, the finish fails and editing resumes.
       const pageReady =
-        pageStopped.current || pageNow.current === undefined
-          ? true
-          : view.current !== null &&
-            (await frozenPage(
-              (answer) => {
-                paused.current = answer;
-              },
-              () => {
-                run({ type: 'editable', editable: false });
-              },
-            ));
+        pageStopped.current ||
+        pageNow.current === undefined ||
+        (view.current !== null &&
+          (await frozenPage((answer) => {
+            paused.current = answer;
+          }, run)));
       paused.current = undefined;
       closed = pageReady && (await finish());
     } catch {
