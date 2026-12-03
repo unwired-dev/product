@@ -166,6 +166,16 @@ function App({
   );
 }
 
+// The native window host, which guards closing, as `host`.
+const windowHostWith = (host: TurboModule) => {
+  const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
+  return jest
+    .spyOn(TurboModuleRegistry, 'get')
+    .mockImplementation((name) =>
+      name === 'UnwiredCommands' ? host : get(name),
+    );
+};
+
 const press = async (name: string) => {
   if (
     name === 'New Message' &&
@@ -924,12 +934,7 @@ describe('sending a Draft', () => {
       setComposerIndents: () => undefined,
       finishClose: jest.fn(),
     };
-    const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
-    const modules = jest
-      .spyOn(TurboModuleRegistry, 'get')
-      .mockImplementation((name) =>
-        name === 'UnwiredCommands' ? host : get(name),
-      );
+    const modules = windowHostWith(host);
     try {
       await act(async () => {
         await sender.mailboxes.load();
