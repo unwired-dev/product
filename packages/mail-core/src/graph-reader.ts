@@ -295,7 +295,8 @@ export function createGraphReader(
         decode,
       );
 
-  // A Graph read of a resource that is not a delta round.
+  // A Graph read of a resource that is not a delta round. Its 410 is no expired link: it fails like
+  // Graph's other refusals, for a later synchronization to try again.
   const graphGet =
     (scope: MailboxScope, progress?: ReadProgress) =>
     <A>(
@@ -303,7 +304,15 @@ export function createGraphReader(
       decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>,
     ) =>
       graphRead(scope, progress)(url, decode).pipe(
-        Effect.catchTag('GmailInvalidPage', Effect.die),
+        Effect.catchTag('GmailInvalidPage', () =>
+          Effect.fail(
+            new SyncFailure({
+              kind: 'retry',
+              cause: 410,
+              diagnostic: 'status 410',
+            }),
+          ),
+        ),
       );
 
   // A folder's newest messages replace the cached ones; the delta round keeps them current.
