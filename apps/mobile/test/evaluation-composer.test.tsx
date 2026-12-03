@@ -347,7 +347,7 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
-  it('discards from the Compose actions menu after asking, and keeps editing when told to', async () => {
+  it('discards from the Compose actions menu after asking, keeps editing when told to, and retries a failed discard', async () => {
     expect.hasAssertions();
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
     const drafts = createDrafts(storage.native, registration);
@@ -360,8 +360,18 @@ describe('the Tiptap evaluation composer', () => {
     expect(screen.queryByRole('button', { name: 'Discard Draft' })).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
 
+    // A failed discard offers to try discarding, not saving, again.
+    jest
+      .spyOn(drafts, 'discard')
+      .mockRejectedValueOnce(new Error('Storage refused'));
     await chooseFrom('Compose actions', 'Discard');
     await press('Discard Draft');
+    expect(
+      screen.getByText(
+        'This Draft wasn’t discarded, so it stays open. Choose Try again to discard it, or keep editing.',
+      ),
+    ).toBeOnTheScreen();
+    await press('Try Again');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
