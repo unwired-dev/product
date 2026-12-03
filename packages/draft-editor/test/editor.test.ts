@@ -355,10 +355,11 @@ describe('the Tiptap evaluation page', () => {
     const page = await open(paragraphs('Before'));
     page.editor.commands.setTextSelection(7);
     page.type(' queued');
-    page.command({ type: 'editable', editable: false });
+    page.command({ type: 'editable', editable: false, request: 3 });
     expect(page.editor.isEditable).toBe(false);
     expect(page.posted.at(-1)).toMatchObject({
       frozen: true,
+      request: 3,
       document: paragraphs('Before queued'),
       attachments: [],
     });

@@ -25,7 +25,12 @@ import type { useComposerNavigation } from '../src/mailbox.tsx';
 import { ComposerLayoutContext } from '../src/composer.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
-import { chooseClose, press, simulatedPage } from './evaluation-page.ts';
+import {
+  chooseClose,
+  lastFreeze,
+  press,
+  simulatedPage,
+} from './evaluation-page.ts';
 import { answerAlert, systemMenu } from './system-menu.tsx';
 import { injectedScripts } from './webview.tsx';
 
@@ -161,18 +166,17 @@ describe('evaluation composer lifetime', () => {
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
     const results: boolean[] = [];
+    const close = async () =>
+      act(async () => {
+        void (async () => {
+          results.push(await leaving());
+        })();
+      });
     jest.useFakeTimers();
     try {
-      await act(async () => {
-        void leaving().then((result) => {
-          results.push(result);
-          return result;
-        });
-      });
-      expect(injectedScripts).toContain(
-        commandScript({ type: 'editable', editable: false }),
-      );
-      // The page, alive but hung, never reports `frozen`.
+      // The page, alive but hung, confirms neither freeze in time; the first never reaches it.
+      await close();
+      const first = lastFreeze();
       await act(async () => {
         jest.advanceTimersByTime(4999);
       });
@@ -180,28 +184,52 @@ describe('evaluation composer lifetime', () => {
       await act(async () => {
         jest.advanceTimersByTime(1);
       });
+      expect(results).toStrictEqual([false]);
+      await close();
+      expect(lastFreeze()).not.toBe(first);
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+      });
     } finally {
       jest.useRealTimers();
     }
-    expect(results).toStrictEqual([false]);
-    expect(injectedScripts.at(-1)).toBe(
-      commandScript({ type: 'editable', editable: true }),
-    );
-    expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-    // A page that answers lets the next Close finish, on its own reply rather than the late one.
-    await act(async () => {
-      void leaving().then((result) => {
-        results.push(result);
-        return result;
-      });
+    // Editing resumes with Try Again offered.
+    expect({
+      results,
+      resumed: injectedScripts.at(-1),
+      offered: screen.queryByRole('button', { name: 'Try Again' }) !== null,
+    }).toStrictEqual({
+      results: [false, false],
+      resumed: commandScript({ type: 'editable', editable: true }),
+      offered: true,
     });
+    // The second freeze's late report brings the page's last edit and changes nothing else.
+    const second = lastFreeze();
+    ok(second !== undefined, 'Expected the second freeze');
+    await simulatedPage().report({
+      frozen: true,
+      request: second,
+      document: [{ kind: 'paragraph', spans: [{ text: 'Late edit' }] }],
+    });
+    expect(screen.getByRole('button', { name: 'Try Again' })).toBeOnTheScreen();
+    // The next Close finishes on its own confirmation rather than an earlier one, then asks.
+    answerAlert('Save Draft');
+    await close();
+    await simulatedPage().report({ frozen: true, request: second });
+    expect(results).toStrictEqual([false, false]);
     await simulatedPage().report({ frozen: true });
-    expect(results).toStrictEqual([false]);
+    // Save Draft freezes the page again before storing its final version.
     await simulatedPage().report({ frozen: true });
     await waitFor(() => {
-      expect(results).toStrictEqual([false, true]);
+      expect(results).toStrictEqual([false, false, true]);
     });
-    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect({
+      page: screen.queryByTestId('message-webview'),
+      body: draftsOf(drafts.getSnapshot())[0]?.body,
+    }).toStrictEqual({
+      page: null,
+      body: [{ kind: 'paragraph', spans: [{ text: 'Late edit' }] }],
+    });
   });
 
   it('journals unsaved edits and restores them in the page (#2944)', async () => {

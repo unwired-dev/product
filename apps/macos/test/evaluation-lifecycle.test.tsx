@@ -23,7 +23,7 @@ import {
   useCloseGuard,
 } from '../src/command-palette.tsx';
 import { App, alex, registration } from './evaluation-app.tsx';
-import { answer, press, simulatedPage } from './evaluation-page.ts';
+import { answer, lastFreeze, press, simulatedPage } from './evaluation-page.ts';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 import { injectedScripts } from './webview.tsx';
 
@@ -183,18 +183,17 @@ describe('evaluation composer lifetime', () => {
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
     const results: boolean[] = [];
+    const close = async () =>
+      act(async () => {
+        void (async () => {
+          results.push(await leaving());
+        })();
+      });
     jest.useFakeTimers();
     try {
-      await act(async () => {
-        void leaving().then((result) => {
-          results.push(result);
-          return result;
-        });
-      });
-      expect(injectedScripts).toContain(
-        commandScript({ type: 'editable', editable: false }),
-      );
-      // The page, alive but hung, never reports `frozen`.
+      // The page, alive but hung, confirms neither freeze in time; the first never reaches it.
+      await close();
+      const first = lastFreeze();
       await act(async () => {
         jest.advanceTimersByTime(4999);
       });
@@ -202,29 +201,56 @@ describe('evaluation composer lifetime', () => {
       await act(async () => {
         jest.advanceTimersByTime(1);
       });
+      expect(results).toStrictEqual([false]);
+      await close();
+      expect(lastFreeze()).not.toBe(first);
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+      });
     } finally {
       jest.useRealTimers();
     }
-    expect(results).toStrictEqual([false]);
-    expect(injectedScripts.slice(-2)).toStrictEqual([
-      commandScript({ type: 'editable', editable: true }),
-      commandScript({ type: 'focus' }),
-    ]);
-    expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-    // A page that answers lets the next Close finish, on its own reply rather than the late one.
-    await act(async () => {
-      void leaving().then((result) => {
-        results.push(result);
-        return result;
-      });
+    // Editing resumes with Try Again offered.
+    expect({
+      results,
+      resumed: injectedScripts.slice(-2),
+      offered: screen.queryByRole('button', { name: 'Try Again' }) !== null,
+    }).toStrictEqual({
+      results: [false, false],
+      resumed: [
+        commandScript({ type: 'editable', editable: true }),
+        commandScript({ type: 'focus' }),
+      ],
+      offered: true,
+    });
+    // The second freeze's late report brings the page's last edit and changes nothing else.
+    const second = lastFreeze();
+    ok(second !== undefined, 'Expected the second freeze');
+    await simulatedPage().report({
+      frozen: true,
+      request: second,
+      document: [{ kind: 'paragraph', spans: [{ text: 'Late edit' }] }],
+    });
+    expect(screen.getByRole('button', { name: 'Try Again' })).toBeOnTheScreen();
+    // The next Close finishes on its own confirmation rather than an earlier one.
+    await close();
+    await simulatedPage().report({ frozen: true, request: second });
+    expect({ asked: sheetShown(), results }).toStrictEqual({
+      asked: undefined,
+      results: [false, false],
     });
     await simulatedPage().report({ frozen: true });
-    expect(results).toStrictEqual([false]);
-    await simulatedPage().report({ frozen: true });
+    await answer('Save');
     await waitFor(() => {
-      expect(results).toStrictEqual([false, true]);
+      expect(results).toStrictEqual([false, false, true]);
     });
-    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect({
+      page: screen.queryByTestId('message-webview'),
+      body: draftsOf(drafts.getSnapshot())[0]?.body,
+    }).toStrictEqual({
+      page: null,
+      body: [{ kind: 'paragraph', spans: [{ text: 'Late edit' }] }],
+    });
   });
 
   it('continues pending navigation after the current Draft is saved', async () => {

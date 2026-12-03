@@ -280,18 +280,10 @@ function EvaluationEditor({
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
-  const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
-  // Replies still owed for freezes whose wait ran out. The page answers in order, so these come
-  // before the reply a later wait expects.
-  const owed = useRef(0);
-  // The page confirmed the oldest freeze it was sent.
-  const confirmed = () => {
-    if (owed.current > 0) {
-      owed.current -= 1;
-    } else {
-      paused.current?.(true);
-    }
-  };
+  // Answers the running freeze with the request a frozen report names, or false.
+  const paused = useRef<((reply: number | false) => void) | undefined>(
+    undefined,
+  );
   // fallow-ignore-end code-duplication
   const leaving = useRef<((allowed: boolean) => void) | undefined>(undefined);
   // Whether the current finishing operation opened its question rather than failing.
@@ -387,18 +379,22 @@ function EvaluationEditor({
       view.current?.injectJavaScript(commandScript(command));
     }
   }, []);
-  // An edit in this editor only; the store learns of it on Save or Send.
-  const change = (next: Draft) => {
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this edit.
+  // An edit in this editor only; the store learns of it on Save or Send. The body a frozen report
+  // carries, even one that arrives late, leaves a failed finish's notice in place.
+  // fallow-ignore-next-line complexity -- The lifecycle and composer suites cover each branch.
+  const change = (next: Draft, frozen = false) => {
     if (busy.current && paused.current === undefined) {
       return;
     }
     authored.current = next;
     setDraft(next);
-    if (!busy.current) {
+    if (!busy.current && !frozen) {
       setClosing(undefined);
       setRefused(undefined);
     }
   };
+  // fallow-ignore-end code-duplication
   // Every asset this editor gave its page, as native code last settled it. The page reports only
   // these, and Undo in the page can restore any of them.
   const initialImages = imagesOf(textOf(opening.body));
@@ -810,15 +806,9 @@ function EvaluationEditor({
         pageStopped.current ||
         pageNow.current === undefined ||
         (view.current !== null &&
-          (await frozenPage(
-            (answer) => {
-              paused.current = answer;
-            },
-            run,
-            () => {
-              owed.current += 1;
-            },
-          )));
+          (await frozenPage((answer) => {
+            paused.current = answer;
+          }, run)));
       paused.current = undefined;
       closed = pageReady && (await finish());
       // fallow-ignore-end code-duplication
@@ -1237,6 +1227,7 @@ function EvaluationEditor({
                 if (!mounted.current || pageStopped.current) {
                   return;
                 }
+                // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this report handling.
                 const message = decodeMessage(nativeEvent.data);
                 // In `Testing` builds, the typing probe's notes are the page's only other messages.
                 if (message === undefined) {
@@ -1256,6 +1247,7 @@ function EvaluationEditor({
                   attachments: attached = [],
                   type: _,
                   frozen,
+                  request: freeze,
                   ...next
                 } = message;
                 const flushed =
@@ -1264,10 +1256,9 @@ function EvaluationEditor({
                 slashMenu.moved(was, next, reported !== undefined);
                 pageNow.current = next;
                 setPageState(next);
-                // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this report handling.
                 if (reported === undefined || flushed) {
-                  if (frozen) {
-                    confirmed();
+                  if (freeze !== undefined) {
+                    paused.current?.(freeze);
                   }
                   return;
                 }
@@ -1280,14 +1271,17 @@ function EvaluationEditor({
                   document: reported,
                   attachments: attached,
                 });
-                change({
-                  ...previous,
-                  body,
-                  ...(attachments.length === 0 &&
-                  previous.attachments === undefined
-                    ? {}
-                    : { attachments }),
-                });
+                change(
+                  {
+                    ...previous,
+                    body,
+                    ...(attachments.length === 0 &&
+                    previous.attachments === undefined
+                      ? {}
+                      : { attachments }),
+                  },
+                  frozen,
+                );
                 reportedEdit(
                   next.replaced,
                   { body: textOf(previous.body), selection: was },
@@ -1295,8 +1289,8 @@ function EvaluationEditor({
                 );
                 afterSlash(next.replaced);
                 afterTemplate(next.replaced);
-                if (frozen) {
-                  confirmed();
+                if (freeze !== undefined) {
+                  paused.current?.(freeze);
                 }
                 // fallow-ignore-end code-duplication
               }}
