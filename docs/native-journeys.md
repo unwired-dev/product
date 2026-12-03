@@ -927,6 +927,24 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac Send shortcut journey
+
+The `testSendShortcut` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3440](https://github.com/unwired-dev/product/issues/3440)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testSendShortcut
+```
+
+In a New Message with a subject but no recipient, Send is unavailable and
+Command-Return leaves the Draft open; the File menu shows no Send item. Once
+`jordan@example.invalid` is added, Command-Return with Subject focused closes the
+composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
+
 ## Mac composer signature journey
 
 The `testComposerSignature` journey and its `Dark` variant use the same

@@ -52,7 +52,7 @@ import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 // The menu items whose events name the window they were chosen in.
-type MenuEvent = 'refresh' | 'newMessage' | 'undo' | 'zoom';
+type MenuEvent = 'refresh' | 'newMessage' | 'undo' | 'zoom' | 'sendDraft';
 
 const PaletteContext = createContext<
   Readonly<{
@@ -392,6 +392,19 @@ export function useMenuCommand(
   }, [event, identifier, takePending]);
 }
 
+// Command-Return, File's hidden Send, sends the window's open Draft as the palette's Send does,
+// and does nothing while no Draft offers Send.
+function SendFromMenu() {
+  const { registry } = use(PaletteContext);
+  useMenuCommand('sendDraft', () => {
+    void registry
+      .getSnapshot()
+      .find(({ id }) => id === 'send')
+      ?.run?.();
+  });
+  return null;
+}
+
 // Collects the commands the window's screens offer; every window has one, above every screen that
 // shows the CommandBar.
 export function CommandPaletteProvider({
@@ -435,6 +448,7 @@ export function CommandPaletteProvider({
   );
   return (
     <PaletteContext value={value}>
+      <SendFromMenu />
       <OutsideClickContext value={outside}>{children}</OutsideClickContext>
     </PaletteContext>
   );

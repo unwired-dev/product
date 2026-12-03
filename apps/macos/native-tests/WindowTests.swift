@@ -1053,6 +1053,44 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "After Send Now")
   }
 
+  // #3440: Command-Return sends the open Draft as Send does, while a composer field has focus. With
+  // no recipient Send is unavailable, so the key leaves the Draft open; File shows no Send item.
+  func testSendShortcut() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let send = window.buttons["Send"].firstMatch
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Send shortcut check")
+    XCTAssertFalse(send.isEnabled)
+    app.typeKey(.return, modifierFlags: .command)
+    // Two seconds is enough for a send to close the composer, as the second press shows.
+    XCTAssertFalse(subject.waitForNonExistence(timeout: 2))
+    app.menuBars.menuBarItems["File"].click()
+    XCTAssertTrue(app.menuItems["Close Window"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.menuItems["Send"].exists)
+    app.typeKey(.escape, modifierFlags: [])
+    typeRecipient(window.textFields["To"], "jordan@example.invalid")
+    // The address's contact suggestion covers Subject; Return accepts it.
+    window.typeKey(.return, modifierFlags: [])
+    waitUntil { send.isEnabled }
+    subject.click()
+    waitForFocus(subject)
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 2))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+  }
+
   // #2980: Choose Date and Time… opens AppKit's calendar and time field in a popover from Send and
   // from the banner's Change. It starts at tomorrow's Tomorrow Morning time and then at the stored
   // reminder; Return sets the reminder, Escape keeps it, and a time that has passed dims Set

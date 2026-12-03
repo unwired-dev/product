@@ -15,6 +15,8 @@ NSNotificationName const UnwiredZoom = @"UnwiredZoom";
 NSNotificationName const UnwiredNewMessage = @"UnwiredNewMessage";
 // Edit › Undo, Command-Z, tells an Inbox window's JavaScript to undo its last organizing action.
 NSNotificationName const UnwiredUndo = @"UnwiredUndo";
+// Command-Return, File's hidden Send, tells a window's JavaScript to send its open Draft.
+NSNotificationName const UnwiredSendDraft = @"UnwiredSendDraft";
 // Format › Increase Indent and Decrease Indent tell a composer body's JavaScript to nest its
 // selected list items.
 NSNotificationName const UnwiredIndent = @"UnwiredIndent";
@@ -128,7 +130,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"newMessage", @"undo", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"newMessage", @"undo", @"sendDraft", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -142,6 +144,8 @@ RCT_EXPORT_MODULE()
       name:UnwiredNewMessage object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(undo:)
       name:UnwiredUndo object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sendDraft:)
+      name:UnwiredSendDraft object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(indent:)
       name:UnwiredIndent object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowShouldClose:)
@@ -179,6 +183,11 @@ RCT_EXPORT_MODULE()
 - (void)undo:(NSNotification *)notification
 {
   [self sendEventWithName:@"undo" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)sendDraft:(NSNotification *)notification
+{
+  [self sendEventWithName:@"sendDraft" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)indent:(NSNotification *)notification

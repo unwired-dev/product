@@ -198,6 +198,7 @@ Inbox window does.
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
+| Command-Return                         | Send the window's open Draft                        |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -243,6 +244,13 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+Command-Return sends the key window's open Draft, in an Inbox window's composer
+or a New Message window, as its Send button does: the same checks run first, and
+it does nothing while that Send is unavailable or no Draft is open. It works from
+any of the composer's fields and is unavailable while a sheet is open on the
+window. Its File menu item is hidden, as the approved menu frames draw none; the
+Keyboard Shortcuts sheet will list it
+([#3440](https://github.com/unwired-dev/product/issues/3440)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
