@@ -854,9 +854,10 @@ export default function RootLayout() {
   }, []);
   const params = useGlobalSearchParams<{
     id?: string;
+    draft?: string;
     profileId?: string | string[];
   }>();
-  const { id, profileId } = params;
+  const { id, draft, profileId } = params;
   // Keep the owner of this exact route above the gate. A new link received during bootstrap
   // names its own target, even when the preceding route belonged to another Product Account.
   const [routeAccount, setRouteAccount] = useState<
@@ -900,7 +901,8 @@ export default function RootLayout() {
               <RestoringMailShell
                 restoring={restoring}
                 stillRestoring={stillRestoring}
-                linked={link !== undefined}
+                // A launch that opens a Draft, such as its link, keeps it over the saved place.
+                linked={link !== undefined || draft !== undefined}
                 onRestored={restored}
               />
             </WindowProfileScope>

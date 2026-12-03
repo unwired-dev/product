@@ -4515,6 +4515,12 @@ describe('mac windows of different Mail Profiles', () => {
         view: {},
         selected: { mailbox: alex, id: 'INBOX:1:1' },
       });
+      // And one whose own mailbox awaits authorization.
+      await windowPlaces.save(account, 'reauthorize', {
+        profile: 'work',
+        view: {},
+        selected: { mailbox: 'waiting', id: 'synthetic-message' },
+      });
       // A relaunch's provider requests never answer here.
       // oxlint-disable-next-line promise/avoid-new -- Holds every IMAP session the relaunch opens.
       const unanswered = new Promise(() => {
@@ -4532,11 +4538,11 @@ describe('mac windows of different Mail Profiles', () => {
               profile: defaultProfile,
               provider: 'imap',
             },
-            // Work's only connection, which has no Inbox until it is authorized again.
+            // Work's only connection, which opens no Inbox until it is authorized again.
             {
               id: 'waiting',
               address: 'sam@example.invalid',
-              state: 'connected',
+              state: 'authorization',
               profile: 'work',
               provider: 'gmail',
             },
@@ -4566,6 +4572,11 @@ describe('mac windows of different Mail Profiles', () => {
               windowId="emptied"
               profile="work"
               place="emptied"
+            />
+            <InboxWindow
+              windowId="reauthorize"
+              profile="work"
+              place="reauthorize"
             />
           </View>
         </WithWork>,
@@ -4601,10 +4612,13 @@ describe('mac windows of different Mail Profiles', () => {
       await expect(
         windowPlaces.read(account, 'retired'),
       ).resolves.toStrictEqual(retired);
-      // That window has no message left to select, though Work still has a connection.
+      // Neither Work window has a message left to select, though Work still has a connection.
       await waitFor(async () => {
         await expect(
           windowPlaces.read(account, 'emptied'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+        await expect(
+          windowPlaces.read(account, 'reauthorize'),
         ).resolves.toStrictEqual({ profile: 'work', view: {} });
       });
       await app.unmount();

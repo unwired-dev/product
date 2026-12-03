@@ -1110,8 +1110,11 @@ export function Inbox({
     folderOf,
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
-  // A mailbox the Profile no longer connects holds no message to restore.
-  const connected = connections.some(({ id }) => id === selected?.mailbox);
+  // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
+  // holds no message to restore.
+  const connected = connections.some(
+    ({ id, state }) => id === selected?.mailbox && state !== 'authorization',
+  );
   useEffect(() => {
     if (
       onRestoredSelection !== undefined &&

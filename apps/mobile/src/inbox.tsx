@@ -979,8 +979,7 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
 }
 
 // Tells the scene's restored message whether the list, read from this device, still has it: once
-// its mailboxes and the Profile's preferences are read, or at once when the Profile no longer
-// connects its mailbox.
+// its mailboxes and the Profile's preferences are read, or at once when its mailbox cannot open.
 function useRestoredSelection(
   onRestoredSelection: InboxProps['onRestoredSelection'],
   {
@@ -1003,11 +1002,14 @@ function useRestoredSelection(
     reading: boolean;
     unreadable: boolean;
     shown: number;
-    connections: ReadonlyArray<Readonly<{ id: string }>>;
+    connections: ReadonlyArray<Readonly<{ id: string; state: string }>>;
   }>,
 ) {
-  // A mailbox the Profile no longer connects holds no message to restore.
-  const connected = connections.some(({ id }) => id === selected?.mailbox);
+  // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
+  // holds no message to restore.
+  const connected = connections.some(
+    ({ id, state }) => id === selected?.mailbox && state !== 'authorization',
+  );
   const has =
     connected &&
     listed.some(

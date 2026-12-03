@@ -1617,10 +1617,11 @@ describe('the mobile Profile Switcher', () => {
     ) => Promise<'upgrade-required' | undefined> = () =>
       Promise.resolve(undefined),
     account = 'synthetic-product-account',
+    state: 'connected' | 'authorization' = 'connected',
   ) => (
     <AccountContext
       value={{
-        mailboxes: [garden],
+        mailboxes: [{ ...garden, state }],
         openAccount: () => undefined,
         authorizeMailbox: () => Promise.resolve(),
         refreshInbox: (load) => load(),
@@ -2629,6 +2630,23 @@ describe('the mobile Profile Switcher', () => {
         ).resolves.toStrictEqual({ profile: 'work', view: {} });
       });
       expect(route.params()).not.toHaveProperty('id');
+      // A message whose mailbox awaits authorization, so opens no Inbox, goes as well.
+      await launch('work', 'garden', 'elsewhere');
+      await render(view(undefined, undefined, 'authorization'));
+      await waitFor(async () => {
+        await expect(
+          windowPlaces.read(account, 'scene\nwork'),
+        ).resolves.toStrictEqual({ profile: 'work', view: {} });
+      });
+      // A launch that opens a Draft keeps it over the saved place.
+      await launch('work');
+      // Its link names no Profile.
+      route.setParams({ draft: 'synthetic-draft' });
+      await render(view());
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      expect(route.params()).toMatchObject({ draft: 'synthetic-draft' });
     } finally {
       jest.restoreAllMocks();
       for (const name of ['openWindowPlaces', 'commitWindowPlaces']) {
