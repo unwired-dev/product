@@ -1062,21 +1062,7 @@ function BodyBoundary({
 }
 
 // The reader for the message's store: an IMAP or Gmail body, or the preview fixture's text.
-function ReaderBody(props: {
-  readonly inbox: InboxStore;
-  readonly message: NonNullable<ReturnType<typeof shownMessage>>;
-  readonly connection: string | undefined;
-}) {
-  return (
-    <BodyBoundary
-      key={props.message.id}
-      id={props.message.id}>
-      <StoreBody {...props} />
-    </BodyBoundary>
-  );
-}
-
-function StoreBody({
+function ReaderBody({
   inbox,
   message,
   connection,
@@ -1249,12 +1235,15 @@ function MailboxMessage({
                 status={responseStatus}
                 id={message.id}
               />
-              <ReaderBody
+              <BodyBoundary
                 key={message.id}
-                inbox={actions}
-                message={message}
-                connection={mailbox?.id}
-              />
+                id={message.id}>
+                <ReaderBody
+                  inbox={actions}
+                  message={message}
+                  connection={mailbox?.id}
+                />
+              </BodyBoundary>
             </ReaderScrollView>
             {compact ? (
               <>

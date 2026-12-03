@@ -1422,6 +1422,7 @@ export function MessageBody({
     );
   }
 
+  // fallow-ignore-start code-duplication -- Mobile keeps its own copy: the apps share no UI package.
   if (body.kind === 'unavailable') {
     return (
       <BodyUnavailable
@@ -1433,6 +1434,7 @@ export function MessageBody({
       />
     );
   }
+  // fallow-ignore-end code-duplication
 
   // Native input can be queued before the owner changes and delivered afterward, so a stale
   // choice shows nothing.

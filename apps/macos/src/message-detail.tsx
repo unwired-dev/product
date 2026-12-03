@@ -591,6 +591,7 @@ function ResponseKeys({
   return null;
 }
 
+// fallow-ignore-start code-duplication -- Mobile keeps its own copy: the apps share no UI package.
 // Shows its fallback in place of children that throw while rendering, and sends the failure to
 // Error Reporting, which keeps it only with consent.
 class Caught extends Component<
@@ -641,21 +642,10 @@ function BodyBoundary({ children }: { readonly children: ReactNode }) {
     </Caught>
   );
 }
+// fallow-ignore-end code-duplication
 
 // The reader for the message's store: an IMAP or Gmail body, or the preview fixture's text.
-function ReaderBody(props: {
-  readonly inbox: InboxStore;
-  readonly message: NonNullable<ReturnType<typeof shownMessage>>;
-  readonly connection: string | undefined;
-}) {
-  return (
-    <BodyBoundary key={props.message.id}>
-      <StoreBody {...props} />
-    </BodyBoundary>
-  );
-}
-
-function StoreBody({
+function ReaderBody({
   inbox,
   message,
   connection,
@@ -962,11 +952,13 @@ function ThreadMessage({
         />
       </View>
       <OutsideMessageZoom>
-        <ReaderBody
-          inbox={inbox}
-          message={message}
-          connection={connection}
-        />
+        <BodyBoundary>
+          <ReaderBody
+            inbox={inbox}
+            message={message}
+            connection={connection}
+          />
+        </BodyBoundary>
       </OutsideMessageZoom>
     </View>
   );
@@ -1106,12 +1098,13 @@ function MailboxMessage({
           status={responseStatus}
           id={message.id}
         />
-        <ReaderBody
-          key={message.id}
-          inbox={actions}
-          message={message}
-          connection={connection}
-        />
+        <BodyBoundary key={message.id}>
+          <ReaderBody
+            inbox={actions}
+            message={message}
+            connection={connection}
+          />
+        </BodyBoundary>
       </>
     );
 
