@@ -253,8 +253,8 @@ attachments and VIP senders — so they are not offered.
 [#609](https://github.com/unwired-dev/product/issues/609) adds Gmail's own full-text
 search below the saved results, without a second step
 ([#3432](https://github.com/unwired-dev/product/issues/3432), ADR 0077 decision 9). Each
-keystroke asks Gmail nothing; once the query has stayed unchanged for half a second, it is
-sent to Gmail unchanged, with Gmail's search semantics
+keystroke asks Gmail nothing; once half a second passes after the last keystroke, even a space,
+the query is sent to Gmail unchanged, with Gmail's search semantics
 and operators, for each Gmail mailbox in the [chosen view](#gmail-mailboxes): one
 mailbox, or every mailbox under **All Inboxes**. From the first keystroke until the
 mail servers answer, the search reads as Searching, so No Results never shows before

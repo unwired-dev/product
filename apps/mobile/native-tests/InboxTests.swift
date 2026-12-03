@@ -1164,7 +1164,7 @@ final class InboxTests: XCTestCase {
     moveMailbox("casey@example.invalid", from: "Primary Profile", to: "Work", primary, app)
     XCTAssertTrue(rowan.waitForExistence(timeout: 20))
     XCTAssertTrue(jordan.waitForNonExistence(timeout: 10))
-    searchProfile(finding: rowan, not: jordan, app)
+    searchProfile(finding: rowan, not: jordan, gmail: true, app)
     switchProfile(to: "Work", from: primary, app)
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
     XCTAssertFalse(rowan.exists)
@@ -1337,7 +1337,8 @@ final class InboxTests: XCTestCase {
   // Search across the window's Profile finds its own message and not the other Profile's, whose
   // subjects both match the query.
   private func searchProfile(
-    finding own: XCUIElement, not other: XCUIElement, _ app: XCUIApplication
+    finding own: XCUIElement, not other: XCUIElement, gmail: Bool = false,
+    _ app: XCUIApplication
   ) {
     let search = app.searchFields.firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -1349,6 +1350,11 @@ final class InboxTests: XCTestCase {
         .firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(own.waitForExistence(timeout: 10))
     XCTAssertFalse(other.exists)
+    // #3432: once typing pauses the mail servers are asked unprompted; Gmail's first answer has
+    // another page.
+    if gmail {
+      XCTAssertTrue(app.buttons["More from Mail Servers"].waitForExistence(timeout: 15))
+    }
     closeSearch(app).tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
   }

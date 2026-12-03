@@ -116,6 +116,7 @@ export function useInboxSearch(
     searchesAll ? mailboxes : shown,
     searched,
     searchesAll ? everyInbox : scoped,
+    query,
   );
   return {
     query,

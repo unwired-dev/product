@@ -1131,7 +1131,7 @@ export function Inbox({
     results,
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
-  const online = useGmailSearch(shown, searched, scoped);
+  const online = useGmailSearch(shown, searched, scoped, query);
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(

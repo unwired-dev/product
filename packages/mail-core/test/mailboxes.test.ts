@@ -650,7 +650,7 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(otherInbox.messageBody(otherMatch)).toBeUndefined();
   });
 
-  it('asks the mail servers once the query stays unchanged for the pause, and never for a query replaced or closed before it', async () => {
+  it('asks the mail servers once typing pauses, and never for a query replaced or closed before it', async () => {
     expect.hasAssertions();
     const { gmail, mailboxes } = await twoMailboxes();
     gmail.alex.deliver({ subject: 'Invoice', at: at(1) });
@@ -660,9 +660,9 @@ describe('mailbox connections and the unified Inbox', () => {
       [...gmail.alex.requests, ...gmail.other.requests].flatMap(({ query }) =>
         query.getAll('q'),
       );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     // A store asks nothing until it is listened to.
     const typed = createGmailSearch(shown, 'invoice', everything);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       // A query still being typed reads as searching, so nothing claims no matches yet.
       const typing = createGmailSearch(shown, 'inv', everything);
@@ -677,6 +677,9 @@ describe('mailbox connections and the unified Inbox', () => {
       closed.subscribe(() => undefined)();
       closed.forget();
       typed.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(450);
+      // A space typed after the query leaves it unchanged but restarts the pause.
+      typed.typed();
       await vi.advanceTimersByTimeAsync(499);
       expect(asked()).toStrictEqual([]);
       await vi.advanceTimersByTimeAsync(1);
