@@ -510,6 +510,7 @@ test('a stale marker whose owner retries in the meantime wins', (t) => {
       body.includes(marker('claim', repo.owner)),
     ),
   );
+  assert.ok(result.issues[7].comments.at(-1).includes(marker('claim', other)));
 });
 
 test('a retired owner that claims again before the readback wins', (t) => {
