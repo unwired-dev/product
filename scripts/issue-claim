@@ -88,7 +88,9 @@ case $command in
     # after someone cleared the label retires them. Without a takeover, an
     # unlabelled claim under 10 minutes old may be a concurrent claim still
     # adding its label, which takes seconds.
+    kept=$others retired=false
     if [[ $mode == takeover || ( $mode != parallel && $mine == false ) ]]; then
+      kept=''
       [[ $mode == takeover || -z $others ]] || times=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp)
       while IFS= read -r previous; do
         [[ -n $previous ]] || continue
@@ -96,6 +98,7 @@ case $command in
           stale=$(jq -r --arg m "<!-- issue-claim $previous -->" \
             '[.[][] | select(.body | contains($m)) | .created_at | fromdateiso8601] | max | . != null and . < now - 600' <<<"$times")
           [[ $stale == true ]] || fail "#$issue is being claimed concurrently by other work"
+          retired=true
         fi
         post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
       done <<<"$others"
@@ -103,17 +106,16 @@ case $command in
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
     post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
     # Of concurrent claims the first posted wins: a later one, unless parallel,
-    # withdraws before adding the label. Claims seen before posting are settled.
-    # A label that appeared since a new claim's first read is another claim's,
-    # such as the owner of a retired marker retrying.
+    # withdraws before adding the label. Only claims it kept are settled. After
+    # retiring an unlabelled claim, a label that appeared is its owner retrying.
     if [[ $mode != parallel ]]; then
       lost=false
-      [[ $mine == true || $labelled == true ]] || [[ $(read_issue | cut -d'|' -f3) == false ]] || lost=true
+      [[ $retired == false || $(read_issue | cut -d'|' -f3) == false ]] || lost=true
       posted=$(comments "$repo#$issue")
       claimants=$(active_claims "$posted")
       while IFS= read -r claimant; do
         [[ $claimant != "$owner" ]] || break
-        grep -qxF -- "$claimant" <<<"$others" || { lost=true; break; }
+        grep -qxF -- "$claimant" <<<"$kept" || { lost=true; break; }
       done <<<"$claimants"
       if [[ $lost == true ]]; then
         post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"

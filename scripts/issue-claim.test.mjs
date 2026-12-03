@@ -79,7 +79,15 @@ else if (args[0] === 'api') {
   const it = issue(args[2], flag('--repo'));
   if (args.includes('--add-label') && !store.dropLabels && !it.labels.includes(flag('--add-label'))) it.labels.push(flag('--add-label'));
   if (args.includes('--remove-label')) it.labels = it.labels.filter((name) => name !== flag('--remove-label'));
-} else if (args[0] === 'issue' && args[1] === 'comment') issue(args[2], flag('--repo')).comments.push(flag('--body'));
+} else if (args[0] === 'issue' && args[1] === 'comment') {
+  const it = issue(args[2], flag('--repo'));
+  it.comments.push(flag('--body'));
+  // store.reclaim is a retired owner's claim marker, reposted right after it is retired.
+  if (store.reclaim && flag('--body').includes('issue-release')) {
+    it.comments.push(store.reclaim);
+    delete store.reclaim;
+  }
+}
 else process.exit(1);
 fs.writeFileSync(file, JSON.stringify(store));
 `;
@@ -498,4 +506,33 @@ test('a stale marker whose owner retries in the meantime wins', (t) => {
   assert.ok(
     result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
   );
+});
+
+test('a retired owner that claims again before the readback wins', (t) => {
+  const repo = checkout(t);
+  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const result = run(
+    repo,
+    {
+      postedAt: '2026-01-01T00:00:00Z',
+      reclaim: marker('claim', other),
+      issues,
+    },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7].labels, []);
+});
+
+test('a label from a later parallel claim does not withdraw a new claim', (t) => {
+  const repo = checkout(t);
+  const result = run(
+    repo,
+    { labelledFromRead: 2, issues: { 7: open() } },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 0, result.stderr);
 });
