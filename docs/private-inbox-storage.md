@@ -433,7 +433,8 @@ account purge removes it with the account's keys.
 Reader Mail Assistance uses the reading Profile’s device-local consent, including
 Translation, and cancels retained work when that consent is revoked or the reading
 Profile changes. A Draft's assistance uses the consent of the Profile owning its
-sending connection, and Settings offers one switch per Profile.
+sending connection, also while its composer stays open after the Draft is removed
+elsewhere, and Settings offers one switch per Profile.
 
 ## Message body cache
 
