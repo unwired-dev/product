@@ -946,6 +946,55 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
   });
 
+  it.each([
+    {
+      transition: 'opens locked, then unlocks',
+      refusals: ['locked'],
+      kind: 'locked',
+    },
+    { transition: 'opens', refusals: [], kind: 'ready' },
+  ])(
+    'retires an open Draft for good once another Product Account $transition',
+    async ({ refusals, kind }) => {
+      expect.hasAssertions();
+      const registration = account(connected(['alex@example.invalid']));
+      let owner = 'synthetic-product-account';
+      const storage = createSyntheticDrafts(() => owner);
+      const open = jest.spyOn(storage.native, 'openDrafts');
+      const drafts = createDrafts(storage.native, registration);
+      await render(
+        <App
+          drafts={drafts}
+          registration={registration}
+        />,
+      );
+      await press('New Message');
+      await fireEvent.changeText(screen.getByLabelText('Subject'), 'Before');
+      // A locked device refuses to open Drafts until it is unlocked.
+      for (const code of refusals) {
+        open.mockRejectedValue(Object.assign(new Error(code), { code }));
+      }
+      owner = 'next-product-account';
+      await act(async () => {
+        registration.change({
+          ...connected(['alex@example.invalid']),
+          productAccountId: owner,
+        });
+        await drafts.load();
+      });
+      expect(drafts.getSnapshot()).toMatchObject({ kind });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      // Unlocking shows the new account's Drafts, never the editor's version.
+      open.mockRestore();
+      await act(() => drafts.load());
+      expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      expect(
+        screen.getByText('This Draft is not available.'),
+      ).toBeOnTheScreen();
+    },
+  );
+
   it('keeps forward and backward deletion attached to their marked characters', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -7410,6 +7459,262 @@ describe('composing Drafts', () => {
     await writingTool('Generate a Draft…');
     expect(screen.getByLabelText('What to write')).toHaveProp('value', '');
     expect(asked).toHaveLength(1);
+  });
+
+  it('keeps the sender Profile’s consent after the open Draft is removed elsewhere', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected(['alex@example.invalid']),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          profile: 'work',
+        },
+      ]),
+    });
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    const { native } = scriptedDraftAssistance();
+    const translation: NativeTranslation = {
+      translationLanguages: () => Promise.resolve([]),
+      translate: () => Promise.reject(new Error('unused')),
+      cancel: () => Promise.resolve(null),
+    };
+    const owner = 'synthetic-product-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () => Promise.resolve({ owner, profiles: ['default'] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    await render(
+      <MailAssistanceContext value={enablement}>
+        <MailAssistanceGate
+          account={owner}
+          assistance={native}
+          translation={translation}>
+          <App
+            drafts={drafts}
+            registration={registration}
+            profile="work"
+          />
+        </MailAssistanceGate>
+      </MailAssistanceContext>,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'lets meet friday. thanks',
+    );
+    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
+    const stored = draftsOf(drafts.getSnapshot()).map(({ id }) => id);
+    expect(stored).toHaveLength(1);
+    await act(() => Promise.all(stored.map((id) => drafts.discard(id))));
+    // The kept editor still answers to the Work Profile, not the Default one.
+    expect(screen.getByLabelText('Message body')).toBeDefined();
+    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
+  });
+
+  it('follows the shown sender’s Profile, saved or not, after the Draft is removed elsewhere', async () => {
+    expect.hasAssertions();
+    const owned = (alexProfile: string, otherProfile: string) => ({
+      ...connected(['alex@example.invalid', 'other@example.invalid']),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          profile: alexProfile,
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          profile: otherProfile,
+        },
+      ]),
+    });
+    const registration = account(owned('work', 'work'));
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    const { native } = scriptedDraftAssistance();
+    const translation: NativeTranslation = {
+      translationLanguages: () => Promise.resolve([]),
+      translate: () => Promise.reject(new Error('unused')),
+      cancel: () => Promise.resolve(null),
+    };
+    const owner = 'synthetic-product-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () =>
+        Promise.resolve({ owner, profiles: ['default', 'personal'] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    await render(
+      <MailAssistanceContext value={enablement}>
+        <MailAssistanceGate
+          account={owner}
+          assistance={native}
+          translation={translation}>
+          <App
+            drafts={drafts}
+            registration={registration}
+            profile="work"
+          />
+        </MailAssistanceGate>
+      </MailAssistanceContext>,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'lets meet friday. thanks',
+    );
+    const stored = draftsOf(drafts.getSnapshot());
+    expect(stored.map(({ connection }) => connection)).toStrictEqual([alex]);
+    // An unsaved sender change, then the stored Draft is removed elsewhere.
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    await act(() => Promise.all(stored.map(({ id }) => drafts.discard(id))));
+    // Moving the stored sender's mailbox grants nothing to the Work sender shown.
+    await act(async () => {
+      registration.change(owned('personal', 'work'));
+    });
+    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
+    // Moving the shown sender's mailbox applies its new Profile's consent.
+    await act(async () => {
+      registration.change(owned('work', 'personal'));
+    });
+    await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
+    // Removing the shown sender's mailbox leaves no Profile, so not the Default one's consent.
+    await act(async () => {
+      registration.change({
+        ...connected(['alex@example.invalid']),
+        mailboxes: JSON.stringify([
+          {
+            id: alex,
+            address: 'alex@example.invalid',
+            state: 'connected',
+            profile: 'work',
+          },
+        ]),
+      });
+    });
+    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
+  });
+
+  it('answers to the next opened Draft’s sender Profile after the last one is removed', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected(['alex@example.invalid', 'other@example.invalid']),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          profile: 'work',
+        },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          profile: 'personal',
+        },
+      ]),
+    });
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    await drafts.load();
+    const work = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    const personal = await drafts.create({
+      id: other,
+      address: 'other@example.invalid',
+    });
+    ok(work);
+    ok(personal);
+    const mailboxes = createMailboxes(
+      syntheticConnections({
+        [alex]: createSyntheticGmail({ messages: 1 }),
+        [other]: createSyntheticGmail({
+          address: 'other@example.invalid',
+          messages: 1,
+        }),
+      }),
+      registration,
+    );
+    const { native } = scriptedDraftAssistance();
+    const translation: NativeTranslation = {
+      translationLanguages: () => Promise.resolve([]),
+      translate: () => Promise.reject(new Error('unused')),
+      cancel: () => Promise.resolve(null),
+    };
+    const owner = 'synthetic-product-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () => Promise.resolve({ owner, profiles: ['personal'] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    // One mounted composer that the window switches from Draft to Draft.
+    const view = (id: string) => (
+      <MailAssistanceContext value={enablement}>
+        <MailAssistanceGate
+          account={owner}
+          assistance={native}
+          translation={translation}>
+          <AccountContext
+            value={{
+              mailboxes: mailboxesOf(registration.getSnapshot().snapshot),
+              openAccount: ignore,
+              authorizeMailbox: () => Promise.resolve(),
+              refreshInbox: (load) => load(),
+              account: owner,
+              profiles: [],
+              createProfile: () => Promise.resolve(undefined),
+              chooseFolders: () => Promise.resolve(true),
+            }}>
+            <InboxProvider
+              drafts={drafts}
+              mailboxes={mailboxes}>
+              <DraftComposer
+                id={id}
+                onClose={ignore}
+                onRebind={ignore}
+              />
+            </InboxProvider>
+          </AccountContext>
+        </MailAssistanceGate>
+      </MailAssistanceContext>
+    );
+    const app = await render(view(work));
+    await fireEvent.changeText(
+      await screen.findByLabelText('Message body'),
+      'lets meet friday. thanks',
+    );
+    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
+    await act(() => drafts.discard(work));
+    await app.rerender(view(personal));
+    await fireEvent.changeText(
+      await screen.findByLabelText('Message body'),
+      'lets meet saturday. thanks',
+    );
+    // The Personal Profile's consent now applies, not the removed Work Draft's.
+    await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
+    // Removing this Draft too keeps the editor on Personal, not the Default Profile.
+    await act(() => drafts.discard(personal));
+    expect(screen.getByLabelText('Message body')).toBeDefined();
+    await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
   });
 
   it.each([

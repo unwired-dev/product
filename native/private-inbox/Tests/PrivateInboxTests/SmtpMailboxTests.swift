@@ -89,14 +89,27 @@ extension PrivateInboxTests {
             message: Data((head + body).utf8))
         ])
     // Malformed envelopes and work from another generation reach no server.
-    for refused in [[], ["sam@example.invalid\r\nRCPT TO:<x@example.invalid>"], ["<sam@example.invalid>"]]
-    {
+    for refused in [
+      [], ["sam@example.invalid\r\nRCPT TO:<x@example.invalid>"], ["<sam@example.invalid>"],
+      ["sam@example.invalid\n"], ["sam@example.invalid,jo@example.invalid"],
+      ["\"sam\"@example.invalid"], ["sam\u{7}@example.invalid"], ["sam@jo@example.invalid"],
+      ["sam..lee@example.invalid"], ["sam@.example.invalid"], ["žofie@example.invalid"],
+    ] {
       await #expect(throws: RegistrationError.unavailable) {
         _ = try await store.imapSend(
           segments: [["text": head + body]], recipients: refused, connection: id,
           address: "alex@example.invalid", generation: generation)
       }
     }
+    // The envelope sender is held to the same check.
+    for sender in ["alex@example.invalid\n", "alex@example.invalid>", "alex;sam@example.invalid"] {
+      await #expect(throws: RegistrationError.unavailable) {
+        _ = try await store.imapSend(
+          segments: [["text": head + body]], recipients: recipients, connection: id,
+          address: sender, generation: generation)
+      }
+    }
+    #expect(smtp.submissions().count == 1)
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.imapSend(
         segments: [["text": head + body]], recipients: recipients, connection: id,

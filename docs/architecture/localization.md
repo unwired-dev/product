@@ -20,7 +20,10 @@ both native hosts without adding a compiler pipeline.
 [`catalogs.bundle`](../../packages/localization/catalogs.bundle) is copied into each
 native app and also imported by JavaScript. Apple locale matching and preference
 persistence live in [`native/localization`](../../native/localization). Mac menu
-labels use the catalog's `native` section with per-key English fallback. The
+labels use the catalog's `native` section with per-key English fallback, then the key
+itself, so a missing catalog cannot leave AppKit a nil title. The
 native window title substitutes `{{number}}`; other native labels are plain text.
 Native catalogs are parsed once per resource and cached for the process lifetime;
-language selection and per-key fallback still refresh on each lookup.
+language selection and per-key fallback still refresh on each lookup. Only a settings
+read resets Foundation's cached system time zone: the reset is not thread-safe, and a
+label lookup needs no time zone.

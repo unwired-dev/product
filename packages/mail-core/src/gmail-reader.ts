@@ -190,7 +190,9 @@ const changedVacation = (
   ]);
 };
 
-const mailbox = /^\s*(?:"?(?<name>[^"<]*?)"?\s*)?<(?<address>[^<>]+)>\s*$/u;
+// Each part has one way to match, so a header without angle brackets fails in linear time; the
+// name is trimmed below, so it may keep the space before the address (#3329).
+const mailbox = /^\s*(?!\s)"?(?<name>[^"<]*)(?:"\s*)?<(?<address>[^<>]+)>\s*$/u;
 
 const sender = (from: string) => {
   // Positional captures: Hermes leaves `groups` unset on some named-group results.

@@ -27,7 +27,7 @@ import {
 } from '@csstools/css-tokenizer';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
-import { html as htmlSpec, parse } from 'parse5';
+import { defaultTreeAdapter, html as htmlSpec, parse } from 'parse5';
 
 import type { ImageFacts } from './inline-images.ts';
 import type { ReadableBody } from './readable-text.ts';
@@ -1170,7 +1170,14 @@ const unescapeCSS = (source: string) =>
 // that can be emitted without escapes. Escaped digits remain identifiers, never numbers.
 const plainCSSIdentifier =
   /^(?:--|-?[a-z_\u0080-\u{10FFFF}])[\w\u0080-\u{10FFFF}-]*$/iu;
-const identEscape = cssEscape.source.replaceAll(/\(\?<[^>]+>/gu, '(?:');
+// A hex escape takes every hex digit it can, as CSS tokenizes it. Letting it stop short would let
+// the identifier's other characters take the rest, and backtracking grows exponentially (#3329).
+const identEscape = cssEscape.source
+  .replaceAll(/\(\?<[^>]+>/gu, '(?:')
+  .replace(
+    String.raw`[\da-f]{1,6}`,
+    String.raw`(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))`,
+  );
 const identStart = String.raw`(?:[a-z_\u0080-\u{10FFFF}]|${identEscape})`;
 const identRest = String.raw`(?:[\w\u0080-\u{10FFFF}-]|${identEscape})`;
 const identSource = `(?:--|-?${identStart})${identRest}*`;
@@ -1507,14 +1514,19 @@ const glyph =
 // Inside a sender box a word longer than `glyphs` glyphs, a line of the box, may break anywhere,
 // so its minimum width, even in a table, stays inside the box. It breaks only where it would
 // overflow its line (#2213).
-const breakableText = (value: string, glyphs = Infinity) =>
+// `levels` is how many element levels fit below the text: a URL's break hints take the first,
+// so a long URL's span is kept only when two fit.
+const breakableText = (value: string, glyphs: number, levels: number) =>
   value
     .match(/[\t\n\f\r ]+|[^\t\n\f\r ]+/gu)
-    ?.map((word) =>
-      word.length > glyphs && (word.match(glyph) ?? []).length > glyphs
-        ? `<span style="overflow-wrap: anywhere">${breakableUrls(word)}</span>`
-        : breakableUrls(word),
-    )
+    ?.map((word) => {
+      const hinted = levels > 0 ? breakableUrls(word) : escapeText(word);
+      return levels > (hinted.includes('<wbr>') ? 1 : 0) &&
+        word.length > glyphs &&
+        (word.match(glyph) ?? []).length > glyphs
+        ? `<span style="overflow-wrap: anywhere">${hinted}</span>`
+        : hinted;
+    })
     .join('') ?? '';
 
 // How many glyphs fit on a line of a sender box: one font size each, after the indent and letter
@@ -1559,16 +1571,17 @@ const contentIdReference = (source: string) => {
 };
 
 // An HTTPS image source that may become Remote Message Content: printable ASCII without
-// credentials. Native code validates the destination again before any request.
+// credentials, whose authority no backslash ends early, as WebKit would. Native code validates
+// the destination again before any request.
 const remoteReference = (source: string) => {
   const reference = source.trim();
   if (
-    !/^https:\/\/[^/?#@]+(?:[/?#][\u0021-\u007E]*)?$/iu.test(reference) ||
+    !/^https:\/\/[^/\\?#@]+(?:[/?#][\u0021-\u007E]*)?$/iu.test(reference) ||
     !/^[\u0021-\u007E]+$/u.test(reference)
   ) {
     return undefined;
   }
-  const matched = /^https:\/\/(?<authority>[^/?#@]+)(?<path>[^#]*)/iu.exec(
+  const matched = /^https:\/\/(?<authority>[^/\\?#@]+)(?<path>[^#]*)/iu.exec(
     reference,
   );
   if (matched === null) {
@@ -1578,6 +1591,13 @@ const remoteReference = (source: string) => {
   const authority = (matched[1] ?? '')
     .toLowerCase()
     .replace(/^(?<host>[^:[\]]+|\[[0-9a-f:.]+\]):443$/u, '$1');
+  // A bracket opens an IPv6 host that must close before an optional port.
+  if (
+    /[[\]]/u.test(authority) &&
+    !/^\[[0-9a-f:.]+\](?::\d*)?$/u.test(authority)
+  ) {
+    return undefined;
+  }
   const path = matched[2] ?? '';
   return `https://${authority}${path.startsWith('/') ? path : `/${path}`}`;
 };
@@ -1726,6 +1746,11 @@ const withProperties = (
     css: [...retained].map(([key, value]) => `${key}: ${value}`).join('; '),
   };
 };
+
+// The element's own lines become an underline; decorations its ancestors draw still reach an
+// inline element.
+const underlined = (style: FilteredStyle) =>
+  withProperties(style, [['text-decoration-line', 'underline']]);
 
 const zeroOffsets = ['margin', 'padding', 'border'].flatMap((box) =>
   ['left', 'right'].map(
@@ -2602,10 +2627,19 @@ const ownText = (element: Element) =>
       hasVisibleText(node.value),
   );
 
-// Whether the element or a descendant holds visible text.
-const heldText = (element: Element): boolean =>
-  ownText(element) ||
-  element.childNodes.some((node) => isElement(node) && heldText(node));
+// Whether the element or a descendant holds visible text. Remembered, so nested narrow boxes do
+// not each walk their whole subtree again (#3329).
+const textHolders = new WeakMap<Element, boolean>();
+const heldText = (element: Element): boolean => {
+  let holds = textHolders.get(element);
+  if (holds === undefined) {
+    holds =
+      ownText(element) ||
+      element.childNodes.some((node) => isElement(node) && heldText(node));
+    textHolders.set(element, holds);
+  }
+  return holds;
+};
 
 // A box too narrow for readable text widens to hold it (#2213).
 const widenedBox = (
@@ -2755,6 +2789,48 @@ interface Walked extends Omit<SanitizedHtml, 'document'> {
   readonly emitted: ReadonlyMap<Element, ReadonlyMap<string, string>>;
 }
 
+// WebKit's HTML parser nests at most this many elements (its `maximumHTMLParserDOMTreeDepth`) and
+// attaches deeper ones elsewhere, which could move kept text out of a hidden or quoted box (#3329).
+const webKitDepth = 512;
+// An element nested past WebKit's parser depth, with html at 1, becomes a space before the
+// recursive passes below, so they stay within the call stack and the words around it stay apart;
+// every kept node keeps its ancestors and order.
+const pruneDepth = (root: Element) => {
+  const pending: Array<readonly [Element, number]> = [[root, 1]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [element, depth] = next;
+    if (depth === webKitDepth) {
+      element.childNodes = element.childNodes.map((node) =>
+        isElement(node)
+          ? { ...defaultTreeAdapter.createTextNode(' '), parentNode: element }
+          : node,
+      );
+    } else {
+      for (const child of element.childNodes) {
+        if (isElement(child)) {
+          pending.push([child, depth + 1]);
+        }
+      }
+    }
+  }
+};
+
+// The levels of elements below `element`, so an optional wrapper takes a level only when its
+// content still fits below WebKit's parser depth.
+const heights = new WeakMap<Element, number>();
+const heightOf = (element: Element): number => {
+  let height = heights.get(element);
+  if (height === undefined) {
+    height = element.childNodes.reduce(
+      (most, node) =>
+        isElement(node) ? Math.max(most, heightOf(node) + 1) : most,
+      0,
+    );
+    heights.set(element, height);
+  }
+  return height;
+};
+
 function walk(
   body: Element | undefined,
   { images, preserveImages, remote, omitQuoted }: SanitizeOptions,
@@ -2772,6 +2848,15 @@ function walk(
   const links: BodyLink[] = [];
   let hidesImages = false;
   let output = '';
+  // Elements open in the output, with html and body. WebKit attaches one past `webKitDepth`
+  // elsewhere, out of its hidden or quoted ancestors (#3329).
+  let depth = 2;
+  const fits = (levels: number) => depth + levels <= webKitDepth;
+  const nestedChildren = (levels: number, parent: Element) => {
+    depth += levels;
+    children(parent);
+    depth -= levels;
+  };
   const emitted = new Map<Element, ReadonlyMap<string, string>>();
   const attributesOf = (node: Element, style: FilteredStyle) => {
     const shown = emittedStyle(node, style);
@@ -2921,7 +3006,13 @@ function walk(
     if (link !== undefined && visibleNow() && hasVisibleText(normalized)) {
       link.visible = true;
     }
-    output += breakableText(normalized, fewestGlyphs(node));
+    // A long word's wrapping span and the break hints inside it each take a level; at the limit
+    // the text stays without them.
+    output += breakableText(
+      normalized,
+      fewestGlyphs(node),
+      [1, 2].filter((levels) => fits(levels)).length,
+    );
   };
 
   // Descriptions stay in the readable fallback. Only placeholder descriptions are painted;
@@ -3068,7 +3159,7 @@ function walk(
       links.length >= messageLinkLimit
     ) {
       output += `<span${attributesOf(element, style)}>`;
-      children(element);
+      nestedChildren(1, element);
       output += '</span>';
       return;
     }
@@ -3077,17 +3168,21 @@ function walk(
     // A link is offered only when something visible is rendered inside it.
     link = { href, text: '', description: '', visible: false };
     const opened = link;
-    children(element);
+    // A separate underline preserves the anchor's sender decoration, including `inherit`; where
+    // it does not fit, the anchor itself is underlined.
+    const decorated = style.retained.has('text-decoration');
+    const underline = decorated && fits(2 + heightOf(element));
+    const linkStyle = decorated && !underline ? underlined(style) : style;
+    nestedChildren(underline ? 2 : 1, element);
     link = undefined;
     if (!opened.visible) {
       output = `${before}<span${attributesOf(element, style)}>${output}</span>`;
       return;
     }
-    // A separate underline preserves the anchor's sender decoration, including `inherit`.
-    const content = style.retained.has('text-decoration')
+    const content = underline
       ? `<span class="link-underline">${output}</span>`
       : output;
-    output = `${before}<a${attributesOf(element, style)} href="${messageLinkHref(links.length)}" rel="noreferrer noopener">${content}</a>`;
+    output = `${before}<a${attributesOf(element, linkStyle)} href="${messageLinkHref(links.length)}" rel="noreferrer noopener">${content}</a>`;
     const label = hasVisibleText(opened.text)
       ? opened.text
       : opened.description;
@@ -3106,20 +3201,23 @@ function walk(
     }
   };
 
-  const container = (node: Element, style: FilteredStyle) => {
+  const container = (node: Element, sender: FilteredStyle) => {
     const name = node.tagName;
     const tag = outputTag(name);
     const before = output.length;
     const content = visibleContent;
+    // A link's underline does not reach into inline blocks, such as newsletter buttons; where a
+    // separate underline does not fit, the inline block itself is underlined.
+    const inlineBlock =
+      link !== undefined &&
+      sender.retained.get('display')?.toLowerCase() === 'inline-block';
+    const underline = inlineBlock && fits(2 + heightOf(node));
+    const style = inlineBlock && !underline ? underlined(sender) : sender;
     output += `<${tag}${attributesOf(node, style)}>`;
     const start = output.length;
-    // A link's underline does not reach into inline blocks, such as newsletter buttons.
-    const underline =
-      link !== undefined &&
-      style.retained.get('display')?.toLowerCase() === 'inline-block';
     output += underline ? '<span class="link-underline">' : '';
     marker(name);
-    children(node);
+    nestedChildren(underline ? 2 : 1, node);
     output += underline ? '</span>' : '';
     if (link !== undefined && visibleContent === content) {
       // Empty boxes can accumulate thousands of pixels with individually ordinary sizes.
@@ -3365,6 +3463,12 @@ function walk(
     if (droppedColumnGroup(node)) {
       return;
     }
+    if (!fits(1)) {
+      // Past WebKit's parser depth an element is a space, which keeps the words around it apart.
+      output += ' ';
+      addReadableText(' ', false);
+      return;
+    }
     if (name === 'table') {
       collapseCells(node, style);
     }
@@ -3532,6 +3636,9 @@ export function sanitizeHtml(
 ): SanitizedHtml {
   const document = parse(html);
   const root = document.childNodes.find(isElement);
+  if (root !== undefined) {
+    pruneDepth(root);
+  }
   const body = root?.childNodes.find(
     (node): node is Element => isElement(node) && node.tagName === 'body',
   );

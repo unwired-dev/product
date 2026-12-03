@@ -17,6 +17,8 @@
 @property (nonatomic, copy) RCTDirectEventBlock onInset;
 @end
 
+static void *UnwiredSidebarCollapsed = &UnwiredSidebarCollapsed;
+
 @implementation UnwiredSidebarView {
   NSViewController *_pane;
   // The pane is outside the React root view, so it delivers its own clicks to React.
@@ -56,16 +58,14 @@
   [self detach];
   if (split == nil) return;
   NSSplitViewItem *item = [NSSplitViewItem sidebarWithViewController:_pane];
-  item.minimumThickness = self.thickness;
-  item.maximumThickness = self.thickness;
+  _item = item;
+  _split = split;
+  [self applyThickness];
   // A window at most 900pt wide starts without the sidebar, and narrowing a window to 900pt hides it:
   // beside the sidebar, the Inbox needs more than the rest of 900pt.
   item.collapsed = NSWidth(self.window.frame) <= 900;
-  split.splitViewItems.lastObject.minimumThickness = 901 - self.thickness;
-  [item addObserver:self forKeyPath:@"collapsed" options:0 context:nil];
+  [item addObserver:self forKeyPath:@"collapsed" options:0 context:UnwiredSidebarCollapsed];
   [split insertSplitViewItem:item atIndex:0];
-  _item = item;
-  _split = split;
   NSView *content = split.splitViewItems.lastObject.viewController.view;
   content.postsFrameChangedNotifications = YES;
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reportInset)
@@ -86,14 +86,30 @@
   [NSNotificationCenter.defaultCenter removeObserver:self name:NSViewFrameDidChangeNotification
       object:_pane.view];
   _content = nil;
-  [_item removeObserver:self forKeyPath:@"collapsed"];
+  [_item removeObserver:self forKeyPath:@"collapsed" context:UnwiredSidebarCollapsed];
   [_split removeSplitViewItem:_item];
   _item = nil;
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change
                        context:(void *)context
 {
+  if (context != UnwiredSidebarCollapsed) {
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+    return;
+  }
   [self reportCollapse];
+}
+- (void)setThickness:(CGFloat)thickness
+{
+  _thickness = thickness;
+  [self applyThickness];
+}
+- (void)applyThickness
+{
+  if (_item == nil) return;
+  _item.minimumThickness = _thickness;
+  _item.maximumThickness = _thickness;
+  _split.splitViewItems.lastObject.minimumThickness = 901 - _thickness;
 }
 - (void)reportCollapse
 {

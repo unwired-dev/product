@@ -309,9 +309,15 @@ function isPermanentApnsFailure(result: DeliveryResult): boolean {
   );
 }
 
-// APNs answers 410 when the device token is no longer valid for the topic.
+// APNs answers 410, or 400 naming the token, when a device token can never be delivered to.
 function isStaleTokenFailure(failure: ApnsSendFailure): boolean {
-  return failure._tag === 'ApnsRejected' && failure.status === 410;
+  return (
+    failure._tag === 'ApnsRejected' &&
+    (failure.status === 410 ||
+      (failure.status === 400 &&
+        (failure.reason === 'BadDeviceToken' ||
+          failure.reason === 'DeviceTokenNotForTopic')))
+  );
 }
 
 const handleDeliveryResult = Effect.fnUntraced(function* (
@@ -586,7 +592,7 @@ export const deliverScheduledSendWakeup = internalAction({
         );
         let cursor: string | null = null;
         let delivered = false;
-        let attemptedDelivery = false;
+        let retryableFailure = false;
         let remainingDeviceCount = scheduledWakeupDeviceLimit;
         while (remainingDeviceCount > 0) {
           const pageCursor = cursor;
@@ -600,7 +606,6 @@ export const deliverScheduledSendWakeup = internalAction({
           );
           remainingDeviceCount -= page.inspectedDeviceCount;
           if (page.recipients.length > 0) {
-            attemptedDelivery = true;
             const deliveryResults = yield* attemptWakeupDelivery({
               ctx,
               failureMessage: 'Scheduled Send APNs wakeup delivery failed',
@@ -616,13 +621,19 @@ export const deliverScheduledSendWakeup = internalAction({
               return null;
             }
             delivered ||= deliveryResults.value.some(Result.isSuccess);
+            retryableFailure ||= deliveryResults.value.some(
+              (result) =>
+                Result.isFailure(result) &&
+                !isStaleTokenFailure(result.failure),
+            );
           }
           if (page.isDone || page.nextCursor === null) {
             break;
           }
           cursor = page.nextCursor;
         }
-        if (attemptedDelivery && !delivered) {
+        // Devices whose token APNs rejected are cleared; another wakeup cannot reach them.
+        if (!delivered && retryableFailure) {
           yield* retryWakeup;
         }
         return null;

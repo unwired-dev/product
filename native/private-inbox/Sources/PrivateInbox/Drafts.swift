@@ -21,7 +21,7 @@ extension RegistrationStore {
     guard store.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
     let value: Value
     do {
-      value = try await Task.detached(priority: .userInitiated) { try work(store, owner) }.value
+      value = try await store.perform { try work($0, owner) }
     } catch {
       guard store.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
       throw error
@@ -153,6 +153,23 @@ extension RegistrationStore {
     return ["owner": owner, "revision": revision]
   }
 
+  // Mac Inbox window places stay on this device: they are never uploaded or synchronized.
+  func openWindowPlaces() async throws -> [String: Any] {
+    let (owner, opened) = try await draftWork { try $0.openWindowPlaceDocument(owner: $1) }
+    return ["owner": owner, "revision": opened.revision, "document": opened.document ?? NSNull()]
+  }
+
+  func commitWindowPlaces(owner: String, expectedRevision: Int, document: String)
+    async throws -> [String: Any]
+  {
+    let (_, revision) = try await draftWork { store, current in
+      guard owner == current else { throw PrivateInboxError.mailboxInvalidated }
+      return try store.commitWindowPlaceDocument(
+        owner: owner, expectedRevision: expectedRevision, document: document)
+    }
+    return ["owner": owner, "revision": revision]
+  }
+
   // Send Reminders stay on this device until Product Sync carries them.
   func openSendReminders() async throws -> [String: Any] {
     let (owner, opened) = try await draftWork { try $0.openSendReminderDocument(owner: $1) }
@@ -189,9 +206,7 @@ extension RegistrationStore {
   // Needs no key, so it also runs while the device is locked.
   func removeComposerRecovery(id: String) async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) {
-      try mailCache.removeComposerRecovery(id: id)
-    }.value
+    try await mailCache.perform { try $0.removeComposerRecovery(id: id) }
   }
 
   // Files the system pickers copied for this process; launch removes any left behind.
@@ -372,8 +387,6 @@ extension RegistrationStore {
   // Removes bytes no stored Draft names; needs no key, so it also runs while the device is locked.
   func discardDraftAsset(id: String) async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) {
-      try mailCache.discardDraftAsset(id: id)
-    }.value
+    try await mailCache.perform { try $0.discardDraftAsset(id: id) }
   }
 }

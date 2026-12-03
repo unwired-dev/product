@@ -95,11 +95,22 @@ extension RegistrationStore {
     }
     var opened: [String: Result<[String: Any], any Error>] = [:]
     for (id, generation) in generations {
-      opened[id] = Result {
+      do {
         guard generation == mailboxGeneration(id) else {
           throw PrivateInboxError.mailboxInvalidated
         }
-        return try openMailbox(id)
+        opened[id] = .success(try await openMailbox(id))
+      } catch {
+        opened[id] = .failure(error)
+      }
+    }
+    // Each open suspends, so an earlier one is published only while it is still current.
+    let available = mailCache?.isProtectedDataAvailable() == true
+    for (id, generation) in generations
+    where !available || generation != mailboxGeneration(id) {
+      if case .success = opened[id] {
+        opened[id] = .failure(
+          available ? PrivateInboxError.mailboxInvalidated : PrivateInboxError.locked)
       }
     }
     return opened
@@ -374,16 +385,26 @@ extension RegistrationStore {
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]
   }
 
-  func openMailbox(_ id: String) throws -> [String: Any] {
-    guard let mailCache else { throw RegistrationError.unavailable }
-    let mailbox = try connectedMailbox(id).1
-    // A restore forgets access until it verifies the connection again; that is pending, not refused.
-    guard verifiedMailboxes.contains(id) || cacheOnlyMailboxes.contains(id) else {
-      throw PrivateInboxError.mailboxInvalidated
+  func openMailbox(_ id: String) async throws -> [String: Any] {
+    let generation = mailboxGeneration(id)
+    let owner = { [self] () throws -> (address: String, subject: String) in
+      let mailbox = try connectedMailbox(id).1
+      // A restore forgets access until it verifies the connection again; that is pending, not
+      // refused.
+      guard verifiedMailboxes.contains(id) || cacheOnlyMailboxes.contains(id),
+        mailboxGeneration(id) == generation
+      else { throw PrivateInboxError.mailboxInvalidated }
+      return (mailbox.address, mailbox.subject)
     }
-    var result = try mailCache.openMailbox(
-      connection: id, address: mailbox.address, subject: mailbox.subject)
-    result["generation"] = mailboxGeneration(id).uuidString
+    let (revision, document, mailbox) = try await mailboxWork(owner: owner) { mailCache, mailbox in
+      let cache = try mailCache.openMailbox(
+        connection: id, address: mailbox.address, subject: mailbox.subject)
+      return (cache["revision"] as? Int ?? 0, cache["document"] as? String, mailbox)
+    }
+    var result: [String: Any] = [
+      "revision": revision, "address": mailbox.address, "document": document ?? NSNull(),
+      "generation": generation.uuidString,
+    ]
     let product = try mailboxAccount(id)
     result["owner"] = [product.productAccountId, product.trustedDeviceId, mailbox.subject,
       try load()?.connection(id)?.epoch ?? "legacy"].joined(separator: "\n")
@@ -483,9 +504,7 @@ extension RegistrationStore {
     guard mailCache.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
     let value: Value
     do {
-      value = try await Task.detached(priority: .userInitiated) {
-        try work(mailCache, subject)
-      }.value
+      value = try await mailCache.perform { try work($0, subject) }
     } catch {
       guard mailCache.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
       throw error
@@ -494,7 +513,7 @@ extension RegistrationStore {
       guard mailCache.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
       _ = try owner()
     } catch {
-      do { try await Task.detached { try discard(mailCache, value) }.value } catch {
+      do { try await mailCache.perform { try discard($0, value) } } catch {
         Self.logProductSyncFailure("Unacknowledged attachment cleanup failed", error)
       }
       throw error
@@ -507,10 +526,7 @@ extension RegistrationStore {
   func removeMailboxCache(_ id: String) async throws {
     guard let mailCache else { return }
     let legacy = try load()?.legacyCacheConnection == id
-    try await Task.detached(priority: .userInitiated) {
-      try mailCache.removeMailbox(connection: id, includingLegacy: legacy)
-    }
-      .value
+    try await mailCache.perform { try $0.removeMailbox(connection: id, includingLegacy: legacy) }
   }
 
   // A failed file removal keeps its identifier, but never its credential or an open Inbox.
@@ -533,7 +549,7 @@ extension RegistrationStore {
 
   func removeMailboxCaches() async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) { try mailCache.removeMailboxes() }.value
+    try await mailCache.perform { try $0.removeMailboxes() }
   }
 
   func openMessageBody(connection: String, address: String, generation: String, id: String)
@@ -660,7 +676,7 @@ extension RegistrationStore {
 
   func clearRemoteContent() async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) { try mailCache.clearRemoteContent() }.value
+    try await mailCache.perform { try $0.clearRemoteContent() }
   }
 }
 
@@ -684,9 +700,7 @@ extension RegistrationStore {
   // Deleting is always allowed, including after a removal or another verification.
   func discardAttachment(connection: String, file: String) async throws {
     guard let mailCache else { return }
-    try await Task.detached(priority: .userInitiated) {
-      try mailCache.discardAttachment(connection: connection, file: file)
-    }.value
+    try await mailCache.perform { try $0.discardAttachment(connection: connection, file: file) }
   }
 
   func attachmentFile(connection: String, address: String, generation: String, file: String)
@@ -732,22 +746,22 @@ enum GmailTransport {
     }
     request.timeoutInterval = 30
     do {
-      // Data arrives in URLSession's chunks, bounded as each one arrives, so a large response
-      // never costs one async iteration per byte while the operation gate is held.
-      let receiver = BoundedResponse(limit: limit, progress: Self.progress)
-      let task = session.dataTask(with: request)
-      task.delegate = receiver
-      return try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { continuation in
-          receiver.start(continuation)
-          task.resume()
-        }
-      } onCancel: {
-        task.cancel()
-      }
+      return try await BoundedResponse.data(
+        for: request, session: session, limit: limit, progress: Self.progress)
     } catch {
       throw failure(error)
     }
+  }
+
+  // The address Gmail's profile names for a grant's access token, read without redirects and
+  // bounded like every other Gmail read.
+  static func profileAddress(token: String, session: URLSession) async throws -> String {
+    var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.timeoutInterval = 30
+    let (status, data) = try await BoundedResponse.data(
+      for: request, session: session, limit: 1024 * 1024)
+    return try profileAddress(status: status, data: data)
   }
 
   // The address in the answer to the grant's profile probe. A 429, a 5xx or a 403 for one of
@@ -825,7 +839,26 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
     self.progress = progress
   }
 
-  // Redirects must not carry a mailbox bearer token to another host.
+  // Sends `request` on `session`. Data arrives in URLSession's chunks, bounded as each one arrives,
+  // so a large response never costs one async iteration per byte while the operation gate is held.
+  static func data(
+    for request: URLRequest, session: URLSession, limit: Int,
+    progress: (@Sendable (Int) -> Void)? = nil
+  ) async throws -> (Int, Data) {
+    let receiver = BoundedResponse(limit: limit, progress: progress)
+    let task = session.dataTask(with: request)
+    task.delegate = receiver
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        receiver.start(continuation)
+        task.resume()
+      }
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  // Redirects must not carry a bearer token or a credential-carrying body to another host.
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse,

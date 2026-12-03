@@ -138,9 +138,10 @@ Native signing setup failures report a fixed operation name and exit code;
 cleanup failures identify search-list restoration or keychain deletion. Raw
 `security` diagnostics remain suppressed because they can contain private data.
 The wrapper refuses certificates with less than an hour remaining; rerun all
-jobs to prepare a fresh certificate if retrying an old run. Signing helpers and
-the upload runner come from the workflow revision even when building an older
-ref, so older build refs also receive the archive identity check. Local invocations
+jobs to prepare a fresh certificate if retrying an old run. Signing helpers,
+the upload runner and the What to Test notes helper come from the workflow
+revision even when building an older ref, so older build refs also receive the
+archive identity check. Local invocations
 continue using the developer's existing Xcode signing identity and skip the
 archive identity check, so their `status.txt` has no `Signed:` line.
 
@@ -167,7 +168,9 @@ changes to the checked-out build script.
 
 CI builds PostHog CLI 0.18.10 from the revision in
 [Release symbols](telemetry.md#release-symbols), or restores that cached binary,
-before either host archives. After each signed host upload, it sends that
+in a job without secrets before either host archives, and hands the binary to
+each upload job as a workflow artifact. The upload jobs never build or restore
+the CLI themselves. After each signed host upload, the workflow sends that
 archive's Hermes map and dSYM to PostHog Cloud EU.
 iPhone and iPad share the iOS archive. The Mac bundle phase compiles the
 verified Metro bundle with the pod's Hermes compiler and embeds that bytecode

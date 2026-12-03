@@ -17,7 +17,12 @@ import type { MailProvider } from './registration-snapshot.ts';
 
 import { imapPresetOf } from './imap-setup.ts';
 import { listedMessage } from './inbox-store.ts';
-import { boundaryOf, outgoingMessage } from './outgoing-message.ts';
+import {
+  boundaryOf,
+  outgoingMessage,
+  randomBoundary,
+  sendableAddress,
+} from './outgoing-message.ts';
 import { windowsZones } from './windows-zones.ts';
 
 // The response a person chooses for a meeting invitation, as its iCalendar participation status.
@@ -937,7 +942,7 @@ const responseMessage = (
   }>,
   at: number,
 ) => {
-  const boundary = Math.random().toString(36).slice(2, 14);
+  const boundary = randomBoundary();
   const { messageId } = invitation;
   const draft: Draft = {
     id:
@@ -1137,6 +1142,20 @@ function createInvitationResponses(
   ) => {
     const current = stateOf(invitation);
     if (!answerable(current, chosen.choice, again)) {
+      return;
+    }
+    // An address the Outbox would refuse is not sent directly either.
+    if (
+      ![invitation.address, invitation.details.organizer.address].every(
+        sendableAddress,
+      )
+    ) {
+      set(
+        invitation,
+        current.kind === 'unknown'
+          ? current
+          : { kind: 'refused', choice: chosen.choice },
+      );
       return;
     }
     const received = receivedOf(invitation.message);

@@ -94,6 +94,11 @@ import { TranslationContext } from '../src/translation.tsx';
 import { appleContacts } from './contacts.ts';
 import { remindFromSendMenu } from './send-menu.tsx';
 import { choose, queuedChoice, systemMenu } from './system-menu.tsx';
+import {
+  chooseTemplateItem,
+  saveAsTemplate,
+  templateGroups,
+} from './templates-menu.tsx';
 import { targetChoice, translateInto } from './translation-menu.tsx';
 import {
   addFilesChoice,
@@ -585,55 +590,6 @@ function reminderStorage(
   };
 }
 
-interface TemplateItem {
-  readonly id: string;
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly disabled?: boolean;
-  readonly sections?: ReadonlyArray<{
-    readonly items: readonly TemplateItem[];
-  }>;
-}
-const isTemplateMenu = (
-  props: unknown,
-): props is {
-  readonly sections: ReadonlyArray<{ readonly items: readonly TemplateItem[] }>;
-  readonly onSelect: (event: { nativeEvent: { id: string } }) => void;
-} =>
-  Predicate.hasProperty(props, 'sections') &&
-  Predicate.hasProperty(props, 'onSelect');
-
-// The Templates menu as the system receives it: the iPad format bar's Templates button, or on
-// iPhone the Add files menu's Insert Template… submenu.
-const templatesMenu = () => {
-  const button = screen.queryByLabelText('Templates');
-  const props: unknown = (button ?? screen.getByLabelText('Add files')).props;
-  ok(isTemplateMenu(props));
-  if (button !== null) {
-    return props;
-  }
-  const submenu = props.sections
-    .flatMap(({ items }) => items)
-    .find(({ title }) => title === 'Insert Template…');
-  ok(submenu?.sections);
-  return { sections: submenu.sections, onSelect: props.onSelect };
-};
-// Each group's items as their title, subtitle and whether they are disabled.
-const templateGroups = () =>
-  templatesMenu().sections.map(({ items }) =>
-    items.map(({ title, subtitle, disabled }) => [title, subtitle, disabled]),
-  );
-const chooseTemplateItem = async (title: string) => {
-  const { sections, onSelect } = templatesMenu();
-  const item = sections
-    .flatMap(({ items }) => items)
-    .find((each) => each.title === title && each.disabled !== true);
-  ok(item);
-  await act(async () => {
-    onSelect({ nativeEvent: { id: item.id } });
-  });
-};
-
 // Opens a Draft from alex's mailbox in the `size` layout with the content `edit` gives it, beside
 // Mail Template storage holding what `seed` saves and Send Reminder storage synchronizing through
 // `sync` when given. `reopen` opens it again in a new composer.
@@ -689,31 +645,6 @@ async function composeWithTemplates(
   await reopen();
   return { ...templates, reminders, drafts, id, reopen };
 }
-
-// Chooses New Template from This Message… and answers the name prompt with `name`, if given.
-const saveAsTemplate = async (name?: string) => {
-  const prompt = jest.spyOn(Alert, 'prompt').mockReturnValue(undefined);
-  await chooseTemplateItem('New Template from This Message…');
-  if (name === undefined) {
-    expect(prompt).not.toHaveBeenCalled();
-    prompt.mockRestore();
-    return;
-  }
-  const [title, detail, buttons] = prompt.mock.calls[0] ?? [];
-  prompt.mockRestore();
-  expect([title, detail]).toStrictEqual([
-    'New Template',
-    'Saves this message’s subject and body, without recipients or files, as a template for this Profile.',
-  ]);
-  ok(Array.isArray(buttons));
-  expect(buttons.map(({ text }) => text)).toStrictEqual([
-    'Cancel',
-    'Save Template',
-  ]);
-  await act(async () => {
-    buttons[1]?.onPress?.(name);
-  });
-};
 
 // Close asks about a changed Draft; Save Draft stores it and closes.
 const saveDraft = async () => {
@@ -1597,6 +1528,55 @@ describe('composing Drafts', () => {
     ).not.toBeOnTheScreen();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
+
+  it.each([
+    {
+      transition: 'opens locked, then unlocks',
+      refusals: ['locked'],
+      kind: 'locked',
+    },
+    { transition: 'opens', refusals: [], kind: 'ready' },
+  ])(
+    'retires an open Draft for good once another Product Account $transition',
+    async ({ refusals, kind }) => {
+      expect.hasAssertions();
+      const registration = account(connected(['alex@example.invalid']));
+      let owner = 'synthetic-product-account';
+      const storage = createSyntheticDrafts(() => owner);
+      const open = jest.spyOn(storage.native, 'openDrafts');
+      const drafts = createDrafts(storage.native, registration);
+      await render(
+        <App
+          drafts={drafts}
+          registration={registration}
+        />,
+      );
+      await press('New Message');
+      await fireEvent.changeText(screen.getByLabelText('Subject'), 'Before');
+      // A locked device refuses to open Drafts until it is unlocked.
+      for (const code of refusals) {
+        open.mockRejectedValue(Object.assign(new Error(code), { code }));
+      }
+      owner = 'next-product-account';
+      await act(async () => {
+        registration.change({
+          ...connected(['alex@example.invalid']),
+          productAccountId: owner,
+        });
+        await drafts.load();
+      });
+      expect(drafts.getSnapshot()).toMatchObject({ kind });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      // Unlocking shows the new account's Drafts, never the editor's version.
+      open.mockRestore();
+      await act(() => drafts.load());
+      expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      expect(
+        screen.getByText('This Draft is not available.'),
+      ).toBeOnTheScreen();
+    },
+  );
 
   it('closes an empty composer without deleting content saved by another editor', async () => {
     expect.hasAssertions();

@@ -247,13 +247,29 @@ test('TestFlight keeps the symbol key out of the archive and the CLI build', () 
   assert.equal(revision, 'e519ba6304903b31e5e3d74c6d1a5fe9a96c745e');
   assert.match(build, /env -u POSTHOG_API_TOKEN -u POSTHOG_CLI_API_KEY/u);
   assert.match(build, /cargo build --release --locked/u);
+  assert.doesNotMatch(build, /\|\s*sh\b/u);
+  assert.match(build, /shasum -a 256 -c/u);
+  assert.match(build, /--default-toolchain "\$toolchain"/u);
   assert.match(workflow, new RegExp(revision, 'u'));
   assert.doesNotMatch(workflow, /UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED/u);
   assert.doesNotMatch(workflow, /--force/u);
   const [, cliJobAndUpload] = workflow.split('\n  posthog-cli:\n');
   const [cliJob] = cliJobAndUpload.split('\n  upload:\n');
   assert.doesNotMatch(cliJob, /POSTHOG_CLI_API_KEY|secrets\./u);
+  assert.match(
+    cliJob,
+    /actions\/upload-artifact@[0-9a-f]{40}[^]*name: posthog-cli\n/u,
+  );
   const [, uploadJob] = workflow.split('\n  upload:\n');
+  // The secret-bearing job only downloads the built binary.
+  assert.doesNotMatch(
+    uploadJob,
+    /build-posthog-cli|unwired-posthog-cli|rustup|cargo/u,
+  );
+  assert.match(
+    uploadJob,
+    /actions\/download-artifact@[0-9a-f]{40}[^]*name: posthog-cli\n/u,
+  );
   const [, symbol] = uploadJob.split(
     '      - name: Upload Hermes source maps and dSYMs\n',
   );
@@ -275,7 +291,10 @@ test('TestFlight keeps the symbol key out of the archive and the CLI build', () 
     symbol,
     /ARCHIVE_STEP_OUTCOME: \$\{\{ steps\.archive\.outcome \}\}/u,
   );
-  assert.match(symbol, /if: \$\{\{ !cancelled\(\) \}\}/u);
+  assert.match(
+    symbol,
+    /if: \$\{\{ !cancelled\(\) && steps\.posthog-cli\.outcome == 'success' \}\}/u,
+  );
   assert.match(uploadJob, /\["ios","macos"\]/u);
   assert.match(release, /POSTHOG_CLI_\*/u);
   assert.doesNotMatch(

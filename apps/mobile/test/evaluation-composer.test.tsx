@@ -7,6 +7,8 @@ import type { KeyboardEvent } from 'react-native';
 
 import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
+import { createMailTemplates } from '@private-email/mail-core/mail-templates';
+import { defaultProfile } from '@private-email/mail-core/registration';
 import { imagesOf, textOf } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
@@ -23,7 +25,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
-import { DeviceEventEmitter, Keyboard } from 'react-native';
+import { Alert, DeviceEventEmitter, Keyboard } from 'react-native';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
 import { MailAssistanceProfileContext } from '../src/mail-assistance-lifetime.ts';
@@ -38,6 +40,11 @@ import {
   simulatedPage,
 } from './evaluation-page.ts';
 import { choose as chooseFrom } from './system-menu.tsx';
+import {
+  chooseTemplateItem,
+  saveAsTemplate,
+  templateGroups,
+} from './templates-menu.tsx';
 import { translateInto } from './translation-menu.tsx';
 import { injectedScripts } from './webview.tsx';
 import { chooseWritingTool, menuGroups } from './writing-tools.ts';
@@ -79,6 +86,29 @@ const choose = async (
     select({ nativeEvent: { id: item.id } });
   });
 };
+// Mail Templates stored on this device for the synthetic account.
+function templateStore() {
+  const state = { revision: 0, document: null as string | null };
+  return createMailTemplates(
+    {
+      openMailTemplates: () =>
+        Promise.resolve({ owner: 'synthetic-product-account', ...state }),
+      commitMailTemplates: (owner, expectedRevision, document) => {
+        Object.assign(state, { revision: expectedRevision + 1, document });
+        return Promise.resolve({ owner, revision: state.revision });
+      },
+    },
+    registration,
+  );
+}
+const lease = {
+  id: 'lease',
+  name: 'Lease confirmation',
+  subject: 'Lease signing on Thursday',
+  body: [
+    { kind: 'paragraph', spans: [{ text: 'Thursday works', marks: ['bold'] }] },
+  ],
+} as const;
 const saveBlocked =
   'This Draft could not be saved, so it stays open. Try again, or discard it.';
 // Reopens a saved Draft while its native import is pending, then completes it before an exit.
@@ -553,12 +583,13 @@ describe('the Tiptap evaluation composer', () => {
         ['Redo', 'arrow.uturn.forward', true],
       ],
     ]);
-    expect(menuGroups('More Files')).toStrictEqual([
+    expect(menuGroups('More Files and Templates')).toStrictEqual([
       [
         ['Attach Photo', 'photo', undefined],
         ['Insert Image', 'photo.on.rectangle', undefined],
         ['Paste Image', 'doc.on.doc', undefined],
       ],
+      [['Templates', 'doc.on.doc', undefined]],
     ]);
   });
 
@@ -1189,6 +1220,203 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
+  // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
+  it.each([
+    ['compact', []],
+    ['regular', [['Insert Template', undefined, true]]],
+  ] as const)(
+    'inserts a template of the Draft’s Profile after the page’s selection as one page edit on %s',
+    async (size, heading) => {
+      expect.hasAssertions();
+      injectedScripts.length = 0;
+      const templates = templateStore();
+      await templates.save(defaultProfile, lease);
+      await templates.save(defaultProfile, {
+        id: 'steps',
+        name: 'Steps',
+        subject: '',
+        body: [
+          { kind: 'paragraph', spans: [{ text: 'One' }] },
+          { kind: 'paragraph', spans: [{ text: 'Two' }] },
+        ],
+      });
+      await templates.save('work', { ...lease, id: 'work', name: 'Work' });
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      await render(
+        <ComposerLayoutContext
+          value={{ size, avoidKeyboard: size === 'compact', top: 0 }}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            mailTemplates={templates}
+          />
+        </ComposerLayoutContext>,
+      );
+      await press('New Message');
+      const { report, revision } = simulatedPage();
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, ' }] }],
+        selection: { start: 10, end: 10 },
+      });
+      // Only the Draft's Profile's templates are offered.
+      await waitFor(() => {
+        expect(templateGroups()).toStrictEqual([
+          [
+            ...heading,
+            ['Lease confirmation', 'Subject: Lease signing on Thursday', false],
+            ['Steps', 'No subject · body only', false],
+          ],
+          [['New Template from This Message…', undefined, undefined]],
+        ]);
+      });
+      await chooseTemplateItem('Lease confirmation');
+      expect(lastCommand()).toBe(
+        commandScript({
+          type: 'replace',
+          revision: revision(),
+          document: [
+            {
+              kind: 'paragraph',
+              spans: [
+                { text: 'Hi Tomáš, ' },
+                { text: 'Thursday works', marks: ['bold'] },
+              ],
+            },
+          ],
+          selection: { start: 24, end: 24 },
+        }),
+      );
+      // A page that refused the insertion as stale reports its own edit; the Subject stays empty.
+      const inserted = revision();
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, and' }] }],
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+      // The Subject fills once the page reports that the insertion made the edit; another
+      // template chosen before that report is not sent.
+      await chooseTemplateItem('Lease confirmation');
+      const pending = lastCommand();
+      await chooseTemplateItem('Steps');
+      expect(lastCommand()).toBe(pending);
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+        ],
+        replaced: inserted + 1,
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp(
+        'value',
+        'Lease signing on Thursday',
+      );
+      // A Subject cleared while an insertion into a Draft with one waits stays empty, and no
+      // other template is inserted meanwhile.
+      const filled = revision();
+      await chooseTemplateItem('Steps');
+      await fireEvent.changeText(screen.getByLabelText('Subject'), '');
+      const steps = lastCommand();
+      await chooseTemplateItem('Lease confirmation');
+      expect(lastCommand()).toBe(steps);
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+          { kind: 'paragraph', spans: [{ text: 'One' }] },
+          { kind: 'paragraph', spans: [{ text: 'Two' }] },
+        ],
+        replaced: filled,
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+      // A table after the selection stays after the inserted text.
+      const table = {
+        kind: 'table',
+        rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Due' }] }] }]],
+      } as const;
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi' }] }, table],
+        selection: { start: 2, end: 2 },
+      });
+      await chooseTemplateItem('Steps');
+      expect(lastSent()).toMatchObject({ type: 'replace' });
+      expect(lastCommand()).toContain(
+        JSON.stringify([
+          { kind: 'paragraph', spans: [{ text: 'Hi' }] },
+          { kind: 'paragraph', spans: [{ text: 'One' }] },
+          { kind: 'paragraph', spans: [{ text: 'Two' }] },
+          table,
+        ]),
+      );
+      // Templates are unavailable while the selection is in a table.
+      await report({ table: true });
+      expect(templateGroups()?.[0]?.at(-1)).toStrictEqual([
+        'Steps',
+        'No subject · body only',
+        true,
+      ]);
+    },
+  );
+
+  it('saves the body the page reported as a template and refuses one with a table', async () => {
+    expect.hasAssertions();
+    const templates = templateStore();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <ComposerLayoutContext
+        value={{ size: 'compact', avoidKeyboard: true, top: 0 }}>
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          mailTemplates={templates}
+        />
+      </ComposerLayoutContext>,
+    );
+    await press('New Message');
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Subject'), 'Rent reminder');
+    });
+    const body = [
+      { kind: 'paragraph', spans: [{ text: 'Rent is due', marks: ['bold'] }] },
+    ] as const;
+    const { report } = simulatedPage();
+    await report({ document: body });
+    await saveAsTemplate('Rent');
+    await waitFor(async () => {
+      await expect(templates.templates(defaultProfile)).resolves.toMatchObject([
+        { name: 'Rent', subject: 'Rent reminder', body },
+      ]);
+    });
+    const notSaved = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    await report({
+      document: [
+        ...body,
+        {
+          kind: 'table',
+          rows: [
+            [{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Due' }] }] }],
+          ],
+        },
+      ],
+    });
+    await saveAsTemplate();
+    expect(notSaved.mock.calls).toStrictEqual([
+      [
+        'Template not saved',
+        expect.stringContaining('table'),
+        [{ text: 'OK' }],
+      ],
+    ]);
+    notSaved.mockRestore();
+    await expect(templates.templates(defaultProfile)).resolves.toHaveLength(1);
+  });
+
   it('suggests a reply in a reply Draft and replaces the whole authored body', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
@@ -1295,6 +1523,7 @@ describe('the Tiptap evaluation composer', () => {
         ['Insert Image', 'photo.on.rectangle', undefined],
         ['Paste Image', 'doc.on.doc', undefined],
       ],
+      [['Insert Template…', 'doc.on.doc', undefined]],
     ]);
     const pick = async (label: string) => {
       await chooseFrom('Add files', label);

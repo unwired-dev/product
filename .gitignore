@@ -175,7 +175,6 @@ xcuserdata/
 # Native Mac mock Inbox validation
 /artifacts/macos-inbox/
 /artifacts/design-judge/
-/artifacts/categorization-spike.*/
 /artifacts/assistance-qualification/
 
 /artifacts/private-inbox/

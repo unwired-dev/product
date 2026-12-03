@@ -143,6 +143,9 @@ interface InboxProps {
     | undefined;
   // Closes the reader when a row action takes its message out of the Inbox.
   readonly onClose?: (() => void) | undefined;
+  // Told, once the list has read this device's mail, whether it lists the selected message the
+  // window restored.
+  readonly onRestoredSelection?: ((listed: boolean) => void) | undefined;
   // Opens a Draft in the composer; without it the Inbox offers no Drafts.
   readonly onCompose?: ((id: string) => void) | undefined;
   readonly composing?: string | undefined;
@@ -1016,6 +1019,7 @@ export function Inbox({
   onSelect,
   onSelectBehindComposer,
   onClose,
+  onRestoredSelection,
   onCompose,
   composing,
   view = allInboxes,
@@ -1106,6 +1110,16 @@ export function Inbox({
     folderOf,
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
+  useEffect(() => {
+    if (onRestoredSelection !== undefined && !unlisted && shown.length > 0) {
+      onRestoredSelection(
+        listed.some(
+          ({ mailbox, message }) =>
+            mailbox.id === selected?.mailbox && message.id === selected.id,
+        ),
+      );
+    }
+  }, [onRestoredSelection, unlisted, shown, listed, selected]);
   // A message chosen outside the Inbox names its folder, which its actions can take it out of.
   const selectionOf = (mailbox: string, id: string) => {
     const listedIn = folderOf(mailbox, id);

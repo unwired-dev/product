@@ -308,15 +308,24 @@ const verifyDeletion = Effect.fn('ErrorReporting.verifyDeletion')(function* (
 const deleteStep = Effect.fn('ErrorReporting.deleteStep')(function* (
   ctx: ActionCtx,
   installationId: string,
+  verifying: boolean | undefined,
 ) {
   const current = yield* call(() =>
     ctx.runQuery(internal.errorReportingState.deletionState, {
       installationId,
+      now: Date.now(),
     }),
   );
   if (
     current.active ||
     (current.state.kind !== 'pending' && current.state.kind !== 'verifying')
+  ) {
+    return;
+  }
+  // A pending poll left queued once verification began leaves it to its own chain.
+  if (
+    verifying !== undefined &&
+    verifying !== (current.state.kind === 'verifying')
   ) {
     return;
   }
@@ -331,20 +340,26 @@ const deleteStep = Effect.fn('ErrorReporting.deleteStep')(function* (
     : verifyDeletion(ctx, target, current.state.personUuid);
 });
 
+// Status requests and polls queued before chains were marked omit `verifying`.
 async function progressDeletion(
   ctx: ActionCtx,
   installationId: string,
+  verifying?: boolean,
 ): Promise<void> {
   await runConvexProgram(
-    deleteStep(ctx, installationId).pipe(Effect.ignore),
+    deleteStep(ctx, installationId, verifying).pipe(Effect.ignore),
     () => new Error('Reporting unavailable'),
   );
 }
 
 export const pollDeletion = internalAction({
-  args: { installationId: v.string() },
+  args: {
+    installationId: v.string(),
+    attempt: v.optional(v.number()),
+    verifying: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
-    await progressDeletion(ctx, args.installationId);
+    await progressDeletion(ctx, args.installationId, args.verifying);
     await ctx.runMutation(
       internal.errorReportingState.rescheduleDeletion,
       args,
@@ -505,7 +520,7 @@ export const handle = httpAction(async (ctx, request) => {
     await progressDeletion(ctx, args.installationId);
     const updated = await ctx.runQuery(
       internal.errorReportingState.deletionState,
-      { installationId: args.installationId },
+      { installationId: args.installationId, now: Date.now() },
     );
     return stateResponse(updated.state.kind);
   }

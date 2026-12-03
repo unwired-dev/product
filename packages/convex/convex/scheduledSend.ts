@@ -6,6 +6,8 @@ import type { MutationCtx, QueryCtx } from './_generated/server.js';
 import { internal } from './_generated/api.js';
 import { internalMutation, mutation, query } from './_generated/server.js';
 import {
+  productAccountDeletionIsFenced,
+  productAccountDeletedError,
   requireAuthenticatedTrustedDevice,
   trustedDeviceCredentialArgs,
 } from './productAccountAuth.js';
@@ -113,6 +115,17 @@ async function authorizationDigest(authorization: string): Promise<string> {
   );
 }
 
+// Scheduled delivery acts without a Product Sign-In, so it checks the account's deletion fence itself.
+async function productAccountRefusesDelivery(
+  ctx: QueryCtx | MutationCtx,
+  productAccountId: Id<'productAccounts'>,
+): Promise<boolean> {
+  return (
+    (await ctx.db.get('productAccounts', productAccountId)) === null ||
+    (await productAccountDeletionIsFenced(ctx, productAccountId))
+  );
+}
+
 // fallow-ignore-next-line complexity -- This boundary validates every credential and capability invariant before returning a narrowed device.
 async function requireScheduledDeliveryAuthorization(
   ctx: QueryCtx | MutationCtx,
@@ -133,6 +146,9 @@ async function requireScheduledDeliveryAuthorization(
       device.scheduledDeliveryAuthorizationDigest
   ) {
     throw new Error('Scheduled Delivery Authorization required');
+  }
+  if (await productAccountRefusesDelivery(ctx, device.productAccountId)) {
+    throw productAccountDeletedError();
   }
   return {
     ...device,
@@ -1097,7 +1113,10 @@ export const claimWakeup = internalMutation({
   // fallow-ignore-next-line complexity -- Wakeup claims atomically fence schedule state, deadlines, and device eligibility.
   handler: async (ctx, args) => {
     const schedule = await currentActiveSchedule(ctx, args);
-    if (schedule === null) {
+    if (
+      schedule === null ||
+      (await productAccountRefusesDelivery(ctx, schedule.productAccountId))
+    ) {
       return {
         inspectedDeviceCount: 0,
         isDone: true,
@@ -1202,7 +1221,10 @@ export const retryWakeup = internalMutation({
   args: wakeupArgs,
   handler: async (ctx, args) => {
     const schedule = await currentActiveSchedule(ctx, args);
-    if (schedule === null) {
+    if (
+      schedule === null ||
+      (await productAccountRefusesDelivery(ctx, schedule.productAccountId))
+    ) {
       return false;
     }
     if (schedule.scheduledFunctionId !== undefined) {

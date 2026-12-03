@@ -200,6 +200,7 @@ import { useLocalization } from './localization.ts';
 import {
   MailAssistanceProfileContext,
   useMailAssistanceLifetime,
+  useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { MailboxesContext, useAllMailboxes } from './mailbox-list.ts';
 import {
@@ -4198,6 +4199,7 @@ function Editor({
     history.present.connection,
     use(AccountContext)?.mailboxes ?? [],
   );
+  useReportDraftSender(history.present.connection);
   // The Draft's stored Send Reminder, once read, and which reminder change last failed.
   const [readReminder, setReadReminder] = useState<SendReminder>();
   const [reminderFailed, setReminderFailed] = useState<'set' | 'remove'>();

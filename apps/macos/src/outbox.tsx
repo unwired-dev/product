@@ -11,7 +11,12 @@ import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 import { Action } from './action.tsx';
 import { Button, SFSymbol, Toast } from './design.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
-import { useOutbox, useOutboxEntries, useProfile } from './mailbox.tsx';
+import {
+  useDrafts,
+  useOutbox,
+  useOutboxEntries,
+  useProfile,
+} from './mailbox.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -577,11 +582,13 @@ export function useOutboxView({
   const { t } = useLocalization();
   useOutboxAnnouncements(canCompose ? outbox : noOutbox);
   const empty = outbox.length === 0;
+  // Until its Drafts load, an Outbox restored with the window is not known to be empty.
+  const loaded = useDrafts().kind === 'ready';
   useEffect(() => {
-    if (chosen && empty) {
+    if (chosen && empty && loaded) {
       onEmptied();
     }
-  }, [chosen, empty, onEmptied]);
+  }, [chosen, empty, loaded, onEmptied]);
   return chosen && canCompose && !empty && !searching
     ? {
         entries: outbox,

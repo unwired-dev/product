@@ -154,17 +154,10 @@ import os
 
   func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
   {
-    var request = URLRequest(
-      url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
-    request.setValue("Bearer " + identity.accessToken, forHTTPHeaderField: "Authorization")
-    request.timeoutInterval = 30
     let address: String
     do {
-      let (data, response) = try await mailSession.data(for: request)
-      guard let response = response as? HTTPURLResponse else {
-        throw RegistrationError.gmailUnavailable
-      }
-      address = try GmailTransport.profileAddress(status: response.statusCode, data: data)
+      address = try await GmailTransport.profileAddress(
+        token: identity.accessToken, session: mailSession)
     } catch let error as URLError where error.code == .cancelled {
       throw CancellationError()
     } catch is CancellationError {
@@ -276,7 +269,7 @@ final class UnwiredRegistration: RCTEventEmitter {
   @MainActor private static func launchMailCache() async throws -> PrivateInboxStore? {
     let cache = try? UnwiredPrivateInbox.store()
     if let cache {
-      try await Task.detached(priority: .userInitiated) { try cache.removeAttachments() }.value
+      try await cache.perform { try $0.removeAttachments() }
     }
     // Picked files an earlier process did not import have no Draft left to add them to.
     try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
@@ -311,9 +304,7 @@ final class UnwiredRegistration: RCTEventEmitter {
       urlRequest.setValue("Bearer " + identity.idToken, forHTTPHeaderField: "Authorization")
     }
     urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
-    let (data, response) = try await URLSession.shared.data(for: urlRequest)
-    guard let response = response as? HTTPURLResponse else { throw RegistrationError.unavailable }
-    return (response.statusCode, data)
+    return try await BackendHTTP.send(urlRequest)
   }
 
   @MainActor private static func mutation<Value: Decodable>(
@@ -1930,7 +1921,7 @@ extension UnwiredRegistration {
   ) {
     mailbox("openMailbox", resolve, reject: reject) {
       try await $0.prepareMailbox(connection)
-      return try $0.openMailbox(connection)
+      return try await $0.openMailbox(connection)
     }
   }
 
@@ -1940,7 +1931,7 @@ extension UnwiredRegistration {
     _ connection: String, resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
-    mailbox("openCachedMailbox", resolve, reject: reject) { try $0.openMailbox(connection) }
+    mailbox("openCachedMailbox", resolve, reject: reject) { try await $0.openMailbox(connection) }
   }
 
   // Resolves with each connection's `cache`, as `openMailbox` resolves, or the `code` it would
@@ -2209,6 +2200,27 @@ extension UnwiredRegistration {
         throw RegistrationError.unavailable
       }
       return try await $0.commitUnsubscribeRequests(
+        owner: owner, expectedRevision: revision, document: document)
+    }
+  }
+
+  @objc(openWindowPlaces:rejecter:)
+  func openWindowPlaces(
+    _ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("openWindowPlaces", resolve, reject: reject) { try await $0.openWindowPlaces() }
+  }
+
+  @objc(commitWindowPlaces:expectedRevision:document:resolver:rejecter:)
+  func commitWindowPlaces(
+    _ owner: String, expectedRevision: Double, document: String,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("commitWindowPlaces", resolve, reject: reject) {
+      guard let revision = Int(exactly: expectedRevision), revision >= 0 else {
+        throw RegistrationError.unavailable
+      }
+      return try await $0.commitWindowPlaces(
         owner: owner, expectedRevision: revision, document: document)
     }
   }

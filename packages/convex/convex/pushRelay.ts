@@ -37,6 +37,7 @@ import {
   opaqueGmailConnectionId,
 } from './gmailRouting.js';
 import {
+  productAccountDeletionIsFenced,
   requireAuthenticatedTrustedDevice,
   trustedDeviceCredentialArgs,
 } from './productAccountAuth.js';
@@ -79,7 +80,8 @@ type ApnsRecipient = Readonly<{
 }>;
 
 const gmailPushVerificationSignalLifetimeMs = 10 * 60 * 1000;
-const apnsTokenMaximumLength = 256;
+// APNs device tokens are hex; the relay keeps them lowercase and at most 256 digits.
+const apnsTokenPattern = /^[0-9a-f]{1,256}$/u;
 const devicePushRouteInactivityLifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const devicePushRouteReconciliationBatchSize = 10;
 const devicePushTokenCleanupBatchSize = 10;
@@ -362,34 +364,6 @@ async function legacyGmailRecipient(
     pushVerifiedAt: connection.pushVerifiedAt ?? 0,
     trustedDeviceId: connection.trustedDeviceId,
   });
-}
-
-// fallow-ignore-next-line complexity
-async function productAccountDeletionIsFenced(
-  ctx: QueryCtx | MutationCtx,
-  productAccountId: Id<'productAccounts'>,
-): Promise<boolean> {
-  const request = await ctx.db
-    .query('productAccountDeletionRequests')
-    .withIndex('by_productAccountId', (q) =>
-      q.eq('productAccountId', productAccountId),
-    )
-    .unique();
-  if (
-    request?.phase === 'deleting-data' ||
-    request?.revocationSucceededAt !== undefined
-  ) {
-    return true;
-  }
-  // A deleted account has one tombstone per original or linked sign-in.
-  return (
-    (await ctx.db
-      .query('productAccountDeletionTombstones')
-      .withIndex('by_productAccountId', (q) =>
-        q.eq('productAccountId', productAccountId),
-      )
-      .first()) !== null
-  );
 }
 
 // fallow-ignore-next-line complexity
@@ -1250,12 +1224,10 @@ export const registerDevice = mutation({
     apnsToken: v.string(),
     trustedDeviceId: v.id('trustedDevices'),
   },
-  handler: async (ctx, args) => {
-    if (args.apnsToken.length === 0) {
-      throw new Error('APNs token required');
-    }
-    if (args.apnsToken.length > apnsTokenMaximumLength) {
-      throw new Error('APNs token exceeds maximum length');
+  handler: async (ctx, request) => {
+    const args = { ...request, apnsToken: request.apnsToken.toLowerCase() };
+    if (!apnsTokenPattern.test(args.apnsToken)) {
+      throw new Error('APNs token must be 1 to 256 hexadecimal digits');
     }
 
     const device = await registeredTrustedDevice(

@@ -6,6 +6,19 @@ import { createContext, use, useCallback, useLayoutEffect } from 'react';
 
 export const MailAssistanceProfileContext = createContext(defaultProfile);
 
+// An open editor reports the sender it shows, saved or not, so its Draft's assistance follows that
+// sender's Mail Profile, also after the Draft is removed elsewhere.
+export const DraftSenderContext = createContext<
+  ((connection: string) => void) | undefined
+>(undefined);
+
+export function useReportDraftSender(connection: string) {
+  const report = use(DraftSenderContext);
+  useLayoutEffect(() => {
+    report?.(connection);
+  }, [report, connection]);
+}
+
 export const MailAssistanceContext = createContext<
   MailAssistanceEnablementStore | undefined
 >(undefined);

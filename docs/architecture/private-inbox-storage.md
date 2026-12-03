@@ -217,8 +217,8 @@ synchronization, protection and backup-exclusion policy. An absent key cannot be
 replaced while any supported encrypted layout remains. Account purge removes
 Drafts with the mailbox caches before deleting the key.
 
-The registration operation gate remains held while detached Draft storage work
-runs. Protected-data availability and the Product Account are checked before work
+The registration operation gate remains held while Draft storage work runs on
+the store queue. Protected-data availability and the Product Account are checked before work
 and before returning success; native results crossing the actor boundary are
 Sendable values. Draft operations add no Gmail or backend calls.
 
@@ -311,7 +311,7 @@ access is read-only, including for corrupt files, and refuses writes or pruning.
 Listing returns IDs without decrypting stored bodies. Mailbox removal and account
 purge remove bodies with the metadata cache.
 
-Purge and Gmail reselection await detached, file-locked removal of both the metadata
+Purge and Gmail reselection await file-locked removal, on the store queue, of both the metadata
 cache and the body directory under the bridge's registration gate. Deletion and lock
 waits leave the main actor available; the gate remains held until removal completes.
 Purge invalidates the generation and session state and records acknowledged removal
@@ -321,13 +321,15 @@ requires neither a decryption key nor unlocked protected data, so forgetting rem
 possible on a locked device. Reselection retains its best-effort removal behavior;
 mailbox-owner and generation checks prevent access to an old cache after failure.
 
-RegistrationStore body operations check protected-data availability and the mailbox owner
-and generation on the main actor, perform locked file and CryptoKit work in a detached
-task, then repeat those checks before publishing success. Errors are also reclassified
+RegistrationStore mailbox opens and body operations check protected-data availability and
+the mailbox owner and generation on the main actor, perform locked file and CryptoKit work
+on the store queue, then repeat those checks before publishing success. Errors are also reclassified
 as locked when protected data became unavailable. The bridge's FIFO registration gate
 remains held across the awaited work, including revocation preflight and purge paths.
-The fixture bridge retains its serial worker queue and checks availability on the main
-actor before dispatch and before resolving or rejecting the worker result. The production
+All file-locked store work runs on one serial store queue, off the main actor and the
+cooperative pool, and a lock wait interrupted by a signal is retried. The fixture bridge
+dispatches to that queue and checks availability on the main actor before dispatch and
+before resolving or rejecting the worker result. The production
 iOS availability callback reads UIKit only on the main thread; off-main store checks
 rely on these adapters' surrounding checks and on Keychain/file protection, avoiding a
 synchronous hop to the main actor while holding the file lock.
@@ -375,7 +377,7 @@ The merge runs under the file lock and leaves root metadata until body migration
 finishes, so an interrupted merge resumes without replacing destination bodies.
 Converting an earlier registration
 preserves its opaque ID in `legacyMailboxConnection`; cleanup consults this marker
-(or the still-legacy registration) before dispatching detached keyless removal.
+(or the still-legacy registration) before dispatching keyless removal to the store queue.
 Removing that connection deletes its root artifacts even before its first cache
 open. Removing another connection preserves the root metadata and its durable
 pending actions. Account purge removes every layout. Cache deletion attempts all

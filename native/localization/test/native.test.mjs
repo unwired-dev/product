@@ -68,6 +68,20 @@ test('Apple language matching, native fallback, and override persistence across 
     assert.equal(unsupported.settings.language, 'en');
     assert.equal(unsupported.settings.preference, null);
     assert.equal(unsupported.showInbox, 'Show Inbox');
+    // A key missing from every catalog reads as the key, as menu titles cannot be nil (#3350).
+    assert.equal(unsupported.missing, 'missingKey');
+    // Native text lookups, such as the Mac's menu installation, leave the cached time zone alone;
+    // a settings read refreshes it (#3350).
+    assert.deepEqual(run('--change-time-zone'), {
+      afterText: 'Asia/Kolkata',
+      afterSettings: 'America/St_Johns',
+    });
+    // A locale without a language takes the interface language's (#3350).
+    const languageless = run('-AppleLocale', '_US');
+    assert.equal(
+      new Intl.Locale(languageless.settings.locale).baseName,
+      'en-US',
+    );
 
     // A test-only catalog proves future regional matching and per-key fallback.
     writeFileSync(
@@ -199,6 +213,12 @@ test('Apple language matching, native fallback, and override persistence across 
     assert.equal(invalidCatalog.settings.language, 'de');
     assert.equal(invalidCatalog.showInbox, 'Show Inbox');
     assert.equal(invalidCatalog.hide, 'Hide Unwired Mail');
+    // With no catalogs at all, the language falls back to English and each text to its key (#3350).
+    rmSync(resources, { recursive: true });
+    const uncataloguedApp = run('-AppleLanguages', '(de-DE)');
+    assert.equal(uncataloguedApp.settings.language, 'en');
+    assert.equal(uncataloguedApp.showInbox, 'showInbox');
+    assert.equal(uncataloguedApp.hide, 'hide');
   } finally {
     if (compiled) {
       run('--reset');

@@ -994,7 +994,10 @@ as one encrypted document for the signed-in Product Account. Another Product
 Account on the device never reads them: signing out, deleting the account or this
 device's removal purges them, and a different account starts with none. Storage
 needs no Gmail access, so Drafts open offline. Locked storage shows **Drafts are
-locked** with **Try Again**. Logs carry no Draft content.
+locked** with **Try Again**. An open composer stops showing its Draft as soon as
+another Product Account opens; unlocking storage never brings that version back,
+and the composer says **This Draft is not available.** unless the new account has
+the Draft. Logs carry no Draft content.
 
 Native Apple code owns [that storage](private-inbox-storage.md#draft-storage):
 encryption and its key, the Product Account owner and revision checks, the

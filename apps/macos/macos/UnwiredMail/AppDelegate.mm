@@ -50,6 +50,9 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // Each Inbox window's sheet, by its identifier, from opening until it ends.
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSWindow *> *sheets;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSWindow *> *sheetParents;
+// Each Inbox window's place token, by its identifier: AppKit saves it with the window, and the
+// window's JavaScript keeps its chosen view and message under it in encrypted storage.
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *windowPlaces;
 @property(nonatomic, strong) NSNumber *settingsRequestSerial;
 @property(nonatomic) NSUInteger nextWindowNumber;
 @property(nonatomic) NSUInteger nextComposerNumber;
@@ -66,6 +69,8 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 #endif
 - (NSWindow *)openWindowWithProfile:(NSString *)profile;
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft;
+- (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
+    place:(NSString *)place;
 @end
 
 @implementation AppDelegate
@@ -87,6 +92,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   self.dependencyProvider = [RCTAppDependencyProvider new];
   self.reactFactory = [[RCTReactNativeFactory alloc] initWithDelegate:self];
   self.inboxWindows = [NSMutableArray new];
+  self.windowPlaces = [NSMutableDictionary new];
   self.composerWindows = [NSMutableArray new];
   self.sheets = [NSMutableDictionary new];
   self.sheetParents = [NSMutableDictionary new];
@@ -165,8 +171,8 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 #endif
 }
 
-// AppKit reopens each Inbox window it saved with the Mail Profile it showed, following the
-// system's setting for keeping windows when quitting.
+// AppKit reopens each Inbox window it saved with the Mail Profile it showed and its place token,
+// following the system's setting for keeping windows when quitting.
 + (void)restoreWindowWithIdentifier:(NSUserInterfaceItemIdentifier)identifier state:(NSCoder *)state
     completionHandler:(void (^)(NSWindow *, NSError *))completionHandler
 {
@@ -175,7 +181,9 @@ extern "C" void UnwiredInstallComposerFormatting(void);
     return;
   }
   NSString *profile = [state decodeObjectOfClass:NSString.class forKey:@"profile"];
-  completionHandler([(AppDelegate *)NSApp.delegate openWindowWithProfile:profile], nil);
+  NSString *place = [state decodeObjectOfClass:NSString.class forKey:@"place"];
+  completionHandler(
+      [(AppDelegate *)NSApp.delegate openWindowWithProfile:profile newMessage:NO draft:nil place:place], nil);
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app
@@ -187,6 +195,8 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 {
   NSString *profile = UnwiredWindowProfile(window.identifier);
   if (profile != nil) [state encodeObject:profile forKey:@"profile"];
+  NSString *place = self.windowPlaces[window.identifier];
+  if (place != nil) [state encodeObject:place forKey:@"place"];
 }
 
 - (void)newWindow:(id)sender
@@ -211,6 +221,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // opens that Draft.
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
 {
+  return [self openWindowWithProfile:profile newMessage:newMessage draft:draft place:nil];
+}
+
+// A restored window keeps the place token AppKit saved; any other gets a new one.
+- (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
+    place:(NSString *)place
+{
   self.nextWindowNumber += 1;
   NSString *windowID = [NSString stringWithFormat:@"%lu", (unsigned long)self.nextWindowNumber];
   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1040, 720)
@@ -231,7 +248,9 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   window.autorecalculatesKeyViewLoop = YES;
   window.restorationClass = AppDelegate.class;
   UnwiredRecordWindowProfile(window.identifier, profile);
-  NSMutableDictionary *properties = [@{@"windowId": windowID} mutableCopy];
+  self.windowPlaces[window.identifier] = place.length > 0 ? place : NSUUID.UUID.UUIDString;
+  NSMutableDictionary *properties =
+      [@{@"windowId": windowID, @"place": self.windowPlaces[window.identifier]} mutableCopy];
   if (profile != nil) properties[@"profile"] = profile;
   if (newMessage) properties[@"newMessage"] = @YES;
   if (draft != nil) properties[@"draft"] = draft;

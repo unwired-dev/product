@@ -16,7 +16,9 @@ authorization is never revoked by this operation. These boundaries apply
 
 The Google-only request starts directly in `deleting-data` and schedules its
 continuation in the same transaction. Existing requests in that phase have already
-passed authorization and fence all ordinary account access. A recent authenticated
+passed authorization and fence all ordinary account access. Scheduled Delivery
+Authorization and Scheduled Send wakeups act without a Product Sign-In, so they
+check the same fence by Product Account (#3333). A recent authenticated
 identity owning such a request may resume without a surviving device row;
 bounded cleanup removes those rows before completion. Initial requests and
 revocation-pending work still verify the device proof. Linked identities receive

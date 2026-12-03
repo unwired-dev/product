@@ -221,6 +221,21 @@ const omissions = new Map(
 );
 
 describe('inline style parsing', () => {
+  it('validates escapes in linear time on any property', () => {
+    expect.hasAssertions();
+    // Six-digit hex escapes the identifier's letters could share took exponential time (#3329).
+    const escapes = String.raw`\aaaaaa`.repeat(5000);
+    for (const name of ['color', 'x-unknown']) {
+      expect(parseDeclarations(`${name}: a${escapes}.`).rejected).toStrictEqual(
+        new Set([name]),
+      );
+    }
+    expect([
+      ...parseDeclarations(String.raw`text-align: \63 \65 \6e \74 \65 \72`)
+        .declared,
+    ]).toStrictEqual([['text-align', 'center']]);
+  });
+
   it('reads declarations from sender styles as WebKit does', () => {
     expect.hasAssertions();
     // A difference here means the parser changed: rerun the recorder on a Mac.

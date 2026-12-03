@@ -1165,7 +1165,9 @@ It connects the synthetic Gmail mailbox and, in a New Message body, types a bull
 items Tab nests three levels deep ([#2465](https://github.com/unwired-dev/product/issues/2465)).
 At the third level Tab does nothing and Shift-Tab moves the item out one level. **Indent**,
 iPhone's in the Format panel and iPad's on the format bar, is off there and **Outdent** on;
-Outdent moves the item out and one **Undo** nests it again. The capture "Nested list" is named with
+Outdent moves the item out and one **Undo** nests it again. On iPhone the Format panel ends 8pt
+above the screen's bottom edge, with **Quote** and **Code Block** in full
+([#3264](https://github.com/unwired-dev/product/issues/3264)). The capture "Nested list" is named with
 the appearance.
 
 `testRecipientSuggestions` runs on a `registration-declined` Release build with
@@ -1183,7 +1185,8 @@ Recipient Suggestions" and "Recipient token" are named with the appearance.
 `UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
 ([#3261](https://github.com/unwired-dev/product/issues/3261)). After signing in, a New Message body
 gets a one-item bulleted list. **Indent** nests it to the third level, where it turns off; **Undo**,
-**Redo** and **Outdent** then move it one level each, until Outdent turns off at the first. The
+**Redo** and **Outdent** then move it one level each, until Outdent turns off at the first. On
+iPhone the Format panel ends 8pt above the screen's bottom edge, as in `testListIndent`. The
 captures "Draft editor page List Indent" and "Draft editor page List Indent third level" are named
 with the appearance.
 

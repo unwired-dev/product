@@ -243,3 +243,85 @@ test('failed descendant enumeration preserves the ledger and leaves the tree run
   assert.equal(running(sleep), true);
   assert.equal(existsSync(ledger), true);
 });
+
+// Ends a process and waits until its parent has reaped it, so the script's
+// next probe of the PID fails as it would after a real exit race.
+const reaped = `
+const end = (pid) => {
+  process.kill(pid, 'SIGKILL');
+  for (;;) {
+    try { process.kill(pid, 0); } catch { return; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+};
+`;
+
+test('a descendant that exits between ps and lsof does not abort cleanup', async (t) => {
+  const { ledger, shell } = setup(t);
+  const sleep = await child(shell.pid);
+  assert.equal(owned('record', ledger, String(shell.pid)).status, 0);
+  const invoke = inspected(
+    path.dirname(ledger),
+    `${reaped}
+if (process.argv.at(-1) === ${JSON.stringify(String(sleep))}) { end(${sleep}); process.exit(1); }
+`,
+  );
+  const result = invoke('stop', ledger);
+  assert.equal(result.status, 0, result.stderr);
+  await once(shell, 'exit', { signal: AbortSignal.timeout(2000) });
+  assert.equal(existsSync(ledger), false);
+});
+
+test('a process that exits before its signal still counts as stopped', async (t) => {
+  const { ledger, shell } = setup(t);
+  const sleep = await child(shell.pid);
+  assert.equal(owned('record', ledger, String(sleep)).status, 0);
+  const directory = path.dirname(ledger);
+  const lsof = spawnSync('sh', ['-c', 'command -v lsof'], {
+    encoding: 'utf8',
+  }).stdout.trim();
+  // The second inspection is the identity check right before TERM.
+  const invoke = inspected(
+    directory,
+    `${reaped}
+const countPath = directory + '/inspections';
+const count = fs.existsSync(countPath) ? Number(fs.readFileSync(countPath, 'utf8')) + 1 : 1;
+fs.writeFileSync(countPath, String(count));
+if (count === 2) {
+  const result = spawnSync(${JSON.stringify(lsof)}, process.argv.slice(2), { stdio: 'inherit' });
+  end(${sleep});
+  process.exit(result.status ?? 1);
+}
+`,
+  );
+  const result = invoke('stop', ledger);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(ledger), false);
+});
+
+test('a retried stop does not record descendants twice', async (t) => {
+  const { ledger, shell } = setup(t);
+  const other = setup(t).shell;
+  await child(shell.pid);
+  assert.equal(owned('record', ledger, String(shell.pid)).status, 0);
+  assert.equal(owned('record', ledger, String(other.pid)).status, 0);
+  const directory = path.dirname(ledger);
+  const invoke = inspected(directory, '');
+  const pgrep = spawnSync('sh', ['-c', 'command -v pgrep'], {
+    encoding: 'utf8',
+  }).stdout.trim();
+  // Enumeration fails for the second recorded process after the first one's
+  // descendants are recorded, so stop exits before signaling anything.
+  writeFileSync(
+    path.join(directory, 'bin/pgrep'),
+    `#!/bin/sh\n[ "$2" = "${other.pid}" ] && exit 2\nexec ${pgrep} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const first = invoke('stop', ledger);
+  assert.equal(first.status, 1, first.stderr);
+  const recorded = readFileSync(ledger, 'utf8');
+  assert.equal(recorded.trimEnd().split('\n').length, 3);
+  const retry = invoke('stop', ledger);
+  assert.equal(retry.status, 1, retry.stderr);
+  assert.equal(readFileSync(ledger, 'utf8'), recorded);
+});

@@ -856,6 +856,36 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it('refuses a response to an organizer address the Outbox could not send to', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    const unsendable = {
+      ...invitation,
+      details: {
+        ...invitation.details,
+        organizer: { address: 'lena..fischer@northwind.example' },
+      },
+    };
+    await responses.respond(unsendable, 'accepted', english);
+    expect(responses.state(unsendable)).toStrictEqual({
+      kind: 'refused',
+      choice: 'accepted',
+    });
+    expect(gmail.sends).toStrictEqual([]);
+    close();
+  });
+
+  it('writes a full-length MIME boundary when the random value is short', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    // 0.5 is "0.i" in base 36: a boundary sliced from it would be one character long.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    await responses.respond(invitation, 'accepted', english);
+    random.mockRestore();
+    expect(gmail.sends[0]?.raw).toContain('boundary="=_iiiiiiiiiiii_');
+    close();
+  });
+
   it('answers an Outlook meeting request read from its MIME and finds an unknown delivery in Sent Items', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ address: me });

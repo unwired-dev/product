@@ -49,28 +49,58 @@ else if (args[0] === 'api') {
   const it = issue(number, owner + '/' + name);
   // One comment per page, so a marker past the first page needs --paginate.
   let bodies = it.comments;
+  // store.labelOnCommentsRead: another claim adds the label right after the first comment read.
+  if (comments && store.labelOnCommentsRead) {
+    it.labels.push('in progress');
+    delete store.labelOnCommentsRead;
+  }
   if (comments && store.hideLastCommentReads > 0) {
     store.hideLastCommentReads -= 1;
     bodies = bodies.slice(0, -1);
   }
-  const pages = bodies.map((body) => [{ body }]);
+  // Comments are a second apart from store.postedAt, by default now.
+  const postedAt = Date.parse(store.postedAt ?? new Date().toISOString());
+  const pages = bodies.map((body, index) => [
+    { body, created_at: new Date(postedAt + index * 1000).toISOString().replace(/\.\d+Z$/, 'Z') },
+  ]);
   if (comments) {
     if (!args.includes('--paginate')) out(pages[0] ?? []);
     else if (args.includes('--slurp')) out(pages);
     else process.exit(1);
   }
-  else out({
+  else {
+    // From read store.labelledFromRead on, another claim has added the label.
+    store.issueReads = (store.issueReads ?? 0) + 1;
+    if (store.issueReads === store.labelledFromRead) it.labels.push('in progress');
+    out({
     state: it.state,
     labels: it.labels.map((name) => ({ name })),
     parent_issue_url: it.parent
       ? 'https://api.github.com/repos/' + (store.issues[it.parent].repo ?? 'owner/repo') + '/issues/' + it.parent
       : null,
   });
+  }
 } else if (args[0] === 'issue' && args[1] === 'edit') {
   const it = issue(args[2], flag('--repo'));
+  // store.restoreRace: after this claim's check, a retired copy of it is
+  // restored behind a newer claim, as a claimant that retired it might.
+  if (args.includes('--add-label') && store.restoreRace) {
+    it.comments.push(store.restoreRace.release, store.restoreRace.claim, store.restoreRace.own);
+    delete store.restoreRace;
+  }
   if (args.includes('--add-label') && !store.dropLabels && !it.labels.includes(flag('--add-label'))) it.labels.push(flag('--add-label'));
   if (args.includes('--remove-label')) it.labels = it.labels.filter((name) => name !== flag('--remove-label'));
-} else if (args[0] === 'issue' && args[1] === 'comment') issue(args[2], flag('--repo')).comments.push(flag('--body'));
+} else if (args[0] === 'issue' && args[1] === 'comment') {
+  const it = issue(args[2], flag('--repo'));
+  it.comments.push(flag('--body'));
+  // store.labelOnClaim: a later parallel claim adds the label right after this claim posts.
+  if (store.labelOnClaim && flag('--body').startsWith('Claimed on branch')) it.labels.push('in progress');
+  // store.reclaim is a retired owner's claim marker, reposted right after it is retired.
+  if (store.reclaim && flag('--body').includes('issue-release')) {
+    it.comments.push(store.reclaim);
+    delete store.reclaim;
+  }
+}
 else process.exit(1);
 fs.writeFileSync(file, JSON.stringify(store));
 `;
@@ -353,8 +383,14 @@ test('claims again after its own release', (t) => {
 
 test('a claim after a cleared label retires the stale owner', (t) => {
   const repo = checkout(t);
+  // An unlabelled claim this old is not one still adding its label.
   const issues = { 7: open({ comments: [marker('claim', other)] }) };
-  const claim = run(repo, { issues }, 'claim', '7');
+  const claim = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', issues },
+    'claim',
+    '7',
+  );
   assert.equal(claim.status, 0, claim.stderr);
   const result = run(
     repo,
@@ -385,7 +421,7 @@ test('rerunning a parallel claim keeps the other owner', (t) => {
     7: open({ labels: ['in progress'], comments: [marker('claim', other)] }),
   };
   const claim = run(repo, { issues }, 'claim', '7', '--parallel');
-  const rerun = run(repo, { issues: claim.issues }, 'claim', '7');
+  const rerun = run(repo, { issues: claim.issues }, 'claim', '7', '--parallel');
   assert.equal(rerun.status, 0, rerun.stderr);
   const result = run(
     repo,
@@ -438,4 +474,140 @@ test('a failed re-read before the label removal keeps the label', (t) => {
   const result = run(repo, store, 'release', '7', '--outcome', 'merged');
   assert.notEqual(result.status, 0);
   assert.deepEqual(result.issues[7].labels, ['in progress']);
+});
+
+test('a claim that loses a concurrent race withdraws before the label', (t) => {
+  const repo = checkout(t);
+  // The other claim lands after this claim's reads but before its comment.
+  const issues = {
+    7: open({ parent: 3, comments: [marker('claim', other)] }),
+    3: open(),
+  };
+  const result = run(repo, { hideLastCommentReads: 2, issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7].labels, []);
+  assert.ok(
+    result.issues[7].comments[2].includes(marker('release', repo.owner)),
+  );
+  assert.deepEqual(result.issues[3].comments, []);
+});
+
+test('a recent unlabelled claim may still be adding its label', (t) => {
+  const repo = checkout(t);
+  // The other claim posted its marker but has not added the label yet.
+  const claimed = open({ comments: [marker('claim', other)] });
+  const result = run(repo, { issues: { 7: claimed } }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7], claimed);
+});
+
+test('a stale marker whose owner retries in the meantime wins', (t) => {
+  const repo = checkout(t);
+  // This claim reads the old marker as stale, then the marker's owner adds the
+  // label before this claim's readback.
+  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const result = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', labelledFromRead: 2, issues },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.ok(
+    !result.issues[7].comments.some((body) =>
+      body.includes(marker('claim', repo.owner)),
+    ),
+  );
+});
+
+test('a retired owner that claims again before the readback wins', (t) => {
+  const repo = checkout(t);
+  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const result = run(
+    repo,
+    {
+      postedAt: '2026-01-01T00:00:00Z',
+      reclaim: marker('claim', other),
+      issues,
+    },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7].labels, []);
+});
+
+test('a label from a later parallel claim does not withdraw a new claim', (t) => {
+  const repo = checkout(t);
+  const result = run(
+    repo,
+    { labelledFromRead: 2, issues: { 7: open() } },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('a label from a later parallel claim does not withdraw a claim that retired a stale one', (t) => {
+  const repo = checkout(t);
+  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const result = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', labelOnClaim: true, issues },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('a rerun of a claim that lost the race still withdraws', (t) => {
+  const repo = checkout(t);
+  // This claim's withdrawal comment failed after the other claim won.
+  const issues = {
+    7: open({
+      labels: ['in progress'],
+      comments: [marker('claim', other), marker('claim', repo.owner)],
+    }),
+  };
+  const result = run(repo, { issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.ok(
+    result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
+  );
+});
+
+test('a claim that is no longer the earliest at the final readback withdraws', (t) => {
+  const repo = checkout(t);
+  const restoreRace = {
+    release: marker('release', repo.owner),
+    claim: marker('claim', other),
+    own: marker('claim', repo.owner),
+  };
+  const result = run(
+    repo,
+    { restoreRace, issues: { 7: open() } },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.ok(
+    result.issues[7].comments.at(-1).includes(marker('release', repo.owner)),
+  );
+});
+
+test('a claim reads the label after the comments that show a stale release', (t) => {
+  const repo = checkout(t);
+  // The released owner had already finished its retry and labelled the issue.
+  const issues = {
+    7: open({ comments: [marker('claim', other), marker('release', other)] }),
+  };
+  const result = run(repo, { labelOnCommentsRead: true, issues }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed by other work/u);
 });

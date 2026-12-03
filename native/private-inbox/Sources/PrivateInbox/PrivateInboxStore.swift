@@ -80,6 +80,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   private let pinsAssociatedData = Data("dev.unwired.private-inbox.pins.v1".utf8)
   private let unsubscribeRequestsAssociatedData = Data(
     "dev.unwired.private-inbox.unsubscribe-requests.v1".utf8)
+  private let windowPlacesAssociatedData = Data(
+    "dev.unwired.private-inbox.window-places.v1".utf8)
   static let outgoingContentLimit = 100 * 1024 * 1024
   static let draftAssetLimit = 25 * 1024 * 1024
   // Draft assets imported by this process that no stored Draft document keeps yet: commits never
@@ -129,6 +131,18 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   func isProtectedDataAvailable() -> Bool { protectedDataAvailable() }
+
+  // File-locked work can wait for another process's lock and full sync, so callers run it on one
+  // serial queue, off the main actor and the cooperative pool.
+  static let queue = DispatchQueue(label: "dev.unwired.private-inbox", qos: .userInitiated)
+
+  func perform<Value: Sendable>(_ work: @escaping @Sendable (PrivateInboxStore) throws -> Value)
+    async throws -> Value
+  {
+    try await withCheckedThrowingContinuation { continuation in
+      Self.queue.async { continuation.resume(with: Result { try work(self) }) }
+    }
+  }
 
   private func requireProtectedData() throws {
     guard protectedDataAvailable() else { throw PrivateInboxError.locked }
@@ -311,8 +325,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
     for name in [
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
       "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
-      "reading-preferences.enc", "pins.enc", "unsubscribe-requests.enc", "mailbox.enc",
-      "mailboxes", "bodies",
+      "reading-preferences.enc", "pins.enc", "unsubscribe-requests.enc", "window-places.enc",
+      "mailbox.enc", "mailboxes", "bodies",
     ] {
       guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
       else { throw PrivateInboxError.unavailable }
@@ -479,6 +493,19 @@ public final class PrivateInboxStore: @unchecked Sendable {
   {
     try commitDocument(
       "unsubscribe-requests.enc", authenticating: unsubscribeRequestsAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // Where each Mac Inbox window was in the account's mail, kept like its sent unsubscribe requests.
+  func openWindowPlaceDocument(owner: String) throws -> (revision: Int, document: String?) {
+    try openDocument("window-places.enc", authenticating: windowPlacesAssociatedData, owner: owner)
+  }
+
+  func commitWindowPlaceDocument(owner: String, expectedRevision: Int, document: String)
+    throws -> Int
+  {
+    try commitDocument(
+      "window-places.enc", authenticating: windowPlacesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -736,8 +763,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // Every connection's cache, bodies and Downloaded Attachments, including the cache written
   // before connections, and the account's Drafts, their assets, its composer recovery records, its
-  // Mail Templates, Send Reminders, Blocked Senders, Inbox preferences, Pins and sent unsubscribe
-  // requests: everything an account purge removes from this store.
+  // Mail Templates, Send Reminders, Blocked Senders, Inbox preferences, Pins, sent unsubscribe
+  // requests and window places: everything an account purge removes from this store.
   public func removeMailboxes() throws {
     try unlockedTransaction {
       try removeURLs(
@@ -745,7 +772,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
           "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "pins.enc",
-          "unsubscribe-requests.enc",
+          "unsubscribe-requests.enc", "window-places.enc",
         ].map { directory.appendingPathComponent($0) } + [attachments])
     }
   }
@@ -1321,6 +1348,15 @@ public final class PrivateInboxStore: @unchecked Sendable {
     }
   }
 
+  // A signal can interrupt the wait for another holder's lock; that wait is not a failure.
+  static func lockExclusively(
+    _ descriptor: Int32, _ lock: (Int32, Int32) -> Int32 = { flock($0, $1) }
+  ) -> Bool {
+    var result: Int32
+    repeat { result = lock(descriptor, LOCK_EX) } while result != 0 && errno == EINTR
+    return result == 0
+  }
+
   private func unlockedTransaction<T>(_ operation: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true,
@@ -1333,7 +1369,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       directory.appendingPathComponent("store.lock").path, O_CREAT | O_RDWR, 0o600)
     guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
     defer { close(descriptor) }
-    guard flock(descriptor, LOCK_EX) == 0 else { throw PrivateInboxError.unavailable }
+    guard Self.lockExclusively(descriptor) else { throw PrivateInboxError.unavailable }
     defer { flock(descriptor, LOCK_UN) }
     return try operation()
   }

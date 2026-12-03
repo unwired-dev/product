@@ -456,6 +456,15 @@ describe('decoding IMAP connections and repairing iCloud Mail', () => {
       },
       undefined,
     ]);
+    // An address that SMTP could not carry as its envelope sender completes no form.
+    expect(
+      [
+        'alex@example.invalid, sam@example.invalid',
+        '"alex"@example.invalid',
+        '<alex@example.invalid>',
+        'alex\u0007@example.invalid',
+      ].map((address) => imapSetup('other', { ...typed, address })),
+    ).toStrictEqual([undefined, undefined, undefined, undefined]);
     // Entering the password of a preset connection saved before SMTP fills in its SMTP endpoint.
     expect(
       imapFields({

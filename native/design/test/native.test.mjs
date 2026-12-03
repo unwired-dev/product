@@ -45,3 +45,40 @@ test('a text storage edited off the main thread does not wait for the main queue
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('missing and malformed menu and alert values read as safe values instead of throwing (#3350)', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'unwired-bridge-values-'));
+  const binary = path.join(directory, 'Probe');
+  try {
+    execFileSync('xcrun', [
+      'clang',
+      '-fobjc-arc',
+      '-Wall',
+      '-Wextra',
+      '-Werror',
+      '-framework',
+      'Foundation',
+      '-I',
+      design,
+      path.join(design, 'test/BridgeValuesProbe.m'),
+      '-o',
+      binary,
+    ]);
+    assert.deepEqual(
+      parseJson(execFileSync(binary, { encoding: 'utf8', timeout: 30_000 })),
+      {
+        // Titles, letters and symbols: nil, null and a number read as empty.
+        texts: ['', '', '', '', '#', 'FF8000', '#zz', '#FF8000'],
+        // Colors: anything but `#RRGGBB` reads as black; 16_744_448 is 0xFF8000.
+        colors: [0, 0, 0, 0, 0, 0, 0, 16_744_448],
+        // Alert buttons: only a number within the two buttons marks one.
+        indexes: [null, null, null, null, 0, 1, null],
+        noButtons: null,
+        // Converted colors: a number, or three or four numeric components.
+        readableColors: [true, true, true, false, false, false, false],
+      },
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

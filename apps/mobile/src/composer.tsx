@@ -3099,7 +3099,7 @@ const templateId = () => {
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens and after it saves one, and saving the Draft as `getDraft` gives it, when
 // chosen, as a new template under the name asked for. The Draft itself does not change.
-function useTemplateItems({
+export function useTemplateItems({
   connection,
   getDraft,
   onInsert,
@@ -6776,7 +6776,7 @@ export function Composer({
   const draft = draftOf(state, id);
   // The editor stays mounted when it moves to its own copy, and remounts for another Draft. It
   // also outlives removal of its stored Draft, keeping its edits for Save Draft, but not a change
-  // of Product Account, which leaves the Drafts no longer ready.
+  // of Product Account, which leaves the Drafts no longer ready and retires it for good.
   const [editor, setEditor] = useState({
     key: id,
     followed: id,
@@ -6784,6 +6784,8 @@ export function Composer({
   });
   if (editor.followed !== id) {
     setEditor({ key: id, followed: id, opened: draft });
+  } else if (state.kind !== 'ready' && editor.opened !== undefined) {
+    setEditor({ ...editor, opened: undefined });
   } else if (editor.opened === undefined && draft !== undefined) {
     setEditor({ ...editor, opened: draft });
   }
@@ -6812,8 +6814,7 @@ export function Composer({
     },
     [onClose],
   );
-  const opened =
-    editor.followed === id && state.kind === 'ready' ? editor.opened : draft;
+  const opened = editor.followed === id ? editor.opened : draft;
   const restoring =
     recovered?.version.id === editor.key ? recovered : undefined;
   if (opened !== undefined) {

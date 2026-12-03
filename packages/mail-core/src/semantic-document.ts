@@ -2,7 +2,7 @@ import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 
 import { isListKind, markersOf } from './body-display.ts';
-import { vettedHref } from './link-inspection.ts';
+import { linkDestination } from './link-inspection.ts';
 
 export { formatStyleOf, isListKind, listNumbersOf } from './body-display.ts';
 export type { History } from './editor-history.ts';
@@ -105,10 +105,11 @@ const SpanSchema = Schema.Union([
   Schema.Struct({
     text: SpanTextSchema,
     marks: Schema.optionalKey(Schema.NonEmptyArray(MarkSchema)),
-    // Linked text: web, mail and telephone destinations only, as received links allow.
+    // Linked text: web, mail and telephone destinations only. Links enter through `vettedHref`;
+    // the schema keeps decoding Drafts saved before its authority check.
     link: Schema.optionalKey(
       Schema.String.check(
-        Schema.makeFilter((href) => vettedHref(href) === href),
+        Schema.makeFilter((href) => linkDestination(href) === href),
       ),
     ),
     color: Schema.optionalKey(ColorSchema),

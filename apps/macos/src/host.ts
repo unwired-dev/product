@@ -2,6 +2,7 @@ import type { NativeMailAssistance } from '@private-email/mail-core/assistance-e
 import type { NativePreferences } from '@private-email/mail-core/commands';
 import type { NativeErrorReporting } from '@private-email/mail-core/error-reporting';
 import type { NativeHostModule } from '@private-email/mail-core/host';
+import type { NativeWindowPlaces } from '@private-email/mail-core/profile-windows';
 import type { TurboModule } from 'react-native';
 
 import { editorPage } from '@private-email/draft-editor/page';
@@ -15,7 +16,8 @@ interface RegistrationModule
     TurboModule,
     NativeHostModule,
     NativeMailAssistance,
-    NativePreferences {
+    NativePreferences,
+    NativeWindowPlaces {
   // Events: `draftImportProgress`, `{ id, fraction }`, while a Draft asset's file is read, and
   // `mailboxReadProgress`, `{ request, received }`, while a provider read's answer arrives.
   readonly addListener: (eventName: string) => void;

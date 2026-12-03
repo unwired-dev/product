@@ -96,6 +96,8 @@ request to `main` that meets every condition:
   from its required GitHub App when one is specified.
 - The head contains the latest `main`, so those checks ran against it.
 - Every review thread is resolved.
+- No reviewer other than CodeRabbit requests changes in their latest approving,
+  change-requesting or dismissed review.
 - Codex reacted with 👍, left no review on the head commit, and either its
   latest "Didn't find any major issues" comment or its Codex Review Summary
   comment's completed Code Review names the current head commit.
@@ -105,7 +107,7 @@ request to `main` that meets every condition:
 
 When CodeRabbit has not reviewed the head commit, or its latest review requests
 changes, the merger merges once the other conditions hold and the pull request
-has had no new commits, comments or reviews for over 2 hours, dismissing any
-change request as stale. It never merges a pull request
+has had no new commits, comments or reviews for over 2 hours, dismissing
+CodeRabbit's change request as stale. It never merges a pull request
 CodeRabbit is configured to skip, a fork head, a bot-authored pull request, or
 the `changeset-release/main` version pull request.

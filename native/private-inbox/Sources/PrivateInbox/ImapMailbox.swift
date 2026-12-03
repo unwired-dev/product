@@ -478,9 +478,7 @@ extension RegistrationStore {
     smtpPassword: String?
   ) async throws -> [String: Any] {
     guard let product = try saved().product, product.pending != true,
-      address.count <= 320, address.contains("@"),
-      address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil, !password.isEmpty,
-      smtpPassword?.isEmpty != true
+      Self.envelopeAddress(address), !password.isEmpty, smtpPassword?.isEmpty != true
     else { throw RegistrationError.unavailable }
     try await imap.verify(account, password: password)
     try await self.smtp.verify(smtp, password: smtpPassword ?? password)
@@ -551,7 +549,9 @@ extension RegistrationStore {
   }
 
   nonisolated static func imapFolderName(_ name: String) -> Bool {
+    // Control characters (category Cc) only: format characters such as an emoji's joiners stay.
     !name.isEmpty && name.count <= 1_000
+      && !name.unicodeScalars.contains { $0.properties.generalCategory == .control }
   }
 
   nonisolated static func envelopeReply(_ envelope: ImapEnvelope) -> [String: Any] {
@@ -572,6 +572,9 @@ extension RegistrationStore {
     connection: String, address: String, generation: String, folder: String, uidValidity: UInt32,
     uid: UInt32
   ) async throws -> [String: Any] {
+    guard Self.imapFolderName(folder), uidValidity > 0, uid > 0 else {
+      throw RegistrationError.unavailable
+    }
     let raw = try await imapWork(connection: connection, address: address, generation: generation) {
       try await imap.message(
         $0, password: $1, folder: folder, uidValidity: uidValidity, uid: uid,

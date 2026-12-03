@@ -103,8 +103,9 @@ their controls stop accepting input and leave VoiceOver immediately.
   resume editing.
 - **Account.** Drafts belong to the signed-in Product Account. Locked or unavailable
   Draft storage shows the current composer's **Drafts are locked** and **Try Again**.
-  When another Product Account opens while the editor is open, **Save Draft** closes
-  it without storing its version in either account.
+  When another Product Account opens while the editor is open, the editor goes away at
+  once without storing its version in either account; unlocking storage never brings
+  it back.
 
 ## Formatting and history
 
@@ -141,7 +142,20 @@ the current composer's:
   the text tools, **Translate** and, on replies, **Suggest Reply**, while
   [Mail Assistance Enablement](message-summaries.md#mail-assistance-enablement) or
   translation is available
-  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad). The controls appear once the page reports that it has
+  ([#3310](https://github.com/unwired-dev/product/issues/3310) on iPhone and iPad).
+  On iPhone and iPad the current composer's
+  [Mail Templates](drafts.md#composing) menus follow
+  ([#3370](https://github.com/unwired-dev/product/issues/3370)): **Templates** in
+  the iPad format bar, or its **More** menu when narrow, and **Insert Template…**
+  in the iPhone **Add files** menu. A template's body goes in after the selection
+  the page reported, ahead of any table after it, as one edit that one **Undo**
+  reverts. Its subject fills only an empty **Subject**, once the page reports that
+  the insertion made the edit, and that **Undo** leaves it. Another template
+  chosen before that report is not inserted. The templates are
+  unavailable while the selection is in a table. **New Template from This
+  Message…** saves the Subject and the body the page last reported, refusing
+  images and tables as the current composer does. The Mac page has no Templates
+  menu yet. The controls appear once the page reports that it has
   loaded, so no command or accepted result can reach a page that cannot apply it.
   Each press is one command to the page. A mark applies to the selection, or to the
   next typed text at the caret until the caret moves. A block kind applies to every
@@ -747,8 +761,9 @@ save with **Try Again**, locked storage and reopening, they check that:
 - when **Delete Draft** (**Don’t Save** on Mac) races an image import after another
   device changed the Draft, the other device's version and its image bytes survive,
   and the abandoned import keeps no bytes;
-- after another Product Account opens, **Save Draft** stores the open editor's version
-  in neither account, and the earlier account keeps its stored version.
+- when another Product Account opens, directly or with its storage locked and then
+  unlocked, the open editor goes away at once and stores its version in neither
+  account, and the earlier account keeps its stored version.
 
 Page/store integration journeys in `happy-dom` also exercise the real page bridge,
 Undo and Redo after a locked save creates a conflict copy, then durable Save and
