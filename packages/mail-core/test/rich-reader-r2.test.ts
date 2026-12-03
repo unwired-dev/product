@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 
+import type { DefaultTreeAdapterTypes } from 'parse5';
+
 import * as Schema from 'effect/Schema';
+import { parse } from 'parse5';
 
 import type { GmailInbox } from '../src/inbox-store.ts';
 import type { GmailPart } from '../src/message-body.ts';
@@ -96,6 +99,23 @@ const substitutePayload = (
     return request(...args);
   };
   return observed;
+};
+
+// The depth of a document's deepest element, with html at 1.
+const elementDepth = (html: string) => {
+  let deepest = 0;
+  const pending: Array<readonly [DefaultTreeAdapterTypes.ParentNode, number]> =
+    [[parse(html), 0]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [node, depth] = next;
+    deepest = Math.max(deepest, depth);
+    for (const child of node.childNodes) {
+      if ('childNodes' in child) {
+        pending.push([child, depth + 1]);
+      }
+    }
+  }
+  return deepest;
 };
 
 describe('rich-reader review regressions', () => {
@@ -378,14 +398,14 @@ describe('rich-reader review regressions', () => {
 
   it('keeps hidden, quoted and narrow ancestors of deeply nested content', () => {
     expect.hasAssertions();
-    // With html and body, 511 divs reach the depth limit; elements below it are dropped (#3329).
+    // With html and body, 510 divs reach WebKit's parser depth; a deeper element becomes a space.
     const divs = (count: number) => '<div>'.repeat(count);
     const textOf = (html: string, omitQuoted = false) =>
       sanitizeHtml(html, new Map(), { omitQuoted }).readable.paragraphs.map(
         (spans) => spans.map(({ text }) => text).join(''),
       );
     expect([
-      textOf(`${divs(511)}Deep text`),
+      textOf(`${divs(510)}Deep text`),
       textOf(`<p>Visible</p>${divs(6000)}Dropped`),
       textOf(
         `${divs(509)}<div style="display:none">Hidden<p>Child</p></div>Shown`,
@@ -400,7 +420,7 @@ describe('rich-reader review regressions', () => {
       ['Visible'],
       ['Shown'],
       ['Reply'],
-      ['First\nSecond'],
+      ['First Second'],
     ]);
     // Each nested box too narrow for text asks whether its subtree holds text, once.
     const narrow = sanitizeHtml(
@@ -410,6 +430,17 @@ describe('rich-reader review regressions', () => {
     expect(narrow.readable.paragraphs.flat().map(({ text }) => text)).toContain(
       'Narrow text',
     );
+  });
+
+  it('emits no deeper nesting than WebKit parses as written', () => {
+    expect.hasAssertions();
+    // Each inline block in a link adds an underline span; WebKit would attach elements past 512
+    // levels elsewhere, out of the hidden box (#3329).
+    const { document } = sanitizeHtml(
+      `<a href="https://x.example">${'<span style="display:inline-block">'.repeat(300)}<span style="visibility:hidden">Secret</span></a>`,
+    );
+    expect(elementDepth(document)).toBeLessThanOrEqual(512);
+    expect(document).not.toContain('Secret');
   });
 
   it('keeps the blocked-image notice when rich HTML has a retained plain alternative', async () => {

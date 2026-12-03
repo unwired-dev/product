@@ -27,7 +27,7 @@ import {
 } from '@csstools/css-tokenizer';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
-import { html as htmlSpec, parse } from 'parse5';
+import { defaultTreeAdapter, html as htmlSpec, parse } from 'parse5';
 
 import type { ImageFacts } from './inline-images.ts';
 import type { ReadableBody } from './readable-text.ts';
@@ -3534,17 +3534,23 @@ const responsiveLayout = (
   };
 };
 
-// Elements nested deeper than this are dropped with their contents before the recursive passes
-// below, which could otherwise overflow the call stack. It is one level past WebKit's HTML parser
-// depth (`maximumHTMLParserDOMTreeDepth`), and every kept node keeps its ancestors and order (#3329).
-const treeDepthLimit = 513;
-const pruneDepth = (root: Element) => {
+// WebKit's HTML parser nests at most this many elements (its `maximumHTMLParserDOMTreeDepth`) and
+// attaches deeper ones elsewhere, which could move kept text out of a hidden or quoted box (#3329).
+const webKitDepth = 512;
+// The depth of the deepest element under `root`, with html at 1. An element nested past `limit` is
+// replaced by a space, so the recursive passes below stay within the call stack and the words
+// around it stay apart; every kept node keeps its ancestors and order.
+const deepest = (root: Element, limit = Infinity) => {
+  let max = 0;
   const pending: Array<readonly [Element, number]> = [[root, 1]];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const [element, depth] = next;
-    if (depth === treeDepthLimit) {
-      element.childNodes = element.childNodes.filter(
-        (node) => !isElement(node),
+    max = Math.max(max, depth);
+    if (depth === limit) {
+      element.childNodes = element.childNodes.map((node) =>
+        isElement(node)
+          ? { ...defaultTreeAdapter.createTextNode(' '), parentNode: element }
+          : node,
       );
     } else {
       for (const child of element.childNodes) {
@@ -3554,24 +3560,23 @@ const pruneDepth = (root: Element) => {
       }
     }
   }
+  return max;
 };
 
-// Turns untrusted HTML into a passive document: allowlisted elements, attributes, CSS and URLs,
-// sender colors removed, remote images replaced by non-loading placeholders, and only admitted
-// inline images shown, as `data:` sources the app generated from validated bytes.
-export function sanitizeHtml(
+const sanitizeWithin = (
   html: string,
-  images: ReadonlyMap<string, InlineImage> = new Map(),
+  images: ReadonlyMap<string, InlineImage>,
   {
     preserveImages = false,
     remote = new Map(),
     omitQuoted = false,
-  }: Partial<Omit<SanitizeOptions, 'images'>> = {},
-): SanitizedHtml {
+    limit,
+  }: Partial<Omit<SanitizeOptions, 'images'>> & Readonly<{ limit: number }>,
+): SanitizedHtml => {
   const document = parse(html);
   const root = document.childNodes.find(isElement);
   if (root !== undefined) {
-    pruneDepth(root);
+    deepest(root, limit);
   }
   const body = root?.childNodes.find(
     (node): node is Element => isElement(node) && node.tagName === 'body',
@@ -3602,4 +3607,25 @@ export function sanitizeHtml(
       `<style>${readerStyle}${media}${buttonStyle}</style></head><body>${output}</body></html>`,
     ...walked,
   };
+};
+
+// Turns untrusted HTML into a passive document: allowlisted elements, attributes, CSS and URLs,
+// sender colors removed, remote images replaced by non-loading placeholders, and only admitted
+// inline images shown, as `data:` sources the app generated from validated bytes.
+export function sanitizeHtml(
+  html: string,
+  images: ReadonlyMap<string, InlineImage> = new Map(),
+  options: Partial<Omit<SanitizeOptions, 'images'>> = {},
+): SanitizedHtml {
+  // A kept element can emit more than one, so a deep message is sanitized again with fewer levels
+  // until WebKit nests what it emits as written.
+  for (let limit = webKitDepth; ;) {
+    const sanitized = sanitizeWithin(html, images, { ...options, limit });
+    const emitted = parse(sanitized.document).childNodes.find(isElement);
+    const depth = emitted === undefined ? 0 : deepest(emitted);
+    if (depth <= webKitDepth || limit <= 2) {
+      return sanitized;
+    }
+    limit = Math.min(limit - 1, Math.floor((limit * webKitDepth) / depth));
+  }
 }
