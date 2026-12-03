@@ -301,8 +301,8 @@ static void install(void)
   // replaces the whole text with the same characters, and on Mac React Native then keeps only a
   // collapsed caret. Keep a selected range across that so the next shortcut formats it.
   Method method = class_getInstanceMethod(NSClassFromString(@"RCTUITextView"), @selector(setAttributedText:));
-  void (*setAttributedText)(id, SEL, NSAttributedString *) = (void *)method_getImplementation(method);
   if (method != NULL) {
+    void (*setAttributedText)(id, SEL, NSAttributedString *) = (void *)method_getImplementation(method);
     method_setImplementation(method, imp_implementationWithBlock(^(NSTextView *view, NSAttributedString *text) {
       NSRange selection = view.selectedRange;
       BOOL same = selection.length > 0 && composerOf(view) != nil && [view.string isEqualToString:text.string];
