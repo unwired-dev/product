@@ -353,7 +353,8 @@ export function createInboxPreferences(
     }>
   > = [];
   // `profiles`, as stored before any change since `forgotten` was queued, with the sections it
-  // names forgotten in each Profile it names, even one only Private Sync holds them for yet: each
+  // names forgotten in each Profile it names, even one only Private Sync holds them for yet, and in
+  // each stored one that holds them: each
   // is chosen again as the default after the removal and the value it replaces, even one chosen
   // before the clock went back, so Private Sync does not bring an earlier choice back; one another
   // device chose since stands.
@@ -361,7 +362,18 @@ export function createInboxPreferences(
     profiles: readonly ProfilePreferences[],
     forgotten: (typeof forgetting)[number],
   ) =>
-    forgotten.profiles.reduce((next, profile) => {
+    Arr.dedupe([
+      ...forgotten.profiles,
+      ...profiles
+        .filter(({ fields }) =>
+          forgotten.connections.some(
+            (connection) =>
+              Object.hasOwn(fields, shownField(connection)) ||
+              Object.hasOwn(fields, foldersField(connection)),
+          ),
+        )
+        .map(({ profile }) => profile),
+    ]).reduce((next, profile) => {
       const fields = fieldsOf(next, profile);
       return withFields(next, profile, {
         ...fields,
@@ -692,12 +704,14 @@ export function createInboxPreferences(
         {
           account,
           connections: gone,
-          // Each Profile known before or after, even one learned while removing.
+          // Each Profile known before or after, even one learned while removing or named only by
+          // a connection.
           profiles: Arr.dedupe([
             defaultProfile,
-            ...[before, after].flatMap((known) =>
-              profilesOf(known).map(({ id }) => id),
-            ),
+            ...[before, after].flatMap((known) => [
+              ...profilesOf(known).map(({ id }) => id),
+              ...mailboxesOf(known).map(({ profile }) => profile),
+            ]),
           ]),
           at,
         },

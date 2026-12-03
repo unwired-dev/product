@@ -535,8 +535,8 @@ describe('synchronized Inbox preferences', () => {
     ]);
   });
 
-  // Registers Gmail and the `rest` of the connections in Work, and the Work and Home Profiles, on
-  // `device`; resolves removing Gmail everywhere there.
+  // Registers Gmail and the `rest` of the connections in Work, named only by them, and the Home
+  // Profile, on `device`; resolves removing Gmail everywhere there.
   const removing = (
     device: ReturnType<typeof storage>,
     rest: readonly string[] = ['fastmail'],
@@ -552,10 +552,7 @@ describe('synchronized Inbox preferences', () => {
       );
     Object.assign(device.state, {
       mailboxes: connections('gmail', ...rest),
-      profiles: JSON.stringify([
-        { id: 'work', name: 'Work' },
-        { id: 'home', name: 'Home' },
-      ]),
+      profiles: JSON.stringify([{ id: 'home', name: 'Home' }]),
     });
     return () =>
       device.store.forgetRemoved(['gmail'], () => {
@@ -570,7 +567,9 @@ describe('synchronized Inbox preferences', () => {
     const { server, mac, phone } = devices();
     const remove = removing(mac);
     const names = ['INBOX', 'Archive', 'Receipts'];
-    // In Work, Gmail is hidden with its folders reordered, and Fastmail is hidden too.
+    // In Work, Gmail is hidden with its folders reordered, and Fastmail is hidden too. It is also
+    // hidden in a Profile only the stored preferences still name.
+    await mac.store.showSection('old', 'gmail', false);
     await mac.store.showSection('work', 'gmail', false);
     await mac.store.changeFolders('work', 'gmail', (folders) =>
       moveFolder(folders, names, { name: 'Receipts', to: () => 0 }),
@@ -601,7 +600,11 @@ describe('synchronized Inbox preferences', () => {
         fastmail: sectionShown(sections, 'fastmail'),
       };
     };
-    const after = { work: forgotten('work'), home: forgotten('home') };
+    const after = {
+      work: forgotten('work'),
+      home: forgotten('home'),
+      old: sectionShown({ ...mac.store.sections('old') }, 'gmail'),
+    };
     // Added again and hidden on the phone, Gmail stays hidden on the Mac.
     vi.setSystemTime(november8 + 3000);
     await phone.store.showSection('work', 'gmail', false);
@@ -622,6 +625,7 @@ describe('synchronized Inbox preferences', () => {
           folders: names.map((name) => ({ name, shown: true })),
           fastmail: true,
         },
+        old: true,
       },
       hidden: false,
     });
