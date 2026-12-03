@@ -43,7 +43,9 @@ export function useContactAddresses(
     if (!reading || (ask && asked.current)) {
       return;
     }
-    asked.current = true;
+    if (ask) {
+      asked.current = true;
+    }
     // A read still running when `reading` turns false is dropped without asking.
     let current = true;
     const keep = (next: Readonly<typeof read>) => {
