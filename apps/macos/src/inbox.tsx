@@ -1304,6 +1304,15 @@ export function Inbox({
     [selected, saved, composing],
   );
   const ready = shown.some(({ state }) => state.kind === 'ready');
+  useMenuCommand('allInboxes', () => {
+    onView(allInboxes);
+  });
+  // As the Command Palette's Search command, Search does nothing until the Inbox can search.
+  useMenuCommand('search', () => {
+    if (ready) {
+      composeSearch.reveal();
+    }
+  });
   const syncing = shown.some(({ state }) => checking(state));
   // Synchronizing clears a recovered connection's status; a listed IMAP folder is read again after
   // it, since the folder read hides an evicted folder's rows from the synchronization's body prune.
