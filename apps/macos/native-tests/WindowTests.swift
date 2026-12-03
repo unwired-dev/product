@@ -1375,7 +1375,8 @@ final class WindowTests: XCTestCase {
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
     // The sandboxed runner may write only its run directory, beside Mock.app.
     let file = appURL.deletingLastPathComponent().appendingPathComponent("inline-photo.png")
-    let drawn = NSImage(size: NSSize(width: 600, height: 400), flipped: false) { rect in
+    // Wide enough that the image fits the docked body's height at each display size.
+    let drawn = NSImage(size: NSSize(width: 600, height: 200), flipped: false) { rect in
       NSColor.systemTeal.setFill()
       rect.fill()
       return true
@@ -1453,12 +1454,12 @@ final class WindowTests: XCTestCase {
     resize(to: "Small")
     // WebKit reports frames rounded out to whole points, so 320 can read as 321.
     waitUntil { abs(inline.frame.width - 320) <= 1.5 }
-    XCTAssertEqual(ratio(), 1.5, accuracy: 0.02)
+    XCTAssertEqual(ratio(), 3, accuracy: 0.05)
     capture("Draft editor page inline image at Small")
     resize(to: "Large")
     waitUntil { inline.frame.width > 320 }
     XCTAssertLessThanOrEqual(inline.frame.width, min(1024, body.frame.width))
-    XCTAssertEqual(ratio(), 1.5, accuracy: 0.02)
+    XCTAssertEqual(ratio(), 3, accuracy: 0.05)
     capture("Draft editor page inline image at Large")
     resize(to: "Original")
     waitUntil { abs(inline.frame.width - thumbnail.width) <= 1.5 }
