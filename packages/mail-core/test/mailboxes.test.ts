@@ -231,7 +231,7 @@ describe('mailbox connections and the unified Inbox', () => {
       ['alex@example.invalid', 'Alex, oldest'],
     ]);
     // Grouping preserves connection identity and tie order, and advances at midnight in the given time zone.
-    const sections = messageDateSections(unified, at(4), 'UTC');
+    const sections = messageDateSections(unified, at(4), 'UTC', 'en');
     expect(
       sections.map(({ key, data }) => [
         key,
@@ -243,10 +243,10 @@ describe('mailbox connections and the unified Inbox', () => {
       ['saved\nlastWeek', ['Other, middle', 'Alex, oldest']],
     ]);
     expect(sections.flatMap(({ data }) => data)).toStrictEqual(unified);
-    expect(messageDateSections(unified, at(5), 'UTC')[0]?.key).toBe(
+    expect(messageDateSections(unified, at(5), 'UTC', 'en')[0]?.key).toBe(
       'saved\nyesterday',
     );
-    expect(messageDateSections([], at(4), 'UTC')).toStrictEqual([
+    expect(messageDateSections([], at(4), 'UTC', 'en')).toStrictEqual([
       { key: 'saved', data: [] },
     ]);
     // The same order holds on every render, and each connection can be shown alone.

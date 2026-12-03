@@ -3,17 +3,21 @@ import type { TFunction } from 'i18next';
 const minute = 60_000;
 
 // How long ago the shown Inboxes were last brought up to date: the oldest of their latest
-// completed synchronizations, as ISO instants. Undefined before any completed.
+// completed synchronizations, as ISO instants. Undefined before any completed; a malformed
+// instant is left out rather than counted as NaN days.
 export function lastUpdated(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- i18next's translation function is mutable; this only calls it.
   t: TFunction,
   synchronizedAt: readonly string[],
   now: number,
 ) {
-  if (synchronizedAt.length === 0) {
+  const completed = synchronizedAt
+    .map((at) => Date.parse(at))
+    .filter((at) => !Number.isNaN(at));
+  if (completed.length === 0) {
     return undefined;
   }
-  const oldest = Math.min(...synchronizedAt.map((at) => Date.parse(at)));
+  const oldest = Math.min(...completed);
   const minutes = Math.floor((now - oldest) / minute);
   if (minutes < 1) {
     return t('inbox.updatedJustNow');

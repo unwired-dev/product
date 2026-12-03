@@ -1121,11 +1121,21 @@ export function Inbox({
         ? [
             { key: 'saved', data: ipad ? [] : (results ?? []) },
             ...(ipad && (results?.length ?? 0) > 0
-              ? messageDateSections(results ?? [], now, settings.timeZone)
+              ? messageDateSections(
+                  results ?? [],
+                  now,
+                  settings.timeZone,
+                  settings.locale,
+                )
               : []),
           ]
-        : messageDateSections(inboxRows, now, settings.timeZone),
-    [searching, results, inboxRows, now, settings.timeZone],
+        : messageDateSections(
+            inboxRows,
+            now,
+            settings.timeZone,
+            settings.locale,
+          ),
+    [searching, results, inboxRows, now, settings.timeZone, settings.locale],
   );
   const outboxView = useOutboxView({
     chosen: view.outbox === true,

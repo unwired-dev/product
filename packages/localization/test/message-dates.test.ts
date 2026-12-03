@@ -21,6 +21,56 @@ describe('message list days', () => {
     expect(messageDay('2026-10-06T23:59:59Z', now, 'UTC')).toBe('earlier');
   });
 
+  it('keeps a malformed arrival with the earlier mail, naming no day or month', () => {
+    expect.hasAssertions();
+    const formats = createMessageDateFormats('en-GB', 'UTC');
+    expect(
+      ['', 'not a date'].map((at) => [
+        messageDay(at, now, 'UTC'),
+        messageMonth(at, 'UTC', 'en-GB'),
+        formats.row(english, at, now),
+        formats.month(new Date(at), now),
+      ]),
+    ).toStrictEqual([
+      ['earlier', '', '', ''],
+      ['earlier', '', '', ''],
+    ]);
+  });
+
+  it('counts days across years before 100 without moving them into the 1900s', () => {
+    expect.hasAssertions();
+    expect(
+      messageDay(
+        '0099-12-31T12:00:00Z',
+        Date.parse('0100-01-01T12:00:00Z'),
+        'UTC',
+      ),
+    ).toBe('yesterday');
+  });
+
+  // Dividers name the months of the display calendar, so its months are the sections: Tishri
+  // 5787 runs from 12 September to 11 October 2026.
+  it('groups months by the display calendar the divider names', () => {
+    expect.hasAssertions();
+    const hebrew = createMessageDateFormats('en-GB-u-ca-hebrew', 'UTC');
+    expect(
+      [
+        '2026-09-11T12:00:00Z',
+        '2026-09-12T12:00:00Z',
+        '2026-10-11T12:00:00Z',
+        '2026-10-12T12:00:00Z',
+      ].map((at) => [
+        messageMonth(at, 'UTC', 'en-GB-u-ca-hebrew'),
+        hebrew.month(new Date(at), now),
+      ]),
+    ).toStrictEqual([
+      ['Elul 5786', 'Elul 5786'],
+      ['Tishri 5787', 'Tishri'],
+      ['Tishri 5787', 'Tishri'],
+      ['Heshvan 5787', 'Heshvan'],
+    ]);
+  });
+
   it('keeps a message dated ahead of this device clock in today', () => {
     expect.hasAssertions();
     expect(messageDay('2026-10-14T01:00:00Z', now, 'UTC')).toBe('today');
@@ -99,8 +149,10 @@ describe('message header dates', () => {
       'yesterday',
     );
     expect(
-      [zone, 'UTC'].map((each) => messageMonth('2026-09-30T22:30:00Z', each)),
-    ).toStrictEqual(['2026-10', '2026-9']);
+      [zone, 'UTC'].map((each) =>
+        messageMonth('2026-09-30T22:30:00Z', each, 'en-GB'),
+      ),
+    ).toStrictEqual(['October 2026', 'September 2026']);
   });
 
   it('ends a day at local midnight across the clock changes of its 23- and 25-hour days', () => {
@@ -198,6 +250,12 @@ describe('last update', () => {
     expect(updated('2026-10-27T09:40:30Z', '2026-10-27T08:41:30Z')).toBe(
       'Updated 1 hour ago',
     );
+  });
+
+  it('leaves out a malformed synchronization rather than naming NaN days', () => {
+    expect.hasAssertions();
+    expect(updated('not a date')).toBeUndefined();
+    expect(updated('', '2026-10-27T08:41:30Z')).toBe('Updated 1 hour ago');
   });
 
   it('counts whole minutes, hours and days', () => {
