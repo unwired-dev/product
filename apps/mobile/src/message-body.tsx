@@ -36,6 +36,7 @@ import {
   accessibilityAddTraits,
   accessibilityHint,
   accessibilityIdentifier,
+  accessibilityLabel as spokenLabel,
   accessibilityRemoveTraits,
   background,
   buttonStyle,
@@ -1329,11 +1330,14 @@ export function BodyUnavailable({
 // A Schedule Banner's button: the frame's 28pt capsule inside a 44pt touch target, at 1.15 on iPad.
 export function BannerButton({
   label,
+  accessibilityLabel,
   disabled = false,
   widen = 0,
   onPress,
 }: {
   readonly label: string;
+  // What VoiceOver says in place of the label.
+  readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
   // Extra points on each side of the label.
   readonly widen?: number;
@@ -1346,7 +1350,13 @@ export function BannerButton({
       <Button
         onPress={onPress}
         // The plain style dims a disabled button.
-        modifiers={[buttonStyle('plain'), swiftDisabled(disabled)]}>
+        modifiers={[
+          buttonStyle('plain'),
+          swiftDisabled(disabled),
+          ...(accessibilityLabel === undefined
+            ? []
+            : [spokenLabel(accessibilityLabel)]),
+        ]}>
         <SwiftUIText
           modifiers={[
             ipad

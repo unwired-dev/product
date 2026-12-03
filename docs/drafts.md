@@ -503,11 +503,9 @@ An edit that does not commit shows the stored signature again and says so.
 
 mail-core keeps the rules for the From identity's signature in a Draft
 ([#3307](https://github.com/unwired-dev/product/issues/3307)); the Mac
-composer uses them ([#3366](https://github.com/unwired-dev/product/issues/3366)).
-The iPhone and iPad composers do not show signatures yet
-([#850](https://github.com/unwired-dev/product/issues/850)), but a From change
-there swaps an unedited signature the Mac put in, keeps an edited one, and adds
-none to a Draft without one. A
+composers on the Mac ([#3366](https://github.com/unwired-dev/product/issues/3366))
+and on iPhone and iPad ([#3422](https://github.com/unwired-dev/product/issues/3422))
+use them. A
 Draft records whether its signature is unedited, was edited in it, or was kept
 with Keep Edited Signature; storage and Product Sync keep that. A Draft without
 the record, such as one saved by a client predating it, counts as edited, so
@@ -523,7 +521,7 @@ A signature changed in Settings reaches only new Drafts and later From changes.
 A connection whose signature this device cannot read is marked
 `signatureUnreadable` rather than shown as having none.
 
-On the Mac a New Message, reply or forward starts with its From identity's
+On the Mac, iPhone and iPad a New Message, reply or forward starts with its From identity's
 signature; a reply typed into a notification has none. The composer shows the
 signature as its own text after the body and above the quoted text, under
 "Signature for {address}", or "Edited signature" once it is edited in the

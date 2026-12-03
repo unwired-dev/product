@@ -5,7 +5,8 @@ import type { RefObject } from 'react';
 
 import {
   keepSignature,
-  signatureChoice,
+  signatureArea,
+  wantsSignature,
   withEditedSignature,
   withIdentitySignature,
 } from '@private-email/mail-core/drafts';
@@ -75,40 +76,6 @@ const signatureKeys = [
     })),
   ),
 ];
-
-// Whether `draft` would hold its identity's signature had it read: it has none, and the person
-// neither deleted one nor kept one here. A Draft saved before the record counts too.
-const awaitsSignature = (draft: Draft) =>
-  draft.signature === undefined &&
-  (draft.signatureEdit === undefined || draft.signatureEdit === 'unedited');
-
-// Whether Try Again would add `draft`'s identity signature: it awaits one, or From just changed to
-// `offered` and the Draft has none, even after its own was deleted, unless the person kept it so.
-const wantsSignature = (draft: Draft, offered: string | undefined) =>
-  awaitsSignature(draft) ||
-  (offered === draft.connection &&
-    draft.signature === undefined &&
-    draft.signatureEdit !== 'kept');
-
-// What the signature area shows for `draft` from `identity`: the banner choice after a From change
-// to `offered`, whether the signature could not be read, and whether anything shows at all.
-const signatureArea = (
-  draft: Draft,
-  identity: MailboxConnection | undefined,
-  offered: string | undefined,
-) => {
-  const choice =
-    offered === draft.connection && identity !== undefined
-      ? signatureChoice(draft, identity)
-      : undefined;
-  const unread =
-    identity?.signatureUnreadable === true && wantsSignature(draft, offered);
-  return {
-    choice,
-    unread,
-    shown: draft.signature !== undefined || choice !== undefined || unread,
-  };
-};
 
 // Whether the signature area shows anything for `draft`, after a From change to `offered`.
 export const useSignatureShown = (draft: Draft, offered: string | undefined) =>

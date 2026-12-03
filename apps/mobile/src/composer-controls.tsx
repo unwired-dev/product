@@ -1,11 +1,13 @@
 import type { MenuSection } from '@private-email/mail-core/context-menu';
 import type {
   BlockKind,
+  DisplayLine,
   Link,
   Mark,
 } from '@private-email/mail-core/semantic-document';
 import type { ReactElement, ReactNode, RefObject } from 'react';
 import type {
+  ColorValue,
   Insets,
   StyleProp,
   TextInputInstance,
@@ -43,7 +45,10 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { canGenerate } from '@private-email/mail-core/assistance';
 import { vettedHref } from '@private-email/mail-core/link-inspection';
-import { isLinkText } from '@private-email/mail-core/semantic-document';
+import {
+  formatStyleOf,
+  isLinkText,
+} from '@private-email/mail-core/semantic-document';
 import {
   ipadListScale,
   radius,
@@ -59,6 +64,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useColorScheme,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -1605,4 +1611,41 @@ function GenerateFields({
       </View>
     </View>
   );
+}
+
+// A signature editor's lines as a text view's children, one per block, with `linkColor` on links.
+export function DisplayLines({
+  lines,
+  linkColor,
+}: {
+  readonly lines: readonly DisplayLine[];
+  readonly linkColor?: ColorValue | undefined;
+}) {
+  const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
+  return lines.map((line, index) => (
+    <Text
+      // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
+      key={index}
+      style={[
+        kindStyles[line.kind],
+        line.align === undefined ? null : { textAlign: line.align },
+      ]}>
+      {line.marker}
+      {line.spans.map((span, at) => (
+        <Text
+          // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
+          key={at}
+          style={[
+            markStyle(span.marks, 'link' in span),
+            'link' in span && linkColor !== undefined
+              ? { color: linkColor }
+              : null,
+            formatStyleOf(span, appearance),
+          ]}>
+          {span.text}
+        </Text>
+      ))}
+      {index < lines.length - 1 ? '\n' : ''}
+    </Text>
+  ));
 }
