@@ -85,19 +85,17 @@ case $command in
     [[ $labelled == false || $mine == true || -n $mode ]] ||
       fail "#$issue is claimed by other work; take it over only on the user's request"
     # Only a parallel implementation keeps other claims; a takeover or a claim
-    # after someone cleared the label retires them. Without a takeover, a claim
-    # newer than the label's last removal is a concurrent claim still adding it.
+    # after someone cleared the label retires them. Without a takeover, an
+    # unlabelled claim under 10 minutes old may be a concurrent claim still
+    # adding its label, which takes seconds.
     if [[ $mode == takeover || ( $mode != parallel && $mine == false ) ]]; then
-      if [[ $mode != takeover && -n $others ]]; then
-        cleared=$(gh api "repos/$repo/issues/$issue/events" --paginate --slurp |
-          jq -r '[.[][] | select(.event == "unlabeled" and .label.name == "in progress") | .created_at] | max // ""')
-        times=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp)
-      fi
+      [[ $mode == takeover || -z $others ]] || times=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp)
       while IFS= read -r previous; do
         [[ -n $previous ]] || continue
         if [[ $mode != takeover ]]; then
-          claimed=$(jq -r --arg m "<!-- issue-claim $previous -->" '[.[][] | select(.body | contains($m)) | .created_at] | max' <<<"$times")
-          [[ -n $cleared && $claimed < $cleared ]] || fail "#$issue is being claimed concurrently by other work"
+          stale=$(jq -r --arg m "<!-- issue-claim $previous -->" \
+            '[.[][] | select(.body | contains($m)) | .created_at | fromdateiso8601] | max | . != null and . < now - 600' <<<"$times")
+          [[ $stale == true ]] || fail "#$issue is being claimed concurrently by other work"
         fi
         post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
       done <<<"$others"
