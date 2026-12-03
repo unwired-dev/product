@@ -352,33 +352,33 @@ export function createInboxPreferences(
       at: number;
     }>
   > = [];
-  // `profiles` with the sections `forgotten` names forgotten in each Profile it names, even one
-  // only Private Sync holds them for yet: a field chosen by then is chosen again as the default,
-  // after the value it replaces, so Private Sync does not bring it back; one chosen since stands.
+  // `profiles`, as stored before any change since `forgotten` was queued, with the sections it
+  // names forgotten in each Profile it names, even one only Private Sync holds them for yet: each
+  // is chosen again as the default after the removal and the value it replaces, even one chosen
+  // before the clock went back, so Private Sync does not bring an earlier choice back; one another
+  // device chose since stands.
   const forget = (
     profiles: readonly ProfilePreferences[],
     forgotten: (typeof forgetting)[number],
   ) =>
     forgotten.profiles.reduce((next, profile) => {
       const fields = fieldsOf(next, profile);
-      const due = forgotten.connections
-        .flatMap((connection) => [
-          [shownField(connection), true] as const,
-          [foldersField(connection), noFolders] as const,
-        ])
-        .filter(([name]) => (fields[name]?.at ?? 0) <= forgotten.at);
       return withFields(next, profile, {
         ...fields,
         ...Object.fromEntries(
-          due.map(([name, value]) => [
-            name,
-            {
-              value,
-              // After the removal, so a choice another device made at that instant gives way too.
-              at: forgotten.at + 1,
-              ...(sync === undefined ? {} : { unpublished: true as const }),
-            },
-          ]),
+          forgotten.connections
+            .flatMap((connection) => [
+              [shownField(connection), true] as const,
+              [foldersField(connection), noFolders] as const,
+            ])
+            .map(([name, value]) => [
+              name,
+              {
+                value,
+                at: Math.max(forgotten.at, fields[name]?.at ?? 0) + 1,
+                ...(sync === undefined ? {} : { unpublished: true as const }),
+              },
+            ]),
         ),
       });
     }, profiles);
@@ -670,21 +670,8 @@ export function createInboxPreferences(
       remove: () => Promise<void>,
     ) => {
       const account = signedIn();
-      // Reads them first, so the cutoff covers every choice stored here.
-      await load();
       const before = registration.getSnapshot().snapshot;
-      const held =
-        shown.account === account
-          ? shown.profiles.flatMap(({ fields }) =>
-              connections.flatMap((connection) => [
-                fields[shownField(connection)]?.at ?? 0,
-                fields[foldersField(connection)]?.at ?? 0,
-              ]),
-            )
-          : [];
-      // Later than every choice held then, even one made the same millisecond or before the clock
-      // went back.
-      const at = Math.max(Date.now(), ...held);
+      const at = Date.now();
       await remove();
       const after = registration.getSnapshot().snapshot;
       const gone = connections.filter(

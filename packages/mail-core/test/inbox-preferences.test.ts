@@ -646,7 +646,7 @@ describe('synchronized Inbox preferences', () => {
     }).toStrictEqual({ hidden: false, shown: true });
   });
 
-  it('forgets a section removed while storage is locked once it opens, over a change made the same millisecond, while a choice made since stands', async () => {
+  it('forgets a section removed while storage is locked once it opens, over choices made before the clock went back, while a choice made since stands', async () => {
     expect.hasAssertions();
     const { mac, phone } = devices();
     const remove = removing(mac);
@@ -659,8 +659,9 @@ describe('synchronized Inbox preferences', () => {
     await mac.store.showSection('work', 'gmail', false);
     await mac.store.synchronize();
     await phone.store.synchronize();
-    // Removed in that millisecond while storage is locked, then added again, Gmail has a folder
-    // hidden on the phone before the Mac's storage opens.
+    // Removed after the clock went back, while storage is locked, then added again, Gmail has a
+    // folder hidden on the phone before the Mac's storage opens.
+    vi.setSystemTime(november8 - 1000);
     mac.state.locked = true;
     await remove();
     vi.setSystemTime(november8 + 2000);
