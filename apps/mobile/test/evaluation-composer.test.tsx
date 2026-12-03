@@ -347,6 +347,28 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
+  it('offers to try deleting again when storage rejects Delete Draft', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(<App drafts={drafts} />);
+    await press('New Message');
+    await simulatedPage().typed('Never mind');
+    jest
+      .spyOn(drafts, 'discard')
+      .mockRejectedValueOnce(new Error('Storage refused'));
+    await press('Close');
+    await press('Delete Draft');
+    expect(
+      screen.getByText(
+        'This Draft wasn’t discarded, so it stays open. Choose Try again to discard it, or keep editing.',
+      ),
+    ).toBeOnTheScreen();
+    await press('Try Again');
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
+  });
+
   it('retires a reviewed rewrite on a Profile change without losing the page’s unsaved body', async () => {
     expect.hasAssertions();
     const mock = createMockMailSession('open-read-relaunch');
