@@ -1430,7 +1430,8 @@ function EvaluationComposer({
 }) {
   const state = useDrafts();
   const draft = draftOf(state, id);
-  // The editor stays mounted when it moves to its own copy, and remounts for another Draft.
+  // The editor stays mounted when it moves to its own copy, and remounts for another Draft. A
+  // change of Product Account leaves the Drafts no longer ready and retires it for good.
   const [editor, setEditor] = useState({
     key: id,
     followed: id,
@@ -1438,6 +1439,8 @@ function EvaluationComposer({
   });
   if (editor.followed !== id) {
     setEditor({ key: id, followed: id, opened: draft });
+  } else if (state.kind !== 'ready' && editor.opened !== undefined) {
+    setEditor({ ...editor, opened: undefined });
   } else if (editor.opened === undefined && draft !== undefined) {
     setEditor({ ...editor, opened: draft });
   }
