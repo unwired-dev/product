@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react-native';
 import { useContactAddresses } from '../src/contacts.ts';
 import { appleContacts } from './contacts.ts';
 
-describe('Contacts addresses', () => {
+describe('contact addresses', () => {
   it('asks for access on the first asking read after reading without asking', async () => {
     expect.hasAssertions();
     const { requests } = appleContacts;

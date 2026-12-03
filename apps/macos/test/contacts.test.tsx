@@ -5,7 +5,7 @@ import { appleContacts, unwiredContacts } from './native-contacts.ts';
 
 type Props = Readonly<{ reading: boolean; ask: boolean; attempt: number }>;
 
-describe('Contacts addresses', () => {
+describe('contact addresses', () => {
   it('drops a superseded read, forgets addresses when reading stops and asks only when asking', async () => {
     expect.hasAssertions();
     const ana = { sender: 'Ana Kovač', address: 'ana@example.invalid' };
