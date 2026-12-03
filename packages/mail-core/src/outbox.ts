@@ -43,11 +43,7 @@ import { canOpenInbox } from './registration.ts';
 import { imageCharacter } from './semantic-document.ts';
 import { unsubscribeOfferReturnsAfter } from './unsubscribe.ts';
 
-export type {
-  OutboxCheck,
-  OutboxNotices,
-  OutboxSnapshotEntry,
-} from './outbox-copy.ts';
+export type { OutboxCheck, OutboxSnapshotEntry } from './outbox-copy.ts';
 
 export {
   noOutboxNotices,
