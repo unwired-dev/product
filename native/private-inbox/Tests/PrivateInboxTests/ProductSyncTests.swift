@@ -259,6 +259,78 @@ extension PrivateInboxTests {
           ]))
   }
 
+  // Recovery, enrollment and rotation open only a ring whose epochs are positive and unique and
+  // whose current epoch is the newest; a rotation must also move forward from the same root key.
+  @Test func keyRingsRejectMalformedEpochsAndRotationsThatMoveBackOrChangeTheRoot() throws {
+    let first = ProductSyncKeyRing.Entry(version: 1, key: ProductSyncSeal.randomKey())
+    let second = ProductSyncKeyRing.Entry(version: 2, key: ProductSyncSeal.randomKey())
+    func entry(_ version: Int) -> ProductSyncKeyRing.Entry {
+      .init(version: version, key: ProductSyncSeal.randomKey())
+    }
+    let held = ProductSyncKeyRing(current: 2, keys: [first, second])
+    let malformed = [
+      ProductSyncKeyRing(current: 2, keys: [first, second, .init(version: 2, key: first.key)]),
+      ProductSyncKeyRing(current: 2, keys: [first, entry(1), second]),
+      ProductSyncKeyRing(current: 2, keys: [entry(0), first, second]),
+      ProductSyncKeyRing(current: 2, keys: [entry(-1), first, second]),
+      ProductSyncKeyRing(current: 0, keys: [entry(0)]),
+      ProductSyncKeyRing(current: 1, keys: [first, second]),
+    ]
+    #expect(held.isWellFormed)
+    #expect(!malformed.contains(where: \.isWellFormed))
+
+    let key = RecoveryKey.generate()
+    #expect(
+      try KeyRingEnvelope.openRecovery(
+        KeyRingEnvelope.recovery(held, key: key, account: "account-a"), key: key,
+        account: "account-a") == held)
+    let enrolling = Curve25519.KeyAgreement.PrivateKey()
+    let code = EnrollmentCode.generate()
+    let binding = KeyRingEnvelope.EnrollmentBinding(
+      account: "account-a", device: "device-b",
+      deviceKey: Curve25519.KeyAgreement.PrivateKey().publicKey)
+    for ring in malformed {
+      let recovery = try KeyRingEnvelope.recovery(ring, key: key, account: "account-a")
+      #expect(throws: ProductSyncError.rejected) {
+        try KeyRingEnvelope.openRecovery(recovery, key: key, account: "account-a")
+      }
+      let approval = try KeyRingEnvelope.enrollment(
+        ring, to: enrolling.publicKey, code: code, binding: binding)
+      #expect(throws: ProductSyncError.rejected) {
+        try KeyRingEnvelope.openEnrollment(
+          approval, with: enrolling, code: code, binding: binding, keyVersion: ring.current)
+      }
+    }
+
+    let device = Curve25519.KeyAgreement.PrivateKey()
+    let recipient = KeyRingEnvelope.RotationRecipient(
+      account: "account-a", device: "device-a", publicKey: device.publicKey)
+    func adopt(_ ring: ProductSyncKeyRing) throws -> ProductSyncKeyRing {
+      try KeyRingEnvelope.openRotation(
+        KeyRingEnvelope.rotation(ring, to: recipient), with: device, recipient: recipient,
+        current: held)
+    }
+    let next = ProductSyncKeyRing(current: 3, keys: held.keys + [entry(3)])
+    #expect(try adopt(next) == next)
+    #expect(try adopt(next).identifier("draft", "probe") == held.identifier("draft", "probe"))
+    for ring in [
+      // The same epoch again, or an earlier one.
+      held, ProductSyncKeyRing(current: 1, keys: [first]),
+      // A substituted root key, or an earlier epoch that would become the root.
+      ProductSyncKeyRing(current: 3, keys: [.init(version: 1, key: second.key), second, entry(3)]),
+      ProductSyncKeyRing(current: 3, keys: [entry(0)] + next.keys),
+      ProductSyncKeyRing(current: 3, keys: [entry(-4)] + next.keys),
+      // A duplicate of the new epoch, or one kept beside the current one.
+      ProductSyncKeyRing(current: 3, keys: next.keys + [entry(3)]),
+      ProductSyncKeyRing(current: 3, keys: next.keys + [entry(4)]),
+    ] {
+      #expect(throws: ProductSyncError.rejected) { try adopt(ring) }
+    }
+    // A root below the one held is refused even where every held key is kept.
+    let late = ProductSyncKeyRing(current: 3, keys: [second, entry(3)])
+    #expect(!ProductSyncKeyRing(current: 4, keys: [first] + late.keys + [entry(4)]).rotates(late))
+  }
+
   // The native half of enrollment, recovery, key rotation and removal, which TypeScript sequences
   // (packages/mail-core/test/device-trust.test.ts and device-revocation.test.ts). Keys, codes and
   // proposals are stored before

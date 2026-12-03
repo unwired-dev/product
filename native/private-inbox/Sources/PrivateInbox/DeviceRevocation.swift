@@ -42,7 +42,7 @@ extension RegistrationStore {
       let ring = try KeyRingEnvelope.openRecovery(
         pending.request.recovery, key: RecoveryKey(bytes: pending.recoveryKey),
         account: product.productAccountId)
-      guard ring.current == keyEpoch, vault.ring.keys.allSatisfy(ring.keys.contains) else {
+      guard ring.current == keyEpoch, ring.rotates(vault.ring) else {
         throw ProductSyncError.rejected
       }
       vault.ring = ring

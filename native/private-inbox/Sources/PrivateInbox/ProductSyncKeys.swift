@@ -100,11 +100,26 @@ struct ProductSyncKeyRing: Codable, Equatable {
     return SymmetricKey(data: entry.key)
   }
 
+  // Every epoch is positive, listed once with a 256-bit key, and `current` is the newest.
+  var isWellFormed: Bool {
+    let versions = keys.map(\.version)
+    return versions.allSatisfy { $0 >= 1 } && Set(versions).count == versions.count
+      && versions.max() == current && keys.allSatisfy { $0.key.count == 32 }
+  }
+
+  // The earliest epoch's key derives every record identifier.
+  var root: Entry? { keys.min(by: { $0.version < $1.version }) }
+
+  // A newer epoch that keeps every key held now, so no record becomes unreadable, and the root, so
+  // every record keeps its identifier.
+  func rotates(_ held: ProductSyncKeyRing) -> Bool {
+    isWellFormed && current > held.current && held.keys.allSatisfy(keys.contains)
+      && root == held.root
+  }
+
   // Opaque to the backend, yet stable for one logical record across devices and key epochs.
   func identifier(_ kind: String, _ name: String) throws -> String {
-    guard let first = keys.min(by: { $0.version < $1.version }) else {
-      throw ProductSyncError.rejected
-    }
+    guard let first = root else { throw ProductSyncError.rejected }
     let key = HKDF<SHA256>.deriveKey(
       inputKeyMaterial: SymmetricKey(data: first.key),
       info: ProductSyncSeal.binding("record-identifier", []), outputByteCount: 32)
@@ -255,10 +270,9 @@ enum KeyRingEnvelope {
       from: ProductSyncSeal.open(
         payload, using: recoveryKey(key, account: account), purpose: "recovery",
         context: [account]))
-    guard ring.current == payload.keyVersion,
-      ring.keys.contains(where: { $0.version == ring.current }),
-      ring.keys.allSatisfy({ $0.key.count == 32 })
-    else { throw ProductSyncError.rejected }
+    guard ring.current == payload.keyVersion, ring.isWellFormed else {
+      throw ProductSyncError.rejected
+    }
     return ring
   }
 
@@ -295,7 +309,6 @@ enum KeyRingEnvelope {
       keyEpoch: ring.current, encapsulatedKey: sender.encapsulatedKey, ciphertext: ciphertext)
   }
 
-  // The new ring must keep every key this device holds, so no record becomes unreadable.
   static func openRotation(
     _ envelope: Rotation, with key: Curve25519.KeyAgreement.PrivateKey,
     recipient: RotationRecipient, current: ProductSyncKeyRing
@@ -311,10 +324,9 @@ enum KeyRingEnvelope {
     } catch {
       throw ProductSyncError.rejected
     }
-    guard ring.current == envelope.keyEpoch,
-      ring.keys.contains(where: { $0.version == envelope.keyEpoch }),
-      ring.keys.allSatisfy({ $0.key.count == 32 }), current.keys.allSatisfy(ring.keys.contains)
-    else { throw ProductSyncError.rejected }
+    guard ring.current == envelope.keyEpoch, ring.rotates(current) else {
+      throw ProductSyncError.rejected
+    }
     return ring
   }
 
@@ -372,9 +384,7 @@ enum KeyRingEnvelope {
       throw ProductSyncError.rejected
     }
     // Every epoch must be a usable key, and the current one the epoch the approval claims.
-    guard ring.current == keyVersion, ring.keys.contains(where: { $0.version == keyVersion }),
-      ring.keys.allSatisfy({ $0.key.count == 32 })
-    else { throw ProductSyncError.rejected }
+    guard ring.current == keyVersion, ring.isWellFormed else { throw ProductSyncError.rejected }
     return ring
   }
 }

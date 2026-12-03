@@ -278,6 +278,11 @@ the Draft synchronizer asks the registration flow to adopt that epoch before the
 next pass retries the write.
 
 Sealed records reject altered ciphertext, account, identifier, epoch and schema.
+A key ring that recovery, enrollment or a removal delivers opens only when every
+key epoch is at least 1, appears once with a 256-bit key, and the current epoch
+is the newest. A removal's ring must also move to a newer epoch than the device
+holds, keep every key it holds, and keep the earliest epoch's key, which derives
+every record identifier.
 Prototype recovery schemas are never opened. Enrollment keys unlock data only
 for the authorized Pending Device and its current one-time key. The first device,
 a Recovery Key replacement and a removal each publish the Recovery Key verifier
