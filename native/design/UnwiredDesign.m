@@ -1010,6 +1010,13 @@ RCT_EXPORT_VIEW_PROPERTY(onCompose, RCTDirectEventBlock)
 @end
 
 #if TARGET_OS_OSX
+// A bridged color, or nil. RCTConvert reads an array's first three components unchecked.
+static NSColor *UnwiredColor(id value)
+{
+  if ([value isKindOfClass:NSArray.class] && [value count] < 3) return nil;
+  return [RCTConvert NSColor:value];
+}
+
 static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections, id target, NSColor *destructiveColor);
 
 // A Mail Profile's 20pt monogram: its `symbol`, or with none its `letter`, in white on a circle of
@@ -1044,17 +1051,18 @@ static NSImage *UnwiredMonogram(NSDictionary *monogram)
 
 // An item sends `select:` to `target` with its `id`; `symbol`, its `symbolColor`, a `monogram` in
 // its place, `checked` and `disabled` are optional. A `header` is the menu's nonselectable section
-// header. An item without an `id` selects nothing.
+// header. An item without a string `id` selects nothing.
 static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destructiveColor)
 {
   NSString *title = UnwiredBridgeText(item[@"title"]);
   if ([item[@"header"] boolValue]) return [NSMenuItem sectionHeaderWithTitle:title];
   NSMenuItem *menuItem = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
-  if (item[@"accessibilityLabel"] != nil) menuItem.accessibilityLabel = item[@"accessibilityLabel"];
+  NSString *accessibilityLabel = UnwiredBridgeText(item[@"accessibilityLabel"]);
+  if (accessibilityLabel.length > 0) menuItem.accessibilityLabel = accessibilityLabel;
   NSString *symbol = UnwiredBridgeText(item[@"symbol"]);
   NSImage *image = symbol.length == 0 ? nil : [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
   if ([item[@"monogram"] isKindOfClass:NSDictionary.class]) image = UnwiredMonogram(item[@"monogram"]);
-  NSColor *symbolColor = [RCTConvert NSColor:item[@"symbolColor"]];
+  NSColor *symbolColor = UnwiredColor(item[@"symbolColor"]);
   if (symbolColor != nil) {
     image = [image imageWithSymbolConfiguration:
         [NSImageSymbolConfiguration configurationWithPaletteColors:@[symbolColor]]];
@@ -1068,7 +1076,7 @@ static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destr
   menuItem.image = image;
   // macOS 27 hides menu images by default; the design shows them.
   menuItem.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
-  NSString *subtitle = item[@"subtitle"];
+  NSString *subtitle = UnwiredBridgeText(item[@"subtitle"]);
   if (subtitle.length > 0) menuItem.subtitle = subtitle;
   menuItem.state = [item[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
   menuItem.enabled = ![item[@"disabled"] boolValue];
@@ -1076,7 +1084,7 @@ static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destr
   NSArray<NSDictionary *> *sections = item[@"sections"];
   if (items != nil || sections != nil) {
     menuItem.submenu = UnwiredMenuOf(title, sections ?: @[@{@"items": items}], target, destructiveColor);
-  } else if (item[@"id"] != nil) {
+  } else if (UnwiredBridgeText(item[@"id"]).length > 0) {
     menuItem.target = target;
     menuItem.action = @selector(select:);
     menuItem.representedObject = item[@"id"];
@@ -1116,6 +1124,7 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
       NSMenuItem *menuItem = UnwiredMenuItem(item, target, destructiveColor);
       NSString *title = UnwiredBridgeText(item[@"title"]);
       NSString *detail = UnwiredBridgeText(item[@"detail"]);
+      NSString *accessibilityLabel = UnwiredBridgeText(item[@"accessibilityLabel"]);
       if (detail.length > 0) {
         NSMutableAttributedString *line = [[NSMutableAttributedString alloc]
             initWithString:[title stringByAppendingString:@"\t"]
@@ -1124,7 +1133,7 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
             attributes:@{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph,
                          NSForegroundColorAttributeName: NSColor.secondaryLabelColor}]];
         menuItem.attributedTitle = line;
-        if (item[@"accessibilityLabel"] == nil) {
+        if (accessibilityLabel.length == 0) {
           menuItem.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", title, detail];
         }
       } else if (details && [item[@"disabled"] boolValue]
@@ -1143,7 +1152,7 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
         [note appendString:line];
         menuItem.attributedTitle = [[NSAttributedString alloc] initWithString:note
             attributes:@{NSFontAttributeName: small, NSForegroundColorAttributeName: NSColor.secondaryLabelColor}];
-        menuItem.accessibilityLabel = item[@"accessibilityLabel"] ?: title;
+        menuItem.accessibilityLabel = accessibilityLabel.length > 0 ? accessibilityLabel : title;
       }
       [menu addItem:menuItem];
     }
@@ -1202,7 +1211,7 @@ static UIImage *UnwiredMonogram(NSDictionary *monogram)
   return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
-// An item without an `id` selects nothing.
+// An item without a string `id` selects nothing.
 static UIMenuElement *UnwiredMenuElement(NSDictionary *item, void (^select)(NSString *identifier))
 {
   NSString *title = UnwiredBridgeText(item[@"title"]);
@@ -1225,16 +1234,16 @@ static UIMenuElement *UnwiredMenuElement(NSDictionary *item, void (^select)(NSSt
     for (NSDictionary *child in items) [children addObject:UnwiredMenuElement(child, select)];
     return [UIMenu menuWithTitle:title image:image identifier:nil options:0 children:children];
   }
-  NSString *identifier = item[@"id"];
+  NSString *identifier = UnwiredBridgeText(item[@"id"]);
   UIAction *action = [UIAction actionWithTitle:title image:image identifier:nil
       handler:^(__unused UIAction *action) {
-        if (identifier != nil) select(identifier);
+        if (identifier.length > 0) select(identifier);
       }];
   if ([item[@"destructive"] boolValue]) action.attributes |= UIMenuElementAttributesDestructive;
   if ([item[@"disabled"] boolValue]) action.attributes |= UIMenuElementAttributesDisabled;
-  NSString *subtitle = item[@"subtitle"];
+  NSString *subtitle = UnwiredBridgeText(item[@"subtitle"]);
   if (subtitle.length > 0) action.subtitle = subtitle;
-  NSString *accessibilityLabel = item[@"accessibilityLabel"];
+  NSString *accessibilityLabel = UnwiredBridgeText(item[@"accessibilityLabel"]);
   if (accessibilityLabel.length > 0) action.accessibilityLabel = accessibilityLabel;
   if ([item[@"checked"] boolValue]) action.state = UIMenuElementStateOn;
   return action;
@@ -1376,7 +1385,7 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   NSView *view = [self.viewRegistry_DEPRECATED viewForReactTag:anchor];
   UnwiredMenuChoice *choice = [UnwiredMenuChoice new];
   choice.resolve = resolve;
-  NSMenu *menu = UnwiredMenuOf(@"", sections, choice, [RCTConvert NSColor:destructiveColor]);
+  NSMenu *menu = UnwiredMenuOf(@"", sections, choice, UnwiredColor(destructiveColor));
   NSRect bounds = view.bounds;
   // The menu drops below its control, as the design's Mac menus do.
   CGFloat bottom = view.isFlipped ? NSMaxY(bounds) : NSMinY(bounds);
@@ -1613,8 +1622,8 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   if (destructive != NSNotFound) alert.buttons[destructive].hasDestructiveAction = YES;
   NSDictionary *symbol = RCTNilIfNull(question[@"symbol"]);
   if (symbol != nil) {
-    NSColor *color = [RCTConvert NSColor:symbol[@"color"]] ?: NSColor.labelColor;
-    NSColor *tile = [RCTConvert NSColor:RCTNilIfNull(symbol[@"tile"])];
+    NSColor *color = UnwiredColor(symbol[@"color"]) ?: NSColor.labelColor;
+    NSColor *tile = UnwiredColor(RCTNilIfNull(symbol[@"tile"]));
     // On a tile the outline alone: the second layer is a device's screen.
     NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:tile ? 21 : 40 weight:NSFontWeightRegular]
         configurationByApplyingConfiguration:tile
