@@ -5094,11 +5094,13 @@ function Editor({
     }
   };
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
+  // keeps it open. Either answers a pending Close or Quit question, as Save does. Send Now gives a
+  // `delay` of 0, with no Undo Send Window.
   const send = async (delay?: number) => {
     if (discarded.current || lifetime.current.finishing > 0) {
       return;
     }
+    setOpen(undefined);
     if (finishEntries().entries !== undefined) {
       setClosing(undefined);
       setRefused('entries');
@@ -5146,6 +5148,7 @@ function Editor({
     }
     setCheck(undefined);
     finishOperation();
+    answerLeave(refusal === undefined);
     if (lifetime.current.mounted) {
       if (refusal === undefined) {
         onClose();
