@@ -11,4 +11,5 @@ for an edited one, and an unreadable signature shows a warning with Try Again
 
 A multiline text input on the Mac, such as the composer body and the Settings
 signature editor, no longer draws its text 14pt above its top, VoiceOver reads its label on the text it focuses, and text set
-from the app, such as a signature restored by Undo, gets its full height at once.
+from the app, such as a signature restored by Undo, is measured again at its full
+height.

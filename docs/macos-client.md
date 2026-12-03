@@ -261,11 +261,11 @@ above its top, cutting off the composer signature's first line (#3366). Remove
 this hunk once React Native macOS does the same. The same file's hunk gives the
 text view the input's `accessibilityLabel`, which React Native sets on the
 wrapper around it, so VoiceOver names the field it focuses, as for the composer
-signature (#3366). Fabric measures a `TextInput` by the text its native view last reported, so
-text JavaScript sets was measured as the previous text, and Undo of a From change
-left the restored two-line signature one line tall (#3366). The patch makes the
-text view report its text again once it applies text from JavaScript, so Fabric
-measures what it shows. A multiline `TextInput` also
+signature (#3366). Fabric measures a `TextInput` by the text in its shadow state, which
+can be older than the text JavaScript sets, so Undo of a From change left the
+restored two-line signature one line tall (#3366). The patch makes the text view
+report its own text after it applies text from JavaScript, which queues one more
+layout that measures what it shows. A multiline `TextInput` also
 insets its text by the smaller of its top and bottom padding, on both sides.
 
 Edit › Undo (Command-Z) does what the key Inbox window's Undo toast does after

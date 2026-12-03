@@ -80,11 +80,11 @@ index d229217..6174c30 100644
  
    if (_mostRecentEventCount == _state->getData().mostRecentEventCount) {
      _comingFromJS = YES;
-+    NSAttributedString *shown = [_backedTextInputView.attributedText copy];
      [self _setAttributedString:RCTNSAttributedStringFromAttributedStringBox(data.attributedStringBox)];
-+    // Fabric measured the text shown before. Once the text view takes the text JS set, report it,
-+    // so the input is measured again at its new height.
-+    if (![shown isEqualToAttributedString:_backedTextInputView.attributedText]) {
++    // Text JS set reaches this state after Fabric measured the previous text, so report the text
++    // view's own text, and the input is measured as shown. A non-empty report is an opaque box.
++    if (data.attributedStringBox.getMode() == AttributedStringBox::Mode::Value &&
++        !data.attributedStringBox.getValue().isEmpty()) {
 +      [self _updateState];
 +    }
      _comingFromJS = NO;
