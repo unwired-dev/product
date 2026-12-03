@@ -593,7 +593,11 @@ function RichDocument({
     }
     let active = true;
     let measurement = 0;
+    const shown = live.current;
     const request = () => {
+      if (live.current !== shown) {
+        return;
+      }
       measurement += 1;
       const revision = measurement;
       const { offset, height: visible } = viewport.get();
@@ -602,7 +606,7 @@ function RichDocument({
         return;
       }
       container.current?.measureLayout(content, (_left, top) => {
-        if (!active || revision !== measurement) {
+        if (!active || revision !== measurement || live.current !== shown) {
           return;
         }
         // A document taller than its view scrolls inside it; only images inside the view count.
@@ -651,9 +655,11 @@ function RichDocument({
       onLayout={({ nativeEvent }: LayoutChangeEvent) => {
         const next = Math.round(nativeEvent.layout.width);
         if (width !== undefined && width !== next) {
-          inner.current = 0;
-          setHeight(undefined);
+          // The replacement view reports its images afresh; the old ones are withdrawn.
           live.current += 1;
+          inner.current = 0;
+          onNear([]);
+          setHeight(undefined);
           setLayout(live.current);
         }
         setWidth(next);
@@ -725,8 +731,10 @@ function RichDocument({
           onError={onFailure}
           onShouldStartLoadWithRequest={choose}
           onScroll={({ nativeEvent }) => {
-            inner.current = nativeEvent.contentOffset.y;
-            near.current?.();
+            if (layout === live.current) {
+              inner.current = nativeEvent.contentOffset.y;
+              near.current?.();
+            }
           }}
           // Every URL reaches `choose`; the wrapper would otherwise open unlisted origins itself.
           originWhitelist={['*']}
