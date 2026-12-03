@@ -142,6 +142,27 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     }
   });
 
+  it('sets no reminder for an unchanged Draft another window removed', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    try {
+      await open(sender);
+      await act(async () => {
+        await sender.drafts.discard(sender.id);
+      });
+      await remindFromSendMenu();
+      await chooseMenuItem('Tomorrow Morning');
+      await acknowledge();
+      await screen.findByText(/^The new reminder wasn’t saved/u);
+      expect(screen.queryByText(/^Reminder for/u)).toBeNull();
+      await expect(
+        sender.reminders.reminders(defaultProfile),
+      ).resolves.toStrictEqual([]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
   it.each([
     {
       how: 'Send',

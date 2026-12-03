@@ -58,7 +58,7 @@ their controls stop accepting input and leave VoiceOver immediately.
 
 - **Saving.** Nothing is saved while editing, and no save status is shown. The
   Draft is stored only when the person chooses **Save Draft** (**Save** on Mac) or
-  **Send**, as in Mail.
+  **Send**, as in Mail, or on Mac sets a Send Reminder.
 - **Close.** An unchanged Draft closes at once, and an empty one is removed. Otherwise
   **Delete Draft** and **Save Draft** grow out of **Close** on iPhone and iPad, and the
   Mac asks **Do you want to save this message as a draft?** with **Save**,

@@ -3064,7 +3064,8 @@ export function useDraftReminder(draft: string, connection: string) {
     reminder,
     failed,
     removing,
-    // Stores the reminder at `dueAt` once `save` saved the Draft and answered its id.
+    // Stores the reminder at `dueAt` once `save` saved the Draft and answered its id, while
+    // storage still holds that Draft: an unchanged one another window removed saves nothing.
     remind: async (
       dueAt: number,
       timeZone: string,
@@ -3074,7 +3075,12 @@ export function useDraftReminder(draft: string, connection: string) {
       let set: SendReminder | undefined = undefined;
       try {
         const saved = await save();
-        if (saved !== undefined) {
+        const state = store.getSnapshot();
+        if (
+          saved !== undefined &&
+          state.kind === 'ready' &&
+          draftOf(state, saved) !== undefined
+        ) {
           const next = { draft: saved, dueAt, timeZone };
           if (await sendReminders.remind(profile, next)) {
             set = { ...next, profile };
