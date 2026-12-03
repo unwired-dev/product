@@ -946,6 +946,23 @@ open and the search field focused, typing ee and Delete leaves e in the field an
 the message open. Other windows and actions the reader does not offer are covered
 by Jest.
 
+## Mac All Inboxes and Search shortcuts journey
+
+The `testAllInboxesAndSearchShortcuts` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3437](https://github.com/unwired-dev/product/issues/3437)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testAllInboxesAndSearchShortcuts
+```
+
+After Sent is chosen in the sidebar, Command-1 selects All Inboxes again.
+Command-F gives the search field keyboard focus, and `jk` typed next lands in
+it. The View menu shows no All Inboxes item.
+
 ## Mac composer signature journey
 
 The `testComposerSignature` journey and its `Dark` variant use the same

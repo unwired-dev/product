@@ -201,6 +201,8 @@ Inbox window does.
 | E                                      | Archive the open message                            |
 | Delete                                 | Delete the open message                             |
 | Shift-L                                | Pin or unpin the open message's Thread              |
+| Command-F                              | Focus the Inbox's search field                      |
+| Command-1                              | Show All Inboxes in the Inbox                       |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -255,6 +257,13 @@ text view or web view (a formatted message body or the Draft editor page),
 which keep the keys for typing. Their Edit menu items are hidden, as the
 approved menu frames draw none; the Keyboard Shortcuts sheet will list them
 ([#3444](https://github.com/unwired-dev/product/issues/3444)).
+Command-1 shows All Inboxes in the key Inbox window, as its sidebar row does,
+even when Favorites is collapsed. Command-F focuses the key Inbox window's search field, as the Command
+Palette's Search Mail command does: a Draft that hides the field reveals it
+first, and it does nothing until the Inbox can search. Both work only in an
+Inbox window with no open sheet. Their Edit and View menu items are hidden, as
+the approved menu frames draw neither; the Keyboard Shortcuts sheet will list
+them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.

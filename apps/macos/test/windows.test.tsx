@@ -56,6 +56,7 @@ import {
   ScrollView,
   Settings,
   StyleSheet,
+  TextInput,
   TurboModuleRegistry,
   View,
 } from 'react-native';
@@ -1707,6 +1708,63 @@ describe('mac window selection with the shared mock mailbox', () => {
       nativeEvent: { collapsed: false },
     });
     expect(app.getByRole('button', { name: 'Hide Sidebar' })).toBeVisible();
+  });
+
+  it('shows All Inboxes and focuses the search field from the menu bar, in its own window only', async () => {
+    expect.hasAssertions();
+    const app = await render(
+      <Windows
+        first
+        second
+      />,
+    );
+    const first = within(await app.findByTestId('inbox-window-first'));
+    const second = within(await app.findByTestId('inbox-window-second'));
+    const choose = async (event: 'allInboxes' | 'search', window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit(event, { window: `inbox-window-${window}` });
+        await Promise.resolve();
+      });
+    };
+    const allInboxes = (window: typeof first) =>
+      window.getByRole('button', { name: 'All Inboxes' });
+    await fireEvent.press(
+      await first.findByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    await fireEvent.press(
+      await second.findByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    expect(allInboxes(first)).not.toBeSelected();
+    // View › All Inboxes, Command-1, selects it in the window it was chosen in, as its row does.
+    await choose('allInboxes', 'first');
+    expect(allInboxes(first)).toBeSelected();
+    expect(allInboxes(second)).not.toBeSelected();
+    // Edit › Search, Command-F, focuses that window's search field, told apart by its query.
+    await fireEvent.changeText(
+      first.getByLabelText('Search senders and subjects'),
+      'first',
+    );
+    await fireEvent.changeText(
+      second.getByLabelText('Search senders and subjects'),
+      'second',
+    );
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    // The queries of the search fields given focus.
+    const focused = () =>
+      focus.mock.contexts
+        .filter(
+          (input: TextInput) =>
+            input.props.accessibilityLabel === 'Search senders and subjects',
+        )
+        .map((input: TextInput) => input.props.value);
+    try {
+      await choose('search', 'other');
+      expect(focused()).toStrictEqual([]);
+      await choose('search', 'second');
+      expect(focused()).toStrictEqual(['second']);
+    } finally {
+      focus.mockRestore();
+    }
   });
 
   it('shows saved search matches with the default row preview and result count', async () => {
