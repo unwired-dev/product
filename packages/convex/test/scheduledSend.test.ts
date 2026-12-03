@@ -430,47 +430,63 @@ describe('scheduled Send admission', () => {
     }
   });
 
-  it('clears a rejected token and stops retrying when every device fails permanently', async () => {
-    expect.assertions(3);
-    const errors = vi.spyOn(console, 'error').mockReturnValue();
-    const { asUser, device, schedule, t } = await claimFixture();
-    await asUser.mutation(api.pushRelay.registerDevice, {
-      apnsEnvironment: 'sandbox',
+  it.each([
+    {
+      apnsToken: undefined,
+      reason: 'BadDeviceToken',
+      retried: false,
+    },
+    {
       apnsToken: apnsToken('scheduled-send-token'),
-      trustedDeviceId: device.trustedDeviceId,
-    });
-    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    vi.stubEnv('APNS_KEY_ID', 'key-id');
-    vi.stubEnv('APNS_TEAM_ID', 'team-id');
-    vi.stubEnv(
-      'APNS_PRIVATE_KEY',
-      privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-    );
-    vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
-    apnsResponse.body = '{"reason":"BadDeviceToken"}';
-    apnsResponse.status = 400;
-    try {
-      await t.action(internal.apns.deliverScheduledSendWakeup, {
-        revision: 1,
-        scheduleDocumentId: schedule._id,
+      reason: 'IdleTimeout',
+      retried: true,
+    },
+  ])(
+    'retries a wakeup refused with APNs 400 $reason only while the token may still be valid',
+    async (rejection) => {
+      expect.assertions(3);
+      const errors = vi.spyOn(console, 'error').mockReturnValue();
+      const { asUser, device, schedule, t } = await claimFixture();
+      await asUser.mutation(api.pushRelay.registerDevice, {
+        apnsEnvironment: 'sandbox',
+        apnsToken: apnsToken('scheduled-send-token'),
+        trustedDeviceId: device.trustedDeviceId,
       });
-      const [stopped, rejectedDevice] = await t.run(async (ctx) =>
-        Promise.all([
-          ctx.db.get('scheduledSends', schedule._id),
-          ctx.db.get('trustedDevices', device.trustedDeviceId),
-        ]),
+      const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      vi.stubEnv('APNS_KEY_ID', 'key-id');
+      vi.stubEnv('APNS_TEAM_ID', 'team-id');
+      vi.stubEnv(
+        'APNS_PRIVATE_KEY',
+        privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
       );
+      vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+      apnsResponse.body = JSON.stringify({ reason: rejection.reason });
+      apnsResponse.status = 400;
+      try {
+        await t.action(internal.apns.deliverScheduledSendWakeup, {
+          revision: 1,
+          scheduleDocumentId: schedule._id,
+        });
+        const [attempted, rejectedDevice] = await t.run(async (ctx) =>
+          Promise.all([
+            ctx.db.get('scheduledSends', schedule._id),
+            ctx.db.get('trustedDevices', device.trustedDeviceId),
+          ]),
+        );
 
-      expect(stopped?.state).toBe('active');
-      expect(stopped?.scheduledFunctionId).toBeUndefined();
-      expect(rejectedDevice?.apnsToken).toBeUndefined();
-    } finally {
-      apnsResponse.body = '';
-      apnsResponse.status = 500;
-      vi.unstubAllEnvs();
-      errors.mockRestore();
-    }
-  });
+        expect(attempted?.state).toBe('active');
+        expect(attempted?.scheduledFunctionId !== undefined).toBe(
+          rejection.retried,
+        );
+        expect(rejectedDevice?.apnsToken).toBe(rejection.apnsToken);
+      } finally {
+        apnsResponse.body = '';
+        apnsResponse.status = 500;
+        vi.unstubAllEnvs();
+        errors.mockRestore();
+      }
+    },
+  );
 
   it('stops wakeup pagination at the requested device limit', async () => {
     expect.assertions(4);

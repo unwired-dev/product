@@ -1590,7 +1590,7 @@ The relay accepts an APNs token of 1 to 256 hexadecimal digits, the form the
 hosts send, and stores it lowercase. It clears a device's route when APNs
 answers `410`, or `400` with `BadDeviceToken` or `DeviceTokenNotForTopic`. A
 Scheduled Send wake that reached no device is retried every minute until its
-deadline, unless APNs refused it permanently for every device it tried.
+deadline, unless APNs rejected the token of every device it tried.
 
 A newly received or rotated APNs token registers as soon as it arrives after
 account restoration, including when restoration finished before the first token

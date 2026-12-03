@@ -623,7 +623,8 @@ export const deliverScheduledSendWakeup = internalAction({
             delivered ||= deliveryResults.value.some(Result.isSuccess);
             retryableFailure ||= deliveryResults.value.some(
               (result) =>
-                Result.isFailure(result) && !isPermanentApnsFailure(result),
+                Result.isFailure(result) &&
+                !isStaleTokenFailure(result.failure),
             );
           }
           if (page.isDone || page.nextCursor === null) {
@@ -631,7 +632,7 @@ export const deliverScheduledSendWakeup = internalAction({
           }
           cursor = page.nextCursor;
         }
-        // Devices that failed permanently are not retried; another wakeup cannot reach them.
+        // Devices whose token APNs rejected are cleared; another wakeup cannot reach them.
         if (!delivered && retryableFailure) {
           yield* retryWakeup;
         }
