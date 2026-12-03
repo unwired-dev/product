@@ -86,11 +86,12 @@ const styles = StyleSheet.create({
   },
 });
 
-// Takes the `mailto:` link AppKit opened the window for, once: the window's first New Message holds
-// its recipients, subject and body.
-export const MailLinkContext = createContext<() => Promise<string | undefined>>(
-  () => Promise.resolve(undefined),
-);
+// The `mailto:` link AppKit opened the window for: `take` returns it once, for the window's first
+// New Message to hold its recipients, subject and body; `waiting` until then.
+export const MailLinkContext = createContext<{
+  readonly take: () => Promise<string | undefined>;
+  readonly waiting: boolean;
+}>({ take: () => Promise.resolve(undefined), waiting: false });
 
 // File › New Message, Command-N, chosen in this window runs `compose`.
 function NewMessageMenuCommand({ compose }: { readonly compose: () => void }) {
@@ -115,17 +116,19 @@ function NewMessageButton({
   const state = useDrafts();
   const navigation = useComposerNavigation();
   const windowProfile = useProfile();
-  const takeLink = use(MailLinkContext);
+  const mailLink = use(MailLinkContext);
   const creating = useRef(false);
   const [creatingShown, setCreatingShown] = useState(false);
   if (account === undefined || state.kind === 'closed') {
     return null;
   }
-  // One shown mailbox sends only from itself; the unified Inbox sends from the window Profile's
-  // Default Sending Identity, or its first usable mailbox.
+  // One shown mailbox sends only from itself; the unified Inbox, and a waiting link's Draft whichever
+  // mailbox the window shows, send from the window Profile's Default Sending Identity, or its first
+  // usable mailbox.
+  const profileSender = newMessageSender(account.mailboxes, windowProfile);
   const sender =
-    scope === undefined
-      ? newMessageSender(account.mailboxes, windowProfile)
+    scope === undefined || (mailLink.waiting && profileSender !== undefined)
+      ? profileSender
       : sendingMailboxes(
           account.mailboxes,
           profileOf(scope, account.mailboxes),
@@ -140,14 +143,10 @@ function NewMessageButton({
     setCreatingShown(true);
     let id: string | undefined = undefined;
     try {
-      const link = await takeLink();
+      const link = await mailLink.take();
       id = await navigation.create(
         store,
-        // A link's Draft sends from the Startup Profile's Default Sending Identity, whichever
-        // mailbox the window shows.
-        link === undefined
-          ? sender
-          : (newMessageSender(account.mailboxes, windowProfile) ?? sender),
+        link === undefined ? sender : (profileSender ?? sender),
         link === undefined
           ? undefined
           : {

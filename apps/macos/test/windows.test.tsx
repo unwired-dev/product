@@ -51,6 +51,8 @@ import {
   within,
   waitFor,
 } from '@testing-library/react-native';
+import * as Predicate from 'effect/Predicate';
+import * as Struct from 'effect/Struct';
 import {
   AccessibilityInfo,
   Alert,
@@ -4727,19 +4729,68 @@ describe('mac windows of different Mail Profiles', () => {
     }
   });
 
+  // The saved registration with the `id` connection saved without SMTP, as a receive-only one.
+  const withoutSmtp = (saved: unknown, id: string) =>
+    Predicate.hasProperty(saved, 'mailboxes') && Array.isArray(saved.mailboxes)
+      ? {
+          ...saved,
+          mailboxes: saved.mailboxes.map(
+            (mailbox: Readonly<{ id: string; smtp?: unknown }>) =>
+              mailbox.id === id ? Struct.omit(mailbox, ['smtp']) : mailbox,
+          ),
+        }
+      : saved;
+
   it('starts a Draft from a mailto link in a new window of the Startup Profile (#3438)', async () => {
     expect.hasAssertions();
-    const { vault, work } = await createTwoProfileRegistration();
+    const {
+      vault,
+      work,
+      imap,
+      registration: previous,
+    } = await createTwoProfileRegistration();
+    await previous.connectImap({
+      address: 'imap@example.invalid',
+      host: 'imap.example.invalid',
+      port: 993,
+      username: 'imap',
+      password: imap.password,
+      smtp: {
+        host: 'smtp.example.invalid',
+        port: 465,
+        security: 'tls',
+        username: 'imap',
+      },
+    });
+    const receiveOnly = mailboxesOf(previous.getSnapshot().snapshot).find(
+      ({ address }) => address === 'imap@example.invalid',
+    )?.id;
+    ok(receiveOnly !== undefined);
+    await previous.moveMailbox(receiveOnly, work);
+    // The Work Profile's IMAP connection was saved without SMTP, so it only receives.
     const store = createRegistration({
       ...vault,
-      registration: () => vault.registration(),
+      registration: async () =>
+        withoutSmtp(await vault.registration(), receiveOnly),
     });
     await store.restore();
     const { snapshot } = store.getSnapshot();
     ok(snapshot.kind !== 'signed-out');
     const owner = snapshot.productAccountId;
+    const backend = createSyntheticDrafts(() => owner).native;
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold Drafts loading while an Inbox is selected.
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const drafts = createDrafts(
-      createSyntheticDrafts(() => owner).native,
+      {
+        ...backend,
+        openDrafts: async () => {
+          await hold;
+          return backend.openDrafts();
+        },
+      },
       store,
     );
     const registrationModule = jest.requireMock<{
@@ -4748,8 +4799,25 @@ describe('mac windows of different Mail Profiles', () => {
     }>('../src/registration.ts');
     jest.replaceProperty(registrationModule, 'registration', store);
     jest.replaceProperty(registrationModule, 'drafts', drafts);
-    const inbox = createInboxStore(createSyntheticGmail().native);
-    showMailboxes(singleMailbox(inbox, alex));
+    // The Work Profile's window lists the receive-only connection.
+    const list = singleMailbox(
+      createInboxStore(createSyntheticGmail().native),
+      receiveOnly,
+    );
+    let listed = list.getSnapshot();
+    let shown = listed.map((each) => ({ ...each, profile: work }));
+    showMailboxes({
+      ...list,
+      getSnapshot: () => {
+        const next = list.getSnapshot();
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- A stable snapshot until the Inbox changes.
+        if (next !== listed) {
+          listed = next;
+          shown = next.map((each) => ({ ...each, profile: work }));
+        }
+        return shown;
+      },
+    });
     const nativeRegistration = TurboModuleRegistry.getEnforcing<
       TurboModule & { preference: (key: string) => Promise<unknown> }
     >('UnwiredRegistration');
@@ -4769,6 +4837,14 @@ describe('mac windows of different Mail Profiles', () => {
           mailLink
         />,
       );
+      // Selecting the receive-only Inbox while Drafts load does not keep the link waiting.
+      await fireEvent.press(
+        await app.findByRole('button', { name: `Inbox. In ${receiveOnly}` }),
+      );
+      await act(async () => {
+        release();
+        await drafts.load();
+      });
       // The Startup Profile's Default Sending Identity sends it, changeable in From.
       await expect(
         app.findByRole('button', { name: 'Send from other@example.invalid' }),

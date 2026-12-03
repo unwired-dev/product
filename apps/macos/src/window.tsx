@@ -863,9 +863,11 @@ export function InboxWindow({
     mailLink === true ? { owner: accountOwner() } : undefined,
   );
   // Taking the link also removes AppKit's copy, so a dropped link is gone from memory too.
+  const [linkWaiting, setLinkWaiting] = useState(mailLink === true);
   const takeLink = useCallback(async () => {
     const waiting = waitingLink.current;
     waitingLink.current = undefined;
+    setLinkWaiting(false);
     return waiting === undefined
       ? undefined
       : ((await windowHost()?.takeMailLink(`inbox-window-${windowId}`)) ??
@@ -898,7 +900,7 @@ export function InboxWindow({
       pending={
         newMessage === true || mailLink === true ? 'newMessage' : undefined
       }>
-      <MailLinkContext value={takeLink}>
+      <MailLinkContext value={{ take: takeLink, waiting: linkWaiting }}>
         <RegistrationGate>
           <ProfileWindow
             windowId={windowId}
