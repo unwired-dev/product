@@ -2211,6 +2211,7 @@ describe('the Tiptap evaluation page', () => {
     page.command({ type: 'undo' });
     const undone = widths();
     page.command({ type: 'redo' });
+    const redone = widths();
     page.command({ type: 'resize', id: photo.id, width: null });
     const original = widths();
     const after = images();
@@ -2218,12 +2219,14 @@ describe('the Tiptap evaluation page', () => {
       opened,
       resized,
       undone,
+      redone,
       original,
       same: after.every((image, index) => image === before[index]),
     }).toStrictEqual({
       opened: ['640', null],
       resized: ['1024', '1024'],
       undone: ['640', null],
+      redone: ['1024', '1024'],
       original: [null, null],
       same: true,
     });
