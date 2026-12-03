@@ -402,13 +402,28 @@ async function signInLinkResponse(
   }
 }
 
-function hasValidVerificationToken(request: Request): boolean {
+// Equal-length digests compared without an early exit hide where a guessed token diverges.
+async function hasValidVerificationToken(request: Request): Promise<boolean> {
   const verificationToken = env.GMAIL_PUSH_VERIFICATION_TOKEN;
   const requestToken = new URL(request.url).searchParams.get('token');
+  if (
+    verificationToken === undefined ||
+    verificationToken.length === 0 ||
+    requestToken === null
+  ) {
+    return false;
+  }
+  const [expected, actual] = await Promise.all([
+    sha256(verificationToken),
+    sha256(requestToken),
+  ]);
   return (
-    verificationToken !== undefined &&
-    verificationToken.length > 0 &&
-    requestToken === verificationToken
+    expected.reduce(
+      (difference, byte, index) =>
+        // oxlint-disable-next-line no-bitwise -- XOR and OR compare bytes without value-dependent branches.
+        difference | (byte ^ (actual[index] ?? 0)),
+      0,
+    ) === 0
   );
 }
 
@@ -428,12 +443,14 @@ function microsoftGraphNotifications(
   );
 }
 
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(value),
+async function sha256(value: string): Promise<Uint8Array> {
+  return new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)),
   );
-  return [...new Uint8Array(digest)]
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  return [...(await sha256(value))]
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
 }
@@ -498,7 +515,7 @@ http.route({
   path: '/gmail/push',
   method: 'POST',
   handler: httpAction(async (ctx, request) => {
-    if (!hasValidVerificationToken(request)) {
+    if (!(await hasValidVerificationToken(request))) {
       return new Response('Unauthorized', { status: 401 });
     }
 
