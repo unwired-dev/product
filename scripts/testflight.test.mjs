@@ -318,6 +318,15 @@ for (const [scenario, platform, expected, workflowRevision] of [
           ]) {
             cpSync(path.join(root, 'scripts', name), path.join(tools, name));
           }
+          // Live App Store Connect keys are loaded: notes run from the tools copy.
+          cpSync(
+            path.join(checkout, 'scripts/testflight-notes.rb'),
+            path.join(tools, 'testflight-notes.rb'),
+          );
+          writeFileSync(
+            path.join(checkout, 'scripts/testflight-notes.rb'),
+            'exit 98\n',
+          );
           // The wrapper is covered separately; exercise the workflow's actual upload command.
           writeFileSync(path.join(tools, 'testflight-signing.zsh'), '"$@"\n');
           writeFileSync(

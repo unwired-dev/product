@@ -361,7 +361,9 @@ protected release check. The tool never invokes vendor commands automatically.
 Use PostHog CLI 0.18.10 from revision
 e519ba6304903b31e5e3d74c6d1a5fe9a96c745e. Published CLI binaries contain their
 own telemetry, so build the pinned source in Release with POSTHOG_API_TOKEN absent
-and a fresh target directory. `scripts/build-posthog-cli.zsh` is that recipe:
+and a fresh target directory. `scripts/build-posthog-cli.zsh` is that recipe; it
+first installs Rust 1.100.0 into its temporary directory with rustup-init 1.29.3,
+checked against a pinned SHA-256:
 
 ```sh
 cli_source=$(mktemp -d)/posthog
@@ -383,8 +385,9 @@ Keep these credentials out of app bundles. Do not force replacement of a
 conflicting release's symbols. Confirm a synthetic JS error and native crash
 resolve to the expected source before rollout.
 
-The TestFlight workflow builds this CLI on the macOS runner, caches the binary
-by that revision, and runs the manifest commands after each signed iOS and Mac
+The TestFlight workflow builds this CLI on the macOS runner in a job without
+secrets, caches the binary by that revision, hands it to the upload jobs as a
+workflow artifact, and runs the manifest commands after each signed iOS and Mac
 upload. iPhone and iPad share the iOS archive. `POSTHOG_CLI_API_KEY` is the
 `testflight` environment secret; the project id and host are that environment's
 variables. A missing key, a missing project id, or a host other than

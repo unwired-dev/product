@@ -130,6 +130,15 @@ jobs:
         with:
           path: ~/.cache/unwired-posthog-cli
           key: posthog-cli-0.18.10-e519ba6304903b31e5e3d74c6d1a5fe9a96c745e-${{ runner.os }}-${{ runner.arch }}
+      # The upload jobs take this binary and never build or restore it themselves.
+      - name: Hand the PostHog CLI to the upload jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: posthog-cli
+          path: ~/.cache/unwired-posthog-cli/posthog-cli
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   upload:
     name: Upload ${{ matrix.host }}
@@ -212,23 +221,15 @@ jobs:
           export TESTFLIGHT_SOURCE_ROOT="$PWD"
           zsh artifacts/testflight/signing-tools/scripts/testflight-signing.zsh zsh artifacts/testflight/signing-tools/scripts/testflight.zsh "$HOST"
       # Notes can fail after the build is already on App Store Connect. Still upload symbols.
-      - name: Restore pinned PostHog CLI
+      - name: Take the PostHog CLI from its build job
         if: ${{ !cancelled() }}
-        id: posthog-cli-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ~/.cache/unwired-posthog-cli
-          key: posthog-cli-0.18.10-e519ba6304903b31e5e3d74c6d1a5fe9a96c745e-${{ runner.os }}-${{ runner.arch }}
-      - name: Build pinned PostHog CLI
-        if: ${{ !cancelled() && steps.posthog-cli-cache.outputs.cache-hit != 'true' }}
-        run: zsh artifacts/testflight/signing-tools/scripts/build-posthog-cli.zsh "$HOME/.cache/unwired-posthog-cli/posthog-cli"
-      - name: Save pinned PostHog CLI
-        if: ${{ !cancelled() && steps.posthog-cli-cache.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/unwired-posthog-cli
-          key: posthog-cli-0.18.10-e519ba6304903b31e5e3d74c6d1a5fe9a96c745e-${{ runner.os }}-${{ runner.arch }}
+          name: posthog-cli
+          path: ${{ runner.temp }}/posthog-cli
+      - name: Make the PostHog CLI executable
+        if: ${{ !cancelled() }}
+        run: chmod 755 "$RUNNER_TEMP/posthog-cli/posthog-cli"
       - name: Upload Hermes source maps and dSYMs
         if: ${{ !cancelled() }}
         env:
@@ -241,7 +242,7 @@ jobs:
           node artifacts/testflight/signing-tools/scripts/upload-release-symbols.mjs \
             --platform "$HOST" \
             --evidence-path "$RUNNER_TEMP/current-testflight-evidence" \
-            --cli "$HOME/.cache/unwired-posthog-cli/posthog-cli"
+            --cli "$RUNNER_TEMP/posthog-cli/posthog-cli"
       - name: Upload build status
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
