@@ -83,6 +83,7 @@ import {
   labelsOf,
   offeredViews,
   relabel,
+  undoOf,
 } from './gmail-actions.ts';
 import { createHistoryReveals } from './gmail-history-reveals.ts';
 import {
@@ -238,6 +239,9 @@ export type OrganizeNotice = Readonly<
   {
     action: GmailAction;
     message: GmailMessage;
+    // Every message of a change made to several at once, in the order given; `message` is the
+    // first.
+    batch?: readonly GmailMessage[];
     // The change is itself an Undo, which offers none.
     undoing?: true;
   } & ({ kind: 'done' | 'rejected' } | { kind: 'unsaved'; count: number })
@@ -4116,53 +4120,61 @@ export function createInboxStore(
       sameMailbox(source.scope, shown.scope)
     );
   };
-  // Shows the change at once, saves it with the cache and sends it to Gmail in order. Without a
-  // verified open mailbox nothing could be saved, so nothing changes. A quiet change, as opening
-  // marks mail read, keeps the latest notice and its Undo.
+  // Shows the changes at once, saves them with the cache and sends them to Gmail in order, each its
+  // own pending action. Unless every one could be saved for a message of the verified open mailbox,
+  // nothing changes. A quiet change, as opening marks mail read, keeps the latest notice and its
+  // Undo; several changes made at once share one notice.
   const organize = (
-    message: GmailMessage,
-    action: GmailAction,
+    changes: ReadonlyArray<
+      Readonly<{ message: GmailMessage; action: GmailAction }>
+    >,
     {
       label,
       quiet = false,
       undoing,
     }: Readonly<{ label?: GmailLabel; quiet?: boolean; undoing?: true }> = {},
   ) => {
+    const [first] = changes;
     if (
+      first === undefined ||
       forgotten ||
       shown === undefined ||
       !shown.organize ||
-      !offered(message, action)
+      !changes.every(
+        ({ message, action }) =>
+          offered(message, action) && ownsMessage(message),
+      )
     ) {
       return Promise.resolve();
     }
-    if (!ownsMessage(message)) {
-      return Promise.resolve();
-    }
     const requestedFor = ownership;
-    const request = {
-      scope: shown.scope,
+    const { scope } = shown;
+    const requests = changes.map(({ message, action }) => ({
+      scope,
       pending: { action, message, ...(quiet ? { quiet: true as const } : {}) },
       ...(label === undefined ? {} : { label }),
-    };
-    queued.push(request);
+    }));
+    queued.push(...requests);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
       notice = {
         kind: 'done',
-        action,
-        message,
+        action: first.action,
+        message: first.message,
+        ...(changes.length > 1
+          ? { batch: changes.map(({ message }) => message) }
+          : {}),
         ...(undoing === undefined ? {} : { undoing }),
       };
     }
     publish(render());
-    // Resolves false when the change rolled back unsaved.
+    // Resolves false when a change rolled back unsaved.
     return runLogged(persistence.withPermit(save)).then(async (saved) => {
       // During a usage limit's pause the saved change waits for the next synchronization.
       if (saved && requestedFor === ownership && pause === undefined) {
         await load();
       }
-      return !rolledBack.has(request);
+      return !requests.some((request) => rolledBack.has(request));
     });
   };
 
@@ -4208,7 +4220,7 @@ export function createInboxStore(
     ) {
       return false;
     }
-    await organize(message, gmailAction.label(created.value.id), {
+    await organize([{ message, action: gmailAction.label(created.value.id) }], {
       label: created.value,
     });
     return true;
@@ -4330,7 +4342,32 @@ export function createInboxStore(
       action: GmailAction,
       options?: Readonly<{ quiet?: boolean; undoing?: true }>,
     ) => {
-      await organize(message, action, options);
+      await organize([{ message, action }], options);
+    },
+    // Makes one change to several messages at once, in the given order, with one notice and one
+    // Undo. Unless the change can be made to every one, none is made.
+    organizeAll: async (
+      messages: readonly GmailMessage[],
+      action: GmailAction,
+    ) => {
+      await organize(messages.map((message) => ({ message, action })));
+    },
+    // Reverses the latest notice's change, for each of its messages, as one change that offers no
+    // Undo of its own.
+    undo: async () => {
+      const done = notice;
+      if (done === undefined) {
+        return;
+      }
+      const changes = [];
+      for (const message of done.batch ?? [done.message]) {
+        const action = undoOf({ ...done, message });
+        if (action === undefined) {
+          return;
+        }
+        changes.push({ message, action });
+      }
+      await organize(changes, { undoing: true });
     },
     // Marks a message the person opened as read, as Mark as Read does, without announcing it.
     // Another reader of the same message may have asked already, so it checks the changes the
@@ -4352,7 +4389,7 @@ export function createInboxStore(
           ),
         )
         .includes('UNREAD')
-        ? organize(message, gmailAction.read, { quiet: true })
+        ? organize([{ message, action: gmailAction.read }], { quiet: true })
         : Promise.resolve(),
     createLabel,
     // The body of a listed message, once readMessage has asked for it.

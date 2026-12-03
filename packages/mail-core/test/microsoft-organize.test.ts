@@ -408,6 +408,27 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(message(inbox, target).labels).toStrictEqual(['INBOX', 'UNREAD']);
   });
 
+  it('moves several messages to Archive as one change and returns them all on one Undo', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ messages: 3 });
+    const inbox = await opened(graph);
+    const [first = '', second = '', kept = ''] = ids(inbox);
+    const batch = [first, second].map((id) => message(inbox, id));
+    // Graph cannot star mail, so a batch star changes nothing.
+    await inbox.organizeAll(batch, gmailAction.star);
+    expect(ready(inbox.getSnapshot()).notice).toBeUndefined();
+    await inbox.organizeAll(batch, gmailAction.archive);
+    expect(ids(inbox)).toStrictEqual([kept]);
+    await inbox.undo();
+    expect(ids(inbox)).toStrictEqual([first, second, kept]);
+    expect(graph.modifies).toStrictEqual([
+      { message: first, folder: 'archive' },
+      { message: second, folder: 'archive' },
+      { message: first, folder: 'inbox' },
+      { message: second, folder: 'inbox' },
+    ]);
+  });
+
   it('assigns and removes Outlook categories, keeping those changed in Outlook, through an outage and relaunch', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: 0 });
