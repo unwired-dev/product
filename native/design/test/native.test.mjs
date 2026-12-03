@@ -12,7 +12,7 @@ import * as Schema from 'effect/Schema';
 const design = fileURLToPath(new URL('../', import.meta.url));
 const parseJson = Schema.decodeUnknownSync(Schema.UnknownFromJsonString);
 
-test('a text storage edited off the main thread does not wait for the main queue (#3239)', () => {
+test('a text storage edited off the main thread does not wait for the main queue (#3239) and a removed observer stays quiet (#3400)', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'unwired-text-storage-'));
   const binary = path.join(directory, 'Probe');
   try {
@@ -39,6 +39,8 @@ test('a text storage edited off the main thread does not wait for the main queue
         waited: false,
         mainRuns: 2,
         otherRuns: 0,
+        // A call still queued when its observer is removed never runs (#3400).
+        runsAfterRemoval: 0,
       },
     );
   } finally {

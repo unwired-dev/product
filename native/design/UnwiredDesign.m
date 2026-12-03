@@ -358,13 +358,20 @@ typedef UIView UnwiredPlatformView;
 // Light, #6A6E78 Dark, as packages/mail-core/src/theme.ts sets it) and write its label in
 // accent/on-fill, white in both appearances; the other labels take text/primary, black or white at
 // 85%. All keep the system font. SwiftUI and Expo UI set no label colour, and Expo UI's fill lands a
-// frame after the control appears, so all three are set here, before any control enters a window.
-// Delete it once Expo UI sets them.
+// frame after the control appears, so all three are set here once UIKit has launched, before React
+// Native renders any control. Delete it once Expo UI sets them.
 @interface UnwiredSegmentedControlAppearance : NSObject
 @end
 
 @implementation UnwiredSegmentedControlAppearance
 + (void)load
+{
+  [NSNotificationCenter.defaultCenter addObserver:self
+                                         selector:@selector(apply)
+                                             name:UIApplicationDidFinishLaunchingNotification
+                                           object:nil];
+}
++ (void)apply
 {
   UISegmentedControl *control = UISegmentedControl.appearance;
   control.selectedSegmentTintColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
@@ -388,6 +395,8 @@ typedef UIView UnwiredPlatformView;
 @property (nonatomic, strong) UIView *content;
 @end
 
+static void *UnwiredBarTitleContentBounds = &UnwiredBarTitleContentBounds;
+
 @implementation UnwiredBarTitleView
 - (instancetype)initWithFrame:(CGRect)frame
 {
@@ -396,14 +405,14 @@ typedef UIView UnwiredPlatformView;
   }
   return self;
 }
-- (void)dealloc { [_content removeObserver:self forKeyPath:@"bounds"]; }
+- (void)dealloc { [_content removeObserver:self forKeyPath:@"bounds" context:UnwiredBarTitleContentBounds]; }
 - (void)setContent:(UIView *)content
 {
-  [_content removeObserver:self forKeyPath:@"bounds"];
+  [_content removeObserver:self forKeyPath:@"bounds" context:UnwiredBarTitleContentBounds];
   if (_content.superview == self) [_content removeFromSuperview];
   _content = content;
   if (content != nil) {
-    [content addObserver:self forKeyPath:@"bounds" options:0 context:nil];
+    [content addObserver:self forKeyPath:@"bounds" options:0 context:UnwiredBarTitleContentBounds];
     [self addSubview:content];
   }
   [self invalidateIntrinsicContentSize];
@@ -414,7 +423,11 @@ typedef UIView UnwiredPlatformView;
                         change:(NSDictionary *)change
                        context:(void *)context
 {
-  [self invalidateIntrinsicContentSize];
+  if (context == UnwiredBarTitleContentBounds) {
+    [self invalidateIntrinsicContentSize];
+  } else {
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+  }
 }
 @end
 
