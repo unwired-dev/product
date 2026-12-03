@@ -610,8 +610,9 @@ and body, without recipients or files, as a new template of the Draft's Profile;
 the Draft does not change. A blank name, a body with an Inline Image or a table, or a
 write storage refuses saves nothing, and an alert says why. The composer reads the
 templates when it opens and after it saves one. As on Mac, a read that fails keeps
-the Profile's last list; when there is none, the menu says Templates unavailable
-in place of Insert Template and Try Again reads them again
+the Profile's last list; when there is none, the menu says Templates unavailable,
+on iPad in place of its Insert Template heading and on iPhone at the top of the
+Insert Template… submenu, and Try Again reads them again
 ([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… and the Settings
 pane follow in later #850 slices.
 

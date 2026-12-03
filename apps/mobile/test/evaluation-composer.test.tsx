@@ -92,12 +92,14 @@ const choose = async (
   });
 };
 // Mail Templates stored on this device for the synthetic account.
-function templateStore() {
+function templateStore(readable = () => true) {
   const state = { revision: 0, document: null as string | null };
   return createMailTemplates(
     {
       openMailTemplates: () =>
-        Promise.resolve({ owner: 'synthetic-product-account', ...state }),
+        readable()
+          ? Promise.resolve({ owner: 'synthetic-product-account', ...state })
+          : Promise.reject(new Error('locked')),
       commitMailTemplates: (owner, expectedRevision, document) => {
         Object.assign(state, { revision: expectedRevision + 1, document });
         return Promise.resolve({ owner, revision: state.revision });
@@ -1408,6 +1410,48 @@ describe('the Tiptap evaluation composer', () => {
       ]);
     },
   );
+
+  it('offers Try Again for templates it cannot read, even while the selection is in a table', async () => {
+    expect.hasAssertions();
+    let readable = true;
+    const templates = templateStore(() => readable);
+    await templates.save(defaultProfile, lease);
+    readable = false;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <ComposerLayoutContext
+        value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          mailTemplates={templates}
+        />
+      </ComposerLayoutContext>,
+    );
+    await press('New Message');
+    const { report } = simulatedPage();
+    await report({ table: true });
+    const save = [['New Template from This Message…', undefined, undefined]];
+    await waitFor(() => {
+      expect(templateGroups()).toStrictEqual([
+        [
+          ['Templates unavailable', undefined, true],
+          ['Try Again', undefined, false],
+        ],
+        save,
+      ]);
+    });
+    readable = true;
+    await chooseTemplateItem('Try Again');
+    await waitFor(() => {
+      expect(templateGroups()).toStrictEqual([
+        [
+          ['Insert Template', undefined, true],
+          ['Lease confirmation', 'Subject: Lease signing on Thursday', true],
+        ],
+        save,
+      ]);
+    });
+  });
 
   it('saves the body the page reported as a template and refuses one with a table', async () => {
     expect.hasAssertions();

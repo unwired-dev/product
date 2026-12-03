@@ -81,11 +81,14 @@ type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
 type Templates = ReturnType<typeof useTemplateItems>;
 
-// The current composer's template rows, unavailable while the page's selection is in a table.
+// The current composer's template rows, unavailable while the page's selection is in a table;
+// Templates unavailable stays a heading and Try Again stays available.
 const templateItems = (templates: Templates, page: PageState) =>
   templates.templates.map((item) => ({
     ...item,
-    disabled: page.table === true,
+    disabled:
+      item.disabled === true ||
+      (page.table === true && item.key.startsWith('template-')),
   }));
 
 // The current composer's Writing tools, on the selection the page reports; unavailable while it is
