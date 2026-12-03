@@ -1573,7 +1573,10 @@ export function Inbox({
             );
           }}
           extraData={rows}
-          keyExtractor={rowKey}
+          // Viewability passes a section in place of its header and footer rows.
+          keyExtractor={(
+            item: Parameters<typeof rowKey>[0] | (typeof placed)[number],
+          ) => ('data' in item ? item.key : rowKey(item))}
           ListHeaderComponent={onCompose === undefined ? null : <DraftList />}
           ListFooterComponent={
             outboxView === undefined ? (

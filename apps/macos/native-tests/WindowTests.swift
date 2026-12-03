@@ -67,8 +67,9 @@ final class WindowTests: XCTestCase {
       app.typeKey(.escape, modifierFlags: [])
       return enabled
     }
+    // A message row's label ends with its mailbox; the selected sidebar item, All Inboxes, has none.
     let selected = window.buttons.matching(
-      NSPredicate(format: "selected == YES AND label CONTAINS %@", " update "))
+      NSPredicate(format: "selected == YES AND label CONTAINS %@", ". In "))
     func selectedLabel() -> String? {
       waitUntil { selected.count == 1 }
       return selected.firstMatch.label
