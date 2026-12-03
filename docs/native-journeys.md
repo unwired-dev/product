@@ -927,6 +927,23 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac All Inboxes and Search shortcuts journey
+
+The `testAllInboxesAndSearchShortcuts` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3437](https://github.com/unwired-dev/product/issues/3437)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testAllInboxesAndSearchShortcuts
+```
+
+After Sent is chosen in the sidebar, Command-1 selects All Inboxes again.
+Command-F gives the search field keyboard focus, and `jk` typed next lands in
+it. The View menu shows no All Inboxes item.
+
 ## Mac response shortcuts journey
 
 The `testResponseShortcuts` journey uses the same

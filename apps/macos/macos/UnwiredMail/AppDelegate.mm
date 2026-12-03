@@ -511,6 +511,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return UnwiredMessageZoomable(NSApp.mainWindow.identifier) &&
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
   }
+  // All Inboxes and Search are offered in an Inbox window with no open sheet.
+  if (item.action == @selector(showAllInboxes:) || item.action == @selector(searchInbox:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil;
+  }
   if (item.action != @selector(undoOrganizing:)) return YES;
   NSWindow *window = NSApp.keyWindow;
   return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
@@ -544,6 +550,20 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// Command-1, View's hidden All Inboxes, shows All Inboxes in the key Inbox window, as its sidebar
+// row does; its JavaScript listens for the window.
+- (void)showAllInboxes:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredAllInboxes" object:NSApp.keyWindow.identifier];
+}
+
+// Command-F, Edit's hidden Search, focuses the key Inbox window's search field, as the Command
+// Palette's Search command does; its JavaScript listens for the window.
+- (void)searchInbox:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSearch" object:NSApp.keyWindow.identifier];
 }
 
 // View › Zoom In (Command-+ or Command-=), Zoom Out (Command-−) and Actual Size (Command-0) zoom
@@ -744,6 +764,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   [edit addItemWithTitle:UnwiredNativeText(@"copy") action:@selector(copy:) keyEquivalent:@"c"];
   [edit addItemWithTitle:UnwiredNativeText(@"paste") action:@selector(paste:) keyEquivalent:@"v"];
   [edit addItemWithTitle:UnwiredNativeText(@"selectAll") action:@selector(selectAll:) keyEquivalent:@"a"];
+  // Search (Command-F) and View's All Inboxes (Command-1) are hidden: the approved menu frames
+  // draw neither, and the Keyboard Shortcuts sheet (a later #849 slice) lists them.
+  NSMenuItem *search = [edit addItemWithTitle:UnwiredNativeText(@"search") action:@selector(searchInbox:) keyEquivalent:@"f"];
+  search.target = self;
+  search.hidden = YES;
+  search.allowsKeyEquivalentWhenHidden = YES;
 
   NSMenuItem *formatItem = [main addItemWithTitle:UnwiredNativeText(@"format") action:nil keyEquivalent:@""];
   NSMenu *format = [[NSMenu alloc] initWithTitle:UnwiredNativeText(@"format")];
@@ -760,6 +786,10 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   commands.target = self;
   NSMenuItem *refresh = [view addItemWithTitle:UnwiredNativeText(@"refresh") action:@selector(refresh:) keyEquivalent:@"r"];
   refresh.target = self;
+  NSMenuItem *allInboxes = [view addItemWithTitle:UnwiredNativeText(@"allInboxes") action:@selector(showAllInboxes:) keyEquivalent:@"1"];
+  allInboxes.target = self;
+  allInboxes.hidden = YES;
+  allInboxes.allowsKeyEquivalentWhenHidden = YES;
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.
   NSArray<NSArray<NSString *> *> *zooms = @[@[@"zoomIn", @"+", @"in"], @[@"zoomIn", @"=", @"in"],
