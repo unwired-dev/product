@@ -22,6 +22,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { DisplayLines } from './composer-controls.tsx';
 import { ArrowKeys, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
+import { ipad } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import { BannerButton } from './message-body.tsx';
 import { AccountContext } from './registration-gate.tsx';
@@ -124,8 +125,8 @@ export function DraftSignature({
   readonly input: RefObject<TextInputInstance | null>;
   // Whether the caret is in the signature.
   readonly onFocusChange: (focused: boolean) => void;
-  // A hardware keyboard's Tab or Shift-Tab in the signature.
-  readonly onTab: (shift: boolean) => void;
+  // A hardware keyboard's Shift-Tab in the signature, on iPad.
+  readonly onTab: () => void;
   // Command-Z, or Shift-Command-Z as `redo`, in the signature.
   readonly onUndo: (redo: boolean) => void;
 }) {
@@ -191,6 +192,16 @@ export function DraftSignature({
     offered,
   );
   // fallow-ignore-end code-duplication
+  // Deleting the signature's last character removes its focused field, which may never blur.
+  const signed = draft.signature !== undefined;
+  useEffect(() => {
+    if (!signed) {
+      return undefined;
+    }
+    return () => {
+      onFocusChange(false);
+    };
+  }, [signed, onFocusChange]);
   if (!shown) {
     return null;
   }
@@ -219,7 +230,7 @@ export function DraftSignature({
             </Text>
           </View>
           <ArrowKeys
-            tabs
+            tabs={ipad && 'back'}
             onTab={onTab}
             onUndo={onUndo}>
             <TextInput

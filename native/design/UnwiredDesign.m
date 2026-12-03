@@ -1833,7 +1833,8 @@ RCT_EXPORT_METHOD(refresh)
 // A hardware keyboard's Up and Down Arrow while `enabled`, ahead of the text view inside, which
 // would move its caret: the iPad body's Recipient Suggestions move their highlight with them. Tab
 // and Shift-Tab while `tabs`, ahead of the text view, which would type a tab: they indent and
-// outdent list items. Escape, or Command-period, while `escape`: it closes the body's Slash
+// outdent list items. Only Tab while `forwardTab`, and only Shift-Tab while `backTab`: they move
+// between the iPad composer's body and its signature. Escape, or Command-period, while `escape`: it closes the body's Slash
 // Command Menu. Command-[ while `back`: it leaves an iPad Settings detail, which takes the keys once
 // its text field stops editing. Down Arrow from the last line of the text view inside while `down`:
 // it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
@@ -1841,6 +1842,8 @@ RCT_EXPORT_METHOD(refresh)
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
+@property (nonatomic) BOOL forwardTab;
+@property (nonatomic) BOOL backTab;
 @property (nonatomic) BOOL escape;
 @property (nonatomic, copy) RCTDirectEventBlock onArrow;
 @property (nonatomic, copy) RCTDirectEventBlock onTab;
@@ -1937,12 +1940,13 @@ static UITextView *UnwiredEditingTextView(UIView *view)
       [commands addObject:command];
     }
   }
-  if (self.tabs) {
-    for (NSNumber *flags in @[@0, @(UIKeyModifierShift)]) {
-      UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"\t" modifierFlags:flags.integerValue action:@selector(tab:)];
-      command.wantsPriorityOverSystemBehavior = YES;
-      [commands addObject:command];
-    }
+  NSMutableArray<NSNumber *> *tabFlags = [NSMutableArray array];
+  if (self.tabs || self.forwardTab) [tabFlags addObject:@0];
+  if (self.tabs || self.backTab) [tabFlags addObject:@(UIKeyModifierShift)];
+  for (NSNumber *flags in tabFlags) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"\t" modifierFlags:flags.integerValue action:@selector(tab:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
   }
   if (self.escape) {
     UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(escapeKey:)];
@@ -2020,6 +2024,8 @@ RCT_EXPORT_MODULE(UnwiredArrowKeys)
 RCT_EXPORT_VIEW_PROPERTY(enabled, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onArrow, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(tabs, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(forwardTab, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(backTab, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onTab, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(escape, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onEscape, RCTDirectEventBlock)

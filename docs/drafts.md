@@ -532,9 +532,9 @@ Signature, and Keep Edited Signature; it closes once answered and is not raised
 by later signature edits. When the From identity's signature cannot be read and
 the Draft has none, a warning with Try Again stands where the signature would
 be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
-signature once it reads, and Send stays available. With a hardware keyboard, Tab
-outside a list and Down Arrow from the body's last line move into the signature,
-and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
+signature once it reads, and Send stays available. With a hardware keyboard,
+Down Arrow from the body's last line moves into the signature; on Mac and iPad,
+Tab outside a list does too, and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
 unavailable while it has the caret.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a

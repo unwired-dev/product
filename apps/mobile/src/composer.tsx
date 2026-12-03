@@ -4732,10 +4732,10 @@ const bodyMenuKeys = (
   handleEscape: slash.shown === undefined ? undefined : slash.close,
 });
 
-// A hardware keyboard's Tab and Shift-Tab indent and outdent a list's items, and outside a list Tab
-// moves into the signature, unless Tab chooses a Recipient Suggestion.
+// A hardware keyboard's Tab and Shift-Tab indent and outdent a list's items, and outside a list
+// on iPad Tab moves into the signature, unless Tab chooses a Recipient Suggestion.
 const bodyTabs = (kind: BlockKind, choosing: boolean, signed: boolean) =>
-  !choosing && (isListKind(kind) || signed);
+  !choosing && (isListKind(kind) || (ipad && signed && 'forward'));
 
 // On iPhone the Draft fills the editor's visible area and Subject, To and Cc follow below it: the
 // body, or the space after quoted text, grows until the fields start below the fold, and up to the
@@ -6482,7 +6482,7 @@ function Editor({
               onTab={(shift) => {
                 if (isListKind(kind)) {
                   indent(shift ? 'outdent' : 'indent');
-                } else if (!shift) {
+                } else {
                   signatureInput.current?.focus();
                 }
               }}
@@ -6601,10 +6601,8 @@ function Editor({
               style={sized.signature}
               input={signatureInput}
               onFocusChange={setInSignature}
-              onTab={(shift) => {
-                if (shift) {
-                  bodyInput.current?.focus();
-                }
+              onTab={() => {
+                bodyInput.current?.focus();
               }}
               onUndo={(again) => {
                 travel(again ? redo : undo);

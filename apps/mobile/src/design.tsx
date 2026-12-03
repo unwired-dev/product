@@ -564,6 +564,8 @@ const NativeArrowKeys = requireNativeComponent<
   ViewProps & {
     readonly enabled: boolean;
     readonly tabs: boolean;
+    readonly forwardTab: boolean;
+    readonly backTab: boolean;
     readonly onArrow: (event: NativeSyntheticEvent<{ key: string }>) => void;
     readonly onTab: (event: NativeSyntheticEvent<{ shift: boolean }>) => void;
     readonly escape: boolean;
@@ -608,7 +610,8 @@ export function ArrowKeys({
   readonly onDown?: () => void;
   readonly onUndo?: (redo: boolean) => void;
   readonly contentStyle?: ViewProps['style'];
-  readonly tabs?: boolean;
+  // Both Tab and Shift-Tab, or only one of them.
+  readonly tabs?: boolean | 'forward' | 'back';
   readonly onTab?: (shift: boolean) => void;
   readonly onEscape?: (() => void) | undefined;
 }) {
@@ -616,7 +619,9 @@ export function ArrowKeys({
     <NativeArrowKeys
       {...props}
       enabled={enabled}
-      tabs={tabs && onTab !== undefined}
+      tabs={tabs === true && onTab !== undefined}
+      forwardTab={tabs === 'forward' && onTab !== undefined}
+      backTab={tabs === 'back' && onTab !== undefined}
       escape={onEscape !== undefined}
       handlesReturn={onReturn !== undefined}
       onReturn={onReturn}
