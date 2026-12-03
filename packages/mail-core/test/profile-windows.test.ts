@@ -3,6 +3,7 @@ import { menuState } from '@private-email/mail-core/context-menu';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import {
   createProfileChoices,
+  createWindowPlaces,
   profileMenu,
   profileRefusalText,
   profileRemoval,
@@ -465,4 +466,82 @@ describe('window Profiles', () => {
       startup: undefined,
     });
   });
+
+  it('keeps each window’s place, writing an unchanged one once', async () => {
+    expect.hasAssertions();
+    const { places, stored } = windowPlaceStorage();
+    const folder = {
+      profile: 'work',
+      view: { mailbox: 'imap-1', folder: 'Receipts' },
+      selected: { mailbox: 'imap-1', id: 'Receipts:7:42', folder: 'Receipts' },
+    };
+    const sent = { profile: 'work', view: { unified: 'SENT' as const } };
+    await places.save('account-1', 'first', folder);
+    await places.save('account-1', 'second', sent);
+    await places.save('account-1', 'first', folder);
+    expect(stored.revision).toBe(2);
+    await expect(places.read('account-1', 'first')).resolves.toStrictEqual(
+      folder,
+    );
+    await expect(places.read('account-1', 'second')).resolves.toStrictEqual(
+      sent,
+    );
+    await expect(places.read('account-1', 'third')).resolves.toBeUndefined();
+  });
+
+  it('keeps the places of the 32 windows that saved one last', async () => {
+    expect.hasAssertions();
+    const { places } = windowPlaceStorage();
+    const inbox = { profile: 'work', view: {} };
+    for (const window of Array.from({ length: 32 }, (_, at) => `w${at}`)) {
+      await places.save('account-1', window, inbox);
+    }
+    await places.save('account-1', 'w0', { ...inbox, view: { outbox: true } });
+    await places.save('account-1', 'w32', inbox);
+    await expect(places.read('account-1', 'w0')).resolves.toStrictEqual({
+      ...inbox,
+      view: { outbox: true },
+    });
+    await expect(places.read('account-1', 'w1')).resolves.toBeUndefined();
+  });
+
+  it('reads another account’s or an unreadable place as none, and replaces it', async () => {
+    expect.hasAssertions();
+    const { places, stored } = windowPlaceStorage();
+    const sent = { profile: 'work', view: { unified: 'SENT' as const } };
+    await places.save('account-1', 'first', sent);
+    // Native code answers for the signed-in account, whose places these are not.
+    stored.owner = 'account-2';
+    await expect(places.read('account-1', 'first')).resolves.toBeUndefined();
+    stored.owner = 'account-1';
+    stored.document = JSON.stringify({
+      places: [
+        { window: 'first', place: { profile: 'work', view: { unified: 'X' } } },
+      ],
+    });
+    await expect(places.read('account-1', 'first')).resolves.toBeUndefined();
+    stored.document = 'not JSON';
+    await expect(places.read('account-1', 'first')).resolves.toBeUndefined();
+    await places.save('account-1', 'first', sent);
+    await expect(places.read('account-1', 'first')).resolves.toStrictEqual(
+      sent,
+    );
+  });
 });
+
+// Window places as native code keeps them for the signed-in account `owner`.
+function windowPlaceStorage() {
+  const stored = {
+    owner: 'account-1',
+    revision: 0,
+    document: null as string | null,
+  };
+  const places = createWindowPlaces({
+    openWindowPlaces: async () => ({ ...stored }),
+    commitWindowPlaces: async (owner, expectedRevision, document) => {
+      Object.assign(stored, { revision: expectedRevision + 1, document });
+      return { owner, revision: stored.revision };
+    },
+  });
+  return { places, stored };
+}

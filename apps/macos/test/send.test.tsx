@@ -94,17 +94,23 @@ function device() {
 
 // `listed` is the account's Mailbox Connections, as after one is removed.
 // `profile` is the window's Mail Profile, when it is not the default one.
+// The view a window starts in when nothing restores another.
+const allInboxes: MailboxView = {};
+
 function App({
   sender,
   listed = mailboxesOf(snapshot),
   profile,
+  initialView = allInboxes,
 }: {
   readonly sender: ReturnType<typeof device>;
   readonly listed?: ReturnType<typeof mailboxesOf>;
   readonly profile?: string;
+  // The view a restored window starts in.
+  readonly initialView?: MailboxView;
 }) {
   const [composing, setComposing] = useState<string>();
-  const [view, setView] = useState<MailboxView>({});
+  const [view, setView] = useState<MailboxView>(initialView);
   return (
     <CommandPaletteProvider windowId="composer">
       <CommandBar />
@@ -1266,6 +1272,54 @@ describe('sending a Draft', () => {
         '',
       );
       expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
+    } finally {
+      sender.outbox.dispose();
+      await screen.unmount();
+    }
+  });
+
+  it('keeps a restored Outbox chosen until its Drafts load (#3369)', async () => {
+    expect.hasAssertions();
+    const sender = device();
+    try {
+      await sender.storage.native.commitDrafts(account, 0, {
+        document: JSON.stringify({
+          version: 1,
+          drafts: [],
+          outbox: [
+            {
+              id: 'queued',
+              state: 'unknown',
+              message: { segments: [{ text: 'Synthetic message' }], size: 17 },
+              sendAt: clock.now,
+              draft: {
+                id: 'queued',
+                connection: alex,
+                from: 'alex@example.invalid',
+                to: [{ address: 'sam@example.invalid' }],
+                cc: [],
+                bcc: [],
+                subject: 'Queued',
+                body: [{ kind: 'paragraph', spans: [] }],
+                updatedAt: clock.now,
+              },
+            },
+          ],
+        }),
+        keep: [],
+      });
+      await act(async () => {
+        await sender.mailboxes.load();
+      });
+      await render(
+        <App
+          sender={sender}
+          initialView={{ outbox: true }}
+        />,
+      );
+      await expect(
+        screen.findByRole('header', { name: 'Outbox' }),
+      ).resolves.toBeOnTheScreen();
     } finally {
       sender.outbox.dispose();
       await screen.unmount();

@@ -103,8 +103,9 @@ their controls stop accepting input and leave VoiceOver immediately.
   resume editing.
 - **Account.** Drafts belong to the signed-in Product Account. Locked or unavailable
   Draft storage shows the current composer's **Drafts are locked** and **Try Again**.
-  When another Product Account opens while the editor is open, **Save Draft** closes
-  it without storing its version in either account.
+  When another Product Account opens while the editor is open, the editor goes away at
+  once without storing its version in either account; unlocking storage never brings
+  it back.
 
 ## Formatting and history
 
@@ -771,8 +772,9 @@ save with **Try Again**, locked storage and reopening, they check that:
 - when **Delete Draft** (**Don’t Save** on Mac) races an image import after another
   device changed the Draft, the other device's version and its image bytes survive,
   and the abandoned import keeps no bytes;
-- after another Product Account opens, **Save Draft** stores the open editor's version
-  in neither account, and the earlier account keeps its stored version.
+- when another Product Account opens, directly or with its storage locked and then
+  unlocked, the open editor goes away at once and stores its version in neither
+  account, and the earlier account keeps its stored version.
 
 Page/store integration journeys in `happy-dom` also exercise the real page bridge,
 Undo and Redo after a locked save creates a conflict copy, then durable Save and

@@ -424,6 +424,18 @@ describe('replying to and forwarding a received message', () => {
     });
   });
 
+  it('reads long malformed address headers in linear time', () => {
+    expect.hasAssertions();
+    // Whitespace the display name and the space before an address could share took cubic time;
+    // after a group's label, an entry keeps its leading whitespace.
+    const spaces = ' '.repeat(100_000);
+    expect(recipientsOf(`Team:${spaces}Bob${spaces}x`)).toStrictEqual([]);
+    expect(recipientsOf(`Team:${spaces}"Bob"${spaces}x`)).toStrictEqual([]);
+    expect(
+      recipientsOf(`Team:${spaces}Bob${spaces}<bob@example.invalid>${spaces}`),
+    ).toStrictEqual([{ name: 'Bob', address: 'bob@example.invalid' }]);
+  });
+
   it('forwards text, inline images and attachments with verified bytes, failing only what cannot be copied', async () => {
     expect.hasAssertions();
     const { id, start, draft, storage, gmail, drafts, registration } =

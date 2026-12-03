@@ -1137,7 +1137,10 @@ line height or maximum box dimensions alone do not clip overflowing text.
 
 ### Links and blocked remote content
 
-HTML and detected plain-text links allow only `http`, `https`, `mailto` and `tel`. A message offers at most 200 links, in rich and plain
+HTML and detected plain-text links allow only `http`, `https`, `mailto` and `tel`.
+A web link also needs a host that WebKit and Foundation read alike: a backslash in
+its authority, an empty host or an unclosed IPv6 bracket leaves the text without a
+link ([#3330](https://github.com/unwired-dev/product/issues/3330)). A message offers at most 200 links, in rich and plain
 presentation alike, including the readable fallback. The fallback applies the
 same limit even when one HTML anchor spans many paragraphs. Later anchors,
 addresses and fallback link spans stay readable plain text without a link action
@@ -1182,8 +1185,12 @@ Bare domains with a punycode (`xn--`) final label also participate, including
 uppercase labels and the same port, path, query or fragment suffixes.
 Equivalent percent-encoded host spellings and IPv4/IPv6 spellings compare as the same host,
 both for displayed-address comparison and redirect-query warnings;
-the exact destination remains unchanged. Ordinary version, time and date labels
-and displayed addresses without a host do not produce an address-mismatch caution.
+the exact destination remains unchanged. Displayed addresses and redirect-query
+targets end their authority at a backslash, as WebKit does, and a target whose
+authority holds a backslash counts as another site, as does a displayed address
+written with backslashes for its scheme's slashes. Ordinary version, time and date labels
+and displayed addresses without a host do not produce an address-mismatch caution,
+unless a backslash could give them one.
 An admitted image's description labels its link only when the link paints no text,
 so it cannot mask a painted address; placeholder descriptions are painted and
 count as link text. The readable fallback keeps every description.
@@ -1198,7 +1205,7 @@ and inline CSS dimensions, including max dimensions and CSS overrides.
 
 [#763](https://github.com/unwired-dev/product/issues/763) loads remote images on
 request. Only a visible, non-tracking image whose source is printable-ASCII HTTPS
-without credentials becomes a loadable reference; its exact source stays outside
+without credentials, a backslash in its authority or an unclosed IPv6 bracket becomes a loadable reference; its exact source stays outside
 the document. Other
 sources, including plain HTTP and internationalized host names, stay placeholders.
 
@@ -1287,8 +1294,13 @@ hidden, zero-sized and non-rendering image parts, including those in cells of
 collapsed table columns, are never fetched. Native table elements keep their
 table display roles after sanitization. Table spans are normalized before
 rendering and visibility inspection. Excessive table-layout work falls back to
-retained readable text without resolving inline images. Conflicting
-normalized Content-ID values remain unresolved. Image parts with children and
+retained readable text without resolving inline images. The sanitized document
+nests no deeper than WebKit's 512-element parser depth, so WebKit keeps every
+element inside its hidden or quoted ancestors. An element nested past it is
+replaced by a space, and the rest of the message renders without exhausting the
+call stack. Near the limit, wrapping and break-hint markup gives way to the text,
+and a link or inline block that has no room for an underline wrapper is
+underlined itself, in place of its own strike-through or overline. Conflicting normalized Content-ID values remain unresolved. Image parts with children and
 descendants of unrecognized or conflicting MIME containers are never fetched.
 
 Admit only complete, signature-valid, single-frame PNG, JPEG, GIF or WebP images.

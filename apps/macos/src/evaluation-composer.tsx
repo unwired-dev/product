@@ -100,8 +100,10 @@ import { askInSheet, Button, MenuPresence, ToolbarButton } from './design.tsx';
 import { PageFormatBar, DraftFields } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
+  DraftSenderContext,
   MailAssistanceProfileContext,
   useMailAssistanceLifetime,
+  useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
 import {
@@ -247,6 +249,7 @@ function EvaluationEditor({
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
   const unsaved = useRef(false);
   const [draft, setDraft] = useState(opening);
+  useReportDraftSender(draft.connection);
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
   const pageNow = useRef<PageState>(undefined);
@@ -1296,7 +1299,8 @@ function EvaluationComposer({
 }) {
   const state = useDrafts();
   const draft = draftOf(state, id);
-  // The editor stays mounted when it moves to its own copy, and remounts for another Draft.
+  // The editor stays mounted when it moves to its own copy, and remounts for another Draft. A
+  // change of Product Account leaves the Drafts no longer ready and retires it for good.
   const [editor, setEditor] = useState({
     key: id,
     followed: id,
@@ -1304,6 +1308,8 @@ function EvaluationComposer({
   });
   if (editor.followed !== id) {
     setEditor({ key: id, followed: id, opened: draft });
+  } else if (state.kind !== 'ready' && editor.opened !== undefined) {
+    setEditor({ ...editor, opened: undefined });
   } else if (editor.opened === undefined && draft !== undefined) {
     setEditor({ ...editor, opened: draft });
   }
@@ -1363,18 +1369,25 @@ type ComposerProps = Readonly<{
 export function DraftComposer(props: ComposerProps) {
   const draft = draftOf(useDrafts(), props.id);
   const mailboxes = use(AccountContext)?.mailboxes ?? [];
+  // The sender the open editor shows, which outlives the Draft's removal elsewhere.
+  const [shown, setShown] = useState<string>();
+  const sender = mailboxes.find(
+    ({ id }) => id === (shown ?? draft?.connection),
+  );
   // Assistance for a Draft follows the consent of the Mail Profile that owns its sender.
   return (
     <ProfileMailAssistanceGate
-      profile={profileOf(draft?.connection, mailboxes)}>
-      {editorPage === undefined ? (
-        <Composer {...props} />
-      ) : (
-        <EvaluationComposer
-          page={editorPage}
-          {...props}
-        />
-      )}
+      profile={sender && profileOf(sender.id, mailboxes)}>
+      <DraftSenderContext value={setShown}>
+        {editorPage === undefined ? (
+          <Composer {...props} />
+        ) : (
+          <EvaluationComposer
+            page={editorPage}
+            {...props}
+          />
+        )}
+      </DraftSenderContext>
     </ProfileMailAssistanceGate>
   );
 }

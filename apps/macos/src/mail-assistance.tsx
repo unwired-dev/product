@@ -95,22 +95,25 @@ export function MailAssistanceGate({
   );
 }
 
-// A reader's window Profile or a Draft's owning Profile applies its own consent.
+// A reader's window Profile or a Draft's owning Profile applies its own consent; a Draft whose
+// sender has no mailbox has no Profile and so no assistance.
 export function ProfileMailAssistanceGate({
   profile,
   children,
 }: {
-  readonly profile: string;
+  readonly profile: string | undefined;
   readonly children: ReactNode;
 }) {
   const engines = use(MailAssistanceEnginesContext);
-  const enabled = useEnabled(engines?.account, profile);
+  const enabled =
+    useEnabled(engines?.account, profile ?? defaultProfile) &&
+    profile !== undefined;
   // Preview readers without a Product Account keep their supplied synthetic engines.
   if (engines === undefined) {
     return children;
   }
   return (
-    <MailAssistanceProfileContext value={profile}>
+    <MailAssistanceProfileContext value={profile ?? defaultProfile}>
       <AssistanceContext value={enabled ? engines.assistance : undefined}>
         <TranslationContext value={enabled ? engines.translation : undefined}>
           {children}

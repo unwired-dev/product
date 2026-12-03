@@ -1464,6 +1464,55 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
 
+  it.each([
+    {
+      transition: 'opens locked, then unlocks',
+      refusals: ['locked'],
+      kind: 'locked',
+    },
+    { transition: 'opens', refusals: [], kind: 'ready' },
+  ])(
+    'retires an open Draft for good once another Product Account $transition',
+    async ({ refusals, kind }) => {
+      expect.hasAssertions();
+      const registration = account(connected(['alex@example.invalid']));
+      let owner = 'synthetic-product-account';
+      const storage = createSyntheticDrafts(() => owner);
+      const open = jest.spyOn(storage.native, 'openDrafts');
+      const drafts = createDrafts(storage.native, registration);
+      await render(
+        <App
+          drafts={drafts}
+          registration={registration}
+        />,
+      );
+      await press('New Message');
+      await fireEvent.changeText(screen.getByLabelText('Subject'), 'Before');
+      // A locked device refuses to open Drafts until it is unlocked.
+      for (const code of refusals) {
+        open.mockRejectedValue(Object.assign(new Error(code), { code }));
+      }
+      owner = 'next-product-account';
+      await act(async () => {
+        registration.change({
+          ...connected(['alex@example.invalid']),
+          productAccountId: owner,
+        });
+        await drafts.load();
+      });
+      expect(drafts.getSnapshot()).toMatchObject({ kind });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      // Unlocking shows the new account's Drafts, never the editor's version.
+      open.mockRestore();
+      await act(() => drafts.load());
+      expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      expect(
+        screen.getByText('This Draft is not available.'),
+      ).toBeOnTheScreen();
+    },
+  );
+
   it('closes an empty composer without deleting content saved by another editor', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

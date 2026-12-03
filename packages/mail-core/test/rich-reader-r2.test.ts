@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 
+import type { DefaultTreeAdapterTypes } from 'parse5';
+
 import * as Schema from 'effect/Schema';
+import { parse } from 'parse5';
 
 import type { GmailInbox } from '../src/inbox-store.ts';
 import type { GmailPart } from '../src/message-body.ts';
@@ -96,6 +99,23 @@ const substitutePayload = (
     return request(...args);
   };
   return observed;
+};
+
+// The depth of a document's deepest element, with html at 1.
+const elementDepth = (html: string) => {
+  let deepest = 0;
+  const pending: Array<readonly [DefaultTreeAdapterTypes.ParentNode, number]> =
+    [[parse(html), 0]];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [node, depth] = next;
+    deepest = Math.max(deepest, depth);
+    for (const child of node.childNodes) {
+      if ('childNodes' in child) {
+        pending.push([child, depth + 1]);
+      }
+    }
+  }
+  return deepest;
 };
 
 describe('rich-reader review regressions', () => {
@@ -352,34 +372,105 @@ describe('rich-reader review regressions', () => {
     expect(observed.full).toBe(1);
   });
 
-  it('uses retained plain text after sanitizer stack exhaustion without leaving a loader', async () => {
+  it('renders deeply nested HTML-only messages without leaving a loader', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-    substitutePayload(gmail, id, {
-      mimeType: 'multipart/alternative',
-      parts: [
-        textPart('text/plain', 'Retained fallback'),
-        textPart(
-          'text/html',
-          `${'<div>'.repeat(6000)}<img src="cid:never">${'</div>'.repeat(
-            6000,
-          )}`,
-        ),
-      ],
-    });
+    // Repairing the misnested formatting nests it past WebKit's parser depth (#3329).
+    substitutePayload(
+      gmail,
+      id,
+      textPart(
+        'text/html',
+        `<p>Shallow text</p>${'<div>'.repeat(507)}${'<b><i><div>x</b>'.repeat(3)}`,
+      ),
+    );
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await expect(inbox.readMessage(id)).resolves.toBeUndefined();
-    expect(inbox.messageBody(id)).toStrictEqual({
+    expect(inbox.messageBody(id)).toMatchObject({
       kind: 'ready',
       presentation: {
-        readable: {
-          paragraphs: [[{ text: 'Retained fallback' }]],
-          hidesImages: false,
-        },
+        rich: { document: expect.stringContaining('Shallow text') },
       },
     });
+  });
+
+  it('keeps hidden, quoted and narrow ancestors of deeply nested content', () => {
+    expect.hasAssertions();
+    // With html and body, 510 divs reach WebKit's parser depth; a deeper element becomes a space.
+    const divs = (count: number) => '<div>'.repeat(count);
+    const textOf = (html: string, omitQuoted = false) =>
+      sanitizeHtml(html, new Map(), { omitQuoted }).readable.paragraphs.map(
+        (spans) => spans.map(({ text }) => text).join(''),
+      );
+    expect([
+      textOf(`${divs(510)}Deep text`),
+      textOf(`<p>Visible</p>${divs(6000)}Dropped`),
+      textOf(
+        `${divs(509)}<div style="display:none">Hidden<p>Child</p></div>Shown`,
+      ),
+      textOf(
+        `<p>Reply</p>${divs(509)}<blockquote type="cite">Quoted<p>Cited</p></blockquote>`,
+        true,
+      ),
+      textOf(`${divs(510)}First<br>Second`),
+    ]).toStrictEqual([
+      ['Deep text'],
+      ['Visible'],
+      ['Shown'],
+      ['Reply'],
+      ['First Second'],
+    ]);
+    // Each nested box too narrow for text asks whether its subtree holds text, once.
+    const narrow = sanitizeHtml(
+      `${'<div style="width:2px">'.repeat(500)}${'<b> </b>'.repeat(1000)}<b>Narrow text</b>${'</div>'.repeat(500)}`,
+    );
+    expect(narrow.document).toContain('min-width: 4px');
+    expect(narrow.readable.paragraphs.flat().map(({ text }) => text)).toContain(
+      'Narrow text',
+    );
+  });
+
+  it('emits no deeper nesting than WebKit parses as written', () => {
+    expect.hasAssertions();
+    // Inline blocks in a link add underline spans and long URLs add break hints; WebKit would
+    // attach elements past 512 levels elsewhere, out of the hidden box. Such optional markup
+    // gives way to content at the limit, but links stay underlined and long words wrap (#3329).
+    const inlineBlocks = (count: number, content: string) =>
+      `<a href="https://x.example">${'<span style="display:inline-block">'.repeat(count)}${content}</a>`;
+    const url = 'https://example.com/a/very/long/path/with/many/segments';
+    expect(
+      [
+        inlineBlocks(300, '<span style="visibility:hidden">Secret</span>'),
+        inlineBlocks(256, 'Linked'),
+        `${'<div>'.repeat(508)}<a href="https://x.example" style="text-decoration:none"><strong>Agenda</strong></a>`,
+        `${'<div>'.repeat(509)}${url}`,
+        `${'<div>'.repeat(508)}<div style="width:32px">Acknowledgement</div>`,
+      ].map((html) => {
+        const { document, readable, links } = sanitizeHtml(html);
+        return [
+          elementDepth(document) <= 512,
+          document.includes('Secret'),
+          document.includes('<wbr>'),
+          /class="link-underline"|text-decoration-line: underline/u.test(
+            document,
+          ),
+          document.includes('overflow-wrap: anywhere'),
+          links.map(({ text }) => text),
+          readable.paragraphs
+            .flat()
+            .map(({ text }) => text)
+            .join(''),
+        ];
+      }),
+    ).toStrictEqual([
+      [true, false, false, true, false, [], ''],
+      [true, false, false, true, false, ['Linked'], 'Linked'],
+      [true, false, false, true, false, ['Agenda'], 'Agenda'],
+      [true, false, true, false, false, [], url],
+      [true, false, false, false, true, [], 'Acknowledgement'],
+    ]);
   });
 
   it('keeps the blocked-image notice when rich HTML has a retained plain alternative', async () => {
@@ -1120,6 +1211,26 @@ describe('rich-reader review regressions', () => {
       expect(result.remoteNodes).toHaveLength(2);
     },
   );
+
+  it('drops remote sources and links whose authority a backslash or open bracket would change', () => {
+    expect.hasAssertions();
+    const result = sanitizeHtml(
+      [
+        String.raw`<img src="https://images.example\192.0.2.7/photo.png">`,
+        '<img src="https://[2001:db8::1/photo.png">',
+        '<img src="https://images.example/photo.png">',
+        String.raw`<a href="https://192.0.2.7\@bank.invalid/">Bank</a>`,
+        '<a href="https://[2001:db8::1/">Unclosed</a>',
+        '<a href="https://bank.invalid/">Bank</a>',
+      ].join(''),
+    );
+    expect(result.remoteImages).toStrictEqual([
+      'https://images.example/photo.png',
+    ]);
+    expect(result.links).toStrictEqual([
+      { href: 'https://bank.invalid/', text: 'Bank' },
+    ]);
+  });
 
   it('keeps encoded reserved remote paths and exact query bytes distinct', () => {
     expect.hasAssertions();

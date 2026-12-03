@@ -128,6 +128,26 @@ describe('synchronizing a Gmail Inbox', () => {
     ]);
   });
 
+  it('reads long malformed sender headers in linear time', async () => {
+    expect.hasAssertions();
+    // Whitespace the name and the space before an address could share took cubic time.
+    const spaces = ' '.repeat(100_000);
+    const gmail = createSyntheticGmail({ messages: 0 });
+    gmail.deliver({ from: `Maya${spaces}<maya@example.invalid>` });
+    gmail.deliver({ from: `Oliver${spaces}x` });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(
+      ready(inbox.getSnapshot()).messages.map(({ sender, address }) => ({
+        sender,
+        address,
+      })),
+    ).toStrictEqual([
+      { sender: `Oliver${spaces}x`, address: `Oliver${spaces}x` },
+      { sender: 'Maya', address: 'maya@example.invalid' },
+    ]);
+  });
+
   it('fills the bounded Inbox when a listed message leaves before metadata arrives', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 300 });

@@ -131,6 +131,34 @@ export async function requireProductAccountNotDeleted(
   }
 }
 
+// fallow-ignore-next-line complexity
+export async function productAccountDeletionIsFenced(
+  ctx: QueryCtx | MutationCtx,
+  productAccountId: Id<'productAccounts'>,
+): Promise<boolean> {
+  const request = await ctx.db
+    .query('productAccountDeletionRequests')
+    .withIndex('by_productAccountId', (q) =>
+      q.eq('productAccountId', productAccountId),
+    )
+    .unique();
+  if (
+    request?.phase === 'deleting-data' ||
+    request?.revocationSucceededAt !== undefined
+  ) {
+    return true;
+  }
+  // A deleted account has one tombstone per original or linked sign-in.
+  return (
+    (await ctx.db
+      .query('productAccountDeletionTombstones')
+      .withIndex('by_productAccountId', (q) =>
+        q.eq('productAccountId', productAccountId),
+      )
+      .first()) !== null
+  );
+}
+
 export type AuthenticatedProductAccount = Readonly<{
   deviceCredentialEnforcementActivatedAt: number | undefined;
   mailProfilesEnabledAt: number | undefined;
