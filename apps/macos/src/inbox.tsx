@@ -1131,7 +1131,9 @@ export function Inbox({
     results,
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
-  const online = useGmailSearch(shown, searched, scoped, query);
+  // The mail servers are asked for the field's current text, not the deferred one, so a slow render
+  // never asks for an earlier prefix.
+  const online = useGmailSearch(shown, query.trim(), scoped, query);
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(

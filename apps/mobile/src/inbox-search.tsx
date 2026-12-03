@@ -112,9 +112,11 @@ export function useInboxSearch(
     () => (searched === '' ? undefined : searchMessages(searchable, searched)),
     [searchable, searched],
   );
+  // The mail servers are asked for the field's current text, not the deferred one, so a slow render
+  // never asks for an earlier prefix.
   const online = useGmailSearch(
     searchesAll ? mailboxes : shown,
-    searched,
+    query.trim(),
     searchesAll ? everyInbox : scoped,
     query,
   );
