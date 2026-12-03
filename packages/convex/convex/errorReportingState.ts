@@ -247,11 +247,10 @@ export const deletionState = internalQuery({
         q.eq('installationId', args.installationId),
       )
       .unique();
+    const all = await leases(ctx, args.installationId);
     return {
       state: record?.state ?? { kind: 'disabled' as const },
-      active: (await leases(ctx, args.installationId)).some((lease) =>
-        live(lease, args.now),
-      ),
+      active: all.some((lease) => live(lease, args.now)),
     };
   },
 });

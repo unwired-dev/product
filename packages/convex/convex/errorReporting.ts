@@ -3,6 +3,7 @@ import {
   ReportingMetadataSchema,
 } from '@private-email/contracts/errorReportingSchema';
 import { v } from 'convex/values';
+import * as Clock from 'effect/Clock';
 import * as Config from 'effect/Config';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
@@ -228,9 +229,10 @@ const beginDeletion = Effect.fn('ErrorReporting.beginDeletion')(function* (
     headers,
   });
   const persons = decodePersons(yield* call(() => response.json()));
+  const now = yield* Clock.currentTimeMillis;
   if (
     requestedAt !== undefined &&
-    Date.now() - requestedAt >= deletionGraceMs &&
+    now - requestedAt >= deletionGraceMs &&
     absentProfile(persons)
   ) {
     yield* call(() =>

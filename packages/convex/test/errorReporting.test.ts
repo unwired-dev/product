@@ -172,9 +172,20 @@ function evictedCapture(
     outbound.push(input);
     if (outbound.length === 1) {
       entered.resolve(undefined);
-      return new Promise<Response>(() => {});
+      return Promise.withResolvers<Response>().promise;
     }
     return Promise.resolve(Response.json({ status: 1 }));
+  };
+}
+
+// Capture fails before the vendor creates a profile, and none ever appears.
+function profileNeverAppears(lookups: string[]) {
+  return async (input: string) => {
+    if (input.includes('/batch/')) {
+      return new Response(null, { status: 503 });
+    }
+    lookups.push(input);
+    return Response.json({ results: [], next: null });
   };
 }
 
@@ -463,16 +474,7 @@ describe('anonymous error reporting HTTP capability', () => {
     configure();
     vi.useFakeTimers();
     const lookups: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string) => {
-        if (input.includes('/batch/')) {
-          return new Response(null, { status: 503 });
-        }
-        lookups.push(input);
-        return Response.json({ results: [], next: null });
-      }),
-    );
+    vi.stubGlobal('fetch', vi.fn(profileNeverAppears(lookups)));
     const t = createReportingTest(modules);
     await post(t, 'enable');
     await expect(
