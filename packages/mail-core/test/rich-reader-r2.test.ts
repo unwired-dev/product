@@ -436,7 +436,7 @@ describe('rich-reader review regressions', () => {
     expect.hasAssertions();
     // Inline blocks in a link add underline spans and long URLs add break hints; WebKit would
     // attach elements past 512 levels elsewhere, out of the hidden box. Such optional markup
-    // gives way to content at the limit (#3329).
+    // gives way to content at the limit, but links stay underlined and long words wrap (#3329).
     const inlineBlocks = (count: number, content: string) =>
       `<a href="https://x.example">${'<span style="display:inline-block">'.repeat(count)}${content}</a>`;
     const url = 'https://example.com/a/very/long/path/with/many/segments';
@@ -444,14 +444,19 @@ describe('rich-reader review regressions', () => {
       [
         inlineBlocks(300, '<span style="visibility:hidden">Secret</span>'),
         inlineBlocks(256, 'Linked'),
-        `${'<div>'.repeat(508)}<a href="https://x.example" style="text-decoration:none"><strong>Agenda</strong></a>`,
+        `${'<div>'.repeat(508)}<a href="https://x.example" style="text-decoration:line-through"><strong>Agenda</strong></a>`,
         `${'<div>'.repeat(509)}${url}`,
+        `${'<div>'.repeat(508)}<div style="width:32px">Acknowledgement</div>`,
       ].map((html) => {
         const { document, readable, links } = sanitizeHtml(html);
         return [
           elementDepth(document) <= 512,
           document.includes('Secret'),
           document.includes('<wbr>'),
+          /class="link-underline"|text-decoration-line: underline line-through/u.test(
+            document,
+          ),
+          document.includes('overflow-wrap: anywhere'),
           links.map(({ text }) => text),
           readable.paragraphs
             .flat()
@@ -460,10 +465,11 @@ describe('rich-reader review regressions', () => {
         ];
       }),
     ).toStrictEqual([
-      [true, false, false, [], ''],
-      [true, false, false, ['Linked'], 'Linked'],
-      [true, false, false, ['Agenda'], 'Agenda'],
-      [true, false, true, [], url],
+      [true, false, false, true, false, [], ''],
+      [true, false, false, true, false, ['Linked'], 'Linked'],
+      [true, false, false, true, false, ['Agenda'], 'Agenda'],
+      [true, false, true, false, false, [], url],
+      [true, false, false, false, true, [], 'Acknowledgement'],
     ]);
   });
 

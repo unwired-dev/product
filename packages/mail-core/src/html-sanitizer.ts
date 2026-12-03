@@ -1514,14 +1514,19 @@ const glyph =
 // Inside a sender box a word longer than `glyphs` glyphs, a line of the box, may break anywhere,
 // so its minimum width, even in a table, stays inside the box. It breaks only where it would
 // overflow its line (#2213).
-const breakableText = (value: string, glyphs = Infinity) =>
+// `levels` is how many element levels fit below the text: a URL's break hints take the first,
+// so a long URL's span is kept only when two fit.
+const breakableText = (value: string, glyphs: number, levels: number) =>
   value
     .match(/[\t\n\f\r ]+|[^\t\n\f\r ]+/gu)
-    ?.map((word) =>
-      word.length > glyphs && (word.match(glyph) ?? []).length > glyphs
-        ? `<span style="overflow-wrap: anywhere">${breakableUrls(word)}</span>`
-        : breakableUrls(word),
-    )
+    ?.map((word) => {
+      const hinted = levels > 0 ? breakableUrls(word) : escapeText(word);
+      return levels > (hinted.includes('<wbr>') ? 1 : 0) &&
+        word.length > glyphs &&
+        (word.match(glyph) ?? []).length > glyphs
+        ? `<span style="overflow-wrap: anywhere">${hinted}</span>`
+        : hinted;
+    })
     .join('') ?? '';
 
 // How many glyphs fit on a line of a sender box: one font size each, after the indent and letter
@@ -1732,6 +1737,18 @@ const withProperties = (
     retained,
     css: [...retained].map(([key, value]) => `${key}: ${value}`).join('; '),
   };
+};
+
+// Adds an underline to the sender's text decoration lines, keeping overline and line-through.
+const underlined = (style: FilteredStyle) => {
+  const sender = `${style.retained.get('text-decoration') ?? ''} ${style.retained.get('text-decoration-line') ?? ''}`;
+  const lines = new Set([
+    'underline',
+    ...(sender.toLowerCase().match(/\b(?:overline|line-through)\b/gu) ?? []),
+  ]);
+  return withProperties(style, [
+    ['text-decoration-line', [...lines].join(' ')],
+  ]);
 };
 
 const zeroOffsets = ['margin', 'padding', 'border'].flatMap((box) =>
@@ -2990,10 +3007,11 @@ function walk(
     }
     // A long word's wrapping span and the break hints inside it each take a level; at the limit
     // the text stays without them.
-    const glyphs = fewestGlyphs(node);
-    output += fits(1)
-      ? breakableText(normalized, fits(2) ? glyphs : Infinity)
-      : escapeText(normalized);
+    output += breakableText(
+      normalized,
+      fewestGlyphs(node),
+      [1, 2].filter((levels) => fits(levels)).length,
+    );
   };
 
   // Descriptions stay in the readable fallback. Only placeholder descriptions are painted;
@@ -3149,9 +3167,11 @@ function walk(
     // A link is offered only when something visible is rendered inside it.
     link = { href, text: '', description: '', visible: false };
     const opened = link;
-    // A separate underline preserves the anchor's sender decoration, including `inherit`.
-    const underline =
-      style.retained.has('text-decoration') && fits(2 + heightOf(element));
+    // A separate underline preserves the anchor's sender decoration, including `inherit`; where
+    // it does not fit, the anchor itself is underlined.
+    const decorated = style.retained.has('text-decoration');
+    const underline = decorated && fits(2 + heightOf(element));
+    const linkStyle = decorated && !underline ? underlined(style) : style;
     nestedChildren(underline ? 2 : 1, element);
     link = undefined;
     if (!opened.visible) {
@@ -3161,7 +3181,7 @@ function walk(
     const content = underline
       ? `<span class="link-underline">${output}</span>`
       : output;
-    output = `${before}<a${attributesOf(element, style)} href="${messageLinkHref(links.length)}" rel="noreferrer noopener">${content}</a>`;
+    output = `${before}<a${attributesOf(element, linkStyle)} href="${messageLinkHref(links.length)}" rel="noreferrer noopener">${content}</a>`;
     const label = hasVisibleText(opened.text)
       ? opened.text
       : opened.description;
@@ -3180,18 +3200,20 @@ function walk(
     }
   };
 
-  const container = (node: Element, style: FilteredStyle) => {
+  const container = (node: Element, sender: FilteredStyle) => {
     const name = node.tagName;
     const tag = outputTag(name);
     const before = output.length;
     const content = visibleContent;
+    // A link's underline does not reach into inline blocks, such as newsletter buttons; where a
+    // separate underline does not fit, the inline block itself is underlined.
+    const inlineBlock =
+      link !== undefined &&
+      sender.retained.get('display')?.toLowerCase() === 'inline-block';
+    const underline = inlineBlock && fits(2 + heightOf(node));
+    const style = inlineBlock && !underline ? underlined(sender) : sender;
     output += `<${tag}${attributesOf(node, style)}>`;
     const start = output.length;
-    // A link's underline does not reach into inline blocks, such as newsletter buttons.
-    const underline =
-      link !== undefined &&
-      style.retained.get('display')?.toLowerCase() === 'inline-block' &&
-      fits(2 + heightOf(node));
     output += underline ? '<span class="link-underline">' : '';
     marker(name);
     nestedChildren(underline ? 2 : 1, node);
