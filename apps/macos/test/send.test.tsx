@@ -280,12 +280,12 @@ describe('sending a Draft', () => {
 
       await press('Send');
 
-      // The composer closes and its recovery record goes; the message waits in the Outbox, and no
-      // Draft row remains.
-      expect(screen.queryByLabelText('Subject')).toBeNull();
+      // The composer closes once its recovery record is gone; the message waits in the Outbox, and
+      // no Draft row remains.
       await waitFor(() => {
-        expect(sender.storage.recoveryRecords().size).toBe(0);
+        expect(screen.queryByLabelText('Subject')).toBeNull();
       });
+      expect(sender.storage.recoveryRecords().size).toBe(0);
       // The message waits in the Outbox, which the sidebar offers after Sent, not in the Inbox.
       expect(
         screen.queryByLabelText('Lunch. To sam@example.invalid. Sending soon'),

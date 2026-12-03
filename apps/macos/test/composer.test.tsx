@@ -2127,6 +2127,110 @@ describe('composing Drafts', () => {
     ]);
   });
 
+  it('keeps the other window’s recovery record when Save Drafts moves both windows to a conflicting copy (#3409)', async () => {
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    let refusing = false;
+    const drafts = createDrafts(
+      {
+        ...storage.native,
+        commitDrafts: async (...args) => {
+          if (refusing) {
+            throw Object.assign(new Error('unavailable'), {
+              code: 'unavailable',
+            });
+          }
+          return storage.native.commitDrafts(...args);
+        },
+      },
+      registration,
+    );
+    await drafts.load();
+    const id = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(id);
+    const [opened] = draftsOf(drafts.getSnapshot());
+    ok(opened);
+    await drafts.update({ ...opened, subject: 'Initial' }, opened);
+    const [initial] = draftsOf(drafts.getSnapshot());
+    ok(initial);
+    const otherWriter = createDrafts(storage.native, registration);
+    await otherWriter.load();
+    const moves: string[] = [];
+    const editor = (name: string) => (
+      <View testID={name}>
+        <App
+          drafts={drafts}
+          registration={registration}
+          initialDraft={id}
+          onRebind={(copy) => {
+            moves.push(copy);
+          }}
+        />
+      </View>
+    );
+    await render(
+      <>
+        {editor('first')}
+        {editor('second')}
+      </>,
+    );
+    const first = within(screen.getByTestId('first'));
+    const second = within(screen.getByTestId('second'));
+    const journaled = (subject: string) =>
+      [...storage.recoveryRecords().values()].some(({ document }) =>
+        document.includes(subject),
+      );
+    await fireEvent.changeText(first.getByLabelText('Subject'), 'First');
+    await waitFor(
+      () => {
+        expect(journaled('First')).toBe(true);
+      },
+      { timeout: 4000 },
+    );
+    refusing = true;
+    await fireEvent.press(first.getByRole('button', { name: 'Close' }));
+    await answer('Save');
+    expect(
+      first.getByText(
+        'This Draft could not be saved, so it stays open. Try again, or discard it.',
+      ),
+    ).toBeOnTheScreen();
+    await fireEvent.changeText(second.getByLabelText('Subject'), 'Second');
+    await waitFor(
+      () => {
+        expect(journaled('Second')).toBe(true);
+      },
+      { timeout: 4000 },
+    );
+    await otherWriter.update({ ...initial, subject: 'Other writer' }, initial);
+    await fireEvent.changeText(
+      second.getByLabelText('Subject'),
+      'Second, edited later',
+    );
+    // Save Drafts in the Inbox stores the first window's version as a conflicting copy, and both
+    // windows move to it.
+    refusing = false;
+    await act(async () => {
+      await drafts.save();
+    });
+    const [copy] = moves;
+    ok(copy);
+    expect(moves).toStrictEqual([copy, copy]);
+    expect(draftsOf(drafts.getSnapshot())).toStrictEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id, subject: 'Other writer' }),
+        expect.objectContaining({ id: copy, subject: 'First' }),
+      ]),
+    );
+    await act(async () => {
+      await drafts.save();
+    });
+    expect(journaled('Second')).toBe(true);
+  });
+
   it('tries a refused recovery record removal again while the composer stays open, after an earlier one it replaced', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

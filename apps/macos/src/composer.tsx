@@ -4298,11 +4298,12 @@ function Editor({
   }, [rebind, store]);
   const storeAndSave = useCallback(async () => {
     const kept = storeShown();
-    const saved = await store.save();
+    // A version the store declined stays unstored, so Close keeps its recovery record.
+    const saved = (await store.save()) && kept;
     if (saved) {
       unsaved.current = false;
     }
-    return saved && kept;
+    return saved;
   }, [store, storeShown]);
   const change = (next: Draft, word = false, field?: string) => {
     if (pausedNow.current) {
