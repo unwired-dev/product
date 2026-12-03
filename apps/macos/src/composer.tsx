@@ -5773,6 +5773,9 @@ function Editor({
           onChange={(next, word) => {
             change(next, word, 'signature');
           }}
+          onMove={() => {
+            commitHistory((current) => ({ ...current, typing: false }));
+          }}
           onSettle={() => {
             offers.current.set(historyNow.current.present, undefined);
             setOffered(undefined);

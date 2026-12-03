@@ -2083,6 +2083,52 @@ describe('composing Drafts', () => {
     expect(screen.getByText(banner)).toBeOnTheScreen();
   });
 
+  it('ends a signature typing step when the caret moves', async () => {
+    expect.hasAssertions();
+    const registration = account({
+      ...connected([]),
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+      ]),
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration, undefined, {
+      signed: true,
+    });
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    const signature = () =>
+      screen.getByLabelText(
+        /^(?:Signature for alex@example\.invalid|Edited signature)$/u,
+      );
+    const select = async (start: number) => {
+      await fireEvent(signature(), 'selectionChange', {
+        nativeEvent: { selection: { start, end: start } },
+      });
+    };
+    await select(11);
+    await fireEvent.changeText(signature(), 'Alex MorganX');
+    // The caret following typed text continues the step.
+    await select(12);
+    await fireEvent.changeText(signature(), 'Alex MorganXY');
+    await select(0);
+    await fireEvent.changeText(signature(), 'ZAlex MorganXY');
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex MorganXY');
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex Morgan');
+  });
+
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

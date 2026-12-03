@@ -129,6 +129,7 @@ export function DraftSignature({
   offered,
   editable,
   onChange,
+  onMove,
   onSettle,
   onUndo,
   onBack,
@@ -143,6 +144,8 @@ export function DraftSignature({
   readonly editable: boolean;
   // One edit of the Draft; `word` continues a typing step.
   readonly onChange: (next: Draft, word?: boolean) => void;
+  // A caret move other than past typed text, which ends the typing step.
+  readonly onMove: () => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
   // Command-Z, or with Shift Redo, through the Draft's history.
@@ -161,6 +164,8 @@ export function DraftSignature({
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
+  // Where the caret lands after a typed change, ahead of its selection event.
+  const caret = useRef<number>(undefined);
   // The Try Again whose read adds the connection's signature, if the Draft still awaits one, and
   // once read while the Draft was paused, the signature it read.
   const wanted = useRef<{
@@ -271,8 +276,11 @@ export function DraftSignature({
               if (next === undefined) {
                 return;
               }
+              caret.current =
+                at.end + text.length - displayOf(previous).text.length;
               if (result.selection !== undefined) {
                 selectionNow.current = result.selection;
+                caret.current = result.selection.start;
                 setPlaced(result.selection);
               }
               // One character added at a caret continues a typing step until a word ends.
@@ -282,7 +290,12 @@ export function DraftSignature({
               onChange(next, added && !/\s/u.test(text[at.start] ?? ' '));
             }}
             onSelectionChange={({ nativeEvent }) => {
-              selectionNow.current = nativeEvent.selection;
+              const next = nativeEvent.selection;
+              if (next.start !== next.end || next.start !== caret.current) {
+                onMove();
+              }
+              caret.current = undefined;
+              selectionNow.current = next;
               setPlaced(undefined);
             }}
             scrollEnabled={false}
