@@ -64,7 +64,9 @@ their controls stop accepting input and leave VoiceOver immediately.
   each of which finishes at once with no further question
   ([#3420](https://github.com/unwired-dev/product/issues/3420)); an edit WebKit
   delivers only as **Close** finishes asks in a system alert with **Delete Draft**,
-  **Save Draft** and **Cancel**. The Mac asks **Do you want to save this message as a draft?** with **Save**,
+  **Save Draft** and **Cancel**. React Native cannot dismiss that alert, so when its
+  editor goes away first the alert stays until a choice is made, and the choice does
+  nothing. The Mac asks **Do you want to save this message as a draft?** with **Save**,
   **Don’t Save** and **Cancel**. The Mac question is a system alert sheet on the
   editor's own window: AppKit keeps keyboard focus and VoiceOver in it, Escape chooses
   **Cancel**, and body editing pauses until a choice is made. A question whose editor

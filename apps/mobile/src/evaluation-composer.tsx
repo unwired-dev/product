@@ -365,15 +365,20 @@ function PageSlashMenu({
   );
 }
 
-// Whether Close has changes to save or delete, including ones a save left `keeping` until storage
-// reports `saved`.
-const changed = (
-  shown: Draft,
-  kept: Draft,
-  { keeping, saved }: Readonly<{ keeping: boolean; saved: boolean }>,
-) =>
+// Whether Close has changes to save or delete, including ones whose save is still pending or failed.
+const changed = (shown: Draft, kept: Draft, unsaved: boolean) =>
   !(isEmptyDraft(shown) && isEmptyDraft(kept)) &&
-  ((keeping && !saved) || !sameContent(shown, kept));
+  (unsaved || !sameContent(shown, kept));
+
+// Whether this editor's save is still pending or failed, as last rendered; storage reporting every
+// Draft `saved` clears it, as it clears `unsaved`.
+function useKeeping(saved: boolean) {
+  const [keeping, setKeeping] = useState(false);
+  if (saved && keeping) {
+    setKeeping(false);
+  }
+  return [keeping, setKeeping] as const;
+}
 
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
@@ -416,9 +421,9 @@ function EvaluationEditor({
   // Whether storage may not hold the stored version yet, because its save is pending or failed.
   // Another Draft's failed save does not make this editor's version unsaved.
   const unsaved = useRef(false);
-  // `unsaved` as last rendered.
-  const [keeping, setKeeping] = useState(false);
   const saved = savedOf(state);
+  // `unsaved` as last rendered.
+  const [keeping, setKeeping] = useKeeping(saved);
   useLayoutEffect(() => {
     if (saved) {
       unsaved.current = false;
@@ -1052,36 +1057,29 @@ function EvaluationEditor({
       setRefused(refusal);
       return false;
     });
-  const changedNow = () =>
-    changed(authored.current, stored.current, {
-      keeping: unsaved.current,
-      saved: false,
-    });
-  // An empty Draft is removed and an unchanged one closes; changes made after Close showed no menu,
-  // or before leaving for another destination, are asked about in a system alert.
+  // An empty Draft is removed and an unchanged one closes. Changes, including WebKit edits that
+  // arrive while the page freezes, are asked about in a system alert: after Close showed no menu,
+  // or before leaving for another destination.
   const close = async () => {
     if (busy.current || asking.current !== undefined) {
       return false;
     }
-    // A WebKit edit queued before Close can still arrive while the page freezes.
-    let late = false;
-    if (!changedNow()) {
-      const closed = await finishing(async () => {
-        if (changedNow()) {
-          late = true;
-          setClosing(undefined);
-          return false;
-        }
-        return isEmptyDraft(authored.current) && isEmptyDraft(stored.current)
-          ? store.discard(() => authored.current.id, {
-              onlyIfEmpty: true,
-              expected: () => stored.current,
-            })
-          : true;
-      });
-      if (!late) {
-        return closed;
+    let changes = false;
+    const closed = await finishing(async () => {
+      if (changed(authored.current, stored.current, unsaved.current)) {
+        changes = true;
+        setClosing(undefined);
+        return false;
       }
+      return isEmptyDraft(authored.current) && isEmptyDraft(stored.current)
+        ? store.discard(() => authored.current.id, {
+            onlyIfEmpty: true,
+            expected: () => stored.current,
+          })
+        : true;
+    });
+    if (!changes) {
+      return closed;
     }
     // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
     const answer = await new Promise<'save' | 'delete' | undefined>(
@@ -1170,7 +1168,7 @@ function EvaluationEditor({
             subject={draft.subject}
             busy={closing === 'saving'}
             waiting={addingAsset(draft, running)}
-            asks={changed(draft, shownStored, { keeping, saved })}
+            asks={changed(draft, shownStored, keeping)}
             closeItems={[
               {
                 key: 'delete',

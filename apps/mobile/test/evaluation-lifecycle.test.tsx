@@ -299,7 +299,7 @@ describe('evaluation composer lifetime', () => {
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
     let allowed: boolean | undefined = undefined;
-    // Leaving asks in a system alert; Cancel stays.
+    // Leaving asks in a system alert once the page froze; Cancel stays.
     const alert = answerAlert('Cancel');
     await act(async () => {
       void leaving().then((result) => {
@@ -307,6 +307,7 @@ describe('evaluation composer lifetime', () => {
         return result;
       });
     });
+    await simulatedPage().report({ frozen: true });
     await waitFor(() => {
       expect({ allowed }).toStrictEqual({ allowed: false });
     });
@@ -326,13 +327,16 @@ describe('evaluation composer lifetime', () => {
     });
     expect(allowed).toBeUndefined();
     await simulatedPage().report({ frozen: true });
+    // Save Draft freezes the page again before storing its final version.
+    expect(allowed).toBeUndefined();
+    await simulatedPage().report({ frozen: true });
     await waitFor(() => {
       expect(allowed).toBe(true);
     });
     expect(screen.queryByTestId('message-webview')).toBeNull();
   });
 
-  it('refuses a navigation whose question is open when the composer unmounts, and asks once at a time', async () => {
+  it('refuses navigation while Close asks, and when the composer unmounts with its question open', async () => {
     expect.hasAssertions();
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
     const drafts = createDrafts(storage.native, registration);
@@ -348,24 +352,70 @@ describe('evaluation composer lifetime', () => {
       />,
     );
     await press('New Message');
-    await simulatedPage().typed('Keep this Draft');
+    const page = simulatedPage();
+    await page.report({});
+    // A WebKit edit queued before Close makes it ask; the question stays open, never answered.
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    await press('Close', false);
+    await page.typed('Queued before Close');
+    await page.report({ frozen: true });
+    expect(alert).toHaveBeenCalledTimes(1);
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
-    // The question stays open: the alert is never answered.
-    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
     const answers: boolean[] = [];
     await act(async () => {
-      void leaving().then((result) => answers.push(result));
       void leaving().then((result) => answers.push(result));
     });
     await waitFor(() => {
       expect(answers).toStrictEqual([false]);
     });
     expect(alert).toHaveBeenCalledTimes(1);
+    // Leaving asks too; the composer going away answers it.
+    alert.mockRestore();
     await app.unmount();
-    await waitFor(() => {
-      expect(answers).toStrictEqual([false, false]);
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+  });
+
+  it('leaves at once when the edit WebKit delivers as it freezes restores the stored Draft', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const navigation: {
+      current: ReturnType<typeof useComposerNavigation> | undefined;
+    } = { current: undefined };
+    await render(
+      <App
+        drafts={drafts}
+        onNavigation={(value) => {
+          navigation.current = value;
+        }}
+      />,
+    );
+    await press('New Message');
+    await simulatedPage().typed('Saved');
+    await chooseClose('Save Draft');
+    await press(/^Draft\./u);
+    const page = simulatedPage();
+    await page.typed('Changed');
+    ok(navigation.current, 'Expected navigation');
+    const leaving = navigation.current.leave;
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    let allowed: boolean | undefined = undefined;
+    await act(async () => {
+      void leaving().then((result) => {
+        allowed = result;
+        return result;
+      });
     });
+    // An Undo back to the stored body arrives with the freeze.
+    await page.report({
+      frozen: true,
+      document: [{ kind: 'paragraph', spans: [{ text: 'Saved' }] }],
+    });
+    await waitFor(() => {
+      expect(allowed).toBe(true);
+    });
+    expect(alert).not.toHaveBeenCalled();
     alert.mockRestore();
   });
 
