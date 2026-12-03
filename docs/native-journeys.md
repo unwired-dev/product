@@ -941,7 +941,8 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 With a message open, R opens a Reply whose Subject starts with "Re: ". Then
-`rf` typed into the search field lands there and starts no other response.
+R, Shift-R and F pressed one by one in the search field type `rRf` there and
+start no other response.
 
 ## Mac composer signature journey
 

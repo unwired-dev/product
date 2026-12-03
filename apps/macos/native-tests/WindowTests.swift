@@ -44,8 +44,8 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
-  // #3442: R starts a Reply to the open message, as the reader's Reply button does, and R and F
-  // still type into a focused text field, where neither responds.
+  // #3442: R starts a Reply to the open message, as the reader's Reply button does, and R,
+  // Shift-R and F still type into a focused text field, where none responds.
   func testResponseShortcuts() throws {
     continueAfterFailure = false
     let env = ProcessInfo.processInfo.environment
@@ -71,8 +71,11 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(search.waitForExistence(timeout: 10))
     search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
     waitForFocus(search)
-    app.typeText("rf")
-    XCTAssertEqual(search.value as? String, "rf")
+    // Single key presses, as a person types them, including Shift-R.
+    app.typeKey("r", modifierFlags: [])
+    app.typeKey("r", modifierFlags: .shift)
+    app.typeKey("f", modifierFlags: [])
+    waitUntil { search.value as? String == "rRf" }
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 

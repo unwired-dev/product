@@ -9288,51 +9288,58 @@ describe('replying to and forwarding from the reader', () => {
     });
   });
 
-  it('starts the response File’s Reply, Reply All or Forward names in its own window', async () => {
-    expect.hasAssertions();
-    const host = menuHost();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Plans',
-      content: { text: 'Shall we meet on Friday?' },
-      headers: { 'Message-ID': '<plans@example.invalid>' },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    const choose = async (window: string, direction: string) => {
-      await act(async () => {
-        DeviceEventEmitter.emit('respond', { window, direction });
-        await Promise.resolve();
+  it.each([
+    ['reply', 'Re: Plans'],
+    ['replyAll', 'Re: Plans'],
+    ['forward', 'Fwd: Plans'],
+  ])(
+    'starts the %s File’s hidden menu item names in its own window',
+    async (kind, subject) => {
+      expect.hasAssertions();
+      const host = menuHost();
+      const registration = account(connected(['alex@example.invalid']));
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const gmail = createSyntheticGmail({ messages: 0 });
+      const message = gmail.deliver({
+        subject: 'Plans',
+        content: { text: 'Shall we meet on Friday?' },
+        headers: { 'Message-ID': '<plans@example.invalid>' },
       });
-    };
-    try {
-      await render(
-        <ReaderApp
-          drafts={drafts}
-          gmail={gmail}
-          message={message}
-          registration={registration}
-        />,
-      );
-      await expect(
-        screen.findByRole('button', { name: 'Forward' }),
-      ).resolves.toBeEnabled();
-      await choose('inbox-window-other', 'forward');
-      await choose('inbox-window-', 'unknown');
-      expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
-      await choose('inbox-window-', 'forward');
-      await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-        'value',
-        'Fwd: Plans',
-      );
-      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
-        { response: { kind: 'forward' } },
-      ]);
-    } finally {
-      host.mockRestore();
-    }
-  });
+      const drafts = createDrafts(storage.native, registration);
+      const choose = async (window: string, direction: string) => {
+        await act(async () => {
+          DeviceEventEmitter.emit('respond', { window, direction });
+          await Promise.resolve();
+        });
+      };
+      try {
+        await render(
+          <ReaderApp
+            drafts={drafts}
+            gmail={gmail}
+            message={message}
+            registration={registration}
+          />,
+        );
+        await expect(
+          screen.findByRole('button', { name: 'Forward' }),
+        ).resolves.toBeEnabled();
+        await choose('inbox-window-other', kind);
+        await choose('inbox-window-', 'unknown');
+        expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
+        await choose('inbox-window-', kind);
+        await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
+          'value',
+          subject,
+        );
+        expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+          { response: { kind } },
+        ]);
+      } finally {
+        host.mockRestore();
+      }
+    },
+  );
 
   it('offers no response to an IMAP message from a receive-only connection', async () => {
     expect.hasAssertions();
