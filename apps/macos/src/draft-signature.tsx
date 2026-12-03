@@ -15,10 +15,10 @@ import {
   emptyDocument,
 } from '@private-email/mail-core/semantic-document';
 import { radius, spacing } from '@private-email/mail-core/theme';
-import { use, useEffect, useRef, useState } from 'react';
+import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { DisplayLines } from './composer-controls.tsx';
+import { DisplayLines, keptByTextView } from './composer-controls.tsx';
 import { Button, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { AccountContext } from './registration-gate.tsx';
@@ -166,6 +166,21 @@ export function DraftSignature({
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
   // Where the caret lands after a typed change, ahead of its selection event.
   const caret = useRef<number>(undefined);
+  // The text the view shows; Undo, Redo or a From change replace it without a selection event.
+  const display = displayOf(draft.signature ?? emptyDocument);
+  const signatureText = display.text;
+  const shownText = useRef(signatureText);
+  useLayoutEffect(() => {
+    if (shownText.current !== signatureText) {
+      selectionNow.current = keptByTextView(
+        selectionNow.current,
+        shownText.current.length,
+        signatureText.length,
+      );
+      caret.current = undefined;
+      shownText.current = signatureText;
+    }
+  }, [signatureText]);
   // The Try Again whose read adds the connection's signature, if the Draft still awaits one, and
   // once read while the Draft was paused, the signature it read.
   const wanted = useRef<{
@@ -220,7 +235,6 @@ export function DraftSignature({
     draft.signatureEdit === 'unedited'
       ? t('signatures.signature', { address: draft.from })
       : t('drafts.signature.edited');
-  const display = displayOf(draft.signature ?? emptyDocument);
   return (
     <View style={styles.area}>
       {draft.signature === undefined ? null : (
@@ -276,6 +290,7 @@ export function DraftSignature({
               if (next === undefined) {
                 return;
               }
+              shownText.current = displayOf(result.document).text;
               caret.current =
                 at.end + text.length - displayOf(previous).text.length;
               if (result.selection !== undefined) {

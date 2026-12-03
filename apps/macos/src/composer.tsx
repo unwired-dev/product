@@ -173,6 +173,7 @@ import { RegisterCommands, useCloseGuard } from './command-palette.tsx';
 import {
   ComposerActions,
   FormatBar,
+  keptByTextView,
   kindStyles,
   LinkEditor,
   markStyle,
@@ -856,23 +857,6 @@ const toSignature = (
   draft.signature === undefined || keys.some(({ key }) => key === 'Tab')
     ? []
     : [{ key: 'Tab', ...plainKey }];
-
-// Where the text view leaves the selection, without reporting it, when JavaScript replaces its
-// text (RCTTextInputComponentView's _setAttributedString on macOS): a caret stays as far from the
-// end, or goes to the end; a selection stays while it fits, else collapses to the end.
-const keptByTextView = (
-  at: Selection,
-  before: number,
-  after: number,
-): Selection => {
-  if (at.start !== at.end) {
-    return at.end <= after ? at : { start: after, end: after };
-  }
-  const caret = after - before + at.start;
-  return caret < 0
-    ? { start: after, end: after }
-    : { start: caret, end: caret };
-};
 
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
 // `empty` shows when none matches, and `note` beneath them.
@@ -5773,9 +5757,7 @@ function Editor({
           onChange={(next, word) => {
             change(next, word, 'signature');
           }}
-          onMove={() => {
-            commitHistory((current) => ({ ...current, typing: false }));
-          }}
+          onMove={breakTyping}
           onSettle={() => {
             offers.current.set(historyNow.current.present, undefined);
             setOffered(undefined);

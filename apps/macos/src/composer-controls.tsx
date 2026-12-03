@@ -4,6 +4,7 @@ import type {
   DisplayLine,
   Link,
   Mark,
+  Selection,
   SemanticDocument,
 } from '@private-email/mail-core/semantic-document';
 import type { ReactNode } from 'react';
@@ -144,6 +145,23 @@ export const markStyle = (
     ...(marks.includes('code') ? { fontFamily: 'Menlo' } : {}),
     ...(decoration === undefined ? {} : { textDecorationLine: decoration }),
   };
+};
+
+// Where the text view leaves the selection, without reporting it, when JavaScript replaces its
+// text (RCTTextInputComponentView's _setAttributedString on macOS): a caret stays as far from the
+// end, or goes to the end; a selection stays while it fits, else collapses to the end.
+export const keptByTextView = (
+  at: Selection,
+  before: number,
+  after: number,
+): Selection => {
+  if (at.start !== at.end) {
+    return at.end <= after ? at : { start: after, end: after };
+  }
+  const caret = after - before + at.start;
+  return caret < 0
+    ? { start: after, end: after }
+    : { start: caret, end: caret };
 };
 
 // A signature editor's lines as a text view's children, one per block, with `linkColor` on links.

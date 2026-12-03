@@ -2089,6 +2089,20 @@ describe('composing Drafts', () => {
     expect(signature()).toHaveTextContent('Alex MorganXY');
     await press('Undo');
     expect(signature()).toHaveTextContent('Alex Morgan');
+    // Undo moves the caret without a selection event, so a word typed next stays one step.
+    await select(5);
+    await fireEvent.changeText(signature(), 'Alex XMorgan');
+    await select(6);
+    await fireEvent.changeText(signature(), 'Alex XYMorgan');
+    await select(7);
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex Morgan');
+    await fireEvent.changeText(signature(), 'Alex AMorgan');
+    await select(6);
+    await fireEvent.changeText(signature(), 'Alex ABMorgan');
+    await select(7);
+    await press('Undo');
+    expect(signature()).toHaveTextContent('Alex Morgan');
   });
 
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
