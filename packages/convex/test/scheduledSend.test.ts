@@ -17,9 +17,9 @@ import {
 
 const modules = import.meta.glob('../convex/**/*.ts');
 
-// oxlint-disable-next-line vitest/prefer-import-in-mock -- This partial transport fake exercises an individual APNs rejection.
 const apnsResponse = vi.hoisted(() => ({ body: '', status: 500 }));
 
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- This partial transport fake exercises an individual APNs rejection.
 vi.mock('node:http2', async () => {
   const { EventEmitter } = await import('node:events');
 

@@ -3534,10 +3534,34 @@ describe('gmail push relay', () => {
   });
 
   it.each([
-    { clearsToken: true, reason: 'Unregistered', status: 410 },
-    { clearsToken: true, reason: 'BadDeviceToken', status: 400 },
-    { clearsToken: true, reason: 'DeviceTokenNotForTopic', status: 400 },
-    { clearsToken: false, reason: 'BadPriority', status: 400 },
+    {
+      prunedToken: undefined,
+      reason: 'Unregistered',
+      remainingRecipients: [],
+      status: 410,
+    },
+    {
+      prunedToken: undefined,
+      reason: 'BadDeviceToken',
+      remainingRecipients: [],
+      status: 400,
+    },
+    {
+      prunedToken: undefined,
+      reason: 'DeviceTokenNotForTopic',
+      remainingRecipients: [],
+      status: 400,
+    },
+    {
+      prunedToken: apnsToken('bad-device-token'),
+      reason: 'BadPriority',
+      remainingRecipients: [
+        expect.objectContaining({
+          apnsToken: apnsToken('replacement-device-token'),
+        }),
+      ],
+      status: 400,
+    },
   ])(
     'sends content-free background requests and handles an APNs $status $reason rejection',
     async (rejection) => {
@@ -3700,10 +3724,8 @@ describe('gmail push relay', () => {
             'https://api.push.apple.com',
           ],
           goodPath: `/3/device/${apnsToken('good-device-token')}`,
-          prunedToken: rejection.clearsToken
-            ? undefined
-            : apnsToken('bad-device-token'),
-          remainingRecipients: rejection.clearsToken ? [] : expect.any(Array),
+          prunedToken: rejection.prunedToken,
+          remainingRecipients: rejection.remainingRecipients,
           sessionErrorListeners: [1, 1],
         });
       } finally {
