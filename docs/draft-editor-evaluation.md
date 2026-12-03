@@ -69,6 +69,15 @@ their controls stop accepting input and leave VoiceOver immediately.
   When storage refuses, the editor stays open with
   **Try Again**, and its edits still ask on the next **Close**. Unfinished recipient
   text becomes recipients on **Save Draft**; an invalid address keeps the editor open.
+- **Discard.** On the Mac the current composer's **Compose actions** menu follows
+  the title and **Expand**, or comes before **Send** in a New Message window's toolbar
+  ([#3413](https://github.com/unwired-dev/product/issues/3413)). Its **Discard**
+  asks first with the current composer's question; **Discard Draft** deletes the
+  Draft and closes the editor, and **Keep Editing** returns to it. The
+  [Command Palette](command-palette.md) offers the editor's Draft commands, each
+  with its control's handler while that control can act: **Send**,
+  **Attach File…**, **Add Cc and Bcc** until Cc and Bcc show, and
+  **Discard Draft**, which asks first.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
   no recipients, keeps the editor open with its reason; the Draft stays stored.
 - **Leaving.** Opening another Draft, **New Message** or received mail

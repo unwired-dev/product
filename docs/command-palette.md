@@ -26,7 +26,9 @@ results never appear in the palette. The vocabulary lives in the
   Inbox's reader offers its Mark as Read or Unread. The palette never chooses a
   message on its own.
 - **Draft commands** act on the open Draft, under a Draft section named for its
-  subject. On the Mac, the composer offers the handlers its controls use: Send,
+  subject. On the Mac, the composer, the Draft editor page's included
+  ([#3413](https://github.com/unwired-dev/product/issues/3413)), offers the
+  handlers its controls use: Send,
   Attach File…, Add Cc and Bcc until Cc and Bcc are shown, and Discard Draft,
   which asks first as the toolbar's Discard does. Each is listed while its control
   can act, and none while Save or Send is pending. A New Message window lists only

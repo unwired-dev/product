@@ -31,6 +31,7 @@ import {
   sameDraftAssistanceSource,
   wholeBody,
 } from '@private-email/mail-core/assistance';
+import { draftCommands } from '@private-email/mail-core/commands';
 import {
   addRecipients,
   draftOf,
@@ -76,7 +77,8 @@ import type {
   PageState,
 } from './evaluation-composer-controls.tsx';
 
-import { useCloseGuard } from './command-palette.tsx';
+import { RegisterCommands, useCloseGuard } from './command-palette.tsx';
+import { ComposerActions } from './composer-controls.tsx';
 import {
   BodySlashMenu,
   CapturedAssistance,
@@ -1016,6 +1018,18 @@ function EvaluationEditor({
       }}
     />
   );
+  // Discard asks first, from the actions menu and the Command Palette alike.
+  const askDiscard = () => {
+    if (!busy.current) {
+      setClosing('discard');
+    }
+  };
+  const actions = (
+    <ComposerActions
+      disabled={closing === 'saving'}
+      onDiscard={askDiscard}
+    />
+  );
   const sendButton = (
     <Button
       disabled={closing === 'saving'}
@@ -1031,6 +1045,39 @@ function EvaluationEditor({
       ref={root}
       collapsable={false}
       style={[s.fill, { backgroundColor: colors.surfaceContent }]}>
+      {/* The palette offers each Draft control while it is available, with the same handler. */}
+      <RegisterCommands
+        offer={() =>
+          draftCommands(
+            t,
+            { id: draft.id, subject: draft.subject },
+            {
+              send:
+                closing === 'saving'
+                  ? undefined
+                  : () => {
+                      void send();
+                    },
+              attach:
+                shown === undefined
+                  ? undefined
+                  : () => {
+                      void add('files', false);
+                    },
+              copies:
+                closing === 'saving' ||
+                sending ||
+                draft.copies === true ||
+                draft.cc.length + draft.bcc.length > 0
+                  ? undefined
+                  : () => {
+                      change({ ...authored.current, copies: true });
+                    },
+              discard: closing === 'saving' ? undefined : askDiscard,
+            },
+          )
+        }
+      />
       {renderToolbar === undefined ? (
         <View style={s.header}>
           <ToolbarButton
@@ -1062,9 +1109,16 @@ function EvaluationEditor({
               }}
             />
           )}
+          {actions}
         </View>
       ) : (
-        renderToolbar(sender, sendButton)
+        renderToolbar(
+          sender,
+          <>
+            {actions}
+            {sendButton}
+          </>,
+        )
       )}
       <MenuPresence
         open={shown !== undefined}
