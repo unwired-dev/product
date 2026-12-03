@@ -28,6 +28,7 @@ import {
   defaultProfile,
   mailboxesOf,
   profilesOf,
+  unavailableProfile,
 } from './registration-snapshot.ts';
 
 // How tightly a Thread list lays out its rows. Comfortable is the default.
@@ -705,12 +706,14 @@ export function createInboxPreferences(
           account,
           connections: gone,
           // Each Profile known before or after, even one learned while removing or named only by
-          // a connection.
+          // a connection, but not the placeholder for one this device cannot read.
           profiles: Arr.dedupe([
             defaultProfile,
             ...[before, after].flatMap((known) => [
               ...profilesOf(known).map(({ id }) => id),
-              ...mailboxesOf(known).map(({ profile }) => profile),
+              ...mailboxesOf(known)
+                .map(({ profile }) => profile)
+                .filter((profile) => profile !== unavailableProfile),
             ]),
           ]),
           at,

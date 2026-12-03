@@ -635,8 +635,8 @@ describe('synchronized Inbox preferences', () => {
     expect.hasAssertions();
     const { mac, phone } = devices();
     const remove = removing(mac, []);
-    await mac.store.showSection('work', 'gmail', false);
-    await mac.store.synchronize();
+    // Hidden on the phone in Work, which only the connection names, before the Mac pulls it.
+    await phone.store.showSection('work', 'gmail', false);
     await phone.store.synchronize();
     const hidden = sectionShown({ ...phone.store.sections('work') }, 'gmail');
     vi.setSystemTime(november8 + 1000);
