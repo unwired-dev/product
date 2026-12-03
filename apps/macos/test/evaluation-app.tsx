@@ -1,4 +1,5 @@
 import type { createDrafts } from '@private-email/mail-core/drafts';
+import type { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import type { createOutbox } from '@private-email/mail-core/outbox';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
@@ -53,6 +54,7 @@ export function App({
   onExpand,
   restore,
   outbox,
+  mailTemplates,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly onNavigation?: (
@@ -64,6 +66,8 @@ export function App({
   readonly restore?: Recovered;
   // Where Send queues messages, in place of one that refuses every Send.
   readonly outbox?: ReturnType<typeof createOutbox>;
+  // Mail Template storage, in place of the app's own.
+  readonly mailTemplates?: ReturnType<typeof createMailTemplates>;
 }) {
   const mailboxes = useMemo(
     () =>
@@ -89,6 +93,7 @@ export function App({
       <InboxProvider
         drafts={drafts}
         mailboxes={mailboxes}
+        mailTemplates={mailTemplates}
         {...(outbox === undefined ? {} : { outbox })}>
         <NavigationProbe onNavigation={onNavigation} />
         <Inbox
