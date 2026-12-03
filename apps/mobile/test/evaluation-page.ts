@@ -48,7 +48,7 @@ export const lastAdded = () => {
 const revisions = new WeakMap<object, number>();
 
 // Runs `fire`, then answers a finishing command as the page does.
-const finish = async (fire: () => unknown, flush: boolean) => {
+async function finish(fire: () => unknown, flush: boolean) {
   await act(async () => {
     await fire();
     // The native WebView boundary acknowledges a finishing command after queued edits.
@@ -78,7 +78,7 @@ const finish = async (fire: () => unknown, flush: boolean) => {
       }
     }
   });
-};
+}
 
 export const press = async (name: string | Readonly<RegExp>, flush = true) => {
   const button = await screen.findByRole('button', { name });
