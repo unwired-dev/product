@@ -257,6 +257,16 @@ function EvaluationEditor({
   // Follows the Draft a Send or Don't Save removes, to remove its reminder too.
   const reminderCleanup = () =>
     draftReminder.cleanup(() => authored.current.id);
+  // Removes the stored Draft, only an empty one when `onlyIfEmpty`, and then its reminder.
+  const removeDraft = async (onlyIfEmpty: boolean) => {
+    const cleanup = reminderCleanup();
+    const removed = await store.discard(cleanup.target, {
+      onlyIfEmpty,
+      expected: () => stored.current,
+    });
+    cleanup.forget();
+    return removed;
+  };
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
   const pageNow = useRef<PageState>(undefined);
@@ -882,12 +892,7 @@ function EvaluationEditor({
   };
   const deleteDraft = () =>
     finishing(async () => {
-      const cleanup = reminderCleanup();
-      const removed = await store.discard(cleanup.target, {
-        expected: () => stored.current,
-      });
-      cleanup.forget();
-      if (removed) {
+      if (await removeDraft(false)) {
         return true;
       }
       setClosing('discard-blocked');
@@ -912,29 +917,24 @@ function EvaluationEditor({
         unsaved.current = true;
       }
       const cleanup = reminderCleanup();
-      let refusal: SendRefusal | undefined = 'storage';
-      try {
-        refusal = await outbox.send(
-          () => ({
-            ...shown,
-            id: cleanup.target(),
-            ...(authored.current.conflict ? { conflict: true as const } : {}),
-          }),
-          undefined,
-          delay,
-        );
-        // A refused Send still stored the version shown, unless the store declined it; Close
-        // asks only if saving it failed.
-        if (refusal !== undefined && (await store.save()) && kept) {
-          unsaved.current = false;
-          journalNow();
-        }
-      } catch {
-        // An unexpected rejection keeps the Draft open to send again.
-      }
+      const refusal = await outbox.send(
+        () => ({
+          ...shown,
+          id: cleanup.target(),
+          ...(authored.current.conflict ? { conflict: true as const } : {}),
+        }),
+        undefined,
+        delay,
+      );
       cleanup.forget();
       if (refusal === undefined) {
         return true;
+      }
+      // A refused Send still stored the version shown, unless the store declined it; Close asks
+      // only if saving it failed.
+      if ((await store.save()) && kept) {
+        unsaved.current = false;
+        journalNow();
       }
       setClosing(undefined);
       setRefused(refusal);
@@ -948,13 +948,7 @@ function EvaluationEditor({
     }
     return finishing(async () => {
       if (isEmptyDraft(authored.current) && isEmptyDraft(stored.current)) {
-        const cleanup = reminderCleanup();
-        const removed = await store.discard(cleanup.target, {
-          onlyIfEmpty: true,
-          expected: () => stored.current,
-        });
-        cleanup.forget();
-        return removed;
+        return removeDraft(true);
       }
       // Another window's failed save leaves this editor's untouched Draft alone.
       if (authored.current === stored.current && !unsaved.current) {

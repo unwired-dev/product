@@ -3042,6 +3042,7 @@ export function useDraftReminder(draft: string, connection: string) {
   }, []);
   const reminder = reminderOf(read, draft, profile);
   // Only the latest read applies.
+  // fallow-ignore-next-line code-duplication -- iPhone and iPad's composer keeps its own copy: the apps share no UI package.
   useEffect(() => {
     let latest = 0;
     const load = async () => {

@@ -838,6 +838,24 @@ After **Save**, a relaunch and reopening the Draft, the Attachment is still list
 The dropped and reopened page are kept as attachments; the journey closes its Finder
 window and removes the folder.
 
+## Mac Draft editor Send menu journey
+
+The `testDraftEditorSendReminder` journey uses the same build
+([#3424](https://github.com/unwired-dev/product/issues/3424)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorSendReminder
+```
+
+After signing in, a New Message gets a Subject. A right click on **Send** opens the
+Send menu with **Send Now**, and **Remind Me to Send…** › **Tomorrow Morning**
+saves the Draft and keeps the page open with the reminder's banner; **Remove
+Reminder** removes it. The menus, the banner and the page after the removal are
+kept as attachments. It sets Light; `testDraftEditorSendReminderDark` runs it in
+Dark.
+
 ## Mac Slash Command Menu journey
 
 The `testSlashCommandMenu` journey and its `Dark` variant use the same
