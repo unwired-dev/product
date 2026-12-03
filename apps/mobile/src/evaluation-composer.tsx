@@ -17,6 +17,7 @@ import type {
   Selection,
   SemanticDocument,
 } from '@private-email/mail-core/semantic-document';
+import type { SendReminder } from '@private-email/mail-core/send-reminders';
 import type { ComponentProps } from 'react';
 import type { ViewInstance } from 'react-native';
 
@@ -98,8 +99,10 @@ import {
   savedOf,
   SendButton,
   SendingMailbox,
+  sendNowOf,
   slashPickers,
   SlashMenuPanel,
+  useBlockedSend,
   useDraftReminder,
   useRecoveryJournal,
   useSlashMenu,
@@ -367,6 +370,51 @@ function PageSlashMenu({
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save Draft on Close, as in Mail; Delete Draft removes the Draft.
 // Unsaved edits are journaled to a composer recovery record, as in the current composer (ADR 0077).
+// Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send…. Send
+// Now, with a `delay` of 0, is dimmed while Send can't send; Send refuses with its reason.
+function PageSend({
+  draft,
+  saving,
+  reminder,
+  onSend,
+  onRemind,
+}: {
+  readonly draft: Draft;
+  readonly saving: boolean;
+  readonly reminder: SendReminder | undefined;
+  readonly onSend: (delay?: number) => void;
+  readonly onRemind: (dueAt: number, timeZone: string) => void;
+}) {
+  const { t } = useLocalization();
+  const store = useDraftStore();
+  const running = useSyncExternalStore(store.subscribe, store.getImports);
+  const { blocked } = useBlockedSend({ shown: draft, draft, docked: false });
+  const waiting = addingAsset(draft, running);
+  return (
+    <SendMenu
+      popover={use(ComposerLayoutContext).size === 'regular'}
+      stored={reminder?.dueAt}
+      disabled={saving}
+      sendNow={sendNowOf(blocked, saving, waiting)}
+      onSendNow={() => {
+        onSend(0);
+      }}
+      onRemind={onRemind}>
+      <SendButton
+        disabled={saving || waiting !== undefined}
+        hint={
+          waiting === undefined
+            ? undefined
+            : t('drafts.assets.stillImporting', { name: waiting.name })
+        }
+        onPress={() => {
+          onSend();
+        }}
+      />
+    </SendMenu>
+  );
+}
+
 function EvaluationEditor({
   page,
   initial,
@@ -387,7 +435,6 @@ function EvaluationEditor({
   readonly onExpand?: (() => void) | undefined;
 }) {
   const store = useDraftStore();
-  const running = useSyncExternalStore(store.subscribe, store.getImports);
   const state = useDrafts();
   const outbox = useOutbox();
   const colors = usePalette();
@@ -979,6 +1026,7 @@ function EvaluationEditor({
   // Stores this editor's version, then saves it; a Draft that changed elsewhere since it was
   // opened becomes a conflicting copy. One the store declines, as one moving into another Mail
   // Profile, stays unstored, so the editor and its recovery record stay open.
+  // fallow-ignore-next-line code-duplication -- Each host keeps its own page composer; the Mac repeats this save.
   const storeAndSave = async () => {
     if (!finishEntries()) {
       setClosing('recipients');
@@ -1015,16 +1063,23 @@ function EvaluationEditor({
     if (draftReminder.removing.current) {
       return;
     }
-    void finishing(async () => {
-      await draftReminder.remind(dueAt, timeZone, async () => {
-        if (!(await storeAndSave())) {
-          return undefined;
+    if (busy.current) {
+      return;
+    }
+    void draftReminder.remind(dueAt, timeZone, async () => {
+      let id: string | undefined = undefined;
+      await finishing(async () => {
+        if (await storeAndSave()) {
+          journalNow();
+          ({ id } = authored.current);
         }
-        journalNow();
-        return authored.current.id;
+        setClosing((current) => (current === 'saving' ? undefined : current));
+        return false;
       });
-      setClosing((current) => (current === 'saving' ? undefined : current));
-      return false;
+      // A page that stopped before acknowledging the freeze reports the reminder as not set, to
+      // choose again, rather than offering Save Draft's Try Again.
+      setClosing((current) => (current === 'blocked' ? undefined : current));
+      return id;
     });
   };
   // Waits for no pending Save Draft, Send or reminder change, so the reminder stored is the one
@@ -1144,35 +1199,6 @@ function EvaluationEditor({
   // Controls appear once the page reports that it is ready for commands.
   const shown = stopped || closing === 'saving' ? undefined : pageState;
   const phone = layout.size === 'compact' ? shown : undefined;
-  const regular = layout.size === 'regular';
-  const waiting = addingAsset(draft, running);
-  // Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send….
-  const sendControl = (
-    <SendMenu
-      popover={regular}
-      stored={draftReminder.reminder?.dueAt}
-      disabled={closing === 'saving'}
-      sendNow={{
-        disabled: closing === 'saving' || waiting !== undefined,
-        waiting: waiting?.name,
-      }}
-      onSendNow={() => {
-        void send(0);
-      }}
-      onRemind={remind}>
-      <SendButton
-        disabled={closing === 'saving' || waiting !== undefined}
-        hint={
-          waiting === undefined
-            ? undefined
-            : t('drafts.assets.stillImporting', { name: waiting.name })
-        }
-        onPress={() => {
-          void send();
-        }}
-      />
-    </SendMenu>
-  );
   const retained = useRetainedControls(
     pageState,
     shown !== undefined,
@@ -1211,7 +1237,17 @@ function EvaluationEditor({
                 void close();
               }
             }}
-            send={sendControl}
+            send={
+              <PageSend
+                draft={draft}
+                saving={closing === 'saving'}
+                reminder={draftReminder.reminder}
+                onSend={(delay) => {
+                  void send(delay);
+                }}
+                onRemind={remind}
+              />
+            }
           />
           <CloseQuestion
             open={open === 'close'}
@@ -1268,8 +1304,8 @@ function EvaluationEditor({
               <DraftReminder
                 reminder={draftReminder.reminder}
                 failed={draftReminder.failed}
-                popover={regular}
-                disabled={closing === 'saving' || sending}
+                popover={layout.size === 'regular'}
+                disabled={closing === 'saving'}
                 onRemind={remind}
                 onRemove={removeReminder}
               />

@@ -44,7 +44,7 @@ const paragraph = (text: string) => ({
 
 // A stored Draft to Sam, this device's Outbox and its Send Reminder storage, which accepts every
 // write.
-const device = async () => {
+const device = async (to = ['sam@example.invalid']) => {
   const storage = createSyntheticDrafts(() => account);
   const drafts = createDrafts(storage.native, registration);
   await drafts.load();
@@ -52,7 +52,7 @@ const device = async () => {
   const [created] = draftsOf(drafts.getSnapshot());
   ok(created, 'Expected the created Draft');
   await drafts.update(
-    { ...created, to: [{ address: 'sam@example.invalid' }] },
+    { ...created, to: to.map((address) => ({ address })) },
     created,
   );
   const mailboxes = createMailboxes(
@@ -95,7 +95,7 @@ const open = async (sender: Awaited<ReturnType<typeof device>>) => {
 
 // The page acknowledges the freeze a Save Draft, Send or reminder starts with.
 const acknowledge = async () => {
-  await simulatedPage().report({ frozen: true, undo: false });
+  await simulatedPage().report({ frozen: true });
 };
 
 // Chooses Remind Me to Send… › Tomorrow Morning.
@@ -115,6 +115,62 @@ const remindTomorrow = async () => {
 };
 
 describe('the Tiptap evaluation composer’s Send menu', () => {
+  // oxlint-disable-next-line vitest/no-hooks -- Each reminder is chosen at the same noon, so Tomorrow Morning reads as tomorrow.
+  beforeEach(() => {
+    jest.useFakeTimers({
+      doNotFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'setImmediate',
+        'clearImmediate',
+        'queueMicrotask',
+        'nextTick',
+      ],
+    });
+    jest.setSystemTime(Date.UTC(2026, 9, 9, 12));
+  });
+  // oxlint-disable-next-line vitest/no-hooks -- Every test runs on the same controlled clock.
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('dims Send Now while Send can’t send', async () => {
+    expect.hasAssertions();
+    const sender = await device([]);
+    try {
+      await open(sender);
+      expect(sendMenuItem('Send Now').disabled).toBe(true);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('reports a reminder whose page stopped before saving as not set', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    try {
+      await open(sender);
+      await remindFromSendMenu();
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', { name: /^Tomorrow Morning, /u }),
+        );
+      });
+      await act(async () => {
+        screen.getByTestId('message-webview').props.onError();
+      });
+      await screen.findByText(/^The new reminder wasn’t saved/u);
+      expect(screen.queryByRole('button', { name: 'Try Again' })).toBeNull();
+      await expect(
+        sender.reminders.reminders(defaultProfile),
+      ).resolves.toStrictEqual([]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
   it('sends at once with Send Now, without the Undo Send Window', async () => {
     expect.hasAssertions();
     const sender = await device();

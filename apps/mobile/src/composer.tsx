@@ -2460,7 +2460,7 @@ const blockedMessage = (
 // cannot send, and the notices the rest; a docked reply asks for a recipient on one line above
 // Send instead of under To.
 // Send Now as Send's menu offers it: unavailable while Send is, naming a file still being added.
-const sendNowOf = (
+export const sendNowOf = (
   blocked: SendRefusal | undefined,
   saving: boolean,
   adding: Asset | undefined,
@@ -2503,7 +2503,7 @@ const askLeftOut = (
     );
   });
 
-function useBlockedSend({
+export function useBlockedSend({
   shown,
   draft,
   docked,
