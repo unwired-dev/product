@@ -64,23 +64,33 @@ export function useLeaveComposer() {
 const waitingForMailbox = { kind: 'loading' } as const;
 
 // Every window shows the same Draft and mailbox stores, so one subscription per store serves them
-// all; the last window to close removes it.
-const followed = new Map<object, { windows: number; remove: () => void }>();
-const followOnce = (store: object, follow: () => () => void) => {
-  const current = followed.get(store);
-  if (current === undefined) {
-    followed.set(store, { windows: 1, remove: follow() });
-  } else {
-    current.windows += 1;
+// all; the last window to close removes it. It runs the `run` the latest window registered, passing
+// over windows without one, such as Settings, which has no account to refresh through.
+type Run = (() => void) | undefined;
+const followed = new Map<object, { runs: Run[]; remove: () => void }>();
+const followOnce = (
+  store: object,
+  run: Run,
+  follow: (latest: () => Run) => () => void,
+) => {
+  let entry = followed.get(store);
+  if (entry === undefined) {
+    const runs: Run[] = [];
+    entry = {
+      runs,
+      remove: follow(() =>
+        runs.reduce<Run>((latest, each) => each ?? latest, undefined),
+      ),
+    };
+    followed.set(store, entry);
   }
+  const own = entry;
+  own.runs.push(run);
   return () => {
-    const entry = followed.get(store);
-    if (entry !== undefined) {
-      entry.windows -= 1;
-      if (entry.windows === 0) {
-        entry.remove();
-        followed.delete(store);
-      }
+    own.runs.splice(own.runs.indexOf(run), 1);
+    if (own.runs.length === 0) {
+      own.remove();
+      followed.delete(store);
     }
   };
 };
@@ -113,15 +123,18 @@ export function InboxProvider({
     void readingPreferences.synchronize();
     // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder and Inbox
     // preference changes; leaving publishes this device's.
-    return followOnce(drafts, () => {
+    const sync = () => {
+      void drafts.syncInBackground();
+      void mailTemplates.synchronize();
+      void blockedSenders.synchronize();
+      void sendReminders.synchronize();
+      void inboxPreferences.synchronize();
+      void readingPreferences.synchronize();
+    };
+    return followOnce(drafts, sync, (latest) => {
       const subscription = AppState.addEventListener('change', (state) => {
         if (state === 'active' || state === 'background') {
-          void drafts.syncInBackground();
-          void mailTemplates.synchronize();
-          void blockedSenders.synchronize();
-          void sendReminders.synchronize();
-          void inboxPreferences.synchronize();
-          void readingPreferences.synchronize();
+          latest()?.();
         }
       });
       return () => {
@@ -132,19 +145,26 @@ export function InboxProvider({
   // Each load decrypts and opens every mailbox natively, so windows share one.
   useEffect(
     () =>
-      followOnce(mailboxes, () => {
-        void mailboxes.load();
-        const subscription = AppState.addEventListener('change', (state) => {
-          if (state === 'active') {
-            void (refreshInbox === undefined
-              ? mailboxes.load()
-              : refreshInbox(mailboxes.load));
-          }
-        });
-        return () => {
-          subscription.remove();
-        };
-      }),
+      followOnce(
+        mailboxes,
+        refreshInbox && (() => void refreshInbox(mailboxes.load)),
+        (latest) => {
+          void mailboxes.load();
+          const subscription = AppState.addEventListener('change', (state) => {
+            if (state === 'active') {
+              const refresh = latest();
+              if (refresh === undefined) {
+                void mailboxes.load();
+              } else {
+                refresh();
+              }
+            }
+          });
+          return () => {
+            subscription.remove();
+          };
+        },
+      ),
     [refreshInbox, mailboxes],
   );
   return (
