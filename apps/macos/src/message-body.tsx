@@ -518,7 +518,6 @@ export function ReaderScrollView({
   );
 }
 
-// fallow-ignore-start code-duplication -- iPhone and iPad keep their own RichDocument with the same view-replacement guards: the apps share no UI package.
 // The sanitized document in an isolated WebKit view: no page JavaScript, non-persistent data,
 // no link previews, and every navigation cancelled. A chosen link goes to the confirmation.
 // The view stays hidden behind a placeholder until its first layout is measured. Blocked remote
@@ -573,6 +572,7 @@ function RichDocument({
     }
   });
   const near = useRef<() => void>(undefined);
+  // fallow-ignore-start code-duplication -- iPhone and iPad keep the same view-replacement guards: the apps share no UI package.
   // An outgoing document, such as one replaced by a Fit Wide Messages change, withdraws its images.
   const withdraw = useRef(onNear);
   useEffect(() => {
@@ -672,6 +672,7 @@ function RichDocument({
       {
         <WebView
           key={layout}
+          // fallow-ignore-end code-duplication
           accessibilityLabel={t('messageBody.message')}
           allowsInlineMediaPlayback={false}
           allowsLinkPreview={false}
@@ -732,6 +733,7 @@ function RichDocument({
           }}
           onError={onFailure}
           onShouldStartLoadWithRequest={choose}
+          // fallow-ignore-start code-duplication -- iPhone and iPad keep the same view-replacement guards: the apps share no UI package.
           onScroll={({ nativeEvent }) => {
             if (layout === live.current) {
               inner.current = nativeEvent.contentOffset.y;
@@ -760,12 +762,12 @@ function RichDocument({
             },
             height === undefined ? styles.hidden : undefined,
           ]}
+          // fallow-ignore-end code-duplication
         />
       }
     </View>
   );
 }
-// fallow-ignore-end code-duplication
 
 export function Presentation({
   presentation,
