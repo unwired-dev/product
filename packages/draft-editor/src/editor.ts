@@ -806,6 +806,17 @@ const flatDelete = (tr: Transaction, from: number, to: number) => {
   tr.setMeta('preventClearDocument', true);
 };
 
+// The selection from offset `start` to `end` of the host's text of `doc`. A body that is only a
+// table has no line of its own, so the caret goes to its first cell, or a kept table is selected.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's node is a class; this only reads it.
+const textAt = (doc: ProseMirrorNode, start: number, end: number) => {
+  const lines = linesOfDocument(doc);
+  return TextSelection.between(
+    doc.resolve(editorPosition(lines, start)),
+    doc.resolve(editorPosition(lines, end)),
+  );
+};
+
 // Whether `selection` is a table or cells, or has an end in a cell.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's selection is a class; this only reads it.
 const inTable = (selection: Selection) =>
@@ -1587,15 +1598,8 @@ if (draftEditor !== undefined && element !== null) {
         ProseMirrorNode.fromJSON(state.schema, toEditor(body)).content,
       )
       .setMeta('replaced', base);
-    const lines = linesOfDocument(tr.doc);
     view.dispatch(
-      tr.setSelection(
-        TextSelection.create(
-          tr.doc,
-          editorPosition(lines, selection.start),
-          editorPosition(lines, selection.end),
-        ),
-      ),
+      tr.setSelection(textAt(tr.doc, selection.start, selection.end)),
     );
   };
   // Removes every use of asset `id`: its Inline Images, from the last, and its Attachment.
@@ -1656,21 +1660,20 @@ if (draftEditor !== undefined && element !== null) {
   // Images go inline at the selection and the rest become Attachments, as one edit. While the
   // selection has a table or is in one, every file becomes an Attachment.
   const add = (command: Extract<Command, { type: 'add' }>) => {
-    if (command.at !== undefined) {
-      if (command.at.revision !== revision) {
-        return;
-      }
-      editor.commands.setTextSelection(
-        editorPosition(linesOfDocument(editor.state.doc), command.at.offset),
-      );
+    const { at } = command;
+    if (at !== undefined && at.revision !== revision) {
+      return;
     }
-    const inTables = selectsTable(editor.state.tr);
+    const { tr } = editor.state;
+    if (at !== undefined) {
+      tr.setSelection(textAt(tr.doc, at.offset, at.offset));
+    }
+    const inTables = selectsTable(tr);
     const images = inTables ? [] : command.images;
     const attachments = inTables
       ? [...command.images, ...command.attachments]
       : command.attachments;
     learn([...attachments, ...images]);
-    const { tr } = editor.state;
     if (images.length > 0) {
       deleteSelected(tr);
       tr.replaceSelection(
