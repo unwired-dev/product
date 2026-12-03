@@ -38,8 +38,16 @@ int main(void)
     dispatch_semaphore_wait(posted, DISPATCH_TIME_FOREVER);
     [NSNotificationCenter.defaultCenter removeObserver:observer];
     NSInteger removedRuns = mainRuns;
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
-    NSInteger runsAfterRemoval = mainRuns - removedRuns;
+    // The main queue runs the queued call, if any, before this marker.
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      drained = YES;
+    });
+    deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (!drained && [deadline timeIntervalSinceNow] > 0) {
+      [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    NSInteger runsAfterRemoval = drained ? mainRuns - removedRuns : -1;
 
     NSDictionary *result = @{@"immediate" : @(immediate), @"waited" : @(waited), @"mainRuns" : @(mainRuns),
                              @"otherRuns" : @(otherRuns), @"runsAfterRemoval" : @(runsAfterRemoval)};

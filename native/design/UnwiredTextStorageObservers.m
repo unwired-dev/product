@@ -5,7 +5,6 @@ static NSNotificationName const UnwiredTextStorageEdited = @"NSTextStorageDidPro
 
 // Marks an observer removed, so its calls still queued for the main queue are dropped.
 @interface UnwiredTextStorageObserverRemoval : NSObject
-@property (nonatomic, weak) id object;
 @property (atomic) BOOL removed;
 @end
 
@@ -35,7 +34,6 @@ static NSNotificationName const UnwiredTextStorageEdited = @"NSTextStorageDidPro
       return add(center, addSelector, name, object, queue, block);
     }
     UnwiredTextStorageObserverRemoval *removal = [UnwiredTextStorageObserverRemoval new];
-    removal.object = object;
     id observer = add(center, addSelector, name, object, nil, ^(NSNotification *notification) {
       if (NSThread.isMainThread) {
         block(notification);
@@ -50,17 +48,16 @@ static NSNotificationName const UnwiredTextStorageEdited = @"NSTextStorageDidPro
     return observer;
   }));
 
-  // removeObserver: calls this with no name and no object.
+  // removeObserver: calls this with no name and no object. Whatever the name and object, it removes
+  // an observer that addObserverForName:object:queue:usingBlock: returned.
   SEL removeSelector = @selector(removeObserver:name:object:);
   Method removeMethod = class_getInstanceMethod(self, removeSelector);
   typedef void (*Remove)(id, SEL, id, NSNotificationName, id);
   Remove remove = (Remove)method_getImplementation(removeMethod);
   method_setImplementation(removeMethod, imp_implementationWithBlock(^(id center, id observer,
                                                                        NSNotificationName name, id object) {
-    UnwiredTextStorageObserverRemoval *removal = observer == nil ? nil : objc_getAssociatedObject(observer, removeSelector);
-    if (removal != nil && (name == nil || [name isEqualToString:UnwiredTextStorageEdited]) &&
-        (object == nil || object == removal.object)) {
-      removal.removed = YES;
+    if (observer != nil) {
+      ((UnwiredTextStorageObserverRemoval *)objc_getAssociatedObject(observer, removeSelector)).removed = YES;
     }
     remove(center, removeSelector, observer, name, object);
   }));
