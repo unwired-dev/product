@@ -1333,6 +1333,15 @@ public final class PrivateInboxStore: @unchecked Sendable {
     }
   }
 
+  // A signal can interrupt the wait for another holder's lock; that wait is not a failure.
+  static func lockExclusively(
+    _ descriptor: Int32, _ lock: (Int32, Int32) -> Int32 = { flock($0, $1) }
+  ) -> Bool {
+    var result: Int32
+    repeat { result = lock(descriptor, LOCK_EX) } while result != 0 && errno == EINTR
+    return result == 0
+  }
+
   private func unlockedTransaction<T>(_ operation: () throws -> T) throws -> T {
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true,
@@ -1345,9 +1354,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       directory.appendingPathComponent("store.lock").path, O_CREAT | O_RDWR, 0o600)
     guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
     defer { close(descriptor) }
-    var locked: Int32
-    repeat { locked = flock(descriptor, LOCK_EX) } while locked != 0 && errno == EINTR
-    guard locked == 0 else { throw PrivateInboxError.unavailable }
+    guard Self.lockExclusively(descriptor) else { throw PrivateInboxError.unavailable }
     defer { flock(descriptor, LOCK_UN) }
     return try operation()
   }

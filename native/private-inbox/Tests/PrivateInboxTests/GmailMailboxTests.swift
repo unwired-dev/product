@@ -159,7 +159,7 @@ extension PrivateInboxTests {
   }
 
   // Another process can hold the store lock through a full sync. Opening and committing wait for
-  // it on the store's queue while the main actor keeps running, and a signal that interrupts a
+  // it on the store's queue while the main actor keeps running, and a signal that interrupts the
   // wait for the lock does not fail the transaction.
   @Test @MainActor func mailboxWorkWaitsForTheStoreLockOffTheMainActor() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
@@ -173,9 +173,11 @@ extension PrivateInboxTests {
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
     let threads = StoreThreads()
-    let cache = PrivateInboxStore(
-      directory: directory, service: service, protectedDataAvailable: { threads.check() })
-    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in false })
+    let store = google.store(
+      keys: keys,
+      mailCache: PrivateInboxStore(
+        directory: directory, service: service, protectedDataAvailable: { threads.check() }),
+      deviceRevoked: { _ in false })
     _ = try await store.signIn()
     _ = try await store.authorizeGmail()
     let connection = MailboxConnection.id(subject: google.subject)
@@ -201,6 +203,7 @@ extension PrivateInboxTests {
     let queued = LockWaiter()
     threads.onWorker = { queued.record() }
     let opening = Task { @MainActor in
+      defer { queued.finish() }
       let opened = try await store.openMailbox(connection)
       return (opened["revision"] as? Int, opened["document"] as? String)
     }
@@ -218,7 +221,9 @@ extension PrivateInboxTests {
     for _ in 0..<500 where threads.mainChecks == checked {
       try await Task.sleep(for: .milliseconds(10))
     }
+    #expect(threads.mainChecks > checked)
     try await Task.sleep(for: .milliseconds(50))
+    #expect(!queued.finished)
     unlock.signal()
     #expect(await release.value)
     let opened = try await opening.value
@@ -226,32 +231,18 @@ extension PrivateInboxTests {
     #expect(opened.1 == "initial")
     #expect(try await committing.value == 2)
 
-    // Dispatch threads refuse pthread_kill, so a thread of the test's own waits for the lock.
-    var interrupt = sigaction()
-    interrupt.__sigaction_u.__sa_handler = { _ in }
-    var previous = sigaction()
-    #expect(sigaction(SIGUSR1, &interrupt, &previous) == 0)
-    defer { sigaction(SIGUSR1, &previous, nil) }
-    #expect(flock(held, LOCK_EX) == 0)
-    let interrupted = LockWaiter()
-    let (address, subject) = (google.address, google.subject)
-    Thread {
-      interrupted.record()
-      interrupted.finish(
-        Result {
-          try cache.openMailbox(connection: connection, address: address, subject: subject)[
-            "document"] as? String
-        })
-    }.start()
-    // Each signal arrives while the thread is blocked, which after it starts is the lock wait.
-    for _ in 0..<3 where interrupted.result == nil {
-      for _ in 0..<500 where !interrupted.waiting { try await Task.sleep(for: .milliseconds(10)) }
-      #expect(interrupted.interrupt() == 0)
-      try await Task.sleep(for: .milliseconds(10))
+    var attempts = 0
+    let retried = PrivateInboxStore.lockExclusively(held) { descriptor, operation in
+      attempts += 1
+      if attempts == 1 {
+        errno = EINTR
+        return -1
+      }
+      return flock(descriptor, operation)
     }
+    #expect(retried && attempts == 2)
     #expect(flock(held, LOCK_UN) == 0)
-    for _ in 0..<500 where interrupted.result == nil { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(try interrupted.result?.get() == "waited")
+    #expect(!PrivateInboxStore.lockExclusively(-1))
   }
 
   // TypeScript names only a connection's own Gmail resources; its cache belongs to that connection,
@@ -1328,30 +1319,15 @@ extension PrivateInboxTests {
 }
 
 // Which threads the store's protected-data checks ran on, as its transactions run them.
-// The thread that waits for the store lock, so a test can interrupt its wait with a signal.
+// Progress of a store call that waits for the store lock.
 private final class LockWaiter: @unchecked Sendable {
   private let lock = NSLock()
-  private var thread: pthread_t?
-  private var outcome: Result<String?, any Error>?
-  func record() { lock.withLock { if thread == nil { thread = pthread_self() } } }
-  var started: Bool { lock.withLock { thread != nil } }
-  var waiting: Bool {
-    lock.withLock {
-      guard let thread else { return false }
-      var info = thread_basic_info()
-      var count = mach_msg_type_number_t(
-        MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
-      let status = withUnsafeMutablePointer(to: &info) {
-        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-          thread_info(pthread_mach_thread_np(thread), thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
-        }
-      }
-      return status == KERN_SUCCESS && info.run_state == TH_STATE_WAITING
-    }
-  }
-  func interrupt() -> Int32 { lock.withLock { thread.map { pthread_kill($0, SIGUSR1) } ?? ESRCH } }
-  func finish(_ result: Result<String?, any Error>) { lock.withLock { outcome = result } }
-  var result: Result<String?, any Error>? { lock.withLock { outcome } }
+  private var began = false
+  private var ended = false
+  func record() { lock.withLock { began = true } }
+  var started: Bool { lock.withLock { began } }
+  func finish() { lock.withLock { ended = true } }
+  var finished: Bool { lock.withLock { ended } }
 }
 
 private final class StoreThreads: @unchecked Sendable {
