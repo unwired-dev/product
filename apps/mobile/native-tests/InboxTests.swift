@@ -5907,6 +5907,7 @@ final class InboxTests: XCTestCase {
     let outdent = formatControl("Outdent", in: app)
     XCTAssertTrue(outdent.isEnabled)
     attachScreen("Nested list", of: app, to: self)
+    verifyFormatPanelBottom(app)
     outdent.tap()
     waitUntil({ body.value as? String == "• Pilot\n\(level)• Start\n\(level)• Seats" }, timeout: 60)
     formatControl("Undo", in: app).tap()
@@ -6257,6 +6258,7 @@ final class InboxTests: XCTestCase {
     level(true, true)
     waitUntil({ left() > first }, timeout: 60)
     attachScreen("Draft editor page List Indent", of: app, to: self)
+    verifyFormatPanelBottom(app)
     control("Indent").tap()
     level(true, false)
     attachScreen("Draft editor page List Indent third level", of: app, to: self)
@@ -6869,6 +6871,18 @@ final class InboxTests: XCTestCase {
 
   // The element's frame once two separate polls see it unchanged, after scrolling momentum or a
   // transition has settled.
+  // #3264: iPhone's Format panel ends 8pt above the screen's bottom edge, as the I1 frame draws it,
+  // so its last row, Quote and Code Block, shows in full 16pt above the panel's edge.
+  private func verifyFormatPanelBottom(_ app: XCUIApplication) {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    let screen = app.windows.firstMatch.frame
+    for name in ["Quote", "Code Block"] {
+      let control = app.buttons[name]
+      XCTAssertTrue(control.waitForExistence(timeout: 10))
+      XCTAssertEqual(settledFrame(of: control).maxY, screen.maxY - 24, accuracy: 1, name)
+    }
+  }
+
   private func settledFrame(of element: XCUIElement) -> CGRect {
     var previous = CGRect.null
     waitUntil {
