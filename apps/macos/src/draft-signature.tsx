@@ -45,13 +45,13 @@ const styles = StyleSheet.create({
   // The frames' 4pt from caption to signature text, less the 3pt the text view sets above its
   // first line.
   signature: { gap: 1 },
-  // The symbol's 15pt slot starts at the signature text's 4pt inset, so its ink lines up with the
-  // text, and the caption 5pt after it, as the frames draw them.
+  // The symbol's 15pt slot and the caption after it, placed so their ink lands where the frames draw
+  // it: the symbol's at the signature text's, the caption's 20pt further.
   caption: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingLeft: 4,
+    gap: 4,
+    paddingLeft: 2,
   },
   symbol: { width: 15, alignItems: 'center' },
   text: textStyles.reading.body,
