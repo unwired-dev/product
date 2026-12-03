@@ -428,8 +428,9 @@ const selectTableBefore = ({ state, view }: TiptapEditor) => {
   return true;
 };
 
-// Whether the host's Slash Command Menu shows.
-let menuOpen = false;
+// Whether the host's Slash Command Menu or Recipient Suggestions show, or, 'escape', only Recipient
+// Suggestions' No Matches, which takes Escape alone.
+let menuOpen: boolean | 'escape' = false;
 
 // The block kinds of every selected textblock.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
@@ -514,7 +515,7 @@ const tabInList = (editor: TiptapEditor, direction: 'indent' | 'outdent') => {
   if (
     kind === undefined ||
     !isListKind(kind) ||
-    menuOpen ||
+    menuOpen === true ||
     !editsAsText(editor.state.selection)
   ) {
     return false;
@@ -1380,8 +1381,9 @@ const DraftBehavior = Extension.create<unknown, { typing: boolean }>({
   addStorage: () => ({ typing: false }),
 });
 
-// While the host's Slash Command Menu shows, Return, Tab, Up Arrow, Down Arrow and Escape reach the
-// host, which chooses, moves or closes, instead of editing, ahead of every other key handler.
+// While the host's Slash Command Menu or Recipient Suggestions show, Return, Tab, Up Arrow, Down
+// Arrow and Escape reach the host, which chooses, moves or closes, instead of editing, ahead of every
+// other key handler; while No Matches shows, only Escape.
 // Leaving the body closes the menu as Escape does, even one the host opened as the body left.
 const postKey = (key: string) => {
   globalThis.ReactNativeWebView?.postMessage(
@@ -1389,10 +1391,12 @@ const postKey = (key: string) => {
   );
 };
 const menuKey = (key: string) => {
-  if (menuOpen) {
+  const handed =
+    menuOpen === true || (menuOpen === 'escape' && key === 'Escape');
+  if (handed) {
     postKey(key);
   }
-  return menuOpen;
+  return handed;
 };
 const SlashMenuKeys = Extension.create({
   name: 'slashMenuKeys',
@@ -1448,20 +1452,19 @@ if (draftEditor !== undefined && element !== null) {
     }
     const lines = linesOfDocument(editor.state.doc);
     const { from, to, $from } = editor.state.selection;
-    // The caret's line, while its text before the caret starts with `/`, as a slash query does,
-    // outside tables.
-    // Each leaf is one character there, so the match ends just after the `/`.
-    const slashLine =
+    // The caret's line, while its text before the caret ends in an @ query, as a Body Recipient
+    // Shortcut query does, or else starts with `/`, as a slash query does, outside tables. Each leaf
+    // is one character there, so the match ends just after the `/`, or starts at the @.
+    const before =
       from === to && !inTable(editor.state.selection)
-        ? /^\s*\//u.exec(
-            $from.parent.textBetween(
-              0,
-              $from.parentOffset,
-              undefined,
-              '\uFFFC',
-            ),
-          )?.[0].length
+        ? $from.parent.textBetween(0, $from.parentOffset, undefined, '\uFFFC')
         : undefined;
+    const atQuery =
+      before === undefined ? undefined : /(?<=^|\s)@\S*$/u.exec(before)?.index;
+    const slashLine =
+      before === undefined || atQuery !== undefined
+        ? undefined
+        : /^\s*\//u.exec(before)?.[0].length;
     const replaced: unknown = transaction.getMeta('replaced');
     const update: Update = {
       type: 'update',
@@ -1489,6 +1492,9 @@ if (draftEditor !== undefined && element !== null) {
       undo: editor.can().undo(),
       redo: editor.can().redo(),
       indents: indentsAt(editor),
+      ...(atQuery === undefined
+        ? {}
+        : { caret: caretLine(editor, from, $from.start() + atQuery) }),
       ...(slashLine === undefined
         ? {}
         : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),
@@ -1752,9 +1758,10 @@ if (draftEditor !== undefined && element !== null) {
       replace(command);
     }
   };
-  // The Slash Command Menu follows its line as the page scrolls or resizes, which can rewrap it.
+  // The Slash Command Menu and Recipient Suggestions follow their line as the page scrolls or
+  // resizes, which can rewrap it.
   const follow = () => {
-    if (menuOpen) {
+    if (menuOpen !== false) {
       post(editor, editor.state.tr);
     }
   };

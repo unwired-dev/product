@@ -8,6 +8,7 @@ import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { imagesOf, textOf } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import {
   createMockMailSession,
   syntheticReply,
@@ -22,6 +23,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 
 import { MailAssistanceProfileContext } from '../src/mail-assistance-lifetime.ts';
 import { AssistanceContext } from '../src/message-summary.tsx';
@@ -36,6 +38,7 @@ import {
   simulatedPage,
 } from './evaluation-page.ts';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
+import { appleContacts } from './native-contacts.ts';
 import { chooseMenuItem, chooseSubmenuItem, menuItems } from './native-menu.ts';
 import { injectedScripts } from './webview.tsx';
 
@@ -1047,6 +1050,172 @@ describe('the Tiptap evaluation composer', () => {
       key: 'ArrowDown',
     });
     expect(rows({ selected: true })).toStrictEqual(['Heading 2, ##']);
+  });
+
+  it('opens Recipient Suggestions for @ from the page’s report and adds the chosen person with one page edit', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    gmail.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    appleContacts.granted = true;
+    appleContacts.addresses = [
+      { sender: 'Ana Kovač', address: 'ana@example.invalid', given: 'Ana' },
+    ];
+    const { requests } = appleContacts;
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      await render(
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          gmail={gmail}
+        />,
+      );
+      await press('New Message');
+      const { report, revision } = simulatedPage();
+      const sent = (command: Command) => commandScript(command);
+      await report({});
+      const paragraph = (text: string) => ({
+        kind: 'paragraph' as const,
+        spans: [{ text }].filter((span) => span.text !== ''),
+      });
+      const caret = { top: 30, bottom: 52, left: 16 };
+      // The page reports each typed character with the caret after it, and the @'s line.
+      const typeEach = async (before: string, typed: string) => {
+        for (let end = 1; end <= typed.length; end += 1) {
+          const text = before + typed.slice(0, end);
+          await report({
+            document: [paragraph(text)],
+            selection: { start: text.length, end: text.length },
+            caret,
+          });
+        }
+      };
+      const key = async (name: string) => {
+        await act(async () => {
+          await fireEvent(screen.getByTestId('message-webview'), 'message', {
+            nativeEvent: { data: JSON.stringify({ type: 'key', key: name }) },
+          });
+        });
+      };
+      const clear = async () => {
+        await report({
+          document: [paragraph('')],
+          selection: { start: 0, end: 0 },
+        });
+      };
+      const menu = () => screen.queryByLabelText('Recipient suggestions');
+      const to = () =>
+        screen.queryByRole('button', {
+          name: 'To: Ana Kovač <ana@example.invalid>',
+        });
+      await fireEvent(screen.getByTestId(/^composer-body/u), 'layout', {
+        nativeEvent: { layout: { x: 0, y: 40, width: 500, height: 400 } },
+      });
+
+      // A bare @ lists recent correspondents under it, as in the current composer, without asking
+      // for Contacts access, and the page hands the suggestions its keys.
+      await typeEach('', '@');
+      await expect(
+        screen.findByRole('button', {
+          name: 'Anders Berg, anders@example.invalid',
+        }),
+      ).resolves.toBeOnTheScreen();
+      expect(menu()).toHaveStyle({ left: 16 - 8, top: 40 + 52 + 8 });
+      expect(lastCommand()).toBe(sent({ type: 'menu', open: true }));
+      expect(appleContacts.requests).toBe(requests);
+
+      // No Matches takes Escape alone, so Return and Tab still edit; Escape closes them, keeping
+      // the text, and typing on does not reopen them.
+      await typeEach('@', 'anz');
+      expect(screen.getByText('No Matches')).toBeOnTheScreen();
+      expect(lastCommand()).toBe(sent({ type: 'menu', open: 'escape' }));
+      await key('Escape');
+      expect(menu()).toBeNull();
+      expect(lastCommand()).toBe(sent({ type: 'menu', open: false }));
+      await typeEach('@anz', 'a');
+      expect(menu()).toBeNull();
+
+      // An @ inside a word opens nothing, and moving the caret closes them.
+      await clear();
+      await typeEach('', 'Hi@');
+      expect(menu()).toBeNull();
+      await clear();
+      await typeEach('', '@');
+      await expect(
+        screen.findByLabelText('Recipient suggestions'),
+      ).resolves.toBeOnTheScreen();
+      await report({ selection: { start: 0, end: 0 } });
+      expect(menu()).toBeNull();
+
+      // Down then Return chooses: the query becomes the greeting, an empty paragraph and the caret,
+      // as one replacement of the reported revision, and the person joins To once the page reports
+      // that edit.
+      await clear();
+      await typeEach('', '@an');
+      await key('ArrowDown');
+      expect(
+        screen.getByRole('button', { name: 'Ana Kovač, ana@example.invalid' }),
+      ).toHaveProp(
+        'accessibilityState',
+        expect.objectContaining({ selected: true }),
+      );
+      const typed: SemanticDocument = [paragraph('@an')];
+      const greeted: SemanticDocument = [
+        paragraph('Hi Ana,'),
+        paragraph(''),
+        paragraph(''),
+      ];
+      await key('Enter');
+      expect(injectedScripts.slice(-2)).toStrictEqual([
+        sent({
+          type: 'replace',
+          revision: revision(),
+          document: greeted,
+          selection: { start: 9, end: 9 },
+        }),
+        sent({ type: 'menu', open: false }),
+      ]);
+      expect(menu()).toBeNull();
+      expect(to()).toBeNull();
+      await report({
+        document: greeted,
+        selection: { start: 9, end: 9 },
+        replaced: revision(),
+      });
+      expect(to()).toBeOnTheScreen();
+      expect(announce).toHaveBeenLastCalledWith('Ana Kovač added to To');
+
+      // The page's Undo restores the query and removes the person; its Redo adds them again.
+      await report({
+        document: typed,
+        selection: { start: 3, end: 3 },
+        caret,
+        restored: true,
+      });
+      expect(to()).toBeNull();
+      expect(menu()).toBeNull();
+      await report({
+        document: greeted,
+        selection: { start: 9, end: 9 },
+        restored: true,
+      });
+      expect(to()).toBeOnTheScreen();
+
+      // A choice the page refused as stale changes nothing.
+      await typeEach('', 'Hi Ana, @');
+      await press('Anders Berg, anders@example.invalid');
+      await typeEach('Hi Ana, @', 'x');
+      expect(
+        screen.queryByRole('button', {
+          name: 'To: Anders Berg <anders@example.invalid>',
+        }),
+      ).toBeNull();
+    } finally {
+      appleContacts.granted = false;
+      appleContacts.addresses = [];
+    }
   });
 
   it('runs an Insert command or writing tool from the Slash Command Menu once the page removed its query', async () => {

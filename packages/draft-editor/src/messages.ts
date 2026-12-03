@@ -25,8 +25,8 @@ const Offset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 // The page's messages. After every edit or selection change it reports the formatting at the
 // selection, and the body and Attachments when they changed; `revision` counts its body edits. A
 // paste or drop carrying files asks the host to read the pasteboard instead: the page never reads
-// them. While the host's Slash Command Menu shows, the keys that drive it reach the host instead of the
-// body.
+// them. While the host's Slash Command Menu or Recipient Suggestions show, the keys that drive them
+// reach the host instead of the body.
 const PageMessageSchema = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
@@ -54,8 +54,9 @@ const PageMessageSchema = Schema.fromJsonString(
       restored: Schema.optionalKey(Schema.Literal(true)),
       // The host's replacement computed from this revision made this edit.
       replaced: Schema.optionalKey(Offset),
-      // The caret's line in the page's viewport, while that line starts with `/`, for the Slash
-      // Command Menu to hang from, and where its `/` starts.
+      // The caret's line in the page's viewport, while the text before the caret ends in an @
+      // query or else starts with `/`, for Recipient Suggestions or the Slash Command Menu to hang
+      // from, and where that @ or `/` starts.
       caret: Schema.optionalKey(
         Schema.Struct({
           top: Schema.Finite,
@@ -99,8 +100,9 @@ export type Command =
   | Readonly<{ type: 'blur' }>
   | Readonly<{ type: 'focus' }>
   | Readonly<{ type: 'editable'; editable: boolean }>
-  // Whether the Slash Command Menu shows, so the page hands its keys to the host.
-  | Readonly<{ type: 'menu'; open: boolean }>
+  // Whether the Slash Command Menu or Recipient Suggestions show, so the page hands their keys to
+  // the host; 'escape' while Recipient Suggestions show No Matches, which take Escape alone.
+  | Readonly<{ type: 'menu'; open: boolean | 'escape' }>
   | Readonly<{
       type: 'replace';
       revision: number;

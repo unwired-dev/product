@@ -631,6 +631,75 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(webText("Hi", in: window).exists)
   }
 
+  // #3451: @ in the Draft editor page's empty body opens Recipient Suggestions under it; Return
+  // makes the greeting one page edit and adds the person to To, one Undo restores the @ and
+  // removes them, and Redo applies both again.
+  func testDraftEditorBodyRecipientShortcut() throws {
+    try draftEditorBodyRecipientShortcut(appearance: "Light")
+  }
+
+  func testDraftEditorBodyRecipientShortcutDark() throws {
+    try draftEditorBodyRecipientShortcut(appearance: "Dark")
+  }
+
+  private func draftEditorBodyRecipientShortcut(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    let body = window.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    // The toolbar appears once the page is ready and moves the page down; focus it after that.
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    body.click()
+    body.typeText("@")
+    let at = webText("@", in: window)
+    XCTAssertTrue(at.waitForExistence(timeout: 10))
+    // The menu's rows are its accessible elements, each read as name and address; the first is
+    // the newest correspondent, and the menu hangs under the @.
+    let row = window.buttons.matching(
+      NSPredicate(format: "label ENDSWITH %@", "@example.invalid")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    let label = row.label
+    let given = try XCTUnwrap(label.split(separator: " ").first)
+    XCTAssertGreaterThanOrEqual(row.frame.minY, at.frame.maxY)
+    attach("Draft editor page Body Recipient Shortcut")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(window.buttons[label].waitForNonExistence(timeout: 10))
+    let greeting = webText("Hi \(given)", in: window)
+    XCTAssertTrue(greeting.waitForExistence(timeout: 10))
+    let token = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "To: "))
+    waitUntil { token.count == 1 }
+    attach("Draft editor page Body Recipient Shortcut greeting")
+    // One Undo restores the @ and removes the person; Redo applies both again.
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(greeting.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(at.waitForExistence(timeout: 10))
+    waitUntil { token.count == 0 }
+    XCTAssertFalse(window.buttons[label].exists)
+    app.typeKey("z", modifierFlags: [.command, .shift])
+    XCTAssertTrue(greeting.waitForExistence(timeout: 10))
+    waitUntil { token.count == 1 }
+  }
+
   // #2597: Outdent and Indent follow the list buttons; Format › Increase Indent (Command-]) and
   // Decrease Indent (Command-[) and Tab and Shift-Tab nest the item three levels deep, Indent
   // switches off at the third, and each change is one Undo step.
