@@ -67,7 +67,7 @@ test('fails on job-level permissions the allowlist does not name', (t) => {
       'ci.yml': workflow({
         job: 'fallow',
         jobPermissions:
-          '    permissions:\n      contents: read\n      security-events: write\n',
+          '    permissions:\n      contents: read\n      security-events: write # SARIF\n',
         step,
       }),
       'stale-claims.yml': workflow({

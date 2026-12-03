@@ -61,7 +61,7 @@ awk '
   checkout && indent <= step_indent { end_checkout() }
   in_permissions && indent <= permissions_indent { end_permissions() }
   in_permissions {
-    entry = $0; sub(/^ +/, "", entry)
+    entry = $0; sub(/^ +/, "", entry); sub(/[ \t]+#.*$/, "", entry)
     permissions = permissions (permissions == "" ? "" : ", ") entry
     next
   }
