@@ -7115,7 +7115,12 @@ describe('composing Drafts', () => {
           state: 'connected',
           profile: 'work',
         },
-        { id: other, address: 'other@example.invalid', state: 'connected' },
+        {
+          id: other,
+          address: 'other@example.invalid',
+          state: 'connected',
+          profile: 'personal',
+        },
       ]),
     });
     const drafts = createDrafts(
@@ -7151,7 +7156,7 @@ describe('composing Drafts', () => {
     };
     const owner = 'synthetic-product-account';
     const enablement = createMailAssistanceEnablement({
-      mailAssistance: () => Promise.resolve({ owner, profiles: ['default'] }),
+      mailAssistance: () => Promise.resolve({ owner, profiles: ['personal'] }),
       setMailAssistance: (account, profiles) =>
         Promise.resolve({ owner: account, profiles }),
     });
@@ -7199,7 +7204,11 @@ describe('composing Drafts', () => {
       await screen.findByLabelText('Message body'),
       'lets meet saturday. thanks',
     );
-    // The Default Profile's consent now applies, not the removed Work Draft's.
+    // The Personal Profile's consent now applies, not the removed Work Draft's.
+    await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
+    // Removing this Draft too keeps the editor on Personal, not the Default Profile.
+    await act(() => drafts.discard(personal));
+    expect(screen.getByLabelText('Message body')).toBeDefined();
     await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
   });
 
