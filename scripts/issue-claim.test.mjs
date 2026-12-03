@@ -53,8 +53,10 @@ else if (args[0] === 'api') {
     store.hideLastCommentReads -= 1;
     bodies = bodies.slice(0, -1);
   }
-  const pages = bodies.map((body) => [{ body }]);
-  if (comments) {
+  // The Nth comment was posted N seconds into 2026.
+  const pages = bodies.map((body, index) => [{ body, created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString().replace(/\.\d+Z$/, 'Z') }]);
+  if (comments === 'events') out((it.events ?? []).map((event) => [event]));
+  else if (comments) {
     if (!args.includes('--paginate')) out(pages[0] ?? []);
     else if (args.includes('--slurp')) out(pages);
     else process.exit(1);
@@ -351,9 +353,20 @@ test('claims again after its own release', (t) => {
   assert.equal(result.issues[3].comments.length, 3);
 });
 
+const unlabeled = (created_at) => ({
+  event: 'unlabeled',
+  label: { name: 'in progress' },
+  created_at,
+});
+
 test('a claim after a cleared label retires the stale owner', (t) => {
   const repo = checkout(t);
-  const issues = { 7: open({ comments: [marker('claim', other)] }) };
+  const issues = {
+    7: open({
+      comments: [marker('claim', other)],
+      events: [unlabeled('2026-01-02T00:00:00Z')],
+    }),
+  };
   const claim = run(repo, { issues }, 'claim', '7');
   assert.equal(claim.status, 0, claim.stderr);
   const result = run(
@@ -455,4 +468,17 @@ test('a claim that loses a concurrent race withdraws before the label', (t) => {
     result.issues[7].comments[2].includes(marker('release', repo.owner)),
   );
   assert.deepEqual(result.issues[3].comments, []);
+});
+
+test('an unlabelled claim newer than the label removal is still being made', (t) => {
+  const repo = checkout(t);
+  // The other claim posted its marker but has not added the label yet.
+  const claimed = open({
+    comments: [marker('claim', other)],
+    events: [unlabeled('2025-12-31T00:00:00Z')],
+  });
+  const result = run(repo, { issues: { 7: claimed } }, 'claim', '7');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7], claimed);
 });
