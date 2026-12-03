@@ -413,7 +413,7 @@ export function useGmailSearch(
     createGmailSearch(shown, query, scope),
   );
   if (!search.matches(shown, query, scope)) {
-    setSearch(createGmailSearch(shown, query, scope));
+    setSearch(search.replaced(shown, query, scope));
   }
   const state = useSyncExternalStore(search.subscribe, search.getSnapshot);
   useEffect(() => search.forget, [search]);
@@ -422,6 +422,7 @@ export function useGmailSearch(
     available: search.available,
     search: search.search,
     more: search.more,
+    // Called by the field's change handler, before React renders the change.
     typed: search.typed,
   };
 }

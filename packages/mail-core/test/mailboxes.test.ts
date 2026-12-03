@@ -676,6 +676,18 @@ describe('mailbox connections and the unified Inbox', () => {
       const closed = createGmailSearch(shown, 'closed', everything);
       closed.subscribe(() => undefined)();
       closed.forget();
+      // Nor does a store that replaced one whose field had already moved on, as when the scope
+      // widens before the deferred query catches up.
+      const moved = createGmailSearch(shown, 'moved', everything);
+      moved.typed('moved on');
+      moved.replaced(shown, 'moved', everything).subscribe(() => undefined);
+      // A keystroke that still reaches the replaced store reaches its replacement too.
+      const replaced = createGmailSearch(shown, 'replaced', everything);
+      replaced
+        .replaced(shown, 'replaced', everything)
+        .subscribe(() => undefined);
+      replaced.typed('replaced by more');
+      await vi.advanceTimersByTimeAsync(500);
       typed.subscribe(() => undefined);
       await vi.advanceTimersByTimeAsync(450);
       // A keystroke that changes the query cancels the pause at once.
@@ -699,6 +711,43 @@ describe('mailbox connections and the unified Inbox', () => {
       });
     });
     expect(asked()).toStrictEqual(['invoice', 'invoice']);
+  });
+
+  it('drops a mail server answer that arrives after the field changed, and asks again once it matches', async () => {
+    expect.hasAssertions();
+    // Holds Gmail's answers until released.
+    const holding = Promise.withResolvers<undefined>();
+    let hold: Promise<undefined> | undefined = undefined;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      gmailRequest: async (path, query, scope) => {
+        await hold;
+        return base.gmailRequest(path, query, scope);
+      },
+    }));
+    gmail.alex.deliver({ subject: 'Invoice', at: at(1) });
+    await mailboxes.load();
+    hold = holding.promise;
+    const search = createGmailSearch(
+      mailboxes.getSnapshot(),
+      'invoice',
+      everything,
+    );
+    search.subscribe(() => undefined);
+    const answered = search.search();
+    // The field is cleared while Gmail answers.
+    search.typed('');
+    hold = undefined;
+    holding.resolve(undefined);
+    await answered;
+    expect(search.getSnapshot()).toStrictEqual({ searching: true });
+    search.typed('invoice');
+    await vi.waitFor(() => {
+      expect(search.getSnapshot()).toMatchObject({
+        searching: false,
+        found: { results: [{ message: { subject: 'Invoice' } }] },
+      });
+    });
   });
 
   it('drops a result Gmail confirmed deleted from an open search, keeping the rest in order with their next page', async () => {

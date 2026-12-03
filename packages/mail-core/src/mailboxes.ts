@@ -1365,7 +1365,8 @@ const onlineSearchPause = 500;
 // One view's online search. This composes Promise-returning Inbox actions without another Effect
 // run. Replacing the view's query or scope replaces this store, so an old answer cannot reappear.
 // Only the scope's own ready mailboxes are asked, once the store has been listened to for the
-// pause, and it reads as searching from the start, so nothing claims no matches meanwhile. A
+// pause and only while the field's latest text still matches, and it reads as searching from the
+// start, so nothing claims no matches meanwhile. A
 // result stays listed while its Inbox still holds it, so one the provider confirmed deleted leaves
 // the open search.
 export function createGmailSearch<
@@ -1397,7 +1398,15 @@ export function createGmailSearch<
   const available = mailboxes.length > 0 && query !== '';
   const listeners = new Set<() => void>();
   let request = 0;
+  // Whether an answer is on its way.
+  let asking = false;
   let pause: ReturnType<typeof setTimeout> | undefined = undefined;
+  // The field's latest text, and the store that replaced this one, which a keystroke still
+  // reaching this store also reaches.
+  let field = query;
+  let successor: Readonly<{ typed: (text: string) => void }> | undefined =
+    undefined;
+  const current = () => field.trim() === query;
   let state: Readonly<{
     searching: boolean;
     found?: OnlineSearch<M & Searchable>;
@@ -1436,17 +1445,24 @@ export function createGmailSearch<
   const run = async (previous?: OnlineSearch<M & Searchable>) => {
     wait();
     request += 1;
-    const asking = request;
+    const mine = request;
+    asking = true;
     publish({ searching: true, ...(previous && { found: previous }) });
     // A deletion confirmed while a page loads still drops its earlier result.
     const found = held(await searchGmail(mailboxes, query, previous));
-    if (asking === request) {
+    if (mine === request) {
+      asking = false;
       publish({ searching: false, found });
     }
   };
   const pauseThenAsk = () => {
     clearTimeout(pause);
-    pause = setTimeout(() => void run(), onlineSearchPause);
+    pause = setTimeout(() => {
+      pause = undefined;
+      if (current()) {
+        void run();
+      }
+    }, onlineSearchPause);
   };
   return {
     getSnapshot: () => state,
@@ -1462,7 +1478,7 @@ export function createGmailSearch<
         // A deletion confirmed while nothing listened leaves too.
         prune();
       }
-      if (state.searching && request === 0 && pause === undefined) {
+      if (state.searching && !asking && pause === undefined) {
         pauseThenAsk();
       }
       return () => {
@@ -1488,12 +1504,23 @@ export function createGmailSearch<
             imapSearchScope(next[index]?.inbox.getSnapshot().folders),
       ),
     available,
-    // Each keystroke settles the pause at once, before React replaces this store: other text
-    // cancels it, and the same query, such as after a trailing space, starts it again.
+    replaced: (next: readonly M[], text: string, view: ViewScope) => {
+      const store = createGmailSearch(next, text, view);
+      store.typed(field);
+      successor = store;
+      return store;
+    },
+    // Each keystroke settles the search at once, before React replaces this store: other text
+    // cancels the pause and drops an answer still on its way, and the same query, such as after a
+    // trailing space, starts the pause again.
     typed: (text: string) => {
-      if (text.trim() !== query) {
+      field = text;
+      successor?.typed(text);
+      if (!current()) {
         wait();
-      } else if (request === 0 && state.searching && listeners.size > 0) {
+        request += 1;
+        asking = false;
+      } else if (state.searching && !asking && listeners.size > 0) {
         pauseThenAsk();
       }
     },
@@ -1502,6 +1529,7 @@ export function createGmailSearch<
     forget: () => {
       wait();
       request += 1;
+      asking = false;
       publish({ searching: false });
     },
   };

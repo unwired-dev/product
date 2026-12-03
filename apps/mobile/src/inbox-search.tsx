@@ -117,12 +117,13 @@ export function useInboxSearch(
     searched,
     searchesAll ? everyInbox : scoped,
   );
+  const type = (text: string) => {
+    online.typed(text);
+    setQuery(text);
+  };
   return {
     query,
-    setQuery: (text: string) => {
-      online.typed(text);
-      setQuery(text);
-    },
+    setQuery: type,
     searching: opened || query !== '',
     searched,
     results,
@@ -142,7 +143,7 @@ export function useInboxSearch(
     },
     close: () => {
       field.current?.clear();
-      setQuery('');
+      type('');
       setOpened(false);
       setAll(false);
       Keyboard.dismiss();

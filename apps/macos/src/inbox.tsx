@@ -1151,6 +1151,7 @@ export function Inbox({
     listed: outboxView !== undefined,
     // View in Outbox ends a search, which would list mail instead.
     onView: () => {
+      online.typed('');
       setQuery('');
       onView({ outbox: true });
     },
