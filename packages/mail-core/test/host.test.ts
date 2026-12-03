@@ -2415,7 +2415,6 @@ describe('the host assembly', () => {
     const hidden = section();
     await host.registration.removeMailbox(connection);
     await host.registration.addMailbox();
-    // Removing the last connection closed the Inbox; the section is forgotten once it opens again.
     const forgotten = async () => {
       await vi.waitFor(() => {
         expect(section()).toStrictEqual({ shown: true, folders: [] });

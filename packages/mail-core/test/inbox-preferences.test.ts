@@ -128,8 +128,8 @@ const storage = (server?: SyntheticProductSync) => {
     owner?: string;
     document?: string;
     commits: number;
-    // The registration's Mailbox Connections and Mail Profiles, as JSON.
-    mailboxes: string;
+    // The registration's Mailbox Connections, as JSON, none once it needs one, and Mail Profiles.
+    mailboxes?: string;
     profiles: string;
   } = {
     account: 'account-1',
@@ -167,13 +167,20 @@ const storage = (server?: SyntheticProductSync) => {
   };
   const registration = {
     getSnapshot: () => ({
-      snapshot: {
-        kind: 'connected',
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: state.mailboxes,
-        profiles: state.profiles,
-      } satisfies RegistrationSnapshot,
+      snapshot: (state.mailboxes === undefined
+        ? {
+            kind: 'mailbox-needed',
+            productAccountId: state.account,
+            signInProvider: 'google',
+            profiles: state.profiles,
+          }
+        : {
+            kind: 'connected',
+            productAccountId: state.account,
+            signInProvider: 'google',
+            mailboxes: state.mailboxes,
+            profiles: state.profiles,
+          }) satisfies RegistrationSnapshot,
       busy: false,
       failed: false,
     }),
@@ -528,9 +535,12 @@ describe('synchronized Inbox preferences', () => {
     ]);
   });
 
-  // Registers Gmail and Fastmail in Work, and the Work and Home Profiles, on `device`; resolves
-  // removing Gmail everywhere there.
-  const removing = (device: ReturnType<typeof storage>) => {
+  // Registers Gmail and the `rest` of the connections in Work, and the Work and Home Profiles, on
+  // `device`; resolves removing Gmail everywhere there.
+  const removing = (
+    device: ReturnType<typeof storage>,
+    rest: readonly string[] = ['fastmail'],
+  ) => {
     const connections = (...ids: readonly string[]) =>
       JSON.stringify(
         ids.map((id) => ({
@@ -541,7 +551,7 @@ describe('synchronized Inbox preferences', () => {
         })),
       );
     Object.assign(device.state, {
-      mailboxes: connections('gmail', 'fastmail'),
+      mailboxes: connections('gmail', ...rest),
       profiles: JSON.stringify([
         { id: 'work', name: 'Work' },
         { id: 'home', name: 'Home' },
@@ -549,7 +559,8 @@ describe('synchronized Inbox preferences', () => {
     });
     return () =>
       device.store.forgetRemoved(['gmail'], () => {
-        device.state.mailboxes = connections('fastmail');
+        device.state.mailboxes =
+          rest.length === 0 ? undefined : connections(...rest);
         return Promise.resolve();
       });
   };
@@ -614,6 +625,25 @@ describe('synchronized Inbox preferences', () => {
       },
       hidden: false,
     });
+  });
+
+  it('forgets the section of the last connection removed on one device on another at once', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    const remove = removing(mac, []);
+    await mac.store.showSection('work', 'gmail', false);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    const hidden = sectionShown({ ...phone.store.sections('work') }, 'gmail');
+    vi.setSystemTime(november8 + 1000);
+    await remove();
+    await mac.store.synchronize();
+    // Added again on the phone, Gmail shows there.
+    await phone.store.synchronize();
+    expect({
+      hidden,
+      shown: sectionShown({ ...phone.store.sections('work') }, 'gmail'),
+    }).toStrictEqual({ hidden: false, shown: true });
   });
 
   it('forgets a section removed while storage is locked once it opens, over a change made the same millisecond, while a choice made since stands', async () => {

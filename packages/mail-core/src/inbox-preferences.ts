@@ -310,7 +310,15 @@ export function createInboxPreferences(
   const listeners = new Set<() => void>();
   // Each Profile's sections as last read, kept while its fields stay, so a React snapshot stays equal.
   const sectionsRead = new WeakMap<Fields, Sections>();
-  const signedIn = () => ownerOf(registration.getSnapshot().snapshot);
+  // The admitted Product Account, also once its last connection is removed, so that removal
+  // forgets its sections at once.
+  const signedIn = () => {
+    const { snapshot } = registration.getSnapshot();
+    return snapshot.kind === 'mailbox-needed' &&
+      snapshot.removalPending === undefined
+      ? snapshot.productAccountId
+      : ownerOf(snapshot);
+  };
   // The preferences last read or written, and the Product Account they belong to.
   let shown: Readonly<{
     account: string;
@@ -366,7 +374,8 @@ export function createInboxPreferences(
             name,
             {
               value,
-              at: Math.max(forgotten.at, (fields[name]?.at ?? 0) + 1),
+              // After the removal, so a choice another device made at that instant gives way too.
+              at: forgotten.at + 1,
               ...(sync === undefined ? {} : { unpublished: true as const }),
             },
           ]),
@@ -655,14 +664,15 @@ export function createInboxPreferences(
     // Removes `connections` everywhere with `remove`, and forgets the section of each one removed
     // in every Profile, here and through Private Sync, so one added again shows, with its folders
     // in the server's order. As of the removal: a choice made since stands. Until storage holds
-    // that, each read, choice and pass of the same account forgets it; removing the last connection
-    // closes the account's preferences until one is added again.
+    // that, each read, choice and pass of the same account forgets it.
     forgetRemoved: async (
       connections: readonly string[],
       remove: () => Promise<void>,
     ) => {
-      const { snapshot } = registration.getSnapshot();
-      const account = ownerOf(snapshot);
+      const account = signedIn();
+      // Reads them first, so the cutoff covers every choice stored here.
+      await load();
+      const before = registration.getSnapshot().snapshot;
       const held =
         shown.account === account
           ? shown.profiles.flatMap(({ fields }) =>
@@ -676,11 +686,18 @@ export function createInboxPreferences(
       // went back.
       const at = Math.max(Date.now(), ...held);
       await remove();
-      const kept = mailboxesOf(registration.getSnapshot().snapshot);
+      const after = registration.getSnapshot().snapshot;
       const gone = connections.filter(
-        (connection) => !kept.some(({ id }) => id === connection),
+        (connection) =>
+          mailboxesOf(before).some(({ id }) => id === connection) &&
+          !mailboxesOf(after).some(({ id }) => id === connection),
       );
-      if (account === undefined || gone.length === 0) {
+      // A removal that ended signed out, or in another account, removed nothing of this one.
+      if (
+        account === undefined ||
+        signedIn() !== account ||
+        gone.length === 0
+      ) {
         return;
       }
       forgetting = [
@@ -688,10 +705,13 @@ export function createInboxPreferences(
         {
           account,
           connections: gone,
-          profiles: [
+          // Each Profile known before or after, even one learned while removing.
+          profiles: Arr.dedupe([
             defaultProfile,
-            ...profilesOf(snapshot).map(({ id }) => id),
-          ],
+            ...[before, after].flatMap((known) =>
+              profilesOf(known).map(({ id }) => id),
+            ),
+          ]),
           at,
         },
       ];
