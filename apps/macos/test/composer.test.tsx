@@ -2114,6 +2114,57 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
 
+  it('removes the recovery record and closes without asking once Save Drafts stores the version a refused Save kept open (#3409)', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      await screen.findByLabelText('Subject'),
+      'Unsaved plan',
+    );
+    await waitFor(
+      () => {
+        expect(storage.recoveryRecords().size).toBe(1);
+      },
+      { timeout: 4000 },
+    );
+    storage.setLocked(true);
+    await saveAndClose();
+    expect(
+      screen.getByText(
+        'This Draft could not be saved, so it stays open. Try again, or discard it.',
+      ),
+    ).toBeOnTheScreen();
+    // Save Drafts in the Inbox stores the version while the composer stays open.
+    storage.setLocked(false);
+    await act(async () => {
+      await drafts.save();
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(0);
+    });
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Unsaved plan',
+    );
+    // Storage holds the version shown, so Close asks nothing.
+    await press('Close');
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
+    });
+    expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+      { subject: 'Unsaved plan' },
+    ]);
+  });
+
   it('tries a refused recovery record removal again while the composer stays open, after an earlier one it replaced', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

@@ -10,6 +10,7 @@ import type {
   AssetPreview,
   BodyRecipientQuery,
   Draft,
+  DraftsState,
   PickedFile,
   PickSource,
   Recipient,
@@ -2747,11 +2748,16 @@ function DraftTemplates({
   );
 }
 
+// Whether the Drafts store holds every edit it was given.
+export const savedOf = (state: DraftsState) =>
+  state.kind === 'ready' && state.save === 'saved';
+
 // Keeps the editor's unsaved version, which `unsaved` returns, in a composer recovery record
 // through the shared journal (ADR 0077): a few seconds after each `edited` change and when the app
 // returns to the foreground. The first returned function closes the journal on Draft `id` the
 // editor closes on and resolves once its records are gone, so Quit waits for them. The
-// second journals at once, as after a save that keeps the editor open.
+// second journals at once, as after a save that keeps the editor open; the third too, unless
+// unsaved edits have a write scheduled.
 export function useRecoveryJournal(
   edited: unknown,
   unsaved: () => Recovery | undefined,
@@ -2783,7 +2789,7 @@ export function useRecoveryJournal(
       journal.dispose();
     };
   }, [journal]);
-  return [journal.close, journal.write] as const;
+  return [journal.close, journal.write, journal.settle] as const;
 }
 
 // A Product Account's offer of the composer recovery records the previous run left: those already
@@ -4022,7 +4028,14 @@ function Editor({
   // The version the store holds: the Draft as opened, until Save or Send stores this one.
   const stored = useRef(initial);
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
+  // Another Draft's failed save does not make this editor's unchanged version unsaved.
   const unsaved = useRef(false);
+  const saved = savedOf(useDrafts());
+  useLayoutEffect(() => {
+    if (saved) {
+      unsaved.current = false;
+    }
+  }, [saved]);
   const keepIdentity = useCallback((next: typeof history) => {
     if (next.present.id === authored.current.id) {
       return next;
@@ -4198,7 +4211,7 @@ function Editor({
   const subjectCaret = useRef<number | undefined>(undefined);
   const deletion = useRef<'backward' | 'forward' | undefined>(undefined);
   const draft = history.present;
-  const [closeRecord, journalNow] = useRecoveryJournal(
+  const [closeRecord, journalNow, settleJournal] = useRecoveryJournal(
     draft,
     useCallback(() => {
       if (authored.current === stored.current && !unsaved.current) {
@@ -4211,6 +4224,12 @@ function Editor({
     }, []),
     rebind,
   );
+  // Save Drafts in the Inbox can store this editor's version while it stays open.
+  useEffect(() => {
+    if (saved) {
+      settleJournal();
+    }
+  }, [saved, settleJournal]);
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
   if (

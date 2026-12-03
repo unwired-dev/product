@@ -87,6 +87,7 @@ import {
   Notice,
   QuotedText,
   retires,
+  savedOf,
   runSlash,
   SendingMailbox,
   slashEdit,
@@ -245,7 +246,14 @@ function EvaluationEditor({
   // started from, until Save or Send stores this one.
   const stored = useRef(initial);
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
+  // Another Draft's failed save does not make this editor's version unsaved.
   const unsaved = useRef(false);
+  const saved = savedOf(useDrafts());
+  useLayoutEffect(() => {
+    if (saved) {
+      unsaved.current = false;
+    }
+  }, [saved]);
   const [draft, setDraft] = useState(opening);
   useReportDraftSender(draft.connection);
   // Undefined until the page reports that it is ready for commands.
@@ -293,7 +301,7 @@ function EvaluationEditor({
       onRebindNow.current(id);
     }
   }, []);
-  const [closeRecord, journalNow] = useRecoveryJournal(
+  const [closeRecord, journalNow, settleJournal] = useRecoveryJournal(
     draft,
     useCallback(() => {
       // Undo in the page can return the stored content as a new version.
@@ -307,6 +315,12 @@ function EvaluationEditor({
     }, []),
     rebind,
   );
+  // Save Drafts in the Inbox can store this editor's version while it stays open.
+  useEffect(() => {
+    if (saved) {
+      settleJournal();
+    }
+  }, [saved, settleJournal]);
   useLayoutEffect(() => {
     mounted.current = true;
     store.hold(authored.current.id, rebind);
