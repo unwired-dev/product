@@ -5,7 +5,6 @@ import { generateKeyPairSync } from 'node:crypto';
 import { convexTest } from 'convex-test';
 
 import type { Doc, Id } from '../convex/_generated/dataModel.js';
-import type { MutationCtx } from '../convex/_generated/server.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
@@ -1060,6 +1059,11 @@ describe('scheduled Send cross-device claims', () => {
     ).resolves.toMatchObject({ state: 'needs-attention' });
   });
 });
+
+// The writer context convex-test hands to `t.run`.
+type MutationCtx = Parameters<
+  Parameters<ReturnType<typeof convexTest>['run']>[0]
+>[0];
 
 describe('scheduled Send after Product Account deletion begins', () => {
   const fences = {
