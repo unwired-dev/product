@@ -341,7 +341,10 @@ again, and **Remove**.
 - **Sizes.** An Inline Image's row menu and VoiceOver actions also offer the
   current composer's [display sizes](drafts.md#files-and-images), in an
   **Image Size** submenu on the Mac, each running the page's `resize` command,
-  and its **Remove** reads **Remove Image**. The page still shows every image at its thumbnail size.
+  and its **Remove** reads **Remove Image**. The page shows an image with a display
+  size at that width, fitted to the body with its height following the aspect ratio,
+  and an image at **Original** at its thumbnail size. A size change, its **Undo** and
+  **Redo** update the shown image in place.
 - **Imports.** While native code imports a file, its row shows **Importing…**, and on
   iPhone and iPad Send waits for it, naming the file above the body and in its hint. Editing
   continues, and an import that completes meanwhile neither loses the edit nor

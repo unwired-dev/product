@@ -1435,6 +1435,34 @@ final class WindowTests: XCTestCase {
     assertBetweenWords(inline, in: window)
     capture("Draft editor page inline image")
 
+    // #3469: a display size draws the image at that width, fitted to the body with its height
+    // following the aspect ratio; Original shows the thumbnail again.
+    let thumbnail = inline.frame.size
+    func resize(to size: String) {
+      row.rightClick()
+      let sizes = app.menuItems["Image Size"]
+      XCTAssertTrue(sizes.waitForExistence(timeout: 10))
+      sizes.hover()
+      let item = app.menuItems.matching(
+        NSPredicate(format: "title BEGINSWITH %@ OR label CONTAINS %@", size, " at \(size) size")
+      ).firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      item.click()
+    }
+    let ratio = { inline.frame.width / inline.frame.height }
+    resize(to: "Small")
+    waitUntil { abs(inline.frame.width - 320) < 1 }
+    XCTAssertEqual(ratio(), 1.5, accuracy: 0.02)
+    capture("Draft editor page inline image at Small")
+    resize(to: "Large")
+    waitUntil { inline.frame.width > 320 }
+    XCTAssertLessThanOrEqual(inline.frame.width, min(1024, body.frame.width))
+    XCTAssertEqual(ratio(), 1.5, accuracy: 0.02)
+    capture("Draft editor page inline image at Large")
+    resize(to: "Original")
+    waitUntil { abs(inline.frame.width - thumbnail.width) < 1 }
+    XCTAssertEqual(inline.frame.height, thumbnail.height, accuracy: 1)
+
     row.rightClick()
     let toAttachment = app.menuItems["Attach Instead"]
     XCTAssertTrue(toAttachment.waitForExistence(timeout: 10))
