@@ -180,17 +180,18 @@ index 4d3f18b..ac56212 100644
  {
    if ([commandName isEqualToString:@"focus"]) {
 diff --git a/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h b/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
-index 984db27..8c9910e 100644
+index 984db27..8efe9a6 100644
 --- a/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
 +++ b/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
-@@ -192,6 +192,15 @@ class BaseTextInputShadowNode
+@@ -192,6 +192,16 @@ class BaseTextInputShadowNode
              layoutContext.fontSizeMultiplier;
      if (meaningfulState) {
        const auto &stateData = BaseShadowNode::getStateData();
-+      // Text set from JS reaches the state only in `layout`, after this measure, so measure
-+      // the new text instead of the native view's previous one.
++      // Text set from JS reaches the state only in `layout`, after this measure, so measure the
++      // new text the native view will apply: JS has seen its latest edit and the characters differ.
 +      auto reactTreeAttributedString = getAttributedString(layoutContext);
-+      if (!stateData.reactTreeAttributedString.isContentEqual(reactTreeAttributedString)) {
++      if (BaseShadowNode::getConcreteProps().mostRecentEventCount == stateData.mostRecentEventCount &&
++          stateData.reactTreeAttributedString.getString() != reactTreeAttributedString.getString()) {
 +        if (reactTreeAttributedString.isEmpty()) {
 +          reactTreeAttributedString = getPlaceholderAttributedString(layoutContext);
 +        }
