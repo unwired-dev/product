@@ -118,7 +118,8 @@ case $command in
     # is not the earliest active one withdraws before adding the label.
     if [[ $mode != parallel ]]; then
       posted=$(comments "$repo#$issue")
-      first=$(active_claims "$posted" | head -n 1)
+      first=$(active_claims "$posted")
+      first=${first%%$'\n'*}
       if [[ $first != "$owner" ]]; then
         post_once "$repo#$issue" "Claim withdrawn: an earlier concurrent claim won." "<!-- issue-release $owner -->" "<!-- issue-claim $owner -->"
         fail "#$issue was claimed concurrently by other work"
