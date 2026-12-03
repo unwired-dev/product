@@ -98,8 +98,10 @@ import { askInSheet, Button, MenuPresence, ToolbarButton } from './design.tsx';
 import { PageFormatBar, DraftFields } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
+  DraftSenderContext,
   MailAssistanceProfileContext,
   useMailAssistanceLifetime,
+  useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
 import {
@@ -245,6 +247,7 @@ function EvaluationEditor({
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
   const unsaved = useRef(false);
   const [draft, setDraft] = useState(opening);
+  useReportDraftSender(draft.connection);
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
   const pageNow = useRef<PageState>(undefined);
@@ -1284,30 +1287,22 @@ type ComposerProps = Readonly<{
 export function DraftComposer(props: ComposerProps) {
   const draft = draftOf(useDrafts(), props.id);
   const mailboxes = use(AccountContext)?.mailboxes ?? [];
-  // An editor outlives its Draft's removal elsewhere, so it keeps the sender it opened with.
-  const [owner, setOwner] = useState({
-    id: props.id,
-    connection: draft?.connection,
-  });
-  if (
-    draft !== undefined &&
-    (owner.id !== props.id || owner.connection !== draft.connection)
-  ) {
-    setOwner({ id: props.id, connection: draft.connection });
-  }
-  const connection =
-    owner.id === props.id ? owner.connection : draft?.connection;
+  // The sender the open editor shows, which outlives the Draft's removal elsewhere.
+  const [shown, setShown] = useState<string>();
   // Assistance for a Draft follows the consent of the Mail Profile that owns its sender.
   return (
-    <ProfileMailAssistanceGate profile={profileOf(connection, mailboxes)}>
-      {editorPage === undefined ? (
-        <Composer {...props} />
-      ) : (
-        <EvaluationComposer
-          page={editorPage}
-          {...props}
-        />
-      )}
+    <ProfileMailAssistanceGate
+      profile={profileOf(shown ?? draft?.connection, mailboxes)}>
+      <DraftSenderContext value={setShown}>
+        {editorPage === undefined ? (
+          <Composer {...props} />
+        ) : (
+          <EvaluationComposer
+            page={editorPage}
+            {...props}
+          />
+        )}
+      </DraftSenderContext>
     </ProfileMailAssistanceGate>
   );
 }
