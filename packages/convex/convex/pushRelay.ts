@@ -37,6 +37,7 @@ import {
   opaqueGmailConnectionId,
 } from './gmailRouting.js';
 import {
+  productAccountDeletionIsFenced,
   requireAuthenticatedTrustedDevice,
   trustedDeviceCredentialArgs,
 } from './productAccountAuth.js';
@@ -362,34 +363,6 @@ async function legacyGmailRecipient(
     pushVerifiedAt: connection.pushVerifiedAt ?? 0,
     trustedDeviceId: connection.trustedDeviceId,
   });
-}
-
-// fallow-ignore-next-line complexity
-async function productAccountDeletionIsFenced(
-  ctx: QueryCtx | MutationCtx,
-  productAccountId: Id<'productAccounts'>,
-): Promise<boolean> {
-  const request = await ctx.db
-    .query('productAccountDeletionRequests')
-    .withIndex('by_productAccountId', (q) =>
-      q.eq('productAccountId', productAccountId),
-    )
-    .unique();
-  if (
-    request?.phase === 'deleting-data' ||
-    request?.revocationSucceededAt !== undefined
-  ) {
-    return true;
-  }
-  // A deleted account has one tombstone per original or linked sign-in.
-  return (
-    (await ctx.db
-      .query('productAccountDeletionTombstones')
-      .withIndex('by_productAccountId', (q) =>
-        q.eq('productAccountId', productAccountId),
-      )
-      .first()) !== null
-  );
 }
 
 // fallow-ignore-next-line complexity
