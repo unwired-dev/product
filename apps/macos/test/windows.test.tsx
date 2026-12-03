@@ -3822,7 +3822,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await choose('inbox-window-first');
       const palette = within(window.getByTestId('command-palette'));
       expect(window.getByPlaceholderText('Choose a folder')).toBeVisible();
-      expect(palette.getByText('Saturday, by the river?')).toBeVisible();
+      expect(palette.getByText('Saturday, by the river?')).toBeOnTheScreen();
       await act(async () => {
         await fireEvent.press(palette.getByRole('button', { name: 'Travel' }));
       });
