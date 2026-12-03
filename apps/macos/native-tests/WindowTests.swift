@@ -90,8 +90,15 @@ final class WindowTests: XCTestCase {
     view.click()
     view.menuItems["Next Message"].click()
     waitUntil { selected.firstMatch.label == second }
-    // In the search field, J and K type and both items are unavailable.
+    // Stepping down scrolls each message above the floating search bar.
     let search = window.textFields["Search senders and subjects"]
+    for _ in 0..<12 {
+      let before = selected.firstMatch.label
+      app.typeKey("j", modifierFlags: [])
+      waitUntil { selected.firstMatch.label != before }
+      waitUntil { selected.firstMatch.frame.maxY <= search.frame.minY + 1 }
+    }
+    // In the search field, J and K type and both items are unavailable.
     search.click()
     waitForFocus(search)
     app.typeText("jk")

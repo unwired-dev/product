@@ -63,6 +63,31 @@ const renderGmailInbox = async () => {
   return { gmail, inbox };
 };
 
+// An Inbox whose selection follows the message it opens.
+const renderSelecting = async (inbox: ReturnType<typeof createInboxStore>) => {
+  const mailboxes = singleMailbox(inbox, 'work-mailbox');
+  function Selecting() {
+    const [selected, setSelected] = useState<Selection>();
+    return (
+      <InboxProvider mailboxes={mailboxes}>
+        <Inbox
+          onSelect={setSelected}
+          selected={selected}
+        />
+      </InboxProvider>
+    );
+  }
+  await render(<Selecting />);
+};
+
+// View › Next Message or Previous Message, sent to `window`.
+const move = async (direction: string, window = 'inbox-window-') => {
+  await act(async () => {
+    DeviceEventEmitter.emit('moveSelection', { window, direction });
+    await Promise.resolve();
+  });
+};
+
 // Gmail's usage limit, naming the time it asks to wait until two hours ahead.
 const limitWithTime = (gmail: ReturnType<typeof createSyntheticGmail>) => {
   const until = new Date(Date.now() + 2 * 3_600_000).toISOString();
@@ -412,47 +437,79 @@ describe('message list', () => {
     gmail.deliver({ subject: 'Middle', at: now - 2000 });
     gmail.deliver({ subject: 'Newest', at: now - 1000 });
     const inbox = createInboxStore(gmail.native);
-    const mailboxes = singleMailbox(inbox, 'work-mailbox');
-    function Selecting() {
-      const [selected, setSelected] = useState<Selection>();
-      return (
-        <InboxProvider mailboxes={mailboxes}>
-          <Inbox
-            onSelect={setSelected}
-            selected={selected}
-          />
-        </InboxProvider>
+    // The subject of the selected row after each move.
+    const opened: Array<string | undefined> = [];
+    const moveAndRead = async (direction: string, window?: string) => {
+      await move(direction, window);
+      opened.push(
+        ['Oldest', 'Middle', 'Newest'].find(
+          (subject) =>
+            screen.queryByRole('button', {
+              selected: true,
+              name: new RegExp(subject, 'u'),
+            }) !== null,
+        ),
       );
-    }
-    const move = async (direction: string, window = 'inbox-window-') => {
-      await act(async () => {
-        DeviceEventEmitter.emit('moveSelection', { window, direction });
-        await Promise.resolve();
-      });
     };
-    const selectedRow = () =>
-      screen.queryByRole('button', {
-        selected: true,
-        name: /Oldest|Middle|Newest/u,
-      });
     try {
-      await render(<Selecting />);
+      await renderSelecting(inbox);
       await screen.findByText('Oldest');
-      // Without a selection, Previous Message opens nothing and Next Message the first message.
-      await move('previous');
-      expect(selectedRow()).toBeNull();
-      await move('next', 'inbox-window-other');
-      expect(selectedRow()).toBeNull();
+      // Without a selection, Previous Message opens nothing and Next Message the first message;
+      // another window's command opens nothing here, and at the end of the list nothing changes.
+      await moveAndRead('previous');
+      await moveAndRead('next', 'inbox-window-other');
+      await moveAndRead('next');
+      await moveAndRead('next');
+      await moveAndRead('next');
+      await moveAndRead('next');
+      await moveAndRead('previous');
+      expect(opened).toStrictEqual([
+        undefined,
+        undefined,
+        'Newest',
+        'Middle',
+        'Oldest',
+        'Oldest',
+        'Middle',
+      ]);
+    } finally {
+      await cleanup();
+      inbox.forget();
+      commands.mockRestore();
+    }
+  });
+
+  it('moves past a message listed both saved and from the mail server', async () => {
+    expect.hasAssertions();
+    const commands = commandEvents();
+    const gmail = createSyntheticGmail();
+    const now = Date.now();
+    gmail.deliver({ subject: 'Saved in Inbox', at: now - 1000 });
+    gmail.archive(
+      gmail.deliver({ subject: 'Saved in archive', at: now - 2000 }),
+    );
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await renderSelecting(inbox);
+      await fireEvent.changeText(
+        await screen.findByLabelText('Search senders and subjects'),
+        'Saved',
+      );
+      await fireEvent.press(
+        await screen.findByRole('button', {
+          name: 'Search Mail Servers for “Saved”',
+        }),
+      );
+      await screen.findByRole('button', { name: /\. Saved in archive/u });
+      // The saved Saved in Inbox, then its server copy, which Next Message passes.
       await move('next');
-      expect(selectedRow()).toHaveAccessibleName(/Newest/u);
       await move('next');
-      await move('next');
-      expect(selectedRow()).toHaveAccessibleName(/Oldest/u);
-      // At the end of the list nothing changes.
-      await move('next');
-      expect(selectedRow()).toHaveAccessibleName(/Oldest/u);
-      await move('previous');
-      expect(selectedRow()).toHaveAccessibleName(/Middle/u);
+      expect(
+        screen.getByRole('button', {
+          selected: true,
+          name: /Saved in archive/u,
+        }),
+      ).toBeOnTheScreen();
     } finally {
       await cleanup();
       inbox.forget();

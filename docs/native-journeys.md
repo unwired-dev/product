@@ -941,7 +941,8 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 
 With no selection, View's **Next Message** and **Previous Message** are available, K
 selects nothing and J selects one message row. J selects another, K the first again,
-and the menu's Next Message the second. After a click into the Inbox search field,
+and the menu's Next Message the second. Twelve more presses of J each leave the selected
+row above the floating search bar. After a click into the Inbox search field,
 typing j and k enters "jk" there and both items are unavailable. The list's ends
 and events for another window are covered by Jest.
 

@@ -1205,14 +1205,20 @@ export function Inbox({
         (typeof placed)[number]
       >
     >(null);
-  // The rows wholly in view, which Next Message and Previous Message leave unscrolled.
-  const visible = useRef(new Set<string>());
+  // The rows wholly in view, in list order, which Next Message and Previous Message leave
+  // unscrolled; section headers have no index.
+  const visible = useRef<readonly string[]>([]);
   const viewed = useCallback(
     ({ viewableItems }: { readonly viewableItems: readonly ViewToken[] }) => {
-      visible.current = new Set(viewableItems.map(({ key }) => key));
+      visible.current = viewableItems.flatMap(({ index, key }) =>
+        index === null ? [] : [key],
+      );
     },
     [],
   );
+  // The message row Next Message or Previous Message last opened, as a search can list a message
+  // twice: saved and on the server.
+  const moved = useRef(-1);
   // Opens a message row as clicking it does; a server result names no folder.
   const openRow = (
     item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
@@ -1228,42 +1234,56 @@ export function Inbox({
   // View › Next Message (J) and Previous Message (K) open the message row below or above the
   // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
   useMenuCommand('moveSelection', (direction) => {
-    const next = direction === 'next';
+    const step = direction === 'next' ? 1 : -1;
     const messageRows = sections.flatMap(({ key, data }) =>
       data.flatMap((item) =>
-        'outbox' in item || 'draft' in item
-          ? []
-          : [{ item, server: key === 'gmail' }],
+        'outbox' in item || 'draft' in item ? [] : [{ item, section: key }],
       ),
     );
-    const at = messageRows.findIndex(
-      ({ item }) =>
-        selected?.mailbox === item.mailbox.id &&
-        selected.id === item.message.id,
-    );
-    if (at === -1 && !next) {
+    const isSelected = (index: number) => {
+      const row = messageRows[index];
+      return (
+        row !== undefined &&
+        selected?.mailbox === row.item.mailbox.id &&
+        selected.id === row.item.message.id
+      );
+    };
+    const at = isSelected(moved.current)
+      ? moved.current
+      : messageRows.findIndex((_, index) => isSelected(index));
+    if (at === -1 && step === -1) {
       return;
     }
-    const target = messageRows[at === -1 ? 0 : at + (next ? 1 : -1)];
+    // A message listed twice opens once.
+    let to = at === -1 ? 0 : at + step;
+    while (isSelected(to)) {
+      to += step;
+    }
+    const target = messageRows[to];
     if (target === undefined) {
       return;
     }
-    openRow(target.item, target.server);
+    moved.current = to;
+    openRow(target.item, target.section === 'gmail');
     const key = rowKey(target.item);
-    if (visible.current.has(key)) {
+    const inView = visible.current;
+    const down = at !== -1 && step === 1;
+    // The last row wholly in view can sit behind the floating search bar, which is shorter than a row.
+    if (inView.includes(key) && !(down && inView.at(-1) === key)) {
       return;
     }
-    const sectionIndex = placed.findIndex(({ data }) =>
-      data.some((row) => rowKey(row) === key),
+    const sectionIndex = placed.findIndex(
+      ({ key: placedKey }) => placedKey === target.section,
     );
     const itemIndex =
       placed[sectionIndex]?.data.findIndex((row) => rowKey(row) === key) ?? -1;
-    // A section's header takes its first index; a row moving down clears the floating search bar.
+    // A section's header takes its first index. A row moving down clears the floating search bar;
+    // the first message, opened without a selection, aligns at the top.
     list.current?.scrollToLocation({
       sectionIndex,
       itemIndex: itemIndex + 1,
-      viewPosition: next ? 1 : 0,
-      viewOffset: next ? -styles.list.paddingBottom : 0,
+      viewPosition: down ? 1 : 0,
+      viewOffset: down ? -styles.list.paddingBottom : 0,
     });
   });
   // Rows render again when the selection or a result's saved state changes.
