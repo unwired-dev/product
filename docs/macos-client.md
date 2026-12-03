@@ -261,7 +261,10 @@ above its top, cutting off the composer signature's first line (#3366). Remove
 this hunk once React Native macOS does the same. The same file's hunk gives the
 text view the input's `accessibilityLabel`, which React Native sets on the
 wrapper around it, so VoiceOver names the field it focuses, as for the composer
-signature (#3366). A multiline `TextInput` also
+signature (#3366). Its shadow-node hunk measures a `TextInput` by the text
+JavaScript last set when that differs from what the native view last reported:
+Fabric otherwise measures the native view's previous text, so Undo of a From
+change left the restored two-line signature one line tall (#3366). A multiline `TextInput` also
 insets its text by the smaller of its top and bottom padding, on both sides.
 
 Edit › Undo (Command-Z) does what the key Inbox window's Undo toast does after

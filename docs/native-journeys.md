@@ -947,7 +947,7 @@ signature by its text and checks that the text view carries its VoiceOver label,
 "Signature for …" and, once edited, "Edited signature". Changing From to
 the Gmail mailbox, which has none, removes it, and one Command-Z restores From and
 the signature. Once the Gmail mailbox has a signature too, changing From swaps it
-in. Tab, or Down Arrow from the body's last line, moves from the body into the
+in, and Command-Z restores the two-line signature at its first frame. Tab, or Down Arrow from the body's last line, moves from the body into the
 signature, and Shift-Tab returns. After the signature is edited, changing From
 keeps it under "Edited signature" and offers **Replace Signature** and **Keep Edited Signature**; Keep closes the
 banner. The captures "S1 Signature inserted", "S2 From changed, signature swapped",

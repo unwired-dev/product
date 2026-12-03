@@ -793,6 +793,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 15))
     XCTAssertEqual(caseySignature.label, "Signature for \(casey)")
     attach("S1 Signature inserted")
+    let signedFrame = caseySignature.frame
     // S4: an identity without a signature shows none; one Undo restores From and the signature.
     send(from: other)
     XCTAssertTrue(caseySignature.waitForNonExistence(timeout: 10))
@@ -807,6 +808,8 @@ final class WindowTests: XCTestCase {
     attach("S2 From changed, signature swapped")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(caseySignature.waitForExistence(timeout: 10))
+    // The restored two-line signature takes its full height again, not the one-line swap's.
+    waitUntil { caseySignature.frame == signedFrame }
     // Tab moves from the body into the signature and Shift-Tab returns; Down Arrow from the body's
     // last line moves into it too.
     body.click()

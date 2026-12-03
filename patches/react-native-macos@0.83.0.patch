@@ -179,6 +179,26 @@ index 4d3f18b..ac56212 100644
  - (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
  {
    if ([commandName isEqualToString:@"focus"]) {
+diff --git a/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h b/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
+index 984db27..8c9910e 100644
+--- a/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
++++ b/ReactCommon/react/renderer/components/textinput/BaseTextInputShadowNode.h
+@@ -192,6 +192,15 @@ class BaseTextInputShadowNode
+             layoutContext.fontSizeMultiplier;
+     if (meaningfulState) {
+       const auto &stateData = BaseShadowNode::getStateData();
++      // Text set from JS reaches the state only in `layout`, after this measure, so measure
++      // the new text instead of the native view's previous one.
++      auto reactTreeAttributedString = getAttributedString(layoutContext);
++      if (!stateData.reactTreeAttributedString.isContentEqual(reactTreeAttributedString)) {
++        if (reactTreeAttributedString.isEmpty()) {
++          reactTreeAttributedString = getPlaceholderAttributedString(layoutContext);
++        }
++        return AttributedStringBox{reactTreeAttributedString};
++      }
+       auto attributedStringBox = stateData.attributedStringBox;
+       if (attributedStringBox.getMode() == AttributedStringBox::Mode::OpaquePointer ||
+           !attributedStringBox.getValue().isEmpty()) {
 diff --git a/ReactCommon/react/renderer/components/view/platform/macos/react/renderer/components/view/HostPlatformViewEventEmitter.cpp b/ReactCommon/react/renderer/components/view/platform/macos/react/renderer/components/view/HostPlatformViewEventEmitter.cpp
 index 8e0d0d7..e17f21e 100644
 --- a/ReactCommon/react/renderer/components/view/platform/macos/react/renderer/components/view/HostPlatformViewEventEmitter.cpp
