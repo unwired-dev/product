@@ -358,9 +358,9 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
   }, [identifier]);
 }
 
-// While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R), View ›
-// All Inboxes (Command-1), File › New Message (Command-N), Edit › Undo (Command-Z), Edit › Search
-// (Command-F) or one of View's zoom items, which name their `direction`.
+// While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R),
+// File › New Message (Command-N), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
+// Search (Command-F), or one of View's zoom items, which name their `direction`.
 export function useMenuCommand(
   event: MenuEvent,
   run: (direction: string | undefined) => void,

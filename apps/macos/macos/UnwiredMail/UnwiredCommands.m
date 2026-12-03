@@ -11,9 +11,9 @@ NSNotificationName const UnwiredOpenCommandPalette = @"UnwiredOpenCommandPalette
 NSNotificationName const UnwiredRefresh = @"UnwiredRefresh";
 // View › Zoom In, Zoom Out and Actual Size tell the key window's JavaScript to zoom its open message.
 NSNotificationName const UnwiredZoom = @"UnwiredZoom";
-// View › All Inboxes, Command-1, tells an Inbox window's JavaScript to show All Inboxes.
+// Command-1, View's hidden All Inboxes, tells an Inbox window's JavaScript to show All Inboxes.
 NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
-// Edit › Search, Command-F, tells an Inbox window's JavaScript to focus its search field.
+// Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
 NSNotificationName const UnwiredSearch = @"UnwiredSearch";
 // File › New Message, Command-N, tells an Inbox window's JavaScript to start a Draft.
 NSNotificationName const UnwiredNewMessage = @"UnwiredNewMessage";

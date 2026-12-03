@@ -942,7 +942,7 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 
 After Sent is chosen in the sidebar, Command-1 selects All Inboxes again.
 Command-F gives the search field keyboard focus, and `jk` typed next lands in
-it. In Settings, **Edit › Search** and **View › All Inboxes** are dimmed.
+it. The View menu shows no All Inboxes item.
 
 ## Mac composer signature journey
 

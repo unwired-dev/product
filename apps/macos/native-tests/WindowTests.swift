@@ -4110,8 +4110,8 @@ final class WindowTests: XCTestCase {
   }
 
   // #2593: Edit Favorites hides a row and reorders two, and the sidebar keeps them after a relaunch.
-  // #3437: View › All Inboxes (Command-1) selects All Inboxes as its row does; Edit › Search
-  // (Command-F) focuses the search field, which then takes typing. Neither is offered in Settings.
+  // #3437: Command-1 selects All Inboxes as its row does; Command-F focuses the search field,
+  // which then takes typing. Both menu items are hidden, so the menus match their frames.
   func testAllInboxesAndSearchShortcuts() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -4135,16 +4135,9 @@ final class WindowTests: XCTestCase {
     waitForFocus(search)
     app.typeText("jk")
     waitUntil { search.value as? String == "jk" }
-    // In Settings both items are dimmed.
-    app.typeKey(",", modifierFlags: .command)
-    XCTAssertTrue(app.windows["Settings"].waitForExistence(timeout: 10))
-    app.menuBars.menuBarItems["Edit"].click()
-    XCTAssertTrue(app.menuItems["Search"].waitForExistence(timeout: 10))
-    XCTAssertFalse(app.menuItems["Search"].isEnabled)
-    app.typeKey(.escape, modifierFlags: [])
     app.menuBars.menuBarItems["View"].click()
-    XCTAssertTrue(app.menuItems["All Inboxes"].waitForExistence(timeout: 10))
-    XCTAssertFalse(app.menuItems["All Inboxes"].isEnabled)
+    XCTAssertTrue(app.menuItems["Refresh"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.menuItems["All Inboxes"].exists)
     app.typeKey(.escape, modifierFlags: [])
   }
 
