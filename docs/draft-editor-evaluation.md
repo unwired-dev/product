@@ -60,8 +60,11 @@ their controls stop accepting input and leave VoiceOver immediately.
   Draft is stored only when the person chooses **Save Draft** (**Save** on Mac) or
   **Send**, as in Mail.
 - **Close.** An unchanged Draft closes at once, and an empty one is removed. Otherwise
-  **Delete Draft** and **Save Draft** grow out of **Close** on iPhone and iPad, and the
-  Mac asks **Do you want to save this message as a draft?** with **Save**,
+  **Close** on iPhone and iPad is a system menu with **Delete Draft** and **Save Draft**,
+  each of which finishes at once with no further question
+  ([#3420](https://github.com/unwired-dev/product/issues/3420)); an edit WebKit
+  delivers only as **Close** finishes asks in a system alert with **Delete Draft**,
+  **Save Draft** and **Cancel**. The Mac asks **Do you want to save this message as a draft?** with **Save**,
   **Don’t Save** and **Cancel**. The Mac question is a system alert sheet on the
   editor's own window: AppKit keeps keyboard focus and VoiceOver in it, Escape chooses
   **Cancel**, and body editing pauses until a choice is made. A question whose editor
@@ -78,14 +81,12 @@ their controls stop accepting input and leave VoiceOver immediately.
   with its control's handler while that control can act: **Send**,
   **Attach File…**, **Add Cc and Bcc** until Cc and Bcc show, and
   **Discard Draft**, which asks first.
-  On iPhone, and in a compact iPad window, the **Compose actions** menu comes
-  before **Send** ([#3420](https://github.com/unwired-dev/product/issues/3420)), with
-  the same **Discard**. The iPad card has no such menu, as in the current composer:
-  **Close** offers **Delete Draft**.
+  On iPhone and iPad the editor has no **Compose actions** menu: **Close** offers
+  **Delete Draft**.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
   no recipients, keeps the editor open with its reason; the Draft stays stored.
 - **Leaving.** Opening another Draft, **New Message** or received mail
-  asks the same question first; it leaves once the Draft is saved, deleted or
+  asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
   window closes after **Save** or **Don’t Save**. Quit continues through any other
   open editors and then stops the app; **Cancel** or a failed finish cancels Quit.

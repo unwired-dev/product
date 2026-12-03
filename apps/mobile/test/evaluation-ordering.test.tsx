@@ -12,6 +12,7 @@ import { act, render, screen, waitFor } from '@testing-library/react-native';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
+  chooseClose,
   lastAdded,
   lastCommand,
   press,
@@ -55,8 +56,7 @@ describe('evaluation Draft save ordering', () => {
       await report({ revision: 2, ...next });
       // WebKit delivers the first edit's report after the second; it cannot replace the newer body.
       await report({ revision: 1, document: first });
-      await press('Close');
-      await press('Save Draft', false);
+      await chooseClose('Save Draft', false);
       // Nor while Save Draft waits for the page to acknowledge its last edit.
       await report({ revision: 1, document: first });
       expect(screen.getByLabelText('Subject')).toHaveProp('editable', false);
@@ -188,8 +188,7 @@ describe('evaluation Draft save ordering', () => {
       ],
       attachments: [],
     });
-    await press('Close');
-    await press('Delete Draft');
+    await chooseClose('Delete Draft');
     await act(async () => {
       storage.releaseImports();
     });

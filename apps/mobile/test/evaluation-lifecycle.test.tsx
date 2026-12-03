@@ -24,7 +24,8 @@ import type { useComposerNavigation } from '../src/mailbox.tsx';
 import { ComposerLayoutContext } from '../src/composer.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
-import { press, simulatedPage } from './evaluation-page.ts';
+import { chooseClose, press, simulatedPage } from './evaluation-page.ts';
+import { answerAlert } from './system-menu.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
 jest.mock('react-native-screens/experimental', () => ({
@@ -183,8 +184,7 @@ describe('evaluation composer lifetime', () => {
     );
     // Close asks to save them, and Save Draft stores them and removes the record.
     await simulatedPage().report({});
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await waitFor(() => {
       expect(storage.recoveryRecords().size).toBe(0);
     });
@@ -261,8 +261,7 @@ describe('evaluation composer lifetime', () => {
       (draft) => draft.subject === 'Stored locally',
     );
     ok(copy?.conflict);
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await waitFor(() => {
       expect(screen.queryByTestId('message-webview')).toBeNull();
     });
@@ -300,6 +299,25 @@ describe('evaluation composer lifetime', () => {
     ok(navigation.current, 'Expected navigation');
     const leaving = navigation.current.leave;
     let allowed: boolean | undefined = undefined;
+    // Leaving asks in a system alert; Cancel stays.
+    const alert = answerAlert('Cancel');
+    await act(async () => {
+      void leaving().then((result) => {
+        allowed = result;
+        return result;
+      });
+    });
+    await waitFor(() => {
+      expect({ allowed }).toStrictEqual({ allowed: false });
+    });
+    expect(alert).toHaveBeenCalledWith(
+      'Do you want to save this message as a draft?',
+      'If you don’t save, this draft is deleted.',
+      expect.any(Array),
+      expect.any(Object),
+    );
+    allowed = undefined;
+    answerAlert('Save Draft');
     await act(async () => {
       void leaving().then((result) => {
         allowed = result;
@@ -308,19 +326,6 @@ describe('evaluation composer lifetime', () => {
     });
     expect(allowed).toBeUndefined();
     await simulatedPage().report({ frozen: true });
-    await press('Keep Editing');
-    await waitFor(() => {
-      expect({ allowed }).toStrictEqual({ allowed: false });
-    });
-    allowed = undefined;
-    await act(async () => {
-      void leaving().then((result) => {
-        allowed = result;
-        return result;
-      });
-    });
-    await simulatedPage().report({ frozen: true });
-    await press('Save Draft');
     await waitFor(() => {
       expect(allowed).toBe(true);
     });
@@ -340,14 +345,12 @@ describe('evaluation composer lifetime', () => {
     await simulatedPage().report({});
     await fireEvent.changeText(screen.getByLabelText('Subject'), 'Discard me');
     storage.setLocked(true);
-    await press('Close');
-    await press('Save Draft');
+    await chooseClose('Save Draft');
     await screen.findByText(/This Draft could not be saved/u);
     storage.setLocked(false);
     await other.update({ ...before, subject: 'Other writer' }, before);
     storage.hold();
-    await press('Close');
-    await press('Delete Draft');
+    await chooseClose('Delete Draft');
     await app.unmount();
     await act(async () => {
       storage.release();
@@ -431,16 +434,13 @@ describe('evaluation composer lifetime', () => {
   it.each([
     {
       size: 'compact',
-      menus: [
-        ['Close', 'Save Draft', 'Keep Editing'],
-        ['Format', 'Close Format', 'Close Format'],
-      ],
+      menus: [['Format', 'Close Format', 'Close Format']],
       // The Format panel stays open as the header finishes.
       finishing: { opens: ['Format'], control: 'Close Format' },
     },
     {
       size: 'regular',
-      menus: [['Close', 'Save Draft', 'Keep Editing']],
+      menus: [],
       finishing: { opens: [], control: 'Italic' },
     },
   ] as const)(
@@ -483,7 +483,7 @@ describe('evaluation composer lifetime', () => {
         for (const trigger of finishing.opens) {
           await press(trigger);
         }
-        await press('Close', false);
+        await chooseClose('Save Draft', false);
         expectRetiringControl(finishing.control);
         await motion.finish();
         expect(
@@ -493,12 +493,9 @@ describe('evaluation composer lifetime', () => {
           }),
         ).toBeNull();
         await page.report({ frozen: true });
-        // Accessibility reaches the answers once the panel has grown to their place (#3270).
-        expect(screen.queryByRole('button', { name: 'Save Draft' })).toBeNull();
-        await motion.finish();
-        expect(
-          screen.getByRole('button', { name: 'Save Draft' }),
-        ).toBeOnTheScreen();
+        await waitFor(() => {
+          expect(screen.queryByTestId('message-webview')).toBeNull();
+        });
       } finally {
         motion.restore();
       }

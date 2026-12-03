@@ -1,9 +1,9 @@
 import type { Command, Update } from '@private-email/draft-editor/messages';
 import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
+import type { MenuSection } from '@private-email/mail-core/context-menu';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
 import type { Asset, Link } from '@private-email/mail-core/semantic-document';
-import type { ReactNode, RefObject } from 'react';
-import type { ViewInstance } from 'react-native';
+import type { ReactNode } from 'react';
 
 import { linkAt } from '@private-email/draft-editor/messages';
 import { canSuggestReply } from '@private-email/mail-core/assistance';
@@ -33,6 +33,7 @@ import {
   WritingTools,
 } from './composer.tsx';
 import {
+  Glass,
   GlassGroup,
   MenuButton,
   scaledToolbar,
@@ -64,11 +65,17 @@ const styles = StyleSheet.create({
     marginLeft: 'auto',
   },
   sender: { flexShrink: 1 },
+  close: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
 
 export type PageState = Omit<Update, 'type' | 'document' | 'attachments'>;
-// The Close question, or on iPhone the Format panel in place of the keyboard.
-export type Open = 'close' | 'format';
+// On iPhone, the Format panel in place of the keyboard.
+export type Open = 'format';
 type Add = (source: PickSource, inline: boolean) => void;
 type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
@@ -506,16 +513,15 @@ export function DraftFields({
 
 // The current composer's header: the glass Close, the title, which opens the Command Palette by a
 // downward swipe as other screens' do, the window's expand control and Send. On iPad,
-// From stays beside Send; that pair wraps together when the reading pane is narrow. A compact
-// window puts the Compose actions menu before Send, as the current composer does.
+// From stays beside Send; that pair wraps together when the reading pane is narrow. Close opens
+// the system menu of `closeItems` when it `asks`, and otherwise closes at once.
 export function EditorHeader({
   subject,
   busy,
   waiting,
-  closeOpen,
-  closeAnchor,
+  asks,
+  closeItems,
   sender,
-  actions,
   expanded = false,
   onExpand,
   onClose,
@@ -526,10 +532,10 @@ export function EditorHeader({
   readonly busy: boolean;
   // A file still importing, which Send waits for.
   readonly waiting: Asset | undefined;
-  readonly closeOpen: boolean;
-  readonly closeAnchor: RefObject<ViewInstance | null>;
+  // Whether the Draft has changes to keep or delete, which Close's menu of `closeItems` offers.
+  readonly asks: boolean;
+  readonly closeItems: MenuSection['items'];
   readonly sender: ReactNode;
-  readonly actions: ReactNode;
   readonly expanded?: boolean | undefined;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
@@ -560,12 +566,26 @@ export function EditorHeader({
             styles.headerLeading,
             regular ? styles.regularHeaderLeading : null,
           ]}>
-          <CloseButton
-            disabled={busy}
-            expanded={closeOpen}
-            anchor={closeAnchor}
-            onPress={onClose}
-          />
+          {asks ? (
+            <MenuButton
+              accessibilityLabel={t('drafts.close')}
+              disabled={busy}
+              sections={[{ items: closeItems }]}>
+              <Glass
+                cornerRadius={22}
+                style={[styles.close, { boxShadow: colors.smallGlassShadow }]}>
+                <SFSymbol
+                  name="xmark"
+                  color={colors.textPrimary}
+                />
+              </Glass>
+            </MenuButton>
+          ) : (
+            <CloseButton
+              disabled={busy}
+              onPress={onClose}
+            />
+          )}
           <Text
             accessibilityLabel={titleLabel}
             accessibilityRole="header"
@@ -588,7 +608,7 @@ export function EditorHeader({
           )}
         </View>
         <View style={styles.headerTrailing}>
-          {regular ? <View style={styles.sender}>{sender}</View> : actions}
+          {regular ? <View style={styles.sender}>{sender}</View> : null}
           <SendButton
             disabled={busy || waiting !== undefined}
             hint={

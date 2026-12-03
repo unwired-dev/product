@@ -2,4 +2,4 @@
 '@private-email/mobile': patch
 ---
 
-Draft editor page on iPhone: the header's Compose actions menu offers Discard, which asks first, as in the current composer.
+Draft editor page on iPhone and iPad: Close is a system menu with Delete Draft and Save Draft, which finish without a further question, and leaving with changes asks in a system alert.

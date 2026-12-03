@@ -10,6 +10,7 @@ import { AssetSchema } from '@private-email/mail-core/semantic-document';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
 
+import { queuedChoice } from './system-menu.tsx';
 import { injectedScripts } from './webview.tsx';
 
 // The command the host last sent its page.
@@ -46,10 +47,10 @@ export const lastAdded = () => {
 // Each open page's body revision, which only grows until the page closes.
 const revisions = new WeakMap<object, number>();
 
-export const press = async (name: string | Readonly<RegExp>, flush = true) => {
-  const button = await screen.findByRole('button', { name });
+// Runs `fire`, then answers a finishing command as the page does.
+const finish = async (fire: () => unknown, flush: boolean) => {
   await act(async () => {
-    await fireEvent.press(button);
+    await fire();
     // The native WebView boundary acknowledges a finishing command after queued edits.
     if (
       flush &&
@@ -78,6 +79,15 @@ export const press = async (name: string | Readonly<RegExp>, flush = true) => {
     }
   });
 };
+
+export const press = async (name: string | Readonly<RegExp>, flush = true) => {
+  const button = await screen.findByRole('button', { name });
+  await finish(() => fireEvent.press(button), flush);
+};
+
+// Chooses `item`, Save Draft or Delete Draft, in Close's system menu.
+export const chooseClose = (item: string, flush = true) =>
+  finish(queuedChoice('Close', item), flush);
 
 // The packaged page, as the host sees it: after each edit or selection change it reports its
 // state, with the whole body after an edit. `revision` counts its body edits.
