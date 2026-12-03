@@ -335,8 +335,8 @@ const blocked = [
     (pr) =>
       pr.reviews.nodes.push(
         review(44, 'APPROVED'),
-        review(45, 'COMMENTED'),
-        review(46, 'CHANGES_REQUESTED'),
+        review(45, 'CHANGES_REQUESTED'),
+        review(46, 'COMMENTED'),
       ),
   ],
   [
