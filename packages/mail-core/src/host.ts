@@ -44,7 +44,7 @@ import type {
 
 import { createBlockedSenders } from './blocked-senders.ts';
 import { rejectionCode } from './diagnostics.ts';
-import { createDrafts } from './drafts.ts';
+import { createDrafts, ownerOf } from './drafts.ts';
 import { createErrorReporting } from './error-reporting.ts';
 import { createFreshness, followWakes } from './freshness.ts';
 import { createInboxPreferences } from './inbox-preferences.ts';
@@ -57,6 +57,7 @@ import {
 } from './notifications.ts';
 import { createOutbox } from './outbox.ts';
 import { createPins } from './pins.ts';
+import { mailboxesOf } from './registration-snapshot.ts';
 import { createRegistration } from './registration.ts';
 import { createRemoteContentSettings } from './remote-content.ts';
 import {
@@ -707,13 +708,60 @@ export function createHost(
 
   const freshness = createFreshness(gmailMailboxes, registration.refreshInbox);
 
+  // Removing connections everywhere, one or a Profile's, also forgets the sections of each one
+  // removed, so one added again shows, with its folders in the server's order. Removing the last
+  // one closes the Inbox, and its preferences with it, so they are forgotten once the same account
+  // opens it again; as of the removal, so a choice made since stands.
+  const forgetting = async (
+    connections: readonly string[],
+    remove: () => Promise<void>,
+  ) => {
+    const at = Date.now();
+    const before = registration.getSnapshot().snapshot;
+    await remove();
+    const gone = mailboxesOf(before).filter(
+      ({ id }) =>
+        connections.includes(id) &&
+        !mailboxesOf(registration.getSnapshot().snapshot).some(
+          (mailbox) => mailbox.id === id,
+        ),
+    );
+    const account = ownerOf(before);
+    const forget = async () => {
+      for (const { id, profile } of gone) {
+        await inboxPreferences.forgetSection(profile, id, at);
+      }
+    };
+    if (gone.length === 0 || account === undefined) {
+      return;
+    }
+    if (ownerOf(registration.getSnapshot().snapshot) === account) {
+      await forget();
+      return;
+    }
+    const stop = registration.subscribe(() => {
+      if (ownerOf(registration.getSnapshot().snapshot) === account) {
+        stop();
+        void forget();
+      }
+    });
+  };
+
   let started: Promise<unknown> | undefined = undefined;
   let following = false;
   let followingActions = false;
   let followingBadge = false;
   let followingReminders = false;
   return {
-    registration,
+    registration: {
+      ...registration,
+      removeMailbox: (connection: string) =>
+        forgetting([connection], () => registration.removeMailbox(connection)),
+      removeProfile: (profile: string, confirmed: readonly string[] = []) =>
+        forgetting(confirmed, () =>
+          registration.removeProfile(profile, confirmed),
+        ),
+    },
     gmailMailboxes,
     drafts,
     mailTemplates,
