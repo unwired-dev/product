@@ -831,7 +831,10 @@ function EvaluationEditor({
       if (!edit.applied && edit.inserted) {
         edit.inserted = false;
         // Only the entry the choice added, not the same person added again by hand.
-        change({ ...latest, to: latest.to.filter((each) => each !== recipient) });
+        change({
+          ...latest,
+          to: latest.to.filter((each) => each !== recipient),
+        });
       } else if (edit.applied) {
         edit.inserted = recipientRole(latest, recipient.address) === undefined;
         if (edit.inserted) {
