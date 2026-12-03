@@ -1287,8 +1287,10 @@ hidden, zero-sized and non-rendering image parts, including those in cells of
 collapsed table columns, are never fetched. Native table elements keep their
 table display roles after sanitization. Table spans are normalized before
 rendering and visibility inspection. Excessive table-layout work falls back to
-retained readable text without resolving inline images, and so does HTML nested
-past WebKit's 512-element parser depth, before it can exhaust the call stack. Conflicting
+retained readable text without resolving inline images. Past WebKit's
+512-element parser depth, the sanitizer attaches each new element to the parent
+of the current one, as WebKit does, so deeply nested HTML renders without
+exhausting the call stack. Conflicting
 normalized Content-ID values remain unresolved. Image parts with children and
 descendants of unrecognized or conflicting MIME containers are never fetched.
 

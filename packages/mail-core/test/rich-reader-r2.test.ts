@@ -352,68 +352,55 @@ describe('rich-reader review regressions', () => {
     expect(observed.full).toBe(1);
   });
 
-  it('uses retained plain text past the sanitizer nesting limit without leaving a loader', async () => {
+  it('renders deeply nested HTML-only messages without leaving a loader', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-    substitutePayload(gmail, id, {
-      mimeType: 'multipart/alternative',
-      parts: [
-        textPart('text/plain', 'Retained fallback'),
-        textPart(
-          'text/html',
-          `${'<div>'.repeat(6000)}<img src="cid:never">${'</div>'.repeat(
-            6000,
-          )}`,
-        ),
-      ],
-    });
+    substitutePayload(
+      gmail,
+      id,
+      textPart(
+        'text/html',
+        `${'<div>'.repeat(6000)}Deep text${'</div>'.repeat(6000)}`,
+      ),
+    );
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await expect(inbox.readMessage(id)).resolves.toBeUndefined();
-    expect(inbox.messageBody(id)).toStrictEqual({
+    expect(inbox.messageBody(id)).toMatchObject({
       kind: 'ready',
       presentation: {
-        readable: {
-          paragraphs: [[{ text: 'Retained fallback' }]],
-          hidesImages: false,
-        },
+        rich: { document: expect.stringContaining('Deep text') },
       },
     });
   });
 
-  it('refuses messages nested past WebKit parser depth before they exhaust the call stack', () => {
+  it('keeps hidden, quoted and narrow ancestors of deeply nested content', () => {
     expect.hasAssertions();
-    const nested = (open: string, close: string, count: number) =>
-      `${open.repeat(count)}Deep text${close.repeat(count)}`;
-    // With html and body, 510 divs reach the 512-element limit and still render.
-    expect(
-      sanitizeHtml(nested('<div>', '</div>', 510)).readable.paragraphs,
-    ).toStrictEqual([[{ text: 'Deep text' }]]);
-    const shapes = [
-      ['<div>', '</div>', 511],
-      ['<table><tr><td>', '</td></tr></table>', 5000],
-      ['<blockquote>', '</blockquote>', 5000],
-      ['<div style="width:2px;display:none">', '</div>', 5000],
-    ] as const;
-    for (const [open, close, count] of shapes) {
-      expect(() => sanitizeHtml(nested(open, close, count))).toThrow(
-        'Message HTML exceeds its nesting limit',
-      );
-      expect(
-        presentation({
-          version: 2,
-          id: 'deep',
-          html: nested(open, close, count),
-          text: 'Retained fallback',
-        }),
-      ).toStrictEqual({
-        readable: {
-          paragraphs: [[{ text: 'Retained fallback' }]],
-          hidesImages: false,
-        },
-      });
-    }
+    // Past 512 elements WebKit attaches each new element to the current one's parent (#3329).
+    const deep = (text: string) =>
+      `${'<div>'.repeat(5000)}${text}${'</div>'.repeat(5000)}`;
+    const textOf = (html: string, omitQuoted = false) =>
+      sanitizeHtml(html, new Map(), { omitQuoted })
+        .readable.paragraphs.flat()
+        .map(({ text }) => text);
+    expect([
+      textOf(deep('Deep text')),
+      textOf(`${'<table><tr><td>'.repeat(5000)}Cell`),
+      textOf(`<p>Visible</p><div style="display:none">${deep('Hidden')}</div>`),
+      textOf(
+        `<p>Reply</p><blockquote type="cite">${deep('Quoted')}</blockquote>`,
+        true,
+      ),
+    ]).toStrictEqual([['Deep text'], ['Cell'], ['Visible'], ['Reply']]);
+    // Each nested box too narrow for text asks whether its subtree holds text, once.
+    const narrow = sanitizeHtml(
+      `${'<div style="width:2px">'.repeat(500)}${'<b> </b>'.repeat(1000)}<b>Narrow text</b>${'</div>'.repeat(500)}`,
+    );
+    expect(narrow.document).toContain('min-width: 4px');
+    expect(narrow.readable.paragraphs.flat().map(({ text }) => text)).toContain(
+      'Narrow text',
+    );
   });
 
   it('keeps the blocked-image notice when rich HTML has a retained plain alternative', async () => {

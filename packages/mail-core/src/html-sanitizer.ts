@@ -27,7 +27,7 @@ import {
 } from '@csstools/css-tokenizer';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
-import { html as htmlSpec, parse } from 'parse5';
+import { defaultTreeAdapter, html as htmlSpec, parse } from 'parse5';
 
 import type { ImageFacts } from './inline-images.ts';
 import type { ReadableBody } from './readable-text.ts';
@@ -3534,10 +3534,33 @@ const responsiveLayout = (
   };
 };
 
-// Past WebKit's HTML parser depth (its `maximumHTMLParserDOMTreeDepth` setting) WebKit no longer
-// nests elements as this tree does, and the recursive passes below could overflow the call stack.
-// Such a message falls back to its readable text, as one past the table work limit does (#3329).
+// Past its HTML parser depth (`maximumHTMLParserDOMTreeDepth`) WebKit attaches each new element to
+// the parent of the current one, so the message keeps the shape WebKit shows and the recursive
+// passes below stay within the call stack (#3329).
 const treeDepthLimit = 512;
+const parseCapped = (html: string) => {
+  const depths = new WeakMap<DefaultTreeAdapterTypes.Node, number>();
+  const depthOf = (node: DefaultTreeAdapterTypes.Node) => depths.get(node) ?? 0;
+  return parse(html, {
+    treeAdapter: {
+      ...defaultTreeAdapter,
+      appendChild: (parent, node) => {
+        const host =
+          depthOf(parent) >= treeDepthLimit && 'parentNode' in parent
+            ? (parent.parentNode ?? parent)
+            : parent;
+        defaultTreeAdapter.appendChild(host, node);
+        depths.set(node, depthOf(host) + 1);
+      },
+      insertBefore: (parent, node, reference) => {
+        defaultTreeAdapter.insertBefore(parent, node, reference);
+        depths.set(node, depthOf(parent) + 1);
+      },
+    },
+  });
+};
+// The parser's adoption agency moves nodes after they were attached; a tree it still nests past the
+// limit falls back to the message's readable text, as one past the table work limit does.
 const boundDepth = (root: Element) => {
   const pending: Array<readonly [Element, number]> = [[root, 1]];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
@@ -3565,7 +3588,7 @@ export function sanitizeHtml(
     omitQuoted = false,
   }: Partial<Omit<SanitizeOptions, 'images'>> = {},
 ): SanitizedHtml {
-  const document = parse(html);
+  const document = parseCapped(html);
   const root = document.childNodes.find(isElement);
   if (root !== undefined) {
     boundDepth(root);
