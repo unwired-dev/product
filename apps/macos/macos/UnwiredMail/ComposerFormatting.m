@@ -295,28 +295,32 @@ NSDictionary *UnwiredComposerCharacterFrame(NSString *identifier, NSUInteger ind
   return @{@"x": @(NSMinX(frame)), @"y": @(top), @"width": @(NSWidth(frame)), @"height": @(NSHeight(frame))};
 }
 
-void UnwiredInstallComposerFormatting(void)
+static void install(void)
 {
   // Each JavaScript span carries its own event emitter, so a render after marks shown here
   // replaces the whole text with the same characters, and on Mac React Native then keeps only a
   // collapsed caret. Keep a selected range across that so the next shortcut formats it.
   Method method = class_getInstanceMethod(NSClassFromString(@"RCTUITextView"), @selector(setAttributedText:));
   void (*setAttributedText)(id, SEL, NSAttributedString *) = (void *)method_getImplementation(method);
-  method_setImplementation(method, imp_implementationWithBlock(^(NSTextView *view, NSAttributedString *text) {
-    NSRange selection = view.selectedRange;
-    BOOL same = selection.length > 0 && composerOf(view) != nil && [view.string isEqualToString:text.string];
-    setAttributedText(view, @selector(setAttributedText:), text);
-    // React Native applies only a render made after JavaScript had every edit reported to it.
-    if (view == body && typing == TypingAwaitingRender) typing = TypingNeighbour;
-    if (same) view.selectedRange = selection;
-  }));
+  if (method != NULL) {
+    method_setImplementation(method, imp_implementationWithBlock(^(NSTextView *view, NSAttributedString *text) {
+      NSRange selection = view.selectedRange;
+      BOOL same = selection.length > 0 && composerOf(view) != nil && [view.string isEqualToString:text.string];
+      setAttributedText(view, @selector(setAttributedText:), text);
+      // React Native applies only a render made after JavaScript had every edit reported to it.
+      if (view == body && typing == TypingAwaitingRender) typing = TypingNeighbour;
+      if (same) view.selectedRange = selection;
+    }));
+  }
   [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
     return keyDown(event);
   }];
-  // A click outside the body, as on the format bar, may toggle marks only JavaScript knows.
+  // A click outside the body in its window, as on the format bar, may toggle marks only JavaScript
+  // knows.
   [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event) {
     NSScrollView *scroll = body.enclosingScrollView;
-    if (body != nil && !NSPointInRect([scroll convertPoint:event.locationInWindow fromView:nil], scroll.bounds)) {
+    if (body != nil && event.window == body.window
+        && !NSPointInRect([scroll convertPoint:event.locationInWindow fromView:nil], scroll.bounds)) {
       forget(TypingAwaitingText);
     }
     return event;
@@ -377,4 +381,12 @@ void UnwiredInstallComposerFormatting(void)
     }
     [view.textStorage setAttributes:attributes range:range];
   }];
+}
+
+void UnwiredInstallComposerFormatting(void)
+{
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    install();
+  });
 }
