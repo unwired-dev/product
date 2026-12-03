@@ -102,8 +102,9 @@ case $command in
         fi
         post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
       done <<<"$others"
-      # A label added since the first read is a retired owner retrying, so
-      # this claim fails, restoring the claims it retired unless another won.
+      # A label added since the first read is a concurrent claim, such as a
+      # retired owner retrying: this claim fails, restoring the claims it
+      # retired unless another claim is active.
       if [[ $retired == true && $(read_issue | cut -d'|' -f3) != false ]]; then
         current=$(comments "$repo#$issue")
         [[ -n $(active_claims "$current") ]] || while IFS= read -r previous; do
