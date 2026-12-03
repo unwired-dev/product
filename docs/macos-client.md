@@ -246,7 +246,7 @@ window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
 Command-1 shows All Inboxes in the key Inbox window, as its sidebar row does,
-also while Favorites hides that row. Command-F focuses the key Inbox window's search field, as the Command
+even when Favorites is collapsed. Command-F focuses the key Inbox window's search field, as the Command
 Palette's Search Mail command does: a Draft that hides the field reveals it
 first, and it does nothing until the Inbox can search. Both work only in an
 Inbox window with no open sheet. Their Edit and View menu items are hidden, as
