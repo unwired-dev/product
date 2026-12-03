@@ -39,8 +39,8 @@ test('a text storage edited off the main thread does not wait for the main queue
         waited: false,
         mainRuns: 2,
         otherRuns: 0,
-        // A call still queued when its observer is removed never runs (#3400).
-        runsAfterRemoval: 0,
+        // A call still queued when its observer is removed, by either form, never runs (#3400).
+        runsAfterRemoval: [0, 0],
       },
     );
   } finally {

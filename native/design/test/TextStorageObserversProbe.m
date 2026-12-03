@@ -9,13 +9,16 @@ int main(void)
     NSString *name = @"NSTextStorageDidProcessEditingNotification";
     NSObject *storage = [NSObject new];
     __block NSInteger mainRuns = 0, otherRuns = 0;
-    id observer = [NSNotificationCenter.defaultCenter addObserverForName:name
-                                                               object:storage
-                                                                queue:NSOperationQueue.mainQueue
-                                                           usingBlock:^(NSNotification *notification) {
-                                                             if (NSThread.isMainThread) mainRuns++;
-                                                             else otherRuns++;
-                                                           }];
+    id (^observe)(void) = ^id {
+      return [NSNotificationCenter.defaultCenter addObserverForName:name
+                                                             object:storage
+                                                              queue:NSOperationQueue.mainQueue
+                                                         usingBlock:^(NSNotification *notification) {
+                                                           if (NSThread.isMainThread) mainRuns++;
+                                                           else otherRuns++;
+                                                         }];
+    };
+    id observer = observe();
     [NSNotificationCenter.defaultCenter postNotificationName:name object:storage];
     BOOL immediate = mainRuns == 1;
 
@@ -31,26 +34,37 @@ int main(void)
     }
     if (waited) dispatch_semaphore_wait(posted, DISPATCH_TIME_FOREVER);
 
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      [NSNotificationCenter.defaultCenter postNotificationName:name object:storage];
-      dispatch_semaphore_signal(posted);
+    // Posts from another thread, so a call is queued for the main queue, removes the observer, then
+    // counts the calls the main queue runs before a marker queued after the removal.
+    NSInteger (^runsAfterRemoval)(void (^)(void)) = ^NSInteger(void (^remove)(void)) {
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:name object:storage];
+        dispatch_semaphore_signal(posted);
+      });
+      dispatch_semaphore_wait(posted, DISPATCH_TIME_FOREVER);
+      remove();
+      NSInteger removedRuns = mainRuns;
+      __block BOOL drained = NO;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        drained = YES;
+      });
+      NSDate *drainDeadline = [NSDate dateWithTimeIntervalSinceNow:3];
+      while (!drained && [drainDeadline timeIntervalSinceNow] > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+      }
+      return drained ? mainRuns - removedRuns : -1;
+    };
+    NSInteger afterRemove = runsAfterRemoval(^{
+      [NSNotificationCenter.defaultCenter removeObserver:observer];
     });
-    dispatch_semaphore_wait(posted, DISPATCH_TIME_FOREVER);
-    [NSNotificationCenter.defaultCenter removeObserver:observer];
-    NSInteger removedRuns = mainRuns;
-    // The main queue runs the queued call, if any, before this marker.
-    __block BOOL drained = NO;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      drained = YES;
+    // The three-argument form removes the token even with another name and object.
+    id other = observe();
+    NSInteger afterRemoveNamed = runsAfterRemoval(^{
+      [NSNotificationCenter.defaultCenter removeObserver:other name:@"Other" object:NSNull.null];
     });
-    deadline = [NSDate dateWithTimeIntervalSinceNow:3];
-    while (!drained && [deadline timeIntervalSinceNow] > 0) {
-      [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-    }
-    NSInteger runsAfterRemoval = drained ? mainRuns - removedRuns : -1;
 
     NSDictionary *result = @{@"immediate" : @(immediate), @"waited" : @(waited), @"mainRuns" : @(mainRuns),
-                             @"otherRuns" : @(otherRuns), @"runsAfterRemoval" : @(runsAfterRemoval)};
+                             @"otherRuns" : @(otherRuns), @"runsAfterRemoval" : @[ @(afterRemove), @(afterRemoveNamed) ]};
     NSData *json = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingSortedKeys error:nil];
     printf("%s\n", [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
   }

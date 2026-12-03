@@ -18,7 +18,8 @@ static NSNotificationName const UnwiredTextStorageEdited = @"NSTextStorageDidPro
 // takes that lock to lay out SwiftUI hosts, so the app froze for good (#3239). A text storage
 // observer on the main queue therefore runs at once on the main thread, as before, and is queued
 // there without waiting from any other thread. A queued call is dropped once its observer is
-// removed, as a call the notification center queued itself would never run (#3400).
+// removed, as a call the notification center queued itself would never run (#3400). A removal on
+// another thread can still race a call the main queue has already started.
 @implementation NSNotificationCenter (UnwiredTextStorageObservers)
 
 + (void)load
