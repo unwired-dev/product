@@ -485,6 +485,7 @@ describe('message list', () => {
     const gmail = createSyntheticGmail();
     const now = Date.now();
     gmail.deliver({ subject: 'Saved in Inbox', at: now - 1000 });
+    gmail.deliver({ subject: 'Saved second', at: now - 1500 });
     gmail.archive(
       gmail.deliver({ subject: 'Saved in archive', at: now - 2000 }),
     );
@@ -501,7 +502,10 @@ describe('message list', () => {
         }),
       );
       await screen.findByRole('button', { name: /\. Saved in archive/u });
-      // The saved Saved in Inbox, then its server copy, which Next Message passes.
+      // Next Message goes on from the server copy clicked, not from its saved copy above.
+      await fireEvent.press(
+        screen.getAllByRole('button', { name: /\. Saved in Inbox/u })[1]!,
+      );
       await move('next');
       await move('next');
       expect(

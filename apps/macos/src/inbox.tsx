@@ -6,7 +6,7 @@ import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { OutboxSnapshotEntry } from '@private-email/mail-core/outbox';
 import type { MailProvider } from '@private-email/mail-core/registration';
 import type { ComponentProps, ContextType, ReactNode, RefObject } from 'react';
-import type { TextInput, ViewToken } from 'react-native';
+import type { HostInstance, TextInput } from 'react-native';
 
 import { lastUpdated } from '@private-email/localization';
 import { inboxCommands } from '@private-email/mail-core/commands';
@@ -32,7 +32,6 @@ import {
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
   use,
-  useCallback,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -169,8 +168,6 @@ const keepView = () => undefined;
 // While the list is scrolled, synchronization keeps its topmost visible row in place; at the top,
 // new mail, Drafts and the Outbox appear above what was shown.
 const keepTopRow = { minIndexForVisible: 0 };
-// A row counts as in view only when all of it shows.
-const wholeRows = { itemVisiblePercentThreshold: 100 };
 
 // A list row's identity, which a row keeps while it leaves and when it returns.
 const rowKey = (
@@ -1205,30 +1202,24 @@ export function Inbox({
         (typeof placed)[number]
       >
     >(null);
-  // The rows wholly in view, in list order, which Next Message and Previous Message leave
-  // unscrolled; section headers have no index.
-  const visible = useRef<readonly string[]>([]);
-  const viewed = useCallback(
-    ({ viewableItems }: { readonly viewableItems: readonly ViewToken[] }) => {
-      visible.current = viewableItems.flatMap(({ index, key }) =>
-        index === null ? [] : [key],
-      );
-    },
-    [],
-  );
-  // The message row Next Message or Previous Message last opened, as a search can list a message
-  // twice: saved and on the server.
-  const moved = useRef(-1);
+  // The message rows shown, by section and row, which Next Message and Previous Message measure.
+  const rendered = useRef(new Map<string, HostInstance>());
+  // The message row last opened, by section and row, as a search can list a message twice: saved
+  // and on the server.
+  const opened = useRef('');
   // Opens a message row as clicking it does; a server result names no folder.
   const openRow = (
     item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
-    server: boolean,
+    section: string,
   ) => {
+    opened.current = `${section}\n${rowKey(item)}`;
     motion.interrupt();
     void select({
       mailbox: item.mailbox.id,
       id: item.message.id,
-      ...(server ? {} : selectionOf(item.mailbox.id, item.message.id)),
+      ...(section === 'gmail'
+        ? {}
+        : selectionOf(item.mailbox.id, item.message.id)),
     });
   };
   // View › Next Message (J) and Previous Message (K) open the message row below or above the
@@ -1237,7 +1228,9 @@ export function Inbox({
     const step = direction === 'next' ? 1 : -1;
     const messageRows = sections.flatMap(({ key, data }) =>
       data.flatMap((item) =>
-        'outbox' in item || 'draft' in item ? [] : [{ item, section: key }],
+        'outbox' in item || 'draft' in item
+          ? []
+          : [{ item, section: key, at: `${key}\n${rowKey(item)}` }],
       ),
     );
     const isSelected = (index: number) => {
@@ -1248,9 +1241,13 @@ export function Inbox({
         selected.id === row.item.message.id
       );
     };
-    const at = isSelected(moved.current)
-      ? moved.current
-      : messageRows.findIndex((_, index) => isSelected(index));
+    const last = messageRows.findIndex(
+      (row, index) => row.at === opened.current && isSelected(index),
+    );
+    const at =
+      last === -1
+        ? messageRows.findIndex((_, index) => isSelected(index))
+        : last;
     if (at === -1 && step === -1) {
       return;
     }
@@ -1263,27 +1260,42 @@ export function Inbox({
     if (target === undefined) {
       return;
     }
-    moved.current = to;
-    openRow(target.item, target.section === 'gmail');
-    const key = rowKey(target.item);
-    const inView = visible.current;
-    const down = at !== -1 && step === 1;
-    // The last row wholly in view can sit behind the floating search bar, which is shorter than a row.
-    if (inView.includes(key) && !(down && inView.at(-1) === key)) {
+    openRow(target.item, target.section);
+    const sectionIndex = placed.findIndex(({ key }) => key === target.section);
+    const itemIndex =
+      placed[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === rowKey(target.item),
+      ) ?? -1;
+    // A section's header takes its first index. A row scrolled to the bottom clears the floating
+    // search bar.
+    const scroll = (top: boolean) => {
+      list.current?.scrollToLocation({
+        sectionIndex,
+        itemIndex: itemIndex + 1,
+        viewPosition: top ? 0 : 1,
+        viewOffset: top ? 0 : -styles.list.paddingBottom,
+      });
+    };
+    const row = rendered.current.get(target.at);
+    if (row === undefined) {
+      scroll(at === -1 || step === -1);
       return;
     }
-    const sectionIndex = placed.findIndex(
-      ({ key: placedKey }) => placedKey === target.section,
-    );
-    const itemIndex =
-      placed[sectionIndex]?.data.findIndex((row) => rowKey(row) === key) ?? -1;
-    // A section's header takes its first index. A row moving down clears the floating search bar;
-    // the first message, opened without a selection, aligns at the top.
-    list.current?.scrollToLocation({
-      sectionIndex,
-      itemIndex: itemIndex + 1,
-      viewPosition: down ? 1 : 0,
-      viewOffset: down ? -styles.list.paddingBottom : 0,
+    // A row wholly above the floating search bar stays where it is.
+    row.measureInWindow((...[, top, , height]) => {
+      list.current
+        ?.getScrollResponder()
+        ?.getNativeScrollRef()
+        ?.measureInWindow((...[, start, , visible]) => {
+          if (top < start) {
+            scroll(true);
+          } else if (
+            top + height >
+            start + visible - styles.list.paddingBottom
+          ) {
+            scroll(false);
+          }
+        });
     });
   });
   // Rows render again when the selection or a result's saved state changes.
@@ -1549,8 +1561,6 @@ export function Inbox({
         </View>
         <SectionList
           ref={list}
-          onViewableItemsChanged={viewed}
-          viewabilityConfig={wholeRows}
           // A far row is not measured yet: scroll near it by the average row height instead.
           onScrollToIndexFailed={({ averageItemLength, index }) => {
             list.current
@@ -1593,10 +1603,7 @@ export function Inbox({
             );
           }}
           extraData={rows}
-          // Viewability passes a section in place of its header and footer rows.
-          keyExtractor={(
-            item: Parameters<typeof rowKey>[0] | (typeof placed)[number],
-          ) => ('data' in item ? item.key : rowKey(item))}
+          keyExtractor={rowKey}
           ListHeaderComponent={onCompose === undefined ? null : <DraftList />}
           ListFooterComponent={
             outboxView === undefined ? (
@@ -1645,6 +1652,15 @@ export function Inbox({
               />
             ) : (
               <MovingRow
+                ref={(node) => {
+                  const at = `${section.key}\n${rowKey(item)}`;
+                  if (node !== null) {
+                    rendered.current.set(at, node);
+                  }
+                  return () => {
+                    rendered.current.delete(at);
+                  };
+                }}
                 motion={motion.motionOf(rowKey(item))}
                 onSettled={() => {
                   motion.settle(rowKey(item));
@@ -1680,7 +1696,7 @@ export function Inbox({
                   }
                   now={now}
                   onSelect={() => {
-                    openRow(item, section.key === 'gmail');
+                    openRow(item, section.key);
                   }}
                   selected={
                     selected?.mailbox === item.mailbox.id &&
