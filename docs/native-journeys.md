@@ -945,6 +945,25 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac Archive, Delete and Pin keys journey
+
+The `testArchiveDeleteAndPinKeys` journey uses the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#3444](https://github.com/unwired-dev/product/issues/3444)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testArchiveDeleteAndPinKeys
+```
+
+With Gmail update 001 open, Shift-L turns the reader's Pin into Unpin and back,
+and E archives it: its Archived notice shows and its row leaves the list. Delete
+moves the opened Gmail update 002 to Trash the same way. With Gmail update 003
+open and the search field focused, typing ee and Delete leaves e in the field and
+the message open. Other windows and actions the reader does not offer are covered
+by Jest.
+
 ## Mac All Inboxes and Search shortcuts journey
 
 The `testAllInboxesAndSearchShortcuts` journey uses the same
@@ -1342,6 +1361,17 @@ synthetic model's review panel. The captures "Draft editor page Slash Command Me
 "Heading 2 from the Draft editor page Slash Command Menu", "… Writing tools filtered" and "Shorten
 Text from the Draft editor page Slash Command Menu" are named with the appearance. Escape, the
 arrows, Tab and Attach File… are covered by Jest and the page tests.
+
+## iPhone text styles journey
+
+`testTextStyles` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testTextStyles`, once with `UNWIRED_APPEARANCE=light` and once with `dark`; iPad
+skips it ([#2783](https://github.com/unwired-dev/product/issues/2783)). It connects the synthetic
+Gmail mailbox and captures the screens #2088's iOS text styles cover: Settings, whose one-line
+**Notifications** row is 52pt; Account & Devices; Notifications, whose Authorization row offers
+the **Allow…** push button, its 44pt target, above the mailbox's switch; and New Message with a recipient and
+a subject typed and the keyboard up, its Subject field a 44pt row. The captures
+"Settings", "Account & Devices", "Notifications" and "New Message" are named with the appearance.
 
 ## iPhone composer sheet journey
 

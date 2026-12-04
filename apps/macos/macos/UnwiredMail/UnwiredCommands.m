@@ -15,6 +15,9 @@ NSNotificationName const UnwiredZoom = @"UnwiredZoom";
 // View › Next Message (J) and Previous Message (K) tell an Inbox window's JavaScript to open the
 // message row below or above its selected one.
 NSNotificationName const UnwiredMoveSelection = @"UnwiredMoveSelection";
+// Edit's hidden Archive, Delete and Pin tell an Inbox window's JavaScript to organize its open
+// message.
+NSNotificationName const UnwiredOrganize = @"UnwiredOrganize";
 // Command-1, View's hidden All Inboxes, tells an Inbox window's JavaScript to show All Inboxes.
 NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
 // Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
@@ -142,7 +145,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -154,6 +157,8 @@ RCT_EXPORT_MODULE()
       name:UnwiredZoom object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(moveSelection:)
       name:UnwiredMoveSelection object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(organize:)
+      name:UnwiredOrganize object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(allInboxes:)
       name:UnwiredAllInboxes object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(search:)
@@ -201,6 +206,12 @@ RCT_EXPORT_MODULE()
 - (void)moveSelection:(NSNotification *)notification
 {
   [self sendEventWithName:@"moveSelection" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)organize:(NSNotification *)notification
+{
+  [self sendEventWithName:@"organize" body:@{@"window": notification.object ?: @"",
       @"direction": notification.userInfo[@"direction"]}];
 }
 

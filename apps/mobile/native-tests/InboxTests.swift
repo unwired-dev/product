@@ -5447,6 +5447,61 @@ final class InboxTests: XCTestCase {
     attachScreen("After Send Now", of: app, to: self)
   }
 
+  // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
+  // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
+  // runner's appearance, for comparison with the Light and Dark frames.
+  func testTextStyles() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The text styles are iPhone's")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    openAccount(app)
+    // A one-line Settings Row is 52pt.
+    let notifications = app.buttons["Notifications"]
+    XCTAssertTrue(notifications.waitForExistence(timeout: 15))
+    XCTAssertEqual(settledFrame(of: notifications).height, 52, accuracy: 1)
+    attachScreen("Settings", of: app, to: self)
+    openSettings("Account & Devices", in: app)
+    XCTAssertTrue(app.navigationBars["Account & Devices"].waitForExistence(timeout: 15))
+    // The page's own content stops moving once the push has finished.
+    let signOut = app.buttons["Sign Out of This Device"]
+    XCTAssertTrue(signOut.waitForExistence(timeout: 15))
+    _ = settledFrame(of: signOut)
+    attachScreen("Account & Devices", of: app, to: self)
+    // Notifications not yet asked for: Authorization's Allow… and the mailbox's switch. The 36pt
+    // push button's frame includes its clear slop, the 44pt target.
+    openSettings("Notifications", in: app)
+    let allow = app.buttons["Allow…"]
+    XCTAssertTrue(allow.waitForExistence(timeout: 15))
+    XCTAssertEqual(settledFrame(of: allow).height, 44, accuracy: 1)
+    XCTAssertTrue(app.switches.firstMatch.exists)
+    attachScreen("Notifications", of: app, to: self)
+    app.navigationBars.buttons["BackButton"].tap()
+    app.buttons[settingsExit].tap()
+    // New Message with a recipient and a subject, the keyboard up, as the frames draw it.
+    let newMessage = app.buttons["New Message"].firstMatch
+    XCTAssertTrue(newMessage.waitForExistence(timeout: 15))
+    newMessage.tap()
+    let to = app.textFields["To"]
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(to) { self.hasFocus(to) }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    type("maya@example.invalid", into: to)
+    let subject = app.textFields["Subject"]
+    focus(subject) { self.hasFocus(subject) }
+    type("Venue for the offsite", into: subject)
+    // Compose Fields are 44pt rows: the field beneath its 1pt rule.
+    XCTAssertEqual(settledFrame(of: subject).height, 43, accuracy: 1)
+    attachScreen("New Message", of: app, to: self)
+  }
+
   // #3493: a mailto: link, while the app runs and when it launches the app, opens a New Message
   // holding the link's recipients, subject and body; the link's from is ignored.
   func testMailLink() throws {

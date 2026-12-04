@@ -1329,13 +1329,16 @@ export function AccountActions({
       ) : null}
       {selected === undefined ? (
         <SettingsBlock>
-          {button(
-            t('accountRemoval.delete'),
-            async () => {
-              setConfirming('deletion');
-            },
-            { title: t('settings.delete'), tone: 'destructive' },
-          )}
+          {/* iPhone's frames draw it as a 52pt row: the 36pt button in 8pt padding. */}
+          <View style={!settingsColumns && { marginVertical: -4 }}>
+            {button(
+              t('accountRemoval.delete'),
+              async () => {
+                setConfirming('deletion');
+              },
+              { title: t('settings.delete'), tone: 'destructive' },
+            )}
+          </View>
         </SettingsBlock>
       ) : (
         <SettingsBlock>
