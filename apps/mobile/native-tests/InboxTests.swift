@@ -4273,7 +4273,8 @@ final class InboxTests: XCTestCase {
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
     ]
     relaunch()
-    XCTAssertGreaterThan(edit.frame.height, height * 1.5)
+    XCTAssertGreaterThan(edit.frame.height, height * 2.5)
+    XCTAssertTrue(edit.isHittable)
     app.launchArguments = arguments
     relaunch()
   }
@@ -4632,7 +4633,7 @@ final class InboxTests: XCTestCase {
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
-      return "Mailboxes Edit button (#2769)"
+      return "Mailboxes Edit button, which grows with the text size (#2769)"
     // Some iPad runs report an unlabeled view the size of a message list row, 77.5pt tall, beside
     // the Mailboxes sidebar (#2843).
     case .sufficientElementDescription

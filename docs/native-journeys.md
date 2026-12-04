@@ -1422,8 +1422,8 @@ then selects, cuts and pastes it back with Command-A, Command-X and Command-V,
 and Return submits it. On iPad each audit permits the Mailboxes sidebar's
 SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
 grows with the text size: after the Mailboxes audit the journey relaunches at the largest
-accessibility size, checks that the button is at least half as tall again, and relaunches at the
-system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
+accessibility size, checks that the button is more than two and a half times as tall and still
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
 audit permits the unlabeled message-list-row view that some runs report
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
