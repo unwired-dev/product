@@ -3099,15 +3099,6 @@ export function WritingTools({
   );
 }
 
-// A template menu's heading row.
-const heading = (title: string) => ({
-  key: 'heading',
-  title,
-  symbol: '',
-  disabled: true,
-  run: () => undefined,
-});
-
 // A new Mail Template's identifier: random lowercase letters and digits.
 const templateId = () => {
   let id = '';
@@ -3227,12 +3218,18 @@ export function useTemplateItems({
   // None show until the first read settles.
   const list = templates.has(profile) ? templates.get(profile) : [];
   return {
-    // iPad's menu starts with Insert Template; an unreadable list's own heading says so instead.
-    heading: list === undefined ? [] : [heading(t('drafts.templates.insert'))],
+    // The templates' section title when they could not be read, and iPad's, which otherwise says
+    // Insert Template.
+    unavailable:
+      list === undefined ? t('drafts.templates.unavailable') : undefined,
+    heading: t(
+      list === undefined
+        ? 'drafts.templates.unavailable'
+        : 'drafts.templates.insert',
+    ),
     templates:
       list === undefined
         ? [
-            heading(t('drafts.templates.unavailable')),
             {
               key: 'try-again',
               title: t('drafts.templates.tryAgain'),
@@ -6156,7 +6153,8 @@ function Editor({
   }));
   const templateSections = [
     {
-      items: [...templates.heading, ...templates.templates],
+      title: templates.heading,
+      items: templates.templates,
     },
     { items: [templates.save] },
   ];
@@ -6300,7 +6298,10 @@ function Editor({
                   title: t('drafts.assets.insertTemplate'),
                   symbol: 'doc.on.doc',
                   sections: [
-                    { items: templates.templates },
+                    {
+                      title: templates.unavailable,
+                      items: templates.templates,
+                    },
                     { items: [templates.save] },
                   ],
                 },

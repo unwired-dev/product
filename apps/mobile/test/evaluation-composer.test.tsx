@@ -1266,10 +1266,10 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
+  // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
   it.each([
     ['compact', []],
-    ['regular', [['Insert Template', undefined, true]]],
+    ['regular', [['Insert Template']]],
   ] as const)(
     'inserts a template of the Draft’s Profile after the page’s selection as one page edit on %s',
     async (size, heading) => {
@@ -1433,10 +1433,7 @@ describe('the Tiptap evaluation composer', () => {
     const save = [['New Template from This Message…', undefined, undefined]];
     await waitFor(() => {
       expect(templateGroups()).toStrictEqual([
-        [
-          ['Templates unavailable', undefined, true],
-          ['Try Again', undefined, false],
-        ],
+        [['Templates unavailable'], ['Try Again', undefined, false]],
         save,
       ]);
     });
@@ -1445,7 +1442,7 @@ describe('the Tiptap evaluation composer', () => {
     await waitFor(() => {
       expect(templateGroups()).toStrictEqual([
         [
-          ['Insert Template', undefined, true],
+          ['Insert Template'],
           ['Lease confirmation', 'Subject: Lease signing on Thursday', true],
         ],
         save,

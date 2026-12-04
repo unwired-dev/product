@@ -4855,10 +4855,10 @@ describe('composing Drafts', () => {
     },
   );
 
-  // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
+  // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
   it.each([
     ['compact', []],
-    ['regular', [['Insert Template', undefined, true]]],
+    ['regular', [['Insert Template']]],
   ] as const)(
     'inserts a template of the Draft’s Profile at the caret as one Undo step on %s',
     async (size, heading) => {
@@ -4930,7 +4930,7 @@ describe('composing Drafts', () => {
 
   it.each([
     ['compact', []],
-    ['regular', [['Insert Template', undefined, true]]],
+    ['regular', [['Insert Template']]],
   ] as const)(
     'says when the Draft’s Profile’s templates cannot be read and reads them on Try Again on %s',
     async (size, heading) => {
@@ -4947,10 +4947,7 @@ describe('composing Drafts', () => {
       });
       const save = [['New Template from This Message…', undefined, undefined]];
       const unavailable = [
-        [
-          ['Templates unavailable', undefined, true],
-          ['Try Again', undefined, undefined],
-        ],
+        [['Templates unavailable'], ['Try Again', undefined, undefined]],
         save,
       ];
       const listed = [

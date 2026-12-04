@@ -82,13 +82,11 @@ type EditLink = (link: Link, text: string, href?: string) => void;
 type Templates = ReturnType<typeof useTemplateItems>;
 
 // The current composer's template rows, unavailable while the page's selection is in a table;
-// Templates unavailable stays a heading and Try Again stays available.
+// Try Again stays available.
 const templateItems = (templates: Templates, page: PageState) =>
   templates.templates.map((item) => ({
     ...item,
-    disabled:
-      ('disabled' in item && item.disabled) ||
-      (page.table === true && item.key.startsWith('template-')),
+    disabled: page.table === true && item.key.startsWith('template-'),
   }));
 
 // The current composer's Writing tools, on the selection the page reports; unavailable while it is
@@ -223,7 +221,10 @@ export function PhoneControls({
                   title: t('drafts.assets.insertTemplate'),
                   symbol: 'doc.on.doc',
                   sections: [
-                    { items: templateItems(templates, page) },
+                    {
+                      title: templates.unavailable,
+                      items: templateItems(templates, page),
+                    },
                     { items: [templates.save] },
                   ],
                 },
@@ -307,7 +308,8 @@ export function PadFormatBar({
   }));
   const templateSections = [
     {
-      items: [...templates.heading, ...templateItems(templates, page)],
+      title: templates.heading,
+      items: templateItems(templates, page),
     },
     { items: [templates.save] },
   ];

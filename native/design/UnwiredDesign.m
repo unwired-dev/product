@@ -1267,7 +1267,7 @@ static UIMenu *UnwiredMenu(NSArray<NSDictionary *> *sections, void (^select)(NSS
   for (NSDictionary *section in sections) {
     NSMutableArray<UIMenuElement *> *elements = [NSMutableArray new];
     for (NSDictionary *item in section[@"items"]) [elements addObject:UnwiredMenuElement(item, select)];
-    UIMenu *group = [UIMenu menuWithTitle:@"" image:nil identifier:nil
+    UIMenu *group = [UIMenu menuWithTitle:UnwiredBridgeText(section[@"title"]) image:nil identifier:nil
                                   options:UIMenuOptionsDisplayInline children:elements];
     if ([section[@"palette"] boolValue]) group.preferredElementSize = UIMenuElementSizeMedium;
     [groups addObject:group];

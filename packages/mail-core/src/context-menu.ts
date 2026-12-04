@@ -36,9 +36,11 @@ export type MenuItem = Readonly<{
     | Readonly<{ sections: readonly MenuSection[] }>
   );
 
-// A group of items set apart by separators; a palette shows them side by side on iPhone and iPad.
+// A group of items set apart by separators; a palette shows them side by side on iPhone and iPad,
+// where a title heads the group.
 export type MenuSection = Readonly<{
   palette?: boolean;
+  title?: string | undefined;
   items: readonly MenuItem[];
 }>;
 
@@ -55,7 +57,9 @@ export type NativeMenuItem = Readonly<{
   accessibilityLabel?: string | undefined;
   monogram?: Monogram | undefined;
   items?: readonly NativeMenuItem[];
-  sections?: ReadonlyArray<Readonly<{ items: readonly NativeMenuItem[] }>>;
+  sections?: ReadonlyArray<
+    Readonly<{ title?: string | undefined; items: readonly NativeMenuItem[] }>
+  >;
 }>;
 
 // The native items, each action identified by its key, and the latest callback for each key.
@@ -94,7 +98,8 @@ export const menuState = (sections: readonly MenuSection[]) => {
           id: '',
           title,
           symbol,
-          sections: item.sections.map(({ items }) => ({
+          sections: item.sections.map(({ title: heading, items }) => ({
+            ...(heading === undefined ? {} : { title: heading }),
             items: items.map(native),
           })),
         };
@@ -102,7 +107,11 @@ export const menuState = (sections: readonly MenuSection[]) => {
   return {
     sections: sections
       .filter(({ items }) => items.length > 0)
-      .map(({ palette, items }) => ({ palette, items: items.map(native) })),
+      .map(({ palette, title, items }) => ({
+        palette,
+        ...(title === undefined ? {} : { title }),
+        items: items.map(native),
+      })),
     runs,
   };
 };
