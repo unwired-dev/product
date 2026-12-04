@@ -1585,10 +1585,10 @@ These gaps belong to [#849](https://github.com/unwired-dev/product/issues/849).
 
 It runs XCTest's accessibility audit on the Inbox, Mailboxes, Command Palette,
 Settings, reader, composer and Link Editor, and prints each issue as an `ACCESSIBILITY` JSON
-line in the test log, with a screenshot of each audited screen. Each audit runs the description
-audit on its own, then the other audit types: run with the Dynamic Type and Text Clipped audits,
-which change the text size, the description audit on iPad reports views it cannot locate, and alone
-it reports none ([#2843](https://github.com/unwired-dev/product/issues/2843)).
+line in the test log, with a screenshot of each audited screen. An audit that includes the
+description audit runs it first, on its own, then the other types: run with every type, it
+reported views it could not locate on iPad Mailboxes in each of ten runs, and alone in none of ten
+([#2843](https://github.com/unwired-dev/product/issues/2843)).
 The audit handler permits these known findings:
 
 - the software keyboard's suggestion cells;

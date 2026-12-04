@@ -4634,8 +4634,8 @@ final class InboxTests: XCTestCase {
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
     }
-    // Run with the Dynamic Type and Text Clipped audits, which change the text size, the
-    // description audit on iPad reports views it cannot locate, and alone it reports none (#2843).
+    // A requested description audit runs first, on its own: run with every type, it reported views
+    // it could not locate on iPad Mailboxes in each of ten runs, and alone in none of ten (#2843).
     let description = types.intersection(.sufficientElementDescription)
     for pass in [description, types.subtracting(description)] where !pass.isEmpty {
       try app.performAccessibilityAudit(for: pass, handle)
