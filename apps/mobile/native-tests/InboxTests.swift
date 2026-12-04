@@ -4819,7 +4819,8 @@ final class InboxTests: XCTestCase {
       attachScreen("Search No Results", of: screen, to: self)
       servers.tap()
       // Searching is one progress element that reads its text.
-      let searching = header("wird durchsucht …", in: app)
+      let searching = header(
+        "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
       XCTAssertTrue(searching.waitForExistence(timeout: 15))
       assertLaidOut([searching, field])
       XCTAssertLessThanOrEqual(searching.frame.maxY, keyboard.frame.minY + 1)
