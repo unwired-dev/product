@@ -49,32 +49,50 @@ export function usePinned(connections: readonly string[]) {
     pinned.has(key(connection, pinnedThread(message)));
 }
 
+// Pins, or unpins when `pinned`, each listed message's Thread once, as the selection pane does. The
+// changes storage refuses are explained in one sheet on `anchor`'s window.
+export function usePinMessages(anchor: RefObject<View | null>) {
+  const store = use(PinsContext);
+  const { t } = useLocalization();
+  return async (
+    messages: ReadonlyArray<Readonly<{ connection: string; message: Listed }>>,
+    pinned: boolean,
+  ) => {
+    const threads = new Map(
+      messages.map(({ connection, message }) => {
+        const thread = pinnedThread(message);
+        return [key(connection, thread), { connection, thread }] as const;
+      }),
+    );
+    let kept = true;
+    for (const { connection, thread } of threads.values()) {
+      kept =
+        (await (pinned
+          ? store.unpin(connection, thread)
+          : store.pin(connection, thread))) && kept;
+    }
+    if (!kept) {
+      await askInSheet(anchor.current, {
+        title: t(`pins.${pinned ? 'unpin' : 'pin'}Failed`),
+        detail: t('pins.tryAgain'),
+        buttons: [t('common.ok')],
+      }).answer;
+    }
+  };
+}
+
 // Pin, or Unpin when `pinned`, for a message's Thread in `connection`, as a row or toolbar action.
 // A change storage refuses is explained in a sheet on `anchor`'s window.
 export function usePinAction(anchor: RefObject<View | null>) {
-  const store = use(PinsContext);
   const { t } = useLocalization();
+  const pin = usePinMessages(anchor);
   return (connection: string, message: Listed, pinned: boolean) => {
     const name = pinned ? 'unpin' : 'pin';
-    const change = async () => {
-      const thread = pinnedThread(message);
-      if (
-        !(await (pinned
-          ? store.unpin(connection, thread)
-          : store.pin(connection, thread)))
-      ) {
-        await askInSheet(anchor.current, {
-          title: t(`pins.${name}Failed`),
-          detail: t('pins.tryAgain'),
-          buttons: [t('common.ok')],
-        }).answer;
-      }
-    };
     return {
       name,
       label: t(`contextMenu.${name}`),
       run: () => {
-        void change();
+        void pin([{ connection, message }], pinned);
       },
     } as const;
   };

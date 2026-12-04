@@ -539,6 +539,13 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 // text field or text view keeps Command-Z: the item is unavailable, so the key reaches the field.
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+  // Select All reaches the app only when no text takes it, and selects messages in an Inbox window
+  // with no open sheet.
+  if (item.action == @selector(selectAll:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil;
+  }
   // Move to… is offered in an Inbox window with no open sheet, outside typing.
   if (item.action == @selector(chooseMoveDestination:)) {
     NSWindow *window = NSApp.keyWindow;
@@ -629,6 +636,13 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 {
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOrganize" object:NSApp.keyWindow.identifier
                                                   userInfo:@{@"direction": item.representedObject}];
+}
+
+// Edit › Select All (Command-A), when no text in the key window takes it, selects every message the
+// key Inbox window lists, as its list's Select All does; its JavaScript listens for the window.
+- (void)selectAll:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSelectAll" object:NSApp.keyWindow.identifier];
 }
 
 // Command-1, View's hidden All Inboxes, shows All Inboxes in the key Inbox window, as its sidebar

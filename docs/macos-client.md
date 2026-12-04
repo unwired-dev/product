@@ -186,29 +186,31 @@ windows; closing one asks its composer first, whose Save Draft returns the Draft
 to an Inbox window ([composing](drafts.md#composing)), and quitting asks as an
 Inbox window does.
 
-| Command                                | Behavior                                            |
-| -------------------------------------- | --------------------------------------------------- |
-| File > New Message, Command-N          | Start a Draft in an Inbox window                    |
-| File > New Window, Option-Command-N    | Open an independent Inbox                           |
-| File > Close Window, Command-W         | Close the focused window                            |
-| File > Print…, Command-P               | Print the Inbox's open message                      |
-| Window > Show Inbox, Shift-Command-0   | Focus the first Inbox, or create one if none remain |
-| Window > Next Window, Command-backtick | Cycle through Inbox windows                         |
-| Window > Inbox number                  | Focus that window                                   |
-| Dock/Finder reopen                     | Focus an existing Inbox or create one               |
-| Unwired Mail > Quit, Command-Q         | End the process                                     |
-| Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
-| Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
-| E                                      | Archive the open message                            |
-| Delete                                 | Delete the open message                             |
-| Shift-L                                | Pin or unpin the open message's Thread              |
-| Command-F                              | Focus the Inbox's search field                      |
-| Command-1                              | Show All Inboxes in the Inbox                       |
-| Command-Return                         | Send the window's open Draft                        |
-| R, Shift-R, F                          | Reply, Reply All or Forward to the open message     |
-| View > Next Message, J                 | Open the message below the selected one             |
-| View > Previous Message, K             | Open the message above the selected one             |
-| V                                      | Choose a folder to move the open message to         |
+| Command                                | Behavior                                             |
+| -------------------------------------- | ---------------------------------------------------- |
+| File > New Message, Command-N          | Start a Draft in an Inbox window                     |
+| File > New Window, Option-Command-N    | Open an independent Inbox                            |
+| File > Close Window, Command-W         | Close the focused window                             |
+| File > Print…, Command-P               | Print the Inbox's open message                       |
+| Window > Show Inbox, Shift-Command-0   | Focus the first Inbox, or create one if none remain  |
+| Window > Next Window, Command-backtick | Cycle through Inbox windows                          |
+| Window > Inbox number                  | Focus that window                                    |
+| Dock/Finder reopen                     | Focus an existing Inbox or create one                |
+| Unwired Mail > Quit, Command-Q         | End the process                                      |
+| Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam  |
+| Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view             |
+| Edit > Select All, Command-A           | Outside text, select every message in the list       |
+| Shift-click                            | While selecting, select the rows from the last click |
+| E                                      | Archive the open message                             |
+| Delete                                 | Delete the open message                              |
+| Shift-L                                | Pin or unpin the open message's Thread               |
+| Command-F                              | Focus the Inbox's search field                       |
+| Command-1                              | Show All Inboxes in the Inbox                        |
+| Command-Return                         | Send the window's open Draft                         |
+| R, Shift-R, F                          | Reply, Reply All or Forward to the open message      |
+| View > Next Message, J                 | Open the message below the selected one              |
+| View > Previous Message, K             | Open the message above the selected one              |
+| V                                      | Choose a folder to move the open message to          |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends

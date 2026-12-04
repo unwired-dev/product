@@ -90,6 +90,70 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(text("Gmail update 003”", in: window).exists)
   }
 
+  // #3527: Select starts selecting, Shift-click selects the rows between, Edit › Select All
+  // (Command-A) selects every listed message, and Archive moves the selection with one Undo.
+  // The captures "Bulk Selection" and "Bulk Undo" are named with the appearance.
+  func testBulkSelection() throws {
+    try bulkSelection(appearance: "Light")
+  }
+
+  func testBulkSelectionDark() throws {
+    try bulkSelection(appearance: "Dark")
+  }
+
+  private func bulkSelection(appearance: String) throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+
+    window.buttons["All Inboxes"].click()
+    XCTAssertTrue(row("Outlook update 001").waitForExistence(timeout: 15))
+    window.buttons["Select"].click()
+    XCTAssertTrue(window.buttons["Done"].waitForExistence(timeout: 10))
+    // All Inboxes alternates the two mailboxes, so Outlook update 001 lies between these two.
+    row("Gmail update 001").click()
+    XCTAssertTrue(text("1 Message Selected", in: window).waitForExistence(timeout: 10))
+    XCUIElement.perform(withKeyModifiers: .shift) { row("Gmail update 002").click() }
+    XCTAssertTrue(text("3 Messages Selected", in: window).waitForExistence(timeout: 10))
+    XCTAssertTrue(window.buttons["Select All"].exists)
+    attach("Bulk Selection")
+    app.typeKey("a", modifierFlags: .command)
+    XCTAssertTrue(window.buttons["Select All"].waitForNonExistence(timeout: 10))
+    window.buttons["Done"].click()
+    XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
+
+    window.buttons["Select"].click()
+    row("Gmail update 001").click()
+    row("Gmail update 002").click()
+    XCTAssertTrue(text("2 Messages Selected", in: window).waitForExistence(timeout: 10))
+    window.buttons["Archive"].click()
+    XCTAssertTrue(text("Archived 2 Messages", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    XCTAssertFalse(row("Gmail update 002").exists)
+    attach("Bulk Undo")
+    window.buttons["Undo"].click()
+    XCTAssertTrue(row("Gmail update 001").waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 002").waitForExistence(timeout: 15))
+  }
+
   // #3446: V opens the Command Palette at Move to…'s folder choice for the open message, Escape
   // goes back to the commands as it does there, and v still types into a focused text field.
   func testMoveShortcut() throws {

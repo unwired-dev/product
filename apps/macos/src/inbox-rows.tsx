@@ -29,6 +29,10 @@ export type RowAction = Readonly<{
 }>;
 const noActions: readonly RowAction[] = [];
 
+// Whether Shift was held for a click, which React Native macOS reports on the press's touch.
+const shifted = (touch: object) =>
+  'shiftKey' in touch && touch.shiftKey === true;
+
 // Rows grow with macOS's sidebar icon size, as AppKit's sidebar rows do: 2pt less above and below at
 // Small, 2pt more at Large. Medium, the default, is the design's row.
 const sidebarInsets: Readonly<Record<string, number>> = { 1: -2, 3: 2 };
@@ -40,6 +44,7 @@ export function MessageRow({
   mailbox,
   status,
   selected,
+  checked,
   pinned = false,
   onSelect,
   actions = noActions,
@@ -52,9 +57,12 @@ export function MessageRow({
   // Whether a search result's body is saved on this device, once known.
   readonly status: string | undefined;
   readonly selected: boolean;
+  // While the list is selecting, whether the row is selected: it shows its selection circle.
+  readonly checked?: boolean | undefined;
   // Whether its Thread is pinned.
   readonly pinned?: boolean | undefined;
-  readonly onSelect: () => void;
+  // A click, and whether Shift extends a selection to it.
+  readonly onSelect: (extend: boolean) => void;
   // The organizing actions its provider offers, as accessibility actions.
   readonly actions?: readonly RowAction[] | undefined;
   // When the list was last read, which names the day the message arrived.
@@ -73,7 +81,7 @@ export function MessageRow({
   const inset = sidebarInset();
   const attachment = 'attachment' in message && message.attachment;
   const label = messageRowLabel(t, message, { pinned, mailbox, status });
-  return (
+  const row = (
     <ContextMenu sections={rowContextMenu(t, message.id, actions)}>
       <Pressable
         accessibilityActions={actions.map(({ name, label: actionLabel }) => ({
@@ -82,7 +90,7 @@ export function MessageRow({
         }))}
         accessibilityLabel={label}
         accessibilityRole="button"
-        accessibilityState={{ selected }}
+        accessibilityState={checked === undefined ? { selected } : { checked }}
         focusable
         onAccessibilityAction={({ nativeEvent }) => {
           actions.find(({ name }) => name === nativeEvent.actionName)?.run();
@@ -93,7 +101,9 @@ export function MessageRow({
         onFocus={() => {
           setFocused(true);
         }}
-        onPress={onSelect}
+        onPress={({ nativeEvent }) => {
+          onSelect(shifted(nativeEvent));
+        }}
         style={({ pressed }) => [
           styles.row,
           {
@@ -105,6 +115,9 @@ export function MessageRow({
             borderColor: focused ? focusColor : 'transparent',
           },
           selected && { backgroundColor: colors.accentFill },
+          checked === true && {
+            backgroundColor: colors.accentSelectionSubtle,
+          },
         ]}>
         {({ pressed }) => (
           <>
@@ -190,7 +203,7 @@ export function MessageRow({
                 ]}
               />
             ) : null}
-            {selected || beforeDivider ? null : (
+            {selected || checked === true || beforeDivider ? null : (
               <View
                 testID="row-separator"
                 style={[
@@ -203,6 +216,25 @@ export function MessageRow({
         )}
       </Pressable>
     </ContextMenu>
+  );
+  return checked === undefined ? (
+    row
+  ) : (
+    <View style={styles.selecting}>
+      {/* The circle belongs to the row, which VoiceOver reads as checked. */}
+      <Pressable
+        accessible={false}
+        onPress={({ nativeEvent }) => {
+          onSelect(shifted(nativeEvent));
+        }}>
+        <SFSymbol
+          name={checked ? 'checkmark.circle.fill' : 'circle'}
+          size={18}
+          color={checked ? colors.accentFill : colors.textSecondary}
+        />
+      </Pressable>
+      <View style={styles.selectingRow}>{row}</View>
+    </View>
   );
 }
 

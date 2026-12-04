@@ -2612,6 +2612,94 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  /* oxlint-disable vitest/max-expects -- One journey proves selecting, the pane, the change and its one Undo. */
+  it('selects messages by click, Shift-click and Select All, and archives them with one toast and one Undo (#3527)', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({
+      subject: 'Invoice 42',
+      from: 'Ana Ruiz <ana@example.invalid>',
+    });
+    gmail.deliver({ subject: 'Trip plans' });
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      const lunch = /Lunch on Friday/u;
+      await fireEvent.press(await app.findByRole('button', { name: lunch }));
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      // Selecting replaces the reader, and a click selects a row in place of opening it.
+      expect(app.queryByRole('header', { name: 'Lunch on Friday' })).toBeNull();
+      expect(app.getByText('0 of 3 selected ·')).toBeVisible();
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      await fireEvent.press(app.getByRole('button', { name: /Invoice 42/u }), {
+        nativeEvent: { shiftKey: true },
+      });
+      expect(app.getByText('2 of 3 selected ·')).toBeVisible();
+      expect(
+        app.getByRole('header', { name: '2 Messages Selected' }),
+      ).toBeVisible();
+      expect(app.getByText('Maya Chen, Ana Ruiz')).toBeVisible();
+      expect(app.getByRole('button', { name: 'Mark as Read' })).toBeVisible();
+      // Edit › Select All selects every listed message.
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      expect(app.queryByRole('button', { name: 'Select All' })).toBeNull();
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      await fireEvent.press(app.getByRole('button', { name: 'Archive' }));
+      await expect(
+        app.findByText('Archived 2 Messages'),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+      expect(app.getByRole('button', { name: /Trip plans/u })).toBeVisible();
+      await waitFor(() => {
+        expect(app.queryByRole('button', { name: lunch })).toBeNull();
+      });
+      // Opening Lunch on Friday read it; the selection archived both in one batch.
+      expect(gmail.modifies.slice(1).map(({ remove }) => remove)).toStrictEqual(
+        [['INBOX'], ['INBOX']],
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Undo' }));
+      await expect(
+        app.findByRole('button', { name: lunch }),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: /Invoice 42/u })).toBeVisible();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  /* oxlint-enable vitest/max-expects */
+
   it('undoes the latest organizing action when Edit › Undo is chosen in a window', async () => {
     expect.hasAssertions();
     const host: TurboModule &

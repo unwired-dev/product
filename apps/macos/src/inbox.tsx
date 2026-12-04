@@ -1,5 +1,6 @@
 import type { Translate } from '@private-email/localization';
 import type { Message } from '@private-email/mail-core';
+import type { SelectedRow } from '@private-email/mail-core/bulk-selection';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
@@ -94,7 +95,12 @@ import {
   useSavedBodies,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
-import { OrganizeStatus, OrganizeToast } from './organize.tsx';
+import {
+  OrganizeStatus,
+  OrganizeToast,
+  SelectionReportsContext,
+  SelectionToast,
+} from './organize.tsx';
 import {
   OutboxRow,
   forgetRetired,
@@ -104,6 +110,12 @@ import {
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import {
+  SelectAllLink,
+  SelectToggle,
+  SelectionPaneContext,
+  useInboxSelection,
+} from './selection.tsx';
 import {
   checking,
   offline,
@@ -1175,6 +1187,54 @@ export function Inbox({
     online,
     searching: results !== undefined,
   });
+  // The listed messages a selection can hold, in list order.
+  const selectableRows = sections.flatMap(({ key, data }) =>
+    data.flatMap((item) =>
+      'outbox' in item || 'draft' in item
+        ? []
+        : [{ ...item, server: key === 'gmail' }],
+    ),
+  );
+  // A listed message as a selection's change takes it: its store and its quick actions there.
+  const selectedRowOf = (
+    mailbox: InboxMailbox,
+    message: Message | GmailMessage | ImapMessage,
+  ): SelectedRow | undefined => {
+    const { state, inbox } = mailbox;
+    if (state.kind !== 'ready') {
+      return undefined;
+    }
+    if ('openFolder' in inbox && 'imap' in state && 'folder' in message) {
+      return {
+        message,
+        store: inbox,
+        imap: true,
+        offers: imapQuickActions(t, message, state),
+      };
+    }
+    return 'resolvePending' in inbox &&
+      'organize' in state &&
+      state.organize &&
+      'threadId' in message
+      ? {
+          message,
+          store: inbox,
+          offers: quickActions(t, message, {
+            provider: mailbox.provider ?? 'gmail',
+            unavailableActions: state.unavailableActions,
+            view: folderOf(mailbox.id, message.id),
+          }),
+        }
+      : undefined;
+  };
+  const selection = useInboxSelection({
+    listed: selectableRows,
+    scope: JSON.stringify([profile, scope, folder, view, searched]),
+    rowOf: selectedRowOf,
+    pinned,
+    pinAnchor,
+    onClose,
+  });
   // Rows an organizing outcome takes away keep leaving, and rows it brings back return.
   const motion = useRowMotion({
     sections,
@@ -1225,6 +1285,9 @@ export function Inbox({
   // View › Next Message (J) and Previous Message (K) open the message row below or above the
   // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
   useMenuCommand('moveSelection', (direction) => {
+    if (selection.selecting) {
+      return;
+    }
     const step = direction === 'next' ? 1 : -1;
     const messageRows = sections.flatMap(({ key, data }) =>
       data.flatMap((item) =>
@@ -1303,6 +1366,9 @@ export function Inbox({
     () => ({ selected, saved, composing }),
     [selected, saved, composing],
   );
+  useMenuCommand('selectAll', () => {
+    selection.start(true);
+  });
   const ready = shown.some(({ state }) => state.kind === 'ready');
   useMenuCommand('allInboxes', () => {
     onView(allInboxes);
@@ -1444,6 +1510,7 @@ export function Inbox({
     }
     return [pin];
   };
+  const shownSubtitle = selection.subtitle(subtitle);
   return (
     <View style={styles.panes}>
       <View
@@ -1483,11 +1550,12 @@ export function Inbox({
         <WindowControlsRow>{leading}</WindowControlsRow>
         <View style={styles.headingRow}>
           <View
-            accessible
+            // While selecting, Select All in the subtitle is a button of its own.
+            accessible={!selection.selecting}
             accessibilityRole="header"
             accessibilityLabel={t('inbox.heading', {
               title,
-              subtitle,
+              subtitle: shownSubtitle,
             })}
             style={styles.heading}>
             <Text
@@ -1501,11 +1569,28 @@ export function Inbox({
                 accessibilityLiveRegion="polite"
                 numberOfLines={1}
                 style={[styles.subtitleText, { color: colors.textSecondary }]}>
-                {subtitle}
+                {shownSubtitle}
               </Text>
+              <SelectAllLink
+                shown={selection.more}
+                onPress={() => {
+                  selection.selectAll();
+                }}
+              />
             </View>
           </View>
+          <SelectToggle
+            selecting={selection.selecting}
+            listed={selection.listed}
+            onStart={() => {
+              selection.start(false);
+            }}
+            onEnd={() => {
+              selection.end();
+            }}
+          />
         </View>
+
         <View
           ref={pinAnchor}
           collapsable={false}
@@ -1543,7 +1628,11 @@ export function Inbox({
             <MailboxScope
               key={mailbox.id}
               id={mailbox.id}>
-              <MailboxStatus address={several ? mailbox.address : undefined} />
+              <SelectionReportsContext value={selection.reported}>
+                <MailboxStatus
+                  address={several ? mailbox.address : undefined}
+                />
+              </SelectionReportsContext>
             </MailboxScope>
           ))}
           {waiting.map((mailbox) =>
@@ -1605,13 +1694,15 @@ export function Inbox({
             return section.key === 'saved' ||
               first === undefined ||
               !('message' in first) ? null : (
-              <DateDivider
-                receivedAt={first.message.receivedAt}
-                now={now}
-              />
+              <View style={selection.selecting && styles.selectingDivider}>
+                <DateDivider
+                  receivedAt={first.message.receivedAt}
+                  now={now}
+                />
+              </View>
             );
           }}
-          extraData={rows}
+          extraData={[rows, selection.selecting, selection.chosen]}
           keyExtractor={rowKey}
           ListHeaderComponent={onCompose === undefined ? null : <DraftList />}
           ListFooterComponent={
@@ -1704,13 +1795,23 @@ export function Inbox({
                     ) === true
                   }
                   now={now}
-                  onSelect={() => {
-                    openRow(item, section.key);
+                  onSelect={(extend) => {
+                    if (selection.selecting) {
+                      selection.toggle(
+                        item.mailbox.id,
+                        item.message.id,
+                        extend,
+                      );
+                    } else {
+                      openRow(item, section.key);
+                    }
                   }}
                   selected={
+                    !selection.selecting &&
                     selected?.mailbox === item.mailbox.id &&
                     selected.id === item.message.id
                   }
+                  checked={selection.checked(item.mailbox.id, item.message.id)}
                   status={
                     section.key === 'gmail' || results === undefined
                       ? undefined
@@ -1722,7 +1823,11 @@ export function Inbox({
           }}
         />
       </View>
-      <ReaderToastContext value={showReaderToast}>{reader}</ReaderToastContext>
+      <ReaderToastContext value={showReaderToast}>
+        <SelectionPaneContext value={selection.pane}>
+          {reader}
+        </SelectionPaneContext>
+      </ReaderToastContext>
       <FloatingBar
         hidden={composeSearch.hidden}
         search={search}
@@ -1750,9 +1855,12 @@ export function Inbox({
               <MailboxScope
                 key={id}
                 id={id}>
-                <OrganizeToast />
+                <SelectionReportsContext value={selection.reported}>
+                  <OrganizeToast />
+                </SelectionReportsContext>
               </MailboxScope>
             ))}
+            <SelectionToast made={selection.made} />
             {outboxNotice}
           </>
         }

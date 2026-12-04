@@ -1,4 +1,5 @@
 import type { Translate } from '@private-email/localization';
+import type { SelectionMade } from '@private-email/mail-core/bulk-selection';
 import type { CommandTarget } from '@private-email/mail-core/commands';
 import type { GmailAction } from '@private-email/mail-core/gmail-actions';
 import type {
@@ -9,6 +10,7 @@ import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { PersistentInbox } from '@private-email/mail-core/persistent-inbox';
 import type { ReactNode, Ref, RefObject } from 'react';
 
+import { selectionOutcome } from '@private-email/mail-core/bulk-selection';
 import {
   commandTarget,
   organizeCommands,
@@ -37,6 +39,8 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 import {
+  createContext,
+  use,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -1020,7 +1024,9 @@ function useMoved() {
   const store = useInboxActions();
   const { t } = useLocalization();
   const provider = useProviderName();
-  if (state.kind !== 'ready') {
+  // A selection's toast reports its part instead.
+  const reported = useReportedBySelection();
+  if (state.kind !== 'ready' || reported) {
     return undefined;
   }
   const shown = (notice: Parameters<typeof gmailActionCopy>[1]) =>
@@ -1109,6 +1115,96 @@ export function OrganizeToast() {
   );
 }
 
+// The connections whose latest outcome is their part of a change to a selection (#3527): its one
+// toast reports them, not each connection's own toast and status.
+export const SelectionReportsContext = createContext<ReadonlySet<string>>(
+  new Set(),
+);
+
+function useReportedBySelection() {
+  const id = useMailbox()?.id;
+  return id !== undefined && use(SelectionReportsContext).has(id);
+}
+
+// What a selection's toast says of `made` while every part of it stands.
+const selectionToastOf = (t: Translate, made: SelectionMade | undefined) => {
+  const outcome = made === undefined ? undefined : selectionOutcome(made);
+  return made === undefined || outcome === undefined
+    ? undefined
+    : {
+        made,
+        message: t('selection.changed', {
+          context: outcome.change,
+          count: outcome.count,
+        }),
+        symbol: icons[outcome.change] ?? 'checkmark',
+        undo: outcome.undo !== undefined,
+        ready: outcome.undo?.ready === true,
+        run: outcome.undo?.run,
+      };
+};
+
+// A change to a selection's one outcome while every part of it stands: how many messages it
+// changed, with one Undo when every connection offers one. Edit › Undo (Command-Z) undoes it too.
+export function SelectionToast({
+  made,
+}: {
+  readonly made: SelectionMade | undefined;
+}) {
+  const { t } = useLocalization();
+  const shown = selectionToastOf(t, made);
+  // The words outlast the toast so it can fade out.
+  const [said, setSaid] = useState(shown);
+  if (
+    shown !== undefined &&
+    (shown.made !== said?.made ||
+      shown.message !== said.message ||
+      shown.undo !== said.undo)
+  ) {
+    setSaid(shown);
+  }
+  const ready = shown?.ready === true;
+  const run = shown?.run;
+  const undo =
+    shown === undefined || run === undefined
+      ? undefined
+      : () => {
+          if (ready) {
+            void run();
+          } else {
+            pressed.add(shown.made);
+          }
+        };
+  useOfferedUndo(undo === undefined ? undefined : made, undo);
+  useEffect(() => {
+    if (
+      made !== undefined &&
+      ready &&
+      run !== undefined &&
+      pressed.delete(made)
+    ) {
+      void run();
+    }
+  }, [made, ready, run]);
+  const message = shown?.message;
+  useEffect(() => {
+    if (made !== undefined && message !== undefined && !announced.has(made)) {
+      announced.add(made);
+      AccessibilityInfo.announceForAccessibility(message);
+    }
+  }, [made, message]);
+  const last = shown ?? said;
+  return last === undefined ? null : (
+    <Toast
+      open={shown !== undefined}
+      symbol={last.symbol}
+      message={last.message}
+      action={last.undo ? t('gmailActions.undo') : undefined}
+      onAction={undo}
+    />
+  );
+}
+
 // The latest organizing outcome for the mailbox's provider, unless the toast shows it, and changes
 // that still wait for it.
 export function OrganizeStatus() {
@@ -1126,17 +1222,20 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const moved = useMoved() !== undefined;
+  const reported = useReportedBySelection();
+  const moved = useMoved() !== undefined || reported;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
     if (notice !== undefined && !announced.has(notice)) {
       announced.add(notice);
-      AccessibilityInfo.announceForAccessibility(
-        imapActionCopy(t, notice, provider),
-      );
+      if (!reported) {
+        AccessibilityInfo.announceForAccessibility(
+          imapActionCopy(t, notice, provider),
+        );
+      }
     }
-  }, [notice, provider, t]);
+  }, [notice, provider, t, reported]);
   if (imap === undefined) {
     return null;
   }
@@ -1181,19 +1280,22 @@ function GmailOrganizeStatus() {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const moved = useMoved() !== undefined;
+  const reported = useReportedBySelection();
+  const moved = useMoved() !== undefined || reported;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it
-  // may have closed the reader.
+  // may have closed the reader. A selection's toast announces its own.
   useEffect(() => {
     if (notice !== undefined && !announced.has(notice)) {
       announced.add(notice);
-      AccessibilityInfo.announceForAccessibility(
-        gmailActionCopy(t, notice, provider),
-      );
+      if (!reported) {
+        AccessibilityInfo.announceForAccessibility(
+          gmailActionCopy(t, notice, provider),
+        );
+      }
     }
-  }, [notice, provider, t]);
+  }, [notice, provider, t, reported]);
   if (
     state.kind !== 'ready' ||
     !('sync' in state) ||

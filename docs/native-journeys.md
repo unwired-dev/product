@@ -978,6 +978,27 @@ open and the search field focused, typing ee and Delete leaves e in the field an
 the message open. Other windows and actions the reader does not offer are covered
 by Jest.
 
+## Mac bulk selection journey
+
+The `testBulkSelection` and `testBulkSelectionDark` journeys use the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#3527](https://github.com/unwired-dev/product/issues/3527)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testBulkSelection
+```
+
+In All Inboxes, Select starts selecting. A click selects Gmail update 001 and
+Shift-click on Gmail update 002 selects the three rows from one to the other,
+Outlook update 001 between them. Command-A selects every listed message, so
+Select All leaves the subtitle, and Done ends selecting. Selecting only the two
+Gmail updates and choosing the toolbar's Archive shows Archived 2 Messages, both
+rows leave the list, and Undo returns them. The captures "Bulk Selection",
+with three selected, and "Bulk Undo" are named with the appearance. Mark as
+Read, Pin and selections a connection cannot take are covered by Jest.
+
 ## Mac All Inboxes and Search shortcuts journey
 
 The `testAllInboxesAndSearchShortcuts` journey uses the same

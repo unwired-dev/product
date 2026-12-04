@@ -1,0 +1,533 @@
+import type { Message } from '@private-email/mail-core';
+import type {
+  SelectedRow,
+  SelectionChange,
+  SelectionMade,
+} from '@private-email/mail-core/bulk-selection';
+import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
+import type { GmailMessage } from '@private-email/mail-core/inbox-store';
+import type { ReactNode, RefObject } from 'react';
+
+import {
+  organizeSelection,
+  selectionOffers,
+  selectionOutcome,
+} from '@private-email/mail-core/bulk-selection';
+import { radius, spacing } from '@private-email/mail-core/theme';
+import { createContext, use, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import type { InboxMailbox } from './private-storage.ts';
+
+import { Glass, GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
+import { styles as inboxStyles } from './inbox-styles.ts';
+import { useLocalization } from './localization.ts';
+import { ReaderToolbar } from './message-detail.tsx';
+import { usePinMessages } from './pins.tsx';
+import { textStyles, usePalette } from './theme.ts';
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  pane: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xxxl,
+    gap: 10,
+  },
+  tile: {
+    width: 72,
+    height: 72,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.paneTile,
+    borderCurve: 'continuous',
+  },
+  title: { ...textStyles.title2, textAlign: 'center' },
+  names: { ...textStyles.body, textAlign: 'center' },
+  actions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.s,
+    paddingTop: spacing.m,
+  },
+  action: {
+    minWidth: 130,
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    borderWidth: 2,
+    borderRadius: radius.control,
+    borderCurve: 'continuous',
+  },
+  label: { ...textStyles.body },
+  hint: { ...textStyles.subheadline, textAlign: 'center' },
+  group: { gap: 2 },
+  // Select and Done, in the list's title row: a 28pt capsule 18pt down and 14pt in from the trailing
+  // edge, as the List Header frame draws it.
+  selectButton: {
+    minHeight: 28,
+    justifyContent: 'center',
+    marginTop: 18,
+    marginRight: 14,
+    paddingHorizontal: spacing.m,
+    borderWidth: 2,
+    borderRadius: radius.chip,
+    borderCurve: 'continuous',
+  },
+  selectLabel: { ...textStyles.body },
+  doneLabel: { ...textStyles.bodyEmphasized },
+});
+
+// Select, a glass capsule, starts selecting; Done, filled, ends it.
+function SelectButton({
+  label,
+  done = false,
+  onPress,
+}: {
+  readonly label: string;
+  readonly done?: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      focusable
+      onBlur={() => {
+        setFocused(false);
+      }}
+      onFocus={() => {
+        setFocused(true);
+      }}
+      onPress={onPress}
+      style={[
+        styles.selectButton,
+        {
+          backgroundColor: done ? colors.accentFill : 'transparent',
+          borderColor: focused ? colors.accentInk : 'transparent',
+        },
+      ]}>
+      {done ? null : (
+        <View
+          collapsable={false}
+          style={StyleSheet.absoluteFill}>
+          <Glass cornerRadius={radius.chip} />
+        </View>
+      )}
+      <Text
+        style={
+          done
+            ? [styles.doneLabel, { color: colors.accentOnFill }]
+            : [styles.selectLabel, { color: colors.textPrimary }]
+        }>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+// The messages selected in the list, one key per message.
+type Selecting = Readonly<{
+  scope: string;
+  chosen: ReadonlySet<string>;
+  // The row last clicked, which Shift-click extends from.
+  last?: string | undefined;
+}>;
+
+// Selecting messages in the list (#3527): `keys` are the listed messages in list order. Another
+// view, mailbox or search, named by `scope`, ends selecting, and a message that leaves the list is
+// no longer selected.
+function useListSelection(keys: readonly string[], scope: string) {
+  const [state, setState] = useState<Selecting>();
+  if (state !== undefined && state.scope !== scope) {
+    setState(undefined);
+  }
+  const selecting = state?.scope === scope;
+  return {
+    selecting,
+    chosen: selecting ? keys.filter((key) => state.chosen.has(key)) : [],
+    start: () => {
+      setState({ scope, chosen: new Set() });
+    },
+    end: () => {
+      setState(undefined);
+    },
+    selectAll: () => {
+      setState({ scope, chosen: new Set(keys) });
+    },
+    // A click selects or deselects its row; Shift-click selects every row from the last clicked.
+    toggle: (key: string, extend: boolean) => {
+      setState((current) => {
+        const chosen = new Set(current?.chosen);
+        const from =
+          current?.last === undefined ? -1 : keys.indexOf(current.last);
+        const to = keys.indexOf(key);
+        if (extend && from !== -1 && to !== -1) {
+          for (const each of keys.slice(
+            Math.min(from, to),
+            Math.max(from, to) + 1,
+          )) {
+            chosen.add(each);
+          }
+        } else if (!chosen.delete(key)) {
+          chosen.add(key);
+        }
+        return { scope, chosen, last: key };
+      });
+    },
+  };
+}
+
+// The selection's pane, which the window shows in the reader's place while messages are selected.
+export const SelectionPaneContext = createContext<ReactNode>(undefined);
+
+export function SelectionOrReader({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
+  return use(SelectionPaneContext) ?? children;
+}
+
+// A selection's change of the pane: its symbol and its label.
+function PaneAction({
+  icon,
+  label,
+  onPress,
+}: {
+  readonly icon: string;
+  readonly label: string;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      focusable
+      onBlur={() => {
+        setFocused(false);
+      }}
+      onFocus={() => {
+        setFocused(true);
+      }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.action,
+        {
+          backgroundColor: pressed
+            ? colors.accentSelectionSubtle
+            : colors.fillQuiet,
+          borderColor: focused ? colors.accentInk : 'transparent',
+        },
+      ]}>
+      <SFSymbol
+        name={icon}
+        size={13}
+        color={colors.textPrimary}
+      />
+      <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+// The selected messages, as the Bulk Selection frame draws them: how many, their senders, Mark as
+// Read or Mark as Unread and Pin or Unpin, and the toolbar's Archive and Delete when every
+// selected message takes them.
+function SelectedMessages({
+  count,
+  senders,
+  offers,
+  pinned,
+  onChange,
+  onPin,
+}: {
+  readonly count: number;
+  readonly senders: readonly string[];
+  readonly offers: readonly SelectionChange[];
+  // Whether every selected message's Thread is pinned, so Pin unpins them.
+  readonly pinned: boolean;
+  readonly onChange: (change: SelectionChange) => void;
+  readonly onPin: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const placing = offers.filter(
+    (change) => change === 'archive' || change === 'trash',
+  );
+  const reading = offers.find(
+    (change) => change === 'read' || change === 'unread',
+  );
+  return (
+    <View style={styles.fill}>
+      {placing.length === 0 ? null : (
+        <ReaderToolbar>
+          <GlassGroup style={styles.group}>
+            {placing.map((change) => (
+              <ToolbarButton
+                key={change}
+                icon={change === 'archive' ? 'archivebox' : 'trash'}
+                label={t(`contextMenu.${change}`)}
+                onPress={() => {
+                  onChange(change);
+                }}
+              />
+            ))}
+          </GlassGroup>
+        </ReaderToolbar>
+      )}
+      <View style={styles.pane}>
+        <View style={[styles.tile, { backgroundColor: colors.fillQuiet }]}>
+          <SFSymbol
+            name="tray.2"
+            size={33}
+            color={colors.textSecondary}
+          />
+        </View>
+        <Text
+          accessibilityRole="header"
+          style={[styles.title, { color: colors.textPrimary }]}>
+          {t('selection.selected', { count })}
+        </Text>
+        <Text
+          numberOfLines={2}
+          style={[styles.names, { color: colors.textSecondary }]}>
+          {senders.join(', ')}
+        </Text>
+        <View style={styles.actions}>
+          {reading === undefined ? null : (
+            <PaneAction
+              icon={reading === 'read' ? 'envelope.open' : 'envelope.badge'}
+              label={t(`contextMenu.${reading}`)}
+              onPress={() => {
+                onChange(reading);
+              }}
+            />
+          )}
+          <PaneAction
+            icon={pinned ? 'pin.slash' : 'pin'}
+            label={t(pinned ? 'contextMenu.unpin' : 'contextMenu.pin')}
+            onPress={onPin}
+          />
+        </View>
+        <Text style={[styles.hint, { color: colors.textSecondary }]}>
+          {t('selection.hint')}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+// Select All after the subtitle's count while some listed message is not selected.
+export function SelectAllLink({
+  shown,
+  onPress,
+}: {
+  readonly shown: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return shown ? (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}>
+      <Text
+        numberOfLines={1}
+        style={[inboxStyles.subtitleText, { color: colors.textSecondary }]}>
+        {t('selection.selectAll')}
+      </Text>
+    </Pressable>
+  ) : null;
+}
+
+// Select in the list's title row while it lists a message, and Done while selecting.
+export function SelectToggle({
+  selecting,
+  listed,
+  onStart,
+  onEnd,
+}: {
+  readonly selecting: boolean;
+  readonly listed: number;
+  readonly onStart: () => void;
+  readonly onEnd: () => void;
+}) {
+  const { t } = useLocalization();
+  if (selecting) {
+    return (
+      <SelectButton
+        label={t('selection.done')}
+        done
+        onPress={onEnd}
+      />
+    );
+  }
+  return listed === 0 ? null : (
+    <SelectButton
+      label={t('selection.select')}
+      onPress={onStart}
+    />
+  );
+}
+
+type Listed = Message | GmailMessage | ImapMessage;
+
+// A listed message a selection can hold; a server result offers no change to its message.
+export type Selectable = Readonly<{
+  mailbox: InboxMailbox;
+  message: Listed;
+  server: boolean;
+}>;
+
+const keyOf = (mailbox: string, message: string) => `${mailbox}\n${message}`;
+const noConnections: ReadonlySet<string> = new Set();
+
+// Selecting the Inbox's listed messages (#3527), in list order, within `scope`: the pane shown in the
+// reader's place, the subtitle's count, and the change made last, whose one toast stands in for the
+// connections it asked until every part settles, and while every part stands.
+export function useInboxSelection({
+  listed,
+  scope,
+  rowOf,
+  pinned,
+  pinAnchor,
+  onClose,
+}: {
+  readonly listed: readonly Selectable[];
+  readonly scope: string;
+  // The listed message as a change takes it at its connection, when that connection can change it.
+  readonly rowOf: (
+    mailbox: InboxMailbox,
+    message: Listed,
+  ) => SelectedRow | undefined;
+  readonly pinned: (connection: string, message: Listed) => boolean;
+  readonly pinAnchor: RefObject<View | null>;
+  readonly onClose: (() => void) | undefined;
+}) {
+  const { t } = useLocalization();
+  // A message listed twice, saved and from the mail server, is selected once, as listed first.
+  const selectable = new Map<string, Selectable>();
+  for (const item of listed) {
+    const key = keyOf(item.mailbox.id, item.message.id);
+    if (!selectable.has(key)) {
+      selectable.set(key, item);
+    }
+  }
+  const selection = useListSelection([...selectable.keys()], scope);
+  const [made, setMade] =
+    useState<
+      Readonly<{ made: SelectionMade; connections: ReadonlySet<string> }>
+    >();
+  const [settled, setSettled] = useState<SelectionMade>();
+  useEffect(() => {
+    if (made === undefined) {
+      return;
+    }
+    const settle = async () => {
+      await made.made.settled;
+      setSettled(made.made);
+    };
+    void settle();
+  }, [made]);
+  const pinMessages = usePinMessages(pinAnchor);
+  const chosen = selection.chosen.flatMap((key) => {
+    const item = selectable.get(key);
+    return item === undefined ? [] : [item];
+  });
+  const offerable = chosen.flatMap(({ mailbox, message, server }) => {
+    const row = server ? undefined : rowOf(mailbox, message);
+    return row === undefined ? [] : [row];
+  });
+  // Asks each connection once for its part, and ends selecting.
+  const change = (asked: SelectionChange) => {
+    const outcome = organizeSelection(offerable, asked);
+    if (outcome !== undefined) {
+      setMade({
+        made: outcome,
+        connections: new Set(
+          chosen
+            .filter(({ message }) => asked !== 'read' || message.unread)
+            .map(({ mailbox }) => mailbox.id),
+        ),
+      });
+      selection.end();
+    }
+  };
+  const allPinned = chosen.every(({ mailbox, message }) =>
+    pinned(mailbox.id, message),
+  );
+  const checked = new Set(selection.chosen);
+  const total = selectable.size;
+  // While selecting, the subtitle counts the selection and offers Select All until all are.
+  const more = selection.selecting && chosen.length < total;
+  const counted = { selected: chosen.length, total };
+  let status: string | undefined = undefined;
+  if (selection.selecting) {
+    status = more
+      ? t('selection.status', { context: 'more', ...counted })
+      : t('selection.status', counted);
+  }
+  const standing =
+    made !== undefined &&
+    (settled !== made.made || selectionOutcome(made.made) !== undefined);
+  return {
+    selecting: selection.selecting,
+    chosen: selection.chosen,
+    listed: total,
+    // The list's subtitle, which counts the selection while selecting.
+    subtitle: (shown: string) => status ?? shown,
+    more,
+    made: made?.made,
+    reported: standing ? made.connections : noConnections,
+    // Whether a row shows a checked circle, while selecting.
+    checked: (mailbox: string, message: string) =>
+      selection.selecting ? checked.has(keyOf(mailbox, message)) : undefined,
+    toggle: (mailbox: string, message: string, extend: boolean) => {
+      selection.toggle(keyOf(mailbox, message), extend);
+    },
+    // Select, and Edit › Select All (Command-A), start selecting in place of reading.
+    start: (all: boolean) => {
+      if (total === 0) {
+        return;
+      }
+      onClose?.();
+      if (all) {
+        selection.selectAll();
+      } else {
+        selection.start();
+      }
+    },
+    selectAll: selection.selectAll,
+    end: selection.end,
+    pane:
+      chosen.length === 0 ? undefined : (
+        <SelectedMessages
+          count={chosen.length}
+          senders={[...new Set(chosen.map(({ message }) => message.sender))]}
+          offers={
+            offerable.length === chosen.length ? selectionOffers(offerable) : []
+          }
+          pinned={allPinned}
+          onChange={change}
+          onPin={() => {
+            void pinMessages(
+              chosen.map(({ mailbox, message }) => ({
+                connection: mailbox.id,
+                message,
+              })),
+              allPinned,
+            );
+          }}
+        />
+      ),
+  };
+}

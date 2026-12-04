@@ -37,6 +37,8 @@ export const radius = {
   // iPhone's Move to… sheet: its search field.
   searchField: 18,
   settingsDetail: 17,
+  // The Mac selection pane's symbol tile.
+  paneTile: 16,
 };
 
 export const palette = {
@@ -255,6 +257,7 @@ const style = (
 export const typography = {
   macos: {
     largeTitle: style(26, 32, '400'),
+    title2: style(17, 22, '400'),
     title3: style(15, 20, '400'),
     title3Emphasized: style(15, 20, '600'),
     body: style(13, 16, '400'),

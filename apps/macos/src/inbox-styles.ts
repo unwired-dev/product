@@ -50,6 +50,11 @@ export const styles = StyleSheet.create({
     borderRadius: radius.row,
     borderCurve: 'continuous',
   },
+  // While selecting, each message row's selection circle in the 24pt before it, centred on the row,
+  // as the Bulk Selection frame draws it; date dividers keep the rows' leading edge.
+  selecting: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  selectingRow: { flex: 1 },
+  selectingDivider: { paddingLeft: 24 },
   separator: {
     position: 'absolute',
     left: 0,
