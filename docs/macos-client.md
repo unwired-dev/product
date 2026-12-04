@@ -246,6 +246,15 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+The app registers `mailto:`. Opening a `mailto:` link opens a new Inbox window
+of the Startup Profile, whose New Message starts a Draft from the
+[Default Sending Identity](domain/messages-and-delivery.md) holding the link's To, Cc, Bcc,
+Subject and Body; other fields, such as `from`, are ignored, and nothing is
+sent ([#1943](https://github.com/unwired-dev/product/issues/1943)). The link
+waits in that window's memory until New Message is available; if the Product
+Account it arrived for signs out first, or another Profile is chosen in that
+window, it is dropped.
+
 Command-1 shows All Inboxes in the key Inbox window, as its sidebar row does,
 even when Favorites is collapsed. Command-F focuses the key Inbox window's search field, as the Command
 Palette's Search Mail command does: a Draft that hides the field reveals it

@@ -106,6 +106,7 @@ NSString *UnwiredGuardedWindow(void)
 - (void)openBlockDomainInWindow:(NSString *)identifier sender:(NSDictionary *)sender;
 - (void)fitSheet:(NSString *)identifier height:(double)height;
 - (void)closeSheet:(NSString *)identifier;
+- (NSString *)takeMailLink:(NSString *)identifier;
 @end
 
 #if UNWIRED_NATIVE_TESTING
@@ -288,6 +289,12 @@ RCT_EXPORT_METHOD(finishClose:(NSString *)identifier allowed:(BOOL)allowed)
 RCT_EXPORT_METHOD(openComposer:(NSString *)draft profile:(NSString *)profile origin:(NSString *)origin)
 {
   [(id<UnwiredComposerWindows>)NSApp.delegate openComposerForDraft:draft profile:profile origin:origin];
+}
+
+// The `mailto:` link the Inbox window was opened for, once; null afterwards.
+RCT_EXPORT_METHOD(takeMailLink:(NSString *)identifier resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+{
+  resolve([(id<UnwiredComposerWindows>)NSApp.delegate takeMailLink:identifier] ?: (id)kCFNull);
 }
 
 // A New Message window's Draft returns to a new Inbox window of its Mail Profile.

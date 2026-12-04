@@ -769,6 +769,52 @@ final class WindowTests: XCTestCase {
     shows(0)
   }
 
+  // #3438: a mailto: link opens a new Inbox window of the Startup Profile, whose New Message holds
+  // the link's recipients, subject and body; the window already open keeps its own state.
+  func testMailLink() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    app.open(try XCTUnwrap(URL(string:
+      "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon"
+        + "&from=other@example.invalid")))
+    let linked = app.windows["Inbox 2"]
+    XCTAssertTrue(linked.waitForExistence(timeout: 30))
+    XCTAssertTrue(linked.buttons["Undo"].waitForExistence(timeout: 60))
+    let subject = linked.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Garden plan")
+    XCTAssertEqual(linked.textViews.firstMatch.value as? String, "See you soon")
+    func token(_ role: String, _ address: String) -> XCUIElement {
+      linked.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "\(role): ", address))
+        .firstMatch
+    }
+    XCTAssertTrue(token("To", "maya@example.invalid").exists)
+    XCTAssertTrue(token("Cc", "ana@example.invalid").exists)
+    // The link's from is ignored: the Startup Profile's Default Sending Identity sends it.
+    let from = linked.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from")).firstMatch
+    XCTAssertEqual(from.label, "Send from casey@example.invalid")
+    let attachment = XCTAttachment(screenshot: linked.screenshot())
+    attachment.name = "Mail link New Message"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    // The window already open shows its Inbox, with no composer.
+    XCTAssertTrue(window.buttons["New Message"].exists)
+    XCTAssertFalse(window.textFields["Subject"].exists)
+    // A link that launches the application arrives too.
+    app.terminate()
+    app.open(try XCTUnwrap(URL(string: "mailto:lee@example.invalid?subject=Cold%20start")))
+    XCTAssertTrue(
+      app.textFields.matching(NSPredicate(format: "value == %@", "Cold start")).firstMatch
+        .waitForExistence(timeout: 60))
+  }
+
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
   // remove or, once edited, offer to replace. The captures are named after the #850 frames.
   func testComposerSignature() throws {
