@@ -11,6 +11,20 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPhone and iPad list indent journey in Light and Dark, 2026-12-04
+
+[#2782](https://github.com/unwired-dev/product/issues/2782) runs
+`testListIndent` to the end, a follow-up of
+[#1679](https://github.com/unwired-dev/product/issues/1679). It used a
+`registration-declined` Release Simulator build of `707542d68` (Xcode 27.2
+`27B52`, iOS 27 runtime, host load 11–59) on iPhone 18 Pro and iPad Pro
+11-inch (M5). The journey passed once in each appearance on each device, in
+96–104 s. Each run ends on the three-level list ("Pilot", "Start", "Seats")
+with **Indent** unavailable at the deepest level. The iPad run also captures
+that list in landscape, the orientation the approved iPad frames show, and
+checks that Indent is still unavailable there. The captures are in the pull
+request beside the approved frames.
+
 ## Mac Gmail Labels with a Gmail test account, 2026-11-27
 
 [#2796](https://github.com/unwired-dev/product/issues/2796), the last slice of
