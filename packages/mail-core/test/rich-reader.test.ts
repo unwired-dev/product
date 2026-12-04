@@ -132,11 +132,13 @@ function observeBodyLoads(gmail: ReturnType<typeof createSyntheticGmail>) {
   const { gmailRequest } = gmail.native;
   const observed = { active: 0, most: 0, refuse: false };
   const bodyLoad = (query: ReadonlyArray<readonly [string, string]>) =>
-    query.some(([, value]) => value === 'full' || value === 'Content-Type');
+    query.some(
+      ([, value]) => value === 'full' || value === 'Content-Disposition',
+    );
   gmail.native.gmailRequest = async (path, query, owner) => {
     if (
       observed.refuse &&
-      query.some(([, value]) => value === 'Content-Type')
+      query.some(([, value]) => value === 'Content-Disposition')
     ) {
       return { status: 401, body: '{}' };
     }
@@ -161,7 +163,7 @@ function holdFirstPreflight(gmail: ReturnType<typeof createSyntheticGmail>) {
   const release = Promise.withResolvers<undefined>();
   let held = false;
   gmail.native.gmailRequest = async (path, query, owner) => {
-    if (!held && query.some(([, value]) => value === 'Content-Type')) {
+    if (!held && query.some(([, value]) => value === 'Content-Disposition')) {
       held = true;
       reached.resolve(undefined);
       await release.promise;
@@ -1434,7 +1436,7 @@ describe('the isolated rich reader', () => {
     expect(
       requested(multipart)
         .map(({ query }) => query.getAll('metadataHeaders'))
-        .filter((headers) => headers.includes('Content-Type')),
+        .filter((headers) => headers.includes('Content-Disposition')),
     ).toStrictEqual([['Content-Type', 'Content-Disposition']]);
     expect(
       parseJson(String(gmail.cachedBodies().get(multipart))),
@@ -1462,13 +1464,13 @@ describe('the isolated rich reader', () => {
 
     // Later synchronizations neither repeat the preflight nor download stored bodies again.
     const preflights = gmail.requests.filter(({ query }) =>
-      query.getAll('metadataHeaders').includes('Content-Type'),
+      query.getAll('metadataHeaders').includes('Content-Disposition'),
     ).length;
     await inbox.load();
     await vi.waitFor(() => {
       expect(
         gmail.requests.filter(({ query }) =>
-          query.getAll('metadataHeaders').includes('Content-Type'),
+          query.getAll('metadataHeaders').includes('Content-Disposition'),
         ),
       ).toHaveLength(preflights);
     });

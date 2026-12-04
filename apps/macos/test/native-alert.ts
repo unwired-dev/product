@@ -61,9 +61,15 @@ export const enterSheetText = (text: string) => {
   sheet.text = text;
 };
 
-// Clicks a button of the latest open sheet by its title, after typing `text` into its field.
+// Clicks a button by its title on the latest open sheet offering it, after typing `text` into its
+// field. AppKit shows a window's first sheet and queues later ones behind it.
 export const chooseSheetButton = (title: string, text?: string) => {
-  const sheet = shown.at(-1);
+  let sheet: Sheet | undefined = undefined;
+  for (const open of shown) {
+    if (open.buttons.includes(title)) {
+      sheet = open;
+    }
+  }
   const index = sheet?.buttons.indexOf(title) ?? -1;
   if (sheet === undefined || index === -1) {
     throw new Error(`Expected an open sheet with ${title}`);
