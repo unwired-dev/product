@@ -45,12 +45,6 @@ const newestUid = Order.flip(
   Order.mapInput(Order.Number, ({ uid }: Readonly<ServerMessage>) => uid),
 );
 
-// What a FETCH of the message's envelope, flags, date and size reports.
-const envelope = ({ raw, ...message }: Readonly<ServerMessage>) => ({
-  ...message,
-  size: raw.length,
-});
-
 // The message's Content-Type and Content-Disposition fields, unfolded, as a header-only FETCH
 // reports them.
 const mimeHeaders = (raw: string) =>
@@ -64,6 +58,18 @@ const mimeHeaders = (raw: string) =>
         ? []
         : [{ name: match.groups.name ?? '', value: match.groups.value ?? '' }];
     });
+
+// What a FETCH of the message's envelope, flags, date, size and Content-Type fields reports.
+const envelope = ({ raw, ...message }: Readonly<ServerMessage>) => {
+  const contentTypes = mimeHeaders(raw)
+    .filter(({ name }) => name.toLowerCase() === 'content-type')
+    .map(({ value }) => value);
+  return {
+    ...message,
+    size: raw.length,
+    ...(contentTypes.length === 0 ? {} : { contentTypes }),
+  };
+};
 
 const rejection = (code: string) =>
   Promise.reject(Object.assign(new Error(`Synthetic ${code}`), { code }));

@@ -81,6 +81,8 @@ struct ImapEnvelope: Sendable, Equatable {
   var messageId: String? = nil
   var inReplyTo: String? = nil
   var firstReference: String? = nil
+  // Its top-level Content-Type fields, from which mail-core reads whether it has an attachment.
+  var contentTypes: [String] = []
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.
@@ -239,11 +241,11 @@ struct SwiftMailImap: ImapProvider {
     FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
   }
 
-  // Reads the envelopes `fetch` names with each message's References field, whose literals the
-  // read may send within the MIME header budget for each message it names. Past it, or past the
-  // session's literal limit, SwiftMail drops the read and its connection and logs in again for the
-  // next command: the examined folder is examined again and its envelopes read without References,
-  // so one message's field cannot stall its folder.
+  // Reads the envelopes `fetch` names with each message's References and Content-Type fields, whose
+  // literals the read may send within the MIME header budget for each message it names. Past it, or
+  // past the session's literal limit, SwiftMail drops the read and its connection and logs in again
+  // for the next command: the examined folder is examined again and its envelopes read without
+  // those fields, so one message's field cannot stall its folder.
   static func envelopes(
     _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
     _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
@@ -251,7 +253,7 @@ struct SwiftMailImap: ImapProvider {
   ) async throws -> [ImapEnvelope] {
     let infos: [MessageInfo]
     do {
-      infos = try await fetch(["References"]) {
+      infos = try await fetch(["References", "Content-Type"]) {
         limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
       }
     } catch where failure(error) as? ImapFailure == .tooLarge
@@ -421,7 +423,10 @@ struct SwiftMailImap: ImapProvider {
       address: from?.address ?? "", subject: info.subject ?? "",
       recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address),
       messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
-      firstReference: info.references?.first?.description)
+      firstReference: info.references?.first?.description,
+      contentTypes: (info.additionalHeaderFields ?? []).filter {
+        $0.name.caseInsensitiveCompare("Content-Type") == .orderedSame
+      }.map(\.value))
   }
 }
 
@@ -564,6 +569,7 @@ extension RegistrationStore {
     if let messageId = envelope.messageId { reply["messageId"] = messageId }
     if let inReplyTo = envelope.inReplyTo { reply["inReplyTo"] = inReplyTo }
     if let firstReference = envelope.firstReference { reply["firstReference"] = firstReference }
+    if !envelope.contentTypes.isEmpty { reply["contentTypes"] = envelope.contentTypes }
     return reply
   }
 
