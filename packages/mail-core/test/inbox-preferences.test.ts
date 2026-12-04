@@ -5,6 +5,7 @@ import type {
 import type {
   FavoriteEntries,
   SectionFolders,
+  Sections,
 } from '@private-email/mail-core/mailboxes';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
@@ -127,7 +128,17 @@ const storage = (server?: SyntheticProductSync) => {
     owner?: string;
     document?: string;
     commits: number;
-  } = { account: 'account-1', locked: false, revision: 0, commits: 0 };
+    // The registration's Mailbox Connections, as JSON, none once it needs one, and Mail Profiles.
+    mailboxes?: string;
+    profiles: string;
+  } = {
+    account: 'account-1',
+    locked: false,
+    revision: 0,
+    commits: 0,
+    mailboxes: '[]',
+    profiles: '[]',
+  };
   const refuse = (code: string) =>
     Promise.reject(Object.assign(new Error(code), { code }));
   const native: NativeInboxPreferences = {
@@ -156,12 +167,20 @@ const storage = (server?: SyntheticProductSync) => {
   };
   const registration = {
     getSnapshot: () => ({
-      snapshot: {
-        kind: 'connected',
-        productAccountId: state.account,
-        signInProvider: 'google',
-        mailboxes: '[]',
-      } satisfies RegistrationSnapshot,
+      snapshot: (state.mailboxes === undefined
+        ? {
+            kind: 'mailbox-needed',
+            productAccountId: state.account,
+            signInProvider: 'google',
+            profiles: state.profiles,
+          }
+        : {
+            kind: 'connected',
+            productAccountId: state.account,
+            signInProvider: 'google',
+            mailboxes: state.mailboxes,
+            profiles: state.profiles,
+          }) satisfies RegistrationSnapshot,
       busy: false,
       failed: false,
     }),
@@ -514,6 +533,166 @@ describe('synchronized Inbox preferences', () => {
       { name: 'INBOX', shown: true },
       { name: 'Receipts', shown: false },
     ]);
+  });
+
+  // Registers Gmail and the `rest` of the connections in Work, named only by them, and the Home
+  // Profile, on `device`; resolves removing Gmail everywhere there.
+  const removing = (
+    device: ReturnType<typeof storage>,
+    rest: readonly string[] = ['fastmail'],
+  ) => {
+    const connections = (...ids: readonly string[]) =>
+      JSON.stringify(
+        ids.map((id) => ({
+          id,
+          address: `${id}@example.invalid`,
+          state: 'connected',
+          profile: 'work',
+        })),
+      );
+    Object.assign(device.state, {
+      mailboxes: connections('gmail', ...rest),
+      profiles: JSON.stringify([{ id: 'home', name: 'Home' }]),
+    });
+    return () =>
+      device.store.forgetRemoved(['gmail'], () => {
+        device.state.mailboxes =
+          rest.length === 0 ? undefined : connections(...rest);
+        return Promise.resolve();
+      });
+  };
+
+  it("forgets a removed connection's section in every Profile on every device, one this device has not pulled yet too, over an earlier edit another device publishes later, while a later hide and another connection's stand", async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    const remove = removing(mac);
+    const names = ['INBOX', 'Archive', 'Receipts'];
+    // In Work, Gmail is hidden with its folders reordered, and Fastmail is hidden too. It is also
+    // hidden in a Profile only the stored preferences still name.
+    await mac.store.showSection('old', 'gmail', false);
+    await mac.store.showSection('work', 'gmail', false);
+    await mac.store.changeFolders('work', 'gmail', (folders) =>
+      moveFolder(folders, names, { name: 'Receipts', to: () => 0 }),
+    );
+    await mac.store.showSection('work', 'fastmail', false);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    // The phone hides Gmail in Home too, which the Mac has not pulled when it removes Gmail.
+    await phone.store.showSection('home', 'gmail', false);
+    await phone.store.synchronize();
+    // Offline, the phone hides a folder of Gmail's before the Mac removes Gmail everywhere.
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 1000);
+    await phone.store.changeFolders('work', 'gmail', (folders) =>
+      showFolder(folders, names, { name: 'Archive', shown: false }),
+    );
+    vi.setSystemTime(november8 + 2000);
+    await remove();
+    server.setReachable(true);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    const forgotten = (profile: string) => {
+      const sections = { ...phone.store.sections(profile) };
+      return {
+        gmail: sectionShown(sections, 'gmail'),
+        folders: folderRows(sectionFolders(sections, 'gmail'), names),
+        fastmail: sectionShown(sections, 'fastmail'),
+      };
+    };
+    const after = {
+      work: forgotten('work'),
+      home: forgotten('home'),
+      old: sectionShown({ ...mac.store.sections('old') }, 'gmail'),
+    };
+    // Added again and hidden on the phone, Gmail stays hidden on the Mac.
+    vi.setSystemTime(november8 + 3000);
+    await phone.store.showSection('work', 'gmail', false);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    expect({
+      after,
+      hidden: sectionShown({ ...mac.store.sections('work') }, 'gmail'),
+    }).toStrictEqual({
+      after: {
+        work: {
+          gmail: true,
+          folders: names.map((name) => ({ name, shown: true })),
+          fastmail: false,
+        },
+        home: {
+          gmail: true,
+          folders: names.map((name) => ({ name, shown: true })),
+          fastmail: true,
+        },
+        old: true,
+      },
+      hidden: false,
+    });
+  });
+
+  it('forgets the section of the last connection removed on one device on another at once', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    const remove = removing(mac, []);
+    // Hidden on the phone in Work, which only the connection names, before the Mac pulls it.
+    await phone.store.showSection('work', 'gmail', false);
+    await phone.store.synchronize();
+    const hidden = sectionShown({ ...phone.store.sections('work') }, 'gmail');
+    vi.setSystemTime(november8 + 1000);
+    await remove();
+    await mac.store.synchronize();
+    // Added again on the phone, Gmail shows there.
+    await phone.store.synchronize();
+    expect({
+      hidden,
+      shown: sectionShown({ ...phone.store.sections('work') }, 'gmail'),
+    }).toStrictEqual({ hidden: false, shown: true });
+  });
+
+  it('forgets a section removed while storage is locked once it opens, over choices made before the clock went back, while a choice made since stands', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    const remove = removing(mac);
+    const names = ['INBOX', 'Receipts', 'Travel'];
+    await mac.store.changeFolders('work', 'gmail', (folders) =>
+      showFolder(folders, names, { name: 'Receipts', shown: false }),
+    );
+    // Hidden after it was shown the same millisecond, Gmail is hidden a millisecond later.
+    await mac.store.showSection('work', 'gmail', true);
+    await mac.store.showSection('work', 'gmail', false);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    // Removed after the clock went back, while storage is locked, then added again, Gmail has a
+    // folder hidden on the phone before the Mac's storage opens.
+    vi.setSystemTime(november8 - 1000);
+    mac.state.locked = true;
+    await remove();
+    vi.setSystemTime(november8 + 2000);
+    await phone.store.changeFolders('work', 'gmail', () => [
+      { name: 'Travel', shown: false },
+    ]);
+    await phone.store.synchronize();
+    vi.setSystemTime(november8 + 3000);
+    mac.state.locked = false;
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    const section = (sections: Sections | undefined) => ({
+      shown: sectionShown({ ...sections }, 'gmail'),
+      folders: folderRows(sectionFolders({ ...sections }, 'gmail'), names),
+    });
+    const travel = {
+      shown: true,
+      folders: [
+        { name: 'Travel', shown: false },
+        { name: 'INBOX', shown: true },
+        { name: 'Receipts', shown: true },
+      ],
+    };
+    expect({
+      mac: section(mac.store.sections('work')),
+      phone: section(phone.store.sections('work')),
+    }).toStrictEqual({ mac: travel, phone: travel });
   });
 
   it("writes nothing for a tap that changes nothing, so another device's newer hide stands", async () => {
