@@ -619,7 +619,8 @@ async function qualifySummaries(assistance: Native, record: Recorder) {
 async function qualifyRewrite(
   assistance: Native,
   record: Recorder,
-  entry: (typeof rewrites)[number],
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- A reversal is a RegExp, which is mutable; this only tests it.
+  entry: Readonly<(typeof rewrites)[number]>,
 ) {
   const tool = 'tool' in entry ? entry.tool : 'rewrite';
   const rewrite = createDraftAssistance(assistance);
