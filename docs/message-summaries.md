@@ -164,7 +164,7 @@ language is also rejected as `unsupported-language`, never shown. Text whose
 language cannot be identified is summarized without a language instruction.
 `@private-email/mail-core/assistance` checks availability
 before each request, decodes every native result with Schema (summaries up to
-4,000 characters that are not a serialized JSON object) and fails closed on anything else. Failure logs carry only the
+4,000 characters that are not a serialized JSON object, bare or in a Markdown code fence) and fails closed on anything else. Failure logs carry only the
 allow-listed native code or decode path, never mail or summary text.
 
 ## Deterministic evidence
