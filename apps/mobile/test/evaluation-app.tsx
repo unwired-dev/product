@@ -20,6 +20,7 @@ import { Inbox } from '../src/inbox.tsx';
 import { InboxProvider, useComposerNavigation } from '../src/mailbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 
+// fallow-ignore-start code-duplication -- Each host's tests keep their own harness: the apps share no UI package.
 export const alex = syntheticMailboxes['alex@example.invalid'];
 export const registration = {
   getSnapshot: () => ({
@@ -122,3 +123,4 @@ export function App({
     </AccountContext>
   );
 }
+// fallow-ignore-end code-duplication

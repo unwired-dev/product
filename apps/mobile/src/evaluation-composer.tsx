@@ -487,6 +487,7 @@ function EvaluationEditor({
       unsaved.current = false;
     }
   }, [saved]);
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this.
   const [draft, setDraft] = useState(opening);
   const draftReminder = useDraftReminder(draft.id, draft.connection);
   // Follows the Draft a Send, Delete Draft or an empty Close removes, to remove its reminder too.
@@ -509,6 +510,7 @@ function EvaluationEditor({
   // prop `never` (react-native-webview#3970); `object` adds none.
   const view = useRef<WebView<object>>(null);
   const pageStopped = useRef(false);
+  // fallow-ignore-end code-duplication
   const [open, setOpen] = useState<Open>();
   const hide = useCallback(() => {
     setOpen(undefined);
@@ -1115,6 +1117,7 @@ function EvaluationEditor({
   };
   // Waits for no pending Save Draft, Send or reminder change, so the reminder stored is the one
   // shown.
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this.
   const removeReminder = () => {
     if (!busy.current) {
       void draftReminder.remove();
@@ -1166,6 +1169,7 @@ function EvaluationEditor({
       setRefused(refusal);
       return false;
     });
+  // fallow-ignore-end code-duplication
   // An empty Draft is removed and an unchanged one closes. Changes, including WebKit edits that
   // arrive while the page freezes, are asked about in a system alert: after Close showed no menu,
   // or before leaving for another destination.

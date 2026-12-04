@@ -3754,6 +3754,7 @@ export function useRecoveryOffer(
   return { recovered: restored?.record, follow };
 }
 
+// fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
 // An editor's Send Reminder for the Draft `draft` sent from `connection`, which belongs to the Mail
 // Profile owning that connection: the stored one, read again after each stored change such as one
 // another device synchronized, and the reminder change that last failed. One read before the
@@ -3780,7 +3781,6 @@ export function useDraftReminder(
     };
   }, []);
   // Only the latest read applies.
-  // fallow-ignore-next-line code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   useEffect(() => {
     let latest = 0;
     const load = async () => {
@@ -3944,6 +3944,7 @@ function bodySuggestions(
     contacts,
   });
 }
+// fallow-ignore-end code-duplication
 
 // The Body Recipient Shortcut in an editor's body. Typing @ at a paragraph start or after
 // whitespace opens Recipient Suggestions under it; a space, a caret move, leaving the body or a choice closes
@@ -5179,6 +5180,7 @@ function Editor({
   const sendingNow = useRef(false);
   // A control that also waits while Send is pending.
   const lockedUnless = (available: boolean) => sending || !available;
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const outbox = useOutbox();
   const draftReminder = useDraftReminder(
     history.present.id,
@@ -5190,6 +5192,7 @@ function Editor({
   const subjectSelection = useRef<Selection>({ start: 0, end: 0 });
   const subjectCaret = useRef<number | undefined>(undefined);
   const draft = history.present;
+  // fallow-ignore-end code-duplication
   const signed = useSignatureShown(draft, offered);
   const [closeRecord, journalNow, settleJournal] = useRecoveryJournal(
     draft,
