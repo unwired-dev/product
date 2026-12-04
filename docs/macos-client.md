@@ -202,6 +202,7 @@ Inbox window does.
 | Command-1                              | Show All Inboxes in the Inbox                       |
 | Command-Return                         | Send the window's open Draft                        |
 | R, Shift-R, F                          | Reply, Reply All or Forward to the open message     |
+| V                                      | Choose a folder to move the open message to         |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -276,6 +277,13 @@ reader offers none ([#3442](https://github.com/unwired-dev/product/issues/3442))
 Their File menu items are hidden, as the approved menu frames draw none. They are
 unavailable outside Inbox windows, while a sheet is open and while a text field,
 text view or web view has focus, so the keys still type there.
+V opens the key Inbox window's Command Palette at its Move to… folder choice
+for the open message, exactly as the palette's Move to… command does, and does
+nothing while the reader offers no Move to…
+([#3446](https://github.com/unwired-dev/product/issues/3446)). Its View menu item
+is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
+windows, while a sheet is open and while a text field, text view or web view has
+focus, so the key still types there.
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
