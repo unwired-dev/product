@@ -1235,8 +1235,9 @@ export function CommandInput({
         color={colors.textSecondary}
       />
       {sheet ? null : (
-        // The navigation bar's fixed height keeps its label on one line beside the key cap.
+        // The navigation bar's fixed height keeps its label on one line, as tall as the key cap.
         <Text
+          maxFontSizeMultiplier={shortcut ? keyCapScale : undefined}
           numberOfLines={shortcut ? 1 : undefined}
           style={[
             styles.pillText,
