@@ -34,6 +34,7 @@ import type {
 import type { Registration } from './registration.ts';
 import type {
   Asset,
+  Block,
   BlockKind,
   Edit,
   Selection,
@@ -81,6 +82,7 @@ import {
   emptyDocument,
   clip,
   displayOf,
+  imageCharacter,
   insertImage,
   marksAt,
   canonicalDocument,
@@ -345,6 +347,63 @@ export function addRecipients(
     draft: withEntry(withAdded, field, kept),
     text: kept,
     ...(shown === undefined ? {} : { notice: shown }),
+  };
+}
+
+const percentDecoded = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+};
+
+const lineParagraph = (line: string): Block => ({
+  kind: 'paragraph',
+  spans: line === '' ? [] : [{ text: line }],
+});
+
+// `draft` holding a `mailto:` link's (RFC 6068) recipients, subject and body, or undefined when
+// `link` is no mailto link. Only to, cc, bcc, subject and body are read: other fields, such as
+// from or in-reply-to, would choose the sender or the answered message. A value that does not
+// decode is left out, and recipients are added as typed ones are: invalid text stays in its field.
+export function withMailLink(draft: Draft, link: string): Draft | undefined {
+  // Positional captures: Hermes leaves `groups` unset on some named-group results.
+  const [, path, query = ''] =
+    /^mailto:(?<path>[^?#]*)(?:\?(?<query>[^#]*))?/iu.exec(link) ?? [];
+  if (path === undefined) {
+    return undefined;
+  }
+  // Each path address decodes on its own, so one that does not decode leaves out only itself.
+  const addresses = path.split(',').map((address) => `to=${address}`);
+  const fields = [...addresses, ...query.split('&')].flatMap((field) => {
+    const [name = '', ...value] = field.split('=');
+    const key = percentDecoded(name)?.toLowerCase();
+    const text = percentDecoded(value.join('='));
+    return key === undefined || text === undefined ? [] : [{ key, text }];
+  });
+  const valuesOf = (key: string) =>
+    fields.filter((field) => field.key === key).map(({ text }) => text);
+  let filled = draft;
+  for (const field of ['to', 'cc', 'bcc'] as const) {
+    const text = valuesOf(field).join(', ');
+    filled = addRecipients(filled, { field, text, all: true }).draft;
+  }
+  const [subject = draft.subject] = valuesOf('subject');
+  filled = {
+    ...filled,
+    subject: subject.replaceAll(/[\r\n\u2028\u2029]+/gu, ' '),
+  };
+  const [body] = valuesOf('body');
+  if (body === undefined) {
+    return filled;
+  }
+  const [first = '', ...rest] = body
+    .replaceAll(imageCharacter, '')
+    .split(/\r\n|[\r\n]/u);
+  return {
+    ...filled,
+    body: [lineParagraph(first), ...rest.map(lineParagraph)],
   };
 }
 
