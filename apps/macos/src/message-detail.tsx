@@ -49,6 +49,7 @@ import { useBlockSender } from './block-sender.ts';
 import {
   inputHeight,
   RegisterCommands,
+  useMenuCommand,
   useMessageCommands,
 } from './command-palette.tsx';
 import { ContextMenu, GlassGroup, ToolbarButton, useNow } from './design.tsx';
@@ -550,6 +551,14 @@ function ResponseActions({
           })
         }
       />
+      <ResponseKeys
+        start={(kind) => {
+          const action = actions.find(([each]) => each === kind);
+          if (action !== undefined) {
+            void start(action[0]);
+          }
+        }}
+      />
       <GlassGroup style={styles.responses}>
         {actions.map(([kind, icon, label]) => (
           <ToolbarButton
@@ -565,6 +574,17 @@ function ResponseActions({
       </GlassGroup>
     </>
   );
+}
+
+// File's hidden Reply (R), Reply All (Shift-R) and Forward (F) run `start` with their kind while
+// the reader offers its responses.
+function ResponseKeys({
+  start,
+}: {
+  readonly start: (kind: string | undefined) => void;
+}) {
+  useMenuCommand('respond', start);
+  return null;
 }
 
 // The reader for the message's store: an IMAP or Gmail body, or the preview fixture's text.
