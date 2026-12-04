@@ -256,7 +256,7 @@ function fills(row: Parameters<typeof fireEvent.press>[0]) {
 
 const maya = 'Unread. Maya Chen. A little more room to think';
 const oliver = 'Unread. Oliver Park. Saturday, by the river?';
-// Each synthetic Gmail message attaches notes.txt, so its row says so.
+// These multipart Gmail fixtures attach notes.txt, so their rows say so.
 const gmailMaya = `${maya}. Attachment`;
 const gmailOliver = `${oliver}. Attachment`;
 
