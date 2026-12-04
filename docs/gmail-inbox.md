@@ -1656,6 +1656,14 @@ download, is refused once it exceeds 40 MiB while it is received, separately fro
 25 MiB attachment download limit below. The encrypted body cache retains only
 attachment descriptors.
 
+A Message Row draws `paperclip` in secondary text colour before its time when the
+message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
+row's label. Only [Microsoft rows](microsoft-mail.md#reading-the-inbox) know this
+yet: Gmail's metadata listing names no parts
+([#3479](https://github.com/unwired-dev/product/issues/3479)) and IMAP summaries come
+later ([#2646](https://github.com/unwired-dev/product/issues/2646)), so their rows show
+none.
+
 - **Listing.** The list comes from the message structure Gmail returns with the
   body and is kept with the encrypted body, so it also shows offline. A body cached
   before attachment metadata was kept reads it from Gmail once, on its next online
