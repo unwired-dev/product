@@ -5321,12 +5321,22 @@ function Editor({
     if (sendingNow.current) {
       return;
     }
+    const before = displayOf(textOf(authored.current.body)).text.length;
     // fallow-ignore-next-line code-duplication -- Undo and Redo bring back the signature banner as on the Mac: the apps share no UI package.
     commitHistory((current) => keepIdentity(step(current)));
     placeTyping(undefined);
     update(historyNow.current.present);
     if (offers.current.has(historyNow.current.present)) {
       setOffered(offers.current.get(historyNow.current.present));
+    }
+    // The field keeps a caret as far from the end when Undo or Redo replaces its text, and reports
+    // no move, so Tab follows it here.
+    const at = selectionNow.current;
+    if (at.start === at.end) {
+      const after = displayOf(textOf(authored.current.body)).text.length;
+      const kept = Math.max(0, after - before + at.start);
+      selectionNow.current = { start: kept, end: kept };
+      setSelection(selectionNow.current);
     }
   };
   // Choosing a person for the @ replaces it with the greeting, or in written text the name, and

@@ -4875,7 +4875,7 @@ describe('composing Drafts', () => {
         body: [
           { kind: 'quote', spans: [{ text: 'Note' }] },
           { kind: 'bulleted', spans: [{ text: 'Plan' }] },
-          { kind: 'bulleted', spans: [{ text: 'Seats' }] },
+          { kind: 'paragraph', spans: [{ text: 'Seats' }] },
         ],
       },
       draft,
@@ -4891,7 +4891,7 @@ describe('composing Drafts', () => {
     const markers = () => shownLines().map(({ marker }) => marker);
     const [quote, plan, seats] = markers();
     await fireEvent(body, 'selectionChange', {
-      // From inside Note to inside Plan, shown as "Note\n• Plan\n• Seats".
+      // From inside Note to inside Plan, shown as "Note\n• Plan\nSeats".
       nativeEvent: { selection: { start: 1, end: 8 } },
     });
     await openFormat();
@@ -4907,6 +4907,17 @@ describe('composing Drafts', () => {
       arrowKeysAround(body).props.onTab({ nativeEvent: { shift: true } });
     });
     expect(markers()).toStrictEqual([quote, plan, seats]);
+    // Undo keeps a caret as far from the end, so Tab still indents the item the caret ends.
+    await fireEvent(body, 'selectionChange', {
+      nativeEvent: { selection: { start: 11, end: 11 } },
+    });
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+    });
+    expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+    expect(markers()).toStrictEqual([quote, plan, seats]);
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
   });
 
   // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
