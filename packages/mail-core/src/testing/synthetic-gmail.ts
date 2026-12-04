@@ -498,7 +498,21 @@ function view(message: SyntheticGmailMessage, { item, query }: RequestURL) {
     item('format') === 'metadata' &&
     (requested.has('content-type') || requested.has('content-disposition'))
   ) {
-    return admission(message, requested);
+    // The Inbox's listing also asks for Content-Type, beside the envelope headers it reads.
+    const listed = summary(message);
+    const { payload } = admission(message, requested);
+    return {
+      ...listed,
+      payload: {
+        ...payload,
+        headers: [
+          ...listed.payload.headers.filter(({ name }) =>
+            requested.has(name.toLowerCase()),
+          ),
+          ...payload.headers,
+        ],
+      },
+    };
   }
   return item('format') === 'full' ? full(message) : summary(message);
 }

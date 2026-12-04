@@ -58,7 +58,7 @@ their controls stop accepting input and leave VoiceOver immediately.
 
 - **Saving.** Nothing is saved while editing, and no save status is shown. The
   Draft is stored only when the person chooses **Save Draft** (**Save** on Mac) or
-  **Send**, as in Mail, or on Mac sets a Send Reminder.
+  **Send**, as in Mail, or sets a Send Reminder.
 - **Close.** An unchanged Draft closes at once, and an empty one is removed. Otherwise
   **Close** on iPhone and iPad is a system menu with **Delete Draft** and **Save Draft**,
   each of which finishes at once with no further question
@@ -94,6 +94,13 @@ their controls stop accepting input and leave VoiceOver immediately.
   shows the reminder in the current composer's banner with **Change** and
   **Remove Reminder**, and sending, **Don’t Save** or closing an empty Draft removes
   it.
+  On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
+  ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
+  **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,
+  which saves the Draft as **Save Draft** does, keeping the editor open, then stores
+  its Send Reminder. The editor shows the reminder in the current composer's banner
+  with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
+  empty Draft removes it.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
@@ -251,6 +258,16 @@ the current composer's:
   and Writing tools ([#2791](https://github.com/unwired-dev/product/issues/2791)),
   7pt right of the `/`, whose left edge the page reports with the caret's line, and
   the same keys, choice and closing.
+- **Body Recipient Shortcut.** On the Mac an `@` typed at a paragraph start or
+  after whitespace opens the current composer's Recipient Suggestions
+  ([#3451](https://github.com/unwired-dev/product/issues/3451)): the host reads the
+  query from the body and selection the page reports, and the page reports the
+  `@`'s line, so the menu hangs under the `@`. While they show, the page hands
+  Return, Tab, Up Arrow, Down Arrow and Escape to the host, and with **No Matches**
+  only Escape. A choice replaces the query in the reported body revision as one
+  page edit and adds a person not yet on the Draft to To once the page reports
+  that edit; one **Undo** restores the query and removes only that person, and
+  **Redo** applies both again. iPhone and iPad follow as their own slice.
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays
@@ -358,7 +375,10 @@ again, and **Remove**.
 - **Sizes.** An Inline Image's row menu and VoiceOver actions also offer the
   current composer's [display sizes](drafts.md#files-and-images), in an
   **Image Size** submenu on the Mac, each running the page's `resize` command,
-  and its **Remove** reads **Remove Image**. The page still shows every image at its thumbnail size.
+  and its **Remove** reads **Remove Image**. The page shows an image with a display
+  size at that width, fitted to the body with its height following the aspect ratio,
+  and an image at **Original** at its thumbnail size. A size change, its **Undo** and
+  **Redo** update the shown image in place.
 - **Imports.** While native code imports a file, its row shows **Importing…**, and on
   iPhone and iPad Send waits for it, naming the file above the body and in its hint. Editing
   continues, and an import that completes meanwhile neither loses the edit nor

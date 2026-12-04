@@ -629,7 +629,39 @@ describe('the Tiptap evaluation page', () => {
     expect(page.posted.at(-1)?.caret).toBeUndefined();
   });
 
-  it('tells the host which edits its replacement and Undo made, so neither opens its menu', async () => {
+  it('reports where an @ query before the caret is, for Recipient Suggestions', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('Hello'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.type(' @an');
+    expect(page.posted.at(-1)?.caret).toStrictEqual({
+      top: expect.any(Number),
+      bottom: expect.any(Number),
+      left: expect.any(Number),
+    });
+    page.type(' ');
+    expect(page.posted.at(-1)?.caret).toBeUndefined();
+    // An @ inside a word starts no query.
+    page.type('mail@');
+    expect(page.posted.at(-1)?.caret).toBeUndefined();
+  });
+
+  it('hands only Escape to the host while its suggestions show No Matches', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('@anz'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.command({ type: 'menu', open: 'escape' });
+    // Return still breaks the line.
+    press(page, 'Enter');
+    expect(press(page, 'Escape')).toBe(true);
+    expect(page.keys).toStrictEqual(['Escape']);
+    page.command({ type: 'menu', open: false });
+    expect(textBodyOf(page)).toStrictEqual(paragraphs('@anz', ''));
+  });
+
+  it('tells the host which edits its replacement, Undo and Redo made, so none opens its menu', async () => {
     expect.hasAssertions();
     const page = await open(paragraphs('Hi'));
     const { editor } = page;
@@ -645,10 +677,26 @@ describe('the Tiptap evaluation page', () => {
     });
     expect(page.posted.at(-1)).toMatchObject({ replaced: base });
     page.command({ type: 'undo' });
+    // The Undo reverted that replacement, and the Redo restores it; other edits leave it alone.
     expect(page.posted.at(-1)).toMatchObject({
       restored: true,
+      replacements: [],
       document: paragraphs('Hi/'),
     });
+    page.command({ type: 'redo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.type('!');
+    page.command({ type: 'undo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.command({ type: 'undo' });
     // A replacement computed from an earlier revision makes no edit to acknowledge.
     const posted = page.posted.length;
     page.command({
@@ -2207,6 +2255,53 @@ describe('the Tiptap evaluation page', () => {
         { text: 'b' },
         { text: '￼', image: photo },
       ],
+    });
+  });
+
+  it('shows each Inline Image at its display width and resizes the same image in place', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: '￼', image: photo, width: 640 },
+          { text: '￼', image: photo },
+        ],
+      },
+    ]);
+    page.command({
+      type: 'previews',
+      previews: { [photo.id]: 'data:image/png;base64,iVBORw0KGgo=' },
+    });
+    const images = () => [
+      ...document.querySelectorAll<HTMLImageElement>('img[data-draft-asset]'),
+    ];
+    const widths = () => images().map((image) => image.getAttribute('width'));
+    const before = images();
+    const opened = widths();
+    page.command({ type: 'resize', id: photo.id, width: 1024 });
+    const resized = widths();
+    page.command({ type: 'undo' });
+    const undone = widths();
+    page.command({ type: 'redo' });
+    const redone = widths();
+    page.command({ type: 'resize', id: photo.id, width: null });
+    const original = widths();
+    const after = images();
+    expect({
+      opened,
+      resized,
+      undone,
+      redone,
+      original,
+      same: after.every((image, index) => image === before[index]),
+    }).toStrictEqual({
+      opened: ['640', null],
+      resized: ['1024', '1024'],
+      undone: ['640', null],
+      redone: ['1024', '1024'],
+      original: [null, null],
+      same: true,
     });
   });
 

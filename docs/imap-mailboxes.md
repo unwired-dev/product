@@ -181,6 +181,17 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   the encrypted cache also refuses that unestablished identity.
   An unreadable cache document stays intact and shows an unavailable Inbox;
   synchronization does not replace it with an empty listing.
+- Each listed message's envelope read also fetches its top-level Content-Type, in the
+  same `HEADER.FIELDS` section as References, so no request is added
+  ([#3504](https://github.com/unwired-dev/product/issues/3504), part of
+  [#2646](https://github.com/unwired-dev/product/issues/2646)). A message whose
+  media type is `multipart/mixed`, compared case-insensitively without its
+  parameters, shows the Message Row's `paperclip`. The sign is approximate: inline
+  images sent as `multipart/mixed`, list footers and invitations show one, while an
+  attachment under `multipart/related` or `multipart/signed`, or a message that is a
+  single file, shows none; the reader lists the exact attachments. A read that drops its
+  header fields, below, shows no paperclip, nor do rows saved before it was kept
+  until they are listed again.
 - Each listed message's envelope read also fetches its References field, and the
   Message-ID, In-Reply-To and first References id name its Thread
   ([#3326](https://github.com/unwired-dev/product/issues/3326), part of
@@ -189,7 +200,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   the Thread of the Inbox message it answers. References fields past the read's
   header budget, 256 KiB for each message it names, or one past the 40 MiB literal
   limit end that read and its connection; the folder is examined again and the
-  envelopes read without References, so one message cannot stall its folder.
+  envelopes read without References or Content-Type, so one message cannot stall
+  its folder.
   An id that is not one RFC 5322 msg-id is passed over, and a message naming none,
   or listed before Threads were kept,
   stays a Thread of its own until it is listed again. A Thread never spans
@@ -554,6 +566,20 @@ the server in order:
   the UID the server reported for it (COPYUID). A move whose new UID is unknown offers no
   Undo after it is applied.
 
+The store can also make one change to several IMAP messages at once
+([#3498](https://github.com/unwired-dev/product/issues/3498)), as Gmail's and Microsoft's
+can ([Organizing mail](gmail-inbox.md#organizing-mail)), for the bulk selection of
+[#849](https://github.com/unwired-dev/product/issues/849); no host offers it yet. Each
+message's change is its own saved change, sent in the order given behind the connection's
+earlier ones, so a refusal settles only that message. One notice names the change and every
+message. Its one **Undo** withdraws the moves the server has not received and moves every
+other message back from the UID the server reported, as one change with no **Undo** of its
+own; after Not Spam it moves them back to Spam. Undo is offered only while each move can
+still be withdrawn or reversed, as for one message.
+A selection that also lists other connections' mail asks this store for its own part
+([#3514](https://github.com/unwired-dev/product/issues/3514); see
+[Organizing mail](gmail-inbox.md#organizing-mail)).
+
 Read state and the star are kept in the cache once applied; a moved message leaves its
 folder's cache, and a cached destination folder is read again so a message moved back shows
 there. A cache saved before the star was kept shows no star until the next synchronization
@@ -679,7 +705,8 @@ Message-ID and appends the message in the same session only when no copy is ther
 Every metadata read (envelopes, flags, sizes, the history page and the prefetch
 preflight) receives at most one FETCH reply per message it names, or 200 for a
 UID-range read, counting unsolicited replies, and no streamed section except the
-preflight's header fields, at most 256 KiB per reply across its sections and per
+envelope read's References and Content-Type fields and the preflight's header
+fields, at most 256 KiB per reply across its sections and per
 named message in all. SwiftMail
 checks each reply and each section's declared size before keeping it; a server that
 sends more fails the read as too large and loses that connection, without waiting for
@@ -713,7 +740,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter swi
 ```
 
 The shared organizing tests (`test/imap-organize.test.ts`) cover role mapping and
-capability limits, read state, archive with Undo, an outage across relaunch, unknown
+capability limits, read state, archive with Undo, changes made to several messages at
+once with their one notice and Undo, an outage across relaunch, unknown
 move outcomes, durable COPY continuation, concurrent removals, a new UIDVALIDITY,
 changed roles, a removed destination, settled folder views, search scope and limits,
 and IDLE interruption and recovery. The shared tests use a controlled provider fixture

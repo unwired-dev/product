@@ -77,19 +77,22 @@ const uidNextOf = (command) =>
   Object.entries(uidNexts).find(([folder]) => command.includes(folder))?.[1] ??
   12;
 const operations = new Set();
-// The controlled message's References field, folded over two lines. UID 15's is declared past the
-// read's MIME header budget and UID 16's past the session's literal limit; each must refuse the
+// The controlled message's References field, folded over two lines, and its Content-Type: the
+// controlled message is `multipart/mixed` and UID 12 plain text. UID 15's fields are declared past
+// the read's MIME header budget and UID 16's past the session's literal limit; each must refuse the
 // read before its bytes.
-const references =
-  'References: <root@example.invalid>\r\n <parent@example.invalid>\r\n\r\n';
+const listedFields = (uid) =>
+  `References: <root@example.invalid>\r\n <parent@example.invalid>\r\nContent-Type: ${uid === 12 ? 'text/plain; charset=utf-8' : 'Multipart/Mixed;\r\n boundary="mixed"'}\r\n\r\n`;
 const oversizedReferences = { 15: 256 * 1024 + 1, 16: 40 * 1024 * 1024 + 1 };
 const referencesOf = (uid) => {
   const oversized = oversizedReferences[uid];
+  const section = 'BODY[HEADER.FIELDS (References Content-Type)]';
   if (oversized === undefined) {
-    return `BODY[HEADER.FIELDS (References)] {${references.length}}\r\n${references}`;
+    const fields = listedFields(uid);
+    return `${section} {${fields.length}}\r\n${fields}`;
   }
   operations.add(`oversized-references-${uid}`);
-  return `BODY[HEADER.FIELDS (References)] {${oversized}}\r\n`;
+  return `${section} {${oversized}}\r\n`;
 };
 // The message a metadata FETCH names: UID 12, 15, 16 or the controlled message.
 const namedUid = (command) =>
@@ -109,7 +112,9 @@ const metadataFields = (command, uid) => [
       ]
     : []),
   // SwiftMail quotes the field name.
-  ...(/BODY\.PEEK\[HEADER\.FIELDS \("?REFERENCES"?\)\]/iu.test(command)
+  ...(/BODY\.PEEK\[HEADER\.FIELDS \("?REFERENCES"? "?CONTENT-TYPE"?\)\]/iu.test(
+    command,
+  )
     ? [referencesOf(uid)]
     : []),
 ];
@@ -430,7 +435,7 @@ const answerFetch = (socket, session, { tag, command }) => {
   );
   assert.ok(!command.includes('BODY['), 'Body reads must use PEEK');
   const section =
-    /BODY\.PEEK\[(?<fields>HEADER\.FIELDS \([^)]*CONTENT-TYPE[^)]*\))\]/iu.exec(
+    /BODY\.PEEK\[(?<fields>HEADER\.FIELDS \([^)]*CONTENT-DISPOSITION[^)]*\))\]/iu.exec(
       command,
     )?.groups?.fields;
   if (section !== undefined) {

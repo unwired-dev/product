@@ -58,8 +58,9 @@ recommendation and the decision it supports. Facts link to their evidence;
   ([#2884](https://github.com/unwired-dev/product/issues/2884) restores them), had
   no Slash Command Menu (iPhone and iPad have it since
   [#2952](https://github.com/unwired-dev/product/issues/2952), Mac since
-  [#3010](https://github.com/unwired-dev/product/issues/3010)), shows Inline Images at thumbnail size
-  ([#2786](https://github.com/unwired-dev/product/issues/2786)), and adds Tiptap's
+  [#3010](https://github.com/unwired-dev/product/issues/3010)), showed Inline Images at thumbnail size
+  (at their display width since [#3469](https://github.com/unwired-dev/product/issues/3469);
+  [#2786](https://github.com/unwired-dev/product/issues/2786) adds the caption and handles), and adds Tiptap's
   extra keyboard shortcuts and **Attach Instead** and **Show Inline**.
 - **Licensing.** Tiptap, ProseMirror and esbuild are MIT and need no paid service
   or licence key; MIT requires their copyright and licence notices in distributed
@@ -203,7 +204,9 @@ the body from the document, and editor HTML is never sent.
    [#3010](https://github.com/unwired-dev/product/issues/3010), whose Insert and
    Writing tools wait on the Mac composer having them
    ([#2791](https://github.com/unwired-dev/product/issues/2791)). **Outdent** and
-   **Indent** are met by [#3261](https://github.com/unwired-dev/product/issues/3261);
+   **Indent** are met by [#3261](https://github.com/unwired-dev/product/issues/3261),
+   and the Body Recipient Shortcut on Mac by
+   [#3451](https://github.com/unwired-dev/product/issues/3451);
    startup and physical devices remain. Typing and formatting feedback in Mac
    `Testing` builds is measured by
    [#2962](https://github.com/unwired-dev/product/issues/2962): the page's p95

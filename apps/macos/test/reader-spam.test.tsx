@@ -175,14 +175,14 @@ describe('moving to Spam from the Mac reader', () => {
       rest: ['Message Zoom…'],
     },
   ])(
-    'lists Move to Spam first in More for $provider, and Not Spam in Spam',
+    'lists Move to Spam first after Print… in More for $provider, and Not Spam in Spam',
     async ({ mailbox, rest }) => {
       expect.hasAssertions();
       const first = await mailbox();
       const open = await reader(first, first.inboxMessage);
       await open.more();
-      expect(titles()).toStrictEqual(['Move to Spam', ...rest]);
-      expect(menuItems()[0]).toMatchObject({ symbol: 'xmark.bin' });
+      expect(titles()).toStrictEqual(['Print…', 'Move to Spam', ...rest]);
+      expect(menuItems()[1]).toMatchObject({ symbol: 'xmark.bin' });
       expect(screen.queryByRole('button', { name: 'Move to Spam' })).toBeNull();
       await chooseMenuItem('Move to Spam');
       await waitFor(() => {
@@ -204,7 +204,7 @@ describe('moving to Spam from the Mac reader', () => {
       });
       const spam = await reader(second, second.spam, second.folder);
       await spam.more();
-      expect(titles()).toStrictEqual(['Not Spam', ...rest]);
+      expect(titles()).toStrictEqual(['Print…', 'Not Spam', ...rest]);
       expect(
         screen.queryByRole('button', { name: 'Move to Inbox' }),
       ).toBeNull();
@@ -287,7 +287,7 @@ describe('moving to Spam from the Mac reader', () => {
     const mailbox = await imapMailbox([]);
     const { app, more } = await reader(mailbox, mailbox.inboxMessage);
     await more();
-    expect(titles()).toStrictEqual(['Message Zoom…']);
+    expect(titles()).toStrictEqual(['Print…', 'Message Zoom…']);
     await dismissMenu();
     await app.unmount();
   });

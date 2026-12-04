@@ -585,6 +585,23 @@ its one **Undo** returns each to where it was, keeping the labels each had befor
 change with no **Undo** of its own; after Not Spam it moves them back to Spam (Junk Email
 at Microsoft). A batch that could not be saved reports its size like other unsaved changes.
 
+A selection may span Mailbox Connections, as All Inboxes lists them
+([#3514](https://github.com/unwired-dev/product/issues/3514), mail-core
+`@private-email/mail-core/bulk-selection`; no host offers it yet). It offers **Archive** and
+**Delete** only when every selected message offers that change at its own connection (Gmail,
+Microsoft or [IMAP](imap-mailboxes.md#organizing)), **Mark as Read** when some selected
+message is unread and every selected unread message offers it, changing only those, and when none
+is unread, **Mark as Unread** if every selected message offers it. Making the
+change groups the selected messages by connection, in list order, and asks each connection's
+store once for its own, as above; the connections do not wait for each other: one that cannot
+make its part leaves the others' made. While every connection's latest notice is still the one its
+part produced, the selection reports one outcome, the change and how many messages it changed,
+with one **Undo** when every part offers one; that Undo undoes each part, and does nothing while
+an IMAP move still has to learn where the server put it or while a Gmail or Microsoft connection
+has only its saved Inbox open; a connection whose latest notice changed meanwhile keeps that
+change. Once a connection reports something else, such as a refusal, a later change or its Undo,
+each connection reports its own outcome again, even when it later repeats the same change.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the
@@ -1526,6 +1543,12 @@ Nothing was changed.** on iPad, with "the mail server" for IMAP:
 - **Gmail needs your permission again to download this message.**
 - **This message is no longer in Gmail.** This one has no **Try Again**.
 - Locked or unreadable storage shows the storage message, as the Inbox does.
+- **This message didn’t open. Your saved mail has been kept. Choose Try Again to
+  open it again.** This one also replaces a body that fails while it is drawn,
+  on every host and for IMAP too, leaving the header and a Thread's other
+  messages in place. The failure goes to opt-in
+  [error reporting](telemetry.md), and **Try Again** draws the body again
+  ([#3475](https://github.com/unwired-dev/product/issues/3475)).
 
 Packaged keyboard, VoiceOver, native WebKit isolation and real Gmail qualification
 remain required under the protected checks below. The earlier structured-text
@@ -1658,11 +1681,20 @@ attachment descriptors.
 
 A Message Row draws `paperclip` in secondary text colour before its time when the
 message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
-row's label. Only [Microsoft rows](microsoft-mail.md#reading-the-inbox) know this
-yet: Gmail's metadata listing names no parts
-([#3479](https://github.com/unwired-dev/product/issues/3479)) and IMAP summaries come
-later ([#2646](https://github.com/unwired-dev/product/issues/2646)), so their rows show
-none.
+row's label. [Microsoft rows](microsoft-mail.md#reading-the-inbox) take this from
+Graph, and [IMAP rows](imap-mailboxes.md) from the same `Content-Type` rule as Gmail's.
+
+Gmail's metadata reads name no parts, so a Gmail row takes the sign from the message's
+top-level `Content-Type` header instead, which listing, history, search and Thread
+reads ask for beside the envelope headers, with no further request
+([#3479](https://github.com/unwired-dev/product/issues/3479)). A `multipart/mixed`
+message shows the paperclip. The rule is approximate. A message that sends inline
+images as `multipart/mixed` (as Apple Mail does) shows one, as does a mailing-list
+footer that wraps the message, and an invitation's `.ics` part. An attachment inside
+another container, such as `multipart/related` or `multipart/signed`, or a message
+that is a single file, shows none. The reader lists the exact attachments once the
+message is open. A row saved before the indicator shows none until Gmail lists the
+message again.
 
 - **Listing.** The list comes from the message structure Gmail returns with the
   body and is kept with the encrypted body, so it also shows offline. A body cached
@@ -1838,7 +1870,14 @@ including while locked or unreadable storage hides the pause
 ([#2745](https://github.com/unwired-dev/product/issues/2745)). The mailbox keeps the
 access this process verified, so changes made meanwhile are still saved, and a
 mailbox this process has not verified opens its saved Inbox from its cache; the
-automatic attempt at that time verifies it again. While any Gmail mailbox
+automatic attempt at that time verifies it again. Gmail's time also outlasts the
+Inbox closing, as when the Product Sign-In cannot be confirmed: a **Try Again**
+that succeeds before it verifies the other connections only, and the connection's
+Inbox reopens from its cache, still paused until that time, or verifies at once if
+the time passed meanwhile
+([#2748](https://github.com/unwired-dev/product/issues/2748)). The time stays only
+with that connection as added: removing it, or authorization it needs again, ends
+the pause. While any Gmail mailbox
 is paused, full registration verification also skips push watch renewal, which
 asks Gmail, for every connection. Otherwise activation verifies
 the saved grant, as it does for every connection, and the same usage limit on
@@ -1854,8 +1893,8 @@ synchronizes too. If that verification meets the limit again, the pause ends and
 saved Inbox stays open until a later verification: an activation, a pull, **Try
 Again** or the app's periodic check. The
 Inbox counts the day's limits for the status text. A completed synchronization ends
-the wait sequence; a refused grant, closing the Inbox or removing the mailbox ends
-the pause.
+the wait sequence; a refused grant or removing the mailbox ends the pause, and
+closing the Inbox ends a wait without a time Gmail named.
 
 Locked or unreadable storage hides the cached mail, as the
 [preview Inbox](private-inbox-storage.md#failure-behavior) does, and offers

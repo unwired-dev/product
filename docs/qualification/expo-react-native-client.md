@@ -11,6 +11,36 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPhone and iPad list indent journey in Light and Dark, 2026-12-04
+
+[#2782](https://github.com/unwired-dev/product/issues/2782) runs
+`testListIndent` to the end, a follow-up of
+[#1679](https://github.com/unwired-dev/product/issues/1679). It used a
+`registration-declined` Release Simulator build of `707542d68` (Xcode 27.2
+`27B52`, iOS 27 runtime, host load 11–59) on iPhone 18 Pro and iPad Pro
+11-inch (M5). The journey passed once in each appearance on each device, in
+96–104 s. Each run ends on the three-level list ("Pilot", "Start", "Seats")
+with **Indent** unavailable at the deepest level. The iPad run also captures
+that list in landscape, the orientation the approved iPad frames show, and
+checks that Indent is still unavailable there. The captures are in the pull
+request beside the approved frames.
+
+## iPhone and iPad `mailto:` links, 2026-12-04
+
+[#3493](https://github.com/unwired-dev/product/issues/3493), a slice of
+[#1944](https://github.com/unwired-dev/product/issues/1944), adds the `testMailLink`
+journey. It ran at `a6bbb6581` on a `registration-declined` Release Simulator build with
+Xcode 27.2 (`27B52`) and macOS 27.2.1, on iPhone 18 Pro and iPad Pro 11-inch (M5) in Dark,
+one device at a time. Both passed on the first attempt (56 s and 64 s), at a 1-minute host
+load of 9–76.
+
+- A `mailto:` link opened while the app runs starts a New Message holding its To, Cc and
+  Subject, and ignores `from`.
+- After **Close** and **Save Draft**, the app quits, and a second link cold-launches it into
+  a New Message holding that link.
+- Not covered natively: choosing Unwired Mail as the default email app, which needs Apple's
+  mail-client entitlement (#1944). Account changes while a link waits are covered by Jest.
+
 ## Mac Gmail Labels with a Gmail test account, 2026-11-27
 
 [#2796](https://github.com/unwired-dev/product/issues/2796), the last slice of

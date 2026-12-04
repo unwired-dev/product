@@ -648,6 +648,8 @@ describe('iPad reader', () => {
             name: 'Open Command Palette',
           }),
         ).toBe(commands);
+        // It ends in the ⌘K key cap that Command-K backs (#2670).
+        expect(within(commands).getByText('⌘K')).toBeVisible();
         await fireEvent.press(commands);
         const palette = within(screen.getByTestId('command-palette'));
         expect(
@@ -800,19 +802,21 @@ describe('iPad reader', () => {
     ).queryAllByTestId('command-palette');
 
   // The compact window's composer sheet owns the downward swipe; its Command input ends the From
-  // row as the command symbol alone (#2133).
+  // row as the command symbol and the ⌘K key cap (#2133, #2670).
   it.each([
-    { sheet: false, labels: 1, palettes: 0 },
-    { sheet: true, labels: 0, palettes: 1 },
+    { sheet: false, labels: 1, keys: 0, palettes: 0 },
+    { sheet: true, labels: 0, keys: 1, palettes: 1 },
   ])(
-    'offers one Command input in a compact composer, symbol-only in the sheet (sheet=$sheet)',
-    async ({ sheet, labels, palettes }) => {
+    'offers one Command input in a compact composer, symbol and key cap in the sheet (sheet=$sheet)',
+    async ({ sheet, labels, keys, palettes }) => {
       expect.hasAssertions();
       await replyFromReader(sheet);
       expect(screen.queryAllByText('Commands')).toHaveLength(labels);
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Open Command Palette' }),
-      );
+      const input = screen.getByRole('button', {
+        name: 'Open Command Palette',
+      });
+      expect(within(input).queryAllByText('⌘K')).toHaveLength(keys);
+      await fireEvent.press(input);
       // A sheet covers the window, so the palette its input opens shows over the sheet itself.
       expect(palettesInComposer()).toHaveLength(palettes);
       // Closing the composer leaves no palette open behind it.

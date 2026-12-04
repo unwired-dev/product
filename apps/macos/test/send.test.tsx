@@ -166,6 +166,16 @@ function App({
   );
 }
 
+// The native window host, which guards closing, as `host`.
+const windowHostWith = (host: TurboModule) => {
+  const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
+  return jest
+    .spyOn(TurboModuleRegistry, 'get')
+    .mockImplementation((name) =>
+      name === 'UnwiredCommands' ? host : get(name),
+    );
+};
+
 // Only the native menu boundary is substituted, so a menu item's event reaches the window.
 const menuHost = () => {
   const ignore = () => undefined;
@@ -175,12 +185,7 @@ const menuHost = () => {
     guardClose: ignore,
     setComposerIndents: ignore,
   };
-  const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
-  return jest
-    .spyOn(TurboModuleRegistry, 'get')
-    .mockImplementation((name) =>
-      name === 'UnwiredCommands' ? menu : get(name),
-    );
+  return windowHostWith(menu);
 };
 
 const press = async (name: string) => {
@@ -971,6 +976,69 @@ describe('sending a Draft', () => {
       expect(raw).not.toContain('tour.mov');
       expect(raw).not.toContain('keys.pkpass');
     } finally {
+      sender.storage.release();
+      sender.outbox.dispose();
+    }
+  });
+
+  it('lets Quit go on when a Send made during its question sends the Draft (#3452)', async () => {
+    expect.hasAssertions();
+    const sender = device();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        guardClose: () => void;
+        setComposerIndents: () => void;
+        finishClose: ReturnType<typeof jest.fn>;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      guardClose: () => undefined,
+      setComposerIndents: () => undefined,
+      finishClose: jest.fn(),
+    };
+    const modules = windowHostWith(host);
+    try {
+      await act(async () => {
+        await sender.mailboxes.load();
+      });
+      await render(<App sender={sender} />);
+      await compose('Lease');
+      sender.storage.pickNext('files', [
+        { name: 'tour.mov', type: 'video/quicktime', oversized: 'true' },
+      ]);
+      await press('Attach Files…');
+      await screen.findByLabelText(
+        'tour.mov, Not added: too large for Drafts on this device',
+      );
+      // Send asks about the file that was not added; Quit then asks to save the Draft.
+      await press('Send');
+      await act(async () => {
+        DeviceEventEmitter.emit('windowShouldClose', {
+          window: 'inbox-window-composer',
+          quitting: true,
+        });
+      });
+      expect(sheetsShown().map(({ title }) => title)).toStrictEqual([
+        'Send without 1 attachment?',
+        'Do you want to save this message as a draft?',
+      ]);
+      await act(async () => {
+        chooseSheetButton('Send Without It');
+      });
+      await waitFor(() => {
+        expect(host.finishClose).toHaveBeenCalledWith(
+          'inbox-window-composer',
+          true,
+        );
+      });
+      expect(screen.queryByLabelText('Subject')).toBeNull();
+      expect(sheetsShown()).toStrictEqual([]);
+      await later(sender, 10_000);
+      expect(sender.gmail.sends).toHaveLength(1);
+    } finally {
+      modules.mockRestore();
       sender.storage.release();
       sender.outbox.dispose();
     }

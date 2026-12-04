@@ -164,9 +164,15 @@ export type OutboxNotices = Readonly<
 >;
 export const noOutboxNotices: OutboxNotices = { failed: [], unknown: [] };
 
+// One send of an Outbox message: a message sent again is another send.
+export const outboxSend = ({
+  id,
+  sendAt,
+}: Pick<OutboxEntry, 'id' | 'sendAt'>) => `${id}:${sendAt}`;
+
 // Where each send of the Outbox stands, by send, to compare with the next Outbox.
 export const outboxStanding = (outbox: readonly OutboxSnapshotEntry[]) =>
-  new Map(outbox.map((entry) => [`${entry.id}:${entry.sendAt}`, entry.state]));
+  new Map(outbox.map((entry) => [outboxSend(entry), entry.state]));
 
 // The notices once the Outbox stands as `now` after `before`. A send seen reaching an outcome joins
 // its notice; one first seen there, as when the list opens, joins none. A notice keeps the sends
