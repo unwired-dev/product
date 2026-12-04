@@ -1229,6 +1229,15 @@ with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with 
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
 
+`testMailLink` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
+It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`
+while the app runs: the composer opens holding its To, Cc and Subject, and not its `from`.
+After Close saves that Draft, it terminates the app and opens another link, which launches
+the app into its New Message. The captures "Mail link New Message" and "Mail link New Message
+after a cold launch" are kept. Choosing the app in system defaults needs Apple's mail-client
+entitlement and is not covered ([#1944](https://github.com/unwired-dev/product/issues/1944)).
+
 `testEditFavorites` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testEditFavorites`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
 ([#2611](https://github.com/unwired-dev/product/issues/2611)). It connects the synthetic Gmail
@@ -1490,8 +1499,10 @@ Each Command Palette command is typed and run with Return: Account opens Setting
 Inbox, from the palette Command-K opens over Settings, leaves it, and Search Mail focuses search. It types a query into search,
 then selects, cuts and pastes it back with Command-A, Command-X and Command-V,
 and Return submits it. On iPad each audit permits the Mailboxes sidebar's
-SwiftUI Edit button to fail Dynamic Type
-([#2769](https://github.com/unwired-dev/product/issues/2769)), and its Mailboxes
+SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
+grows with the text size: after the Mailboxes audit the journey relaunches at the largest
+accessibility size, checks that the button is more than two and a half times as tall and still
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
 audit permits the unlabeled message-list-row view that some runs report
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast

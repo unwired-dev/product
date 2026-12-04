@@ -80,7 +80,10 @@ if (
 const config: ExpoConfig = {
   name: 'Unwired Mail',
   slug: 'unwired-mail',
-  scheme: googleClientID ? ['unwired-mail', googleScheme] : 'unwired-mail',
+  // `mailto` opens a New Message (#1944).
+  scheme: googleClientID
+    ? ['unwired-mail', googleScheme, 'mailto']
+    : ['unwired-mail', 'mailto'],
   version: manifest.version,
   platforms: ['ios'],
   userInterfaceStyle: 'automatic',

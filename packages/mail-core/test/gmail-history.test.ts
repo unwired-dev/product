@@ -217,7 +217,7 @@ const holdingPrefetch = (gmail: Gmail, status = 200) => {
       if (
         query.some(
           ([name, value]) =>
-            name === 'metadataHeaders' && value === 'Content-Type',
+            name === 'metadataHeaders' && value === 'Content-Disposition',
         )
       ) {
         reached.resolve(undefined);
