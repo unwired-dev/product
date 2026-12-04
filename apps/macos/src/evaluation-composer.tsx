@@ -20,6 +20,7 @@ import type { TranslationLanguage } from '@private-email/mail-core/translation';
 import {
   commandScript,
   decodeMessage,
+  frozenPage,
   knownAssets,
   linkAt,
 } from '@private-email/draft-editor/messages';
@@ -295,7 +296,12 @@ function EvaluationEditor({
   const [sending, setSending] = useState(false);
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
-  const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
+  // Answers the running freeze with the request a frozen report names, or false.
+  const paused = useRef<((reply: number | false) => void) | undefined>(
+    undefined,
+  );
+  // fallow-ignore-end code-duplication
   const leaving = useRef<((allowed: boolean) => void) | undefined>(undefined);
   // Whether the current finishing operation opened its question rather than failing.
   const asked = useRef(false);
@@ -390,18 +396,22 @@ function EvaluationEditor({
       view.current?.injectJavaScript(commandScript(command));
     }
   }, []);
-  // An edit in this editor only; the store learns of it on Save or Send.
-  const change = (next: Draft) => {
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this edit.
+  // An edit in this editor only; the store learns of it on Save or Send. The body a frozen report
+  // carries, even one that arrives late, leaves a failed finish's notice in place.
+  // fallow-ignore-next-line complexity -- The lifecycle and composer suites cover each branch.
+  const change = (next: Draft, frozen = false) => {
     if (busy.current && paused.current === undefined) {
       return;
     }
     authored.current = next;
     setDraft(next);
-    if (!busy.current) {
+    if (!busy.current && !frozen) {
       setClosing(undefined);
       setRefused(undefined);
     }
   };
+  // fallow-ignore-end code-duplication
   // Every asset this editor gave its page, as native code last settled it. The page reports only
   // these, and Undo in the page can restore any of them.
   const initialImages = imagesOf(textOf(opening.body));
@@ -801,22 +811,24 @@ function EvaluationEditor({
     }
     busy.current = true;
     asked.current = false;
+    // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
     setOpen(undefined);
     setClosing('saving');
     let closed = false;
     try {
       // A WebKit edit may still be queued when a native control is pressed. Freeze the page and
-      // receive its final document before storing or admitting exactly that version.
+      // receive its final document before storing or admitting exactly that version. Without a
+      // view, or without its answer in time, the finish fails and editing resumes.
       const pageReady =
-        pageStopped.current || pageNow.current === undefined
-          ? true
-          : // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
-            await new Promise<boolean>((resolve) => {
-              paused.current = resolve;
-              run({ type: 'editable', editable: false });
-            });
+        pageStopped.current ||
+        pageNow.current === undefined ||
+        (view.current !== null &&
+          (await frozenPage((answer) => {
+            paused.current = answer;
+          }, run)));
       paused.current = undefined;
       closed = pageReady && (await finish());
+      // fallow-ignore-end code-duplication
     } catch {
       // An unexpected storage rejection keeps the composer open and retryable too.
     }
@@ -1267,6 +1279,7 @@ function EvaluationEditor({
                 if (!mounted.current || pageStopped.current) {
                   return;
                 }
+                // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this report handling.
                 const message = decodeMessage(nativeEvent.data);
                 // In `Testing` builds, the typing probe's notes are the page's only other messages.
                 if (message === undefined) {
@@ -1286,6 +1299,7 @@ function EvaluationEditor({
                   attachments: attached = [],
                   type: _,
                   frozen,
+                  request: freeze,
                   ...next
                 } = message;
                 const flushed =
@@ -1295,8 +1309,8 @@ function EvaluationEditor({
                 pageNow.current = next;
                 setPageState(next);
                 if (reported === undefined || flushed) {
-                  if (frozen) {
-                    paused.current?.(true);
+                  if (freeze !== undefined) {
+                    paused.current?.(freeze);
                   }
                   return;
                 }
@@ -1309,14 +1323,17 @@ function EvaluationEditor({
                   document: reported,
                   attachments: attached,
                 });
-                change({
-                  ...previous,
-                  body,
-                  ...(attachments.length === 0 &&
-                  previous.attachments === undefined
-                    ? {}
-                    : { attachments }),
-                });
+                change(
+                  {
+                    ...previous,
+                    body,
+                    ...(attachments.length === 0 &&
+                    previous.attachments === undefined
+                      ? {}
+                      : { attachments }),
+                  },
+                  frozen,
+                );
                 reportedEdit(
                   next.replaced,
                   { body: textOf(previous.body), selection: was },
@@ -1324,9 +1341,10 @@ function EvaluationEditor({
                 );
                 afterSlash(next.replaced);
                 afterTemplate(next.replaced);
-                if (frozen) {
-                  paused.current?.(true);
+                if (freeze !== undefined) {
+                  paused.current?.(freeze);
                 }
+                // fallow-ignore-end code-duplication
               }}
               // Only the page itself loads; every navigation it could start is cancelled.
               onShouldStartLoadWithRequest={({ url, navigationType }) =>

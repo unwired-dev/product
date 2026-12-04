@@ -115,6 +115,7 @@ import {
   OutboxRow,
   forgetRetired,
   useOutboxActions,
+  useOutboxNotice,
   useOutboxView,
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
@@ -1195,6 +1196,10 @@ export function Inbox({
     canCompose: onCompose !== undefined,
     searching,
   });
+  const outboxNotice = useOutboxNotice({
+    canCompose: onCompose !== undefined,
+    listed: outboxView !== undefined,
+  });
   const sections = inboxSections({
     drafts: profileDrafts({ drafts, outbox: [], account, profile }).drafts,
     outbox: outboxView,
@@ -1769,6 +1774,7 @@ export function Inbox({
             notice={
               <>
                 {outboxActions.toast}
+                {outboxNotice}
                 {searchedMailboxes.map((mailbox) => (
                   <MailboxScope
                     key={mailbox.id}

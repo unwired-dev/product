@@ -5,7 +5,6 @@ import type {
   TableDocument,
 } from '@private-email/mail-core/semantic-document';
 
-import { commandScript } from '@private-email/draft-editor/messages';
 import { AssetSchema } from '@private-email/mail-core/semantic-document';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
@@ -13,6 +12,7 @@ import * as Schema from 'effect/Schema';
 import { chooseSheetButton } from './native-alert.ts';
 import { injectedScripts } from './webview.tsx';
 
+// fallow-ignore-start code-duplication -- Each host keeps its own simulated page; iPhone and iPad repeat it.
 // The command the host last sent its page.
 export const lastCommand = () => injectedScripts.at(-1);
 
@@ -28,28 +28,34 @@ const SentSchema = Schema.fromJsonString(
     images: Assets,
     attachments: Assets,
     previews: Previews,
+    request: Schema.optionalKey(Schema.Finite),
   }),
 );
-export const lastSent = () => {
+const sentOf = (script = '') => {
   const [, json] =
-    /^globalThis\.draftCommand\?\.\((?<json>.*)\); true;$/su.exec(
-      lastCommand() ?? '',
-    ) ?? [];
+    /^globalThis\.draftCommand\?\.\((?<json>.*)\); true;$/su.exec(script) ?? [];
   return json === undefined ? undefined : Schema.decodeSync(SentSchema)(json);
 };
+export const lastSent = () => sentOf(lastCommand());
+
+// The latest numbered freeze the host sent its page, which the page names when it reports frozen.
+export const lastFreeze = () =>
+  injectedScripts.flatMap((script) => sentOf(script)?.request ?? []).at(-1);
+
 // The assets the host last asked the page to add.
 export const lastAdded = () => {
   const sent = lastSent();
   ok(sent?.type === 'add', 'Expected the page to add assets');
   return { images: sent.images ?? [], attachments: sent.attachments ?? [] };
 };
+// fallow-ignore-end code-duplication
 
 // Each open page's body revision, which only grows until the page closes.
 const revisions = new WeakMap<object, number>();
 
 // The native WebView boundary acknowledges a finishing command after queued edits.
 const acknowledgeFinish = async () => {
-  if (lastCommand() !== commandScript({ type: 'editable', editable: false })) {
+  if (lastSent()?.request === undefined) {
     return;
   }
   const page = screen.queryByTestId('message-webview', {
@@ -80,6 +86,7 @@ export const answer = async (title: string, flush = true) => {
   }
 };
 
+// fallow-ignore-start code-duplication -- Each host keeps its own simulated page; iPhone and iPad repeat it.
 // The packaged page, as the host sees it: after each edit or selection change it reports its
 // state, with the whole body after an edit. `revision` counts its body edits.
 export function simulatedPage(
@@ -90,6 +97,8 @@ export function simulatedPage(
       // An earlier revision, for a report WebKit delivers late.
       revision?: number;
       frozen?: boolean;
+      // The freeze the frozen report answers; the latest one unless given.
+      request?: number;
       document?: TableDocument;
       attachments?: readonly Asset[];
       selection?: Readonly<{ start: number; end: number }>;
@@ -122,6 +131,7 @@ export function simulatedPage(
             undo: revision > 0,
             redo: false,
             indents: { outdent: false, indent: false },
+            request: state.frozen === true ? lastFreeze() : undefined,
             ...state,
           }),
         },
@@ -135,3 +145,4 @@ export function simulatedPage(
     revision: () => revisions.get(target()) ?? 0,
   };
 }
+// fallow-ignore-end code-duplication

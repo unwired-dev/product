@@ -1249,6 +1249,9 @@ sources, including plain HTTP and internationalized host names, stay placeholder
   visible range or one viewport above or below it. Queued work rechecks current
   eligibility before starting. A document taller than the 20,000-point view scrolls inside it, and only
   images inside the view count, and scrolling inside it brings later images near.
+  A width change or a Fit Wide Messages change replaces the view and withdraws
+  its images; the replacement brings its own near, and the old view's late
+  scrolls are ignored.
 - **Requests** run six at a time per message and twelve across the account. Native
   code owns the isolated HTTPS fetch outside WebKit, with no cookies, credentials,
   referrer, user agent or shared session. Any literal or resolved answer that is
@@ -1652,6 +1655,14 @@ response required to open a body. Every Gmail Inbox response, including an attac
 download, is refused once it exceeds 40 MiB while it is received, separately from the
 25 MiB attachment download limit below. The encrypted body cache retains only
 attachment descriptors.
+
+A Message Row draws `paperclip` in secondary text colour before its time when the
+message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
+row's label. Only [Microsoft rows](microsoft-mail.md#reading-the-inbox) know this
+yet: Gmail's metadata listing names no parts
+([#3479](https://github.com/unwired-dev/product/issues/3479)) and IMAP summaries come
+later ([#2646](https://github.com/unwired-dev/product/issues/2646)), so their rows show
+none.
 
 - **Listing.** The list comes from the message structure Gmail returns with the
   body and is kept with the encrypted body, so it also shows offline. A body cached

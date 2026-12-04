@@ -505,6 +505,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredUndo" object:NSApp.keyWindow.identifier];
 }
 
+// Reply (R), Reply All (Shift-R) and Forward (F) respond to the key Inbox window's open message, as
+// its reader toolbar buttons do; its JavaScript listens for the window.
+- (void)respond:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRespond" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
+}
+
 // Whether the window's focus takes typing: a text field, text view or web view (a formatted message
 // body or the Draft editor page). It keeps the keys a menu item without a modifier would take.
 static BOOL UnwiredTypingFocus(NSWindow *window)
@@ -534,6 +542,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     NSWindow *window = NSApp.keyWindow;
     return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
         window.sheetParent == nil && window.attachedSheet == nil;
+  }
+  // Reply, Reply All and Forward are offered in an Inbox window with no open sheet, outside typing.
+  if (item.action == @selector(respond:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil && !UnwiredTypingFocus(window);
   }
   if (item.action == @selector(increaseIndent:) || item.action == @selector(decreaseIndent:)) {
     return UnwiredComposerIndents(UnwiredFocusedComposerBody(), item.action == @selector(increaseIndent:));
@@ -778,6 +792,17 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSMenuItem *newItem = [file addItemWithTitle:UnwiredNativeText(@"newWindow") action:@selector(newWindow:) keyEquivalent:@"n"];
   newItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   newItem.target = self;
+  // Reply (R), Reply All (Shift-R) and Forward (F) are hidden: the approved menu frames draw none,
+  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. Without a modifier they are
+  // offered only outside typing: see validateMenuItem:.
+  for (NSArray<NSString *> *response in @[@[@"reply", @"r"], @[@"replyAll", @"R"], @[@"forward", @"f"]]) {
+    NSMenuItem *item = [file addItemWithTitle:UnwiredNativeText(response[0]) action:@selector(respond:) keyEquivalent:response[1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = self;
+    item.representedObject = response[0];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
+  }
   [file addItemWithTitle:UnwiredNativeText(@"closeWindow") action:@selector(performClose:) keyEquivalent:@"w"];
   // Send (Command-Return) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts
   // sheet (a later #849 slice) lists it.
