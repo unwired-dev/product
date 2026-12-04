@@ -1,21 +1,23 @@
+import type { SelectedRow } from '@private-email/mail-core/bulk-selection';
+import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
+import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
+
 import { english } from '@private-email/localization';
-
-import type { SelectedRow } from '../src/bulk-selection.ts';
-import type { ImapInboxState } from '../src/imap-inbox.ts';
-import type { GmailInboxState } from '../src/inbox-store.ts';
-
 import {
   organizeSelection,
   selectionOffers,
   selectionOutcome,
-} from '../src/bulk-selection.ts';
-import { gmailAction, quickActions } from '../src/gmail-actions.ts';
-import { imapQuickActions } from '../src/imap-actions.ts';
-import { createImapInbox } from '../src/imap-inbox.ts';
-import { createInboxStore } from '../src/inbox-store.ts';
-import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
-import { createSyntheticGraph } from '../src/testing/graph-mailbox.ts';
-import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+} from '@private-email/mail-core/bulk-selection';
+import {
+  gmailAction,
+  quickActions,
+} from '@private-email/mail-core/gmail-actions';
+import { imapQuickActions } from '@private-email/mail-core/imap-actions';
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
 type Store = ReturnType<typeof createInboxStore>;
 type Imap = ReturnType<typeof createImapInbox>;
