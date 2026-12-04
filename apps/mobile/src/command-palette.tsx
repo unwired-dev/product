@@ -76,6 +76,9 @@ const PaletteContext = createContext<
     // Offers a visible iPad command input to Command-K until the returned function is called; the
     // latest shown is the one the key opens the palette from, `place` passing where it sits now.
     showInput: (place: (open: (from?: Anchor) => void) => void) => () => void;
+    // Hands Command-K to a page with a palette of its own, such as Settings over the Inbox, until
+    // the returned function is called; the latest shown takes the key, whichever view has focus.
+    showPage: (key: () => void) => () => void;
   }>
 >({
   registry: createCommandRegistry(),
@@ -85,6 +88,7 @@ const PaletteContext = createContext<
   close: () => undefined,
   showSheet: () => () => undefined,
   showInput: () => () => undefined,
+  showPage: () => () => undefined,
 });
 
 // The palette opened from inside a system sheet, which the sheet shows over its own content.
@@ -330,6 +334,16 @@ const styles = StyleSheet.create({
   },
 });
 
+// Adds to `shown`, which keeps the order items were shown in, until the returned function is called.
+function shower<T>(shown: Set<T>) {
+  return (item: T) => {
+    shown.add(item);
+    return () => {
+      shown.delete(item);
+    };
+  };
+}
+
 // Mounts the palette over its children; every window or root layout has one.
 export function CommandPaletteProvider({
   children,
@@ -338,6 +352,7 @@ export function CommandPaletteProvider({
 }) {
   const registry = useMemo(() => createCommandRegistry(), []);
   const { t } = useLocalization();
+  const { showPage: showOnOuter } = use(PaletteContext);
   const [opened, setOpened] = useState<readonly Command[]>();
   const [anchor, setAnchor] = useState<Anchor>();
   // The palette drops in from the top and fades away; it keeps the last commands while it leaves,
@@ -358,17 +373,15 @@ export function CommandPaletteProvider({
     },
     [],
   );
-  // The visible iPad command inputs, in the order they were shown.
-  const inputs = useRef<Array<(open: (from?: Anchor) => void) => void>>([]);
-  const showInput = useMemo(
-    () => (place: (open: (from?: Anchor) => void) => void) => {
-      inputs.current = [...inputs.current, place];
-      return () => {
-        inputs.current = inputs.current.filter((other) => other !== place);
-      };
-    },
+  // The visible iPad command inputs and the pages with palettes of their own, in the order they
+  // were shown.
+  const inputs = useMemo(
+    () => new Set<(open: (from?: Anchor) => void) => void>(),
     [],
   );
+  const showInput = useMemo(() => shower(inputs), [inputs]);
+  const pages = useMemo(() => new Set<() => void>(), []);
+  const showPage = useMemo(() => shower(pages), [pages]);
   if (opened !== undefined && opened !== shown) {
     setShown(opened);
   }
@@ -412,8 +425,32 @@ export function CommandPaletteProvider({
       },
       showSheet,
       showInput,
+      showPage,
     }),
-    [registry, opened, anchor, inSheet, t, showSheet, showInput],
+    [registry, opened, anchor, inSheet, t, showSheet, showInput, showPage],
+  );
+  // Command-K opens the palette as the visible command input or the header swipe does: a page's
+  // over this one, and the sheet's while a sheet shows one over the window.
+  const key = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    key.current = () => {
+      const page = [...pages].at(-1);
+      const place = [...inputs].at(-1);
+      if (page !== undefined) {
+        page();
+      } else if (sheets.current > 0 || place === undefined) {
+        value.open(undefined, sheets.current > 0);
+      } else {
+        place(value.open);
+      }
+    };
+  });
+  useEffect(
+    () =>
+      showOnOuter(() => {
+        key.current?.();
+      }),
+    [showOnOuter],
   );
   const palette =
     motion.shown && shown !== undefined ? (
@@ -428,18 +465,11 @@ export function CommandPaletteProvider({
   return (
     <PaletteContext value={value}>
       <SheetPaletteContext value={inSheet ? palette : null}>
-        {/* Command-K opens the palette as the visible command input or the header swipe does: the
-            sheet's while a sheet shows one over the window. */}
         <ArrowKeys
           style={styles.fill}
           contentStyle={styles.fill}
           onPalette={() => {
-            const place = inputs.current.at(-1);
-            if (sheets.current > 0 || place === undefined) {
-              value.open(undefined, sheets.current > 0);
-            } else {
-              place(value.open);
-            }
+            key.current?.();
           }}>
           {children}
           {inSheet ? null : palette}
@@ -1117,8 +1147,10 @@ export function CommandInput({
         from();
         return;
       }
+      // An input its column hides, such as the Inbox's behind iPad's Mailboxes at accessibility
+      // sizes, measures no width: the palette then attaches to the top.
       view.measureInWindow((x, y, width) => {
-        from({ x, y, width });
+        from(width > 0 ? { x, y, width } : undefined);
       });
     });
   }, [shown, sheet, bar, showInput]);

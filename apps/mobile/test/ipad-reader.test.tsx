@@ -29,6 +29,7 @@ import {
 import { useState } from 'react';
 import { Dimensions, Modal, Settings, StyleSheet, View } from 'react-native';
 
+import { AccountPage } from '../src/account-page.tsx';
 import {
   CommandPaletteProvider,
   RegisterCommands,
@@ -952,6 +953,24 @@ describe('iPad reader', () => {
       }
     },
   );
+
+  it('hands Command-K to a page with a palette of its own, as Settings has over the Inbox', async () => {
+    expect.hasAssertions();
+    const inbox = jest.fn<undefined, []>();
+    await render(
+      <CommandPaletteProvider>
+        <View testID="covered-inbox" />
+        <AccountPage onInbox={inbox}>{null}</AccountPage>
+      </CommandPaletteProvider>,
+    );
+    // The window's key, which a view in the covered Inbox reaches, opens the page's palette.
+    await commandK(screen.getByTestId('covered-inbox'));
+    expect(
+      screen.getAllByTestId('command-palette', { includeHiddenElements: true }),
+    ).toHaveLength(1);
+    await fireEvent.press(screen.getByRole('button', { name: 'Inbox' }));
+    expect(inbox).toHaveBeenCalledWith();
+  });
 
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();
