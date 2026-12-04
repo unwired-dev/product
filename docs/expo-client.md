@@ -171,8 +171,8 @@ Palette entry points on its titles: a downward swipe, an accessibility action an
 
 The app registers `mailto:` beside `unwired-mail:`.
 [`+native-intent.tsx`](../apps/mobile/app/+native-intent.tsx) keeps a `mailto:` link in
-memory instead of routing it, and clears Expo's record of it so that a window opened later
-does not start it again. Once a Draft can start (sign-in, Profile Lock and Drafts
+memory instead of routing it, and clears Expo's record of it so that a Router started again in the
+same process does not receive it twice. Once a Draft can start (sign-in, Profile Lock and Drafts
 loading), [`mail-link.tsx`](../apps/mobile/src/mail-link.tsx) starts one from the Startup
 Profile's [Default Sending Identity](domain/messages-and-delivery.md), holding the link's
 To, Cc, Bcc, Subject and Body as on the Mac; `from` and other fields are ignored, and

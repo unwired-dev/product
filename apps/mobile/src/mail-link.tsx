@@ -64,7 +64,7 @@ export function receivedMailLink(url: string) {
   if (!isMailLink(url)) {
     return false;
   }
-  // Expo keeps the last link for the Router of a window opened later; this one is held here.
+  // Expo keeps the last link for a Router that starts again in this process; this one is held here.
   if (getLinkingURL() === url) {
     clearInitialURL();
   }

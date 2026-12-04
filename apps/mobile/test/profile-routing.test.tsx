@@ -3378,7 +3378,7 @@ describe('mailto links', () => {
       registration: ReturnType<typeof signedIn>;
       drafts: ReturnType<typeof createDrafts>;
     }>('../src/registration.ts');
-  // Expo's native record of the last link the app opened, which a new window's Router reads.
+  // Expo's native record of the last link the app opened, which a Router reads as it starts.
   const expoLinking = (opened: string) => {
     const linking = jest.requireMock<{
       getLinkingURL: () => string | null;
@@ -3467,8 +3467,8 @@ describe('mailto links', () => {
   it('starts a Draft in the Startup Profile holding the link, after Drafts load and an open composer saves', async () => {
     expect.hasAssertions();
     const { drafts, stored, loaded } = await prepare(signedIn(owner));
-    // A cold launch's link routes to the Inbox and waits in memory. A window opened later starts
-    // without it, since Expo no longer holds it for that window's Router.
+    // A cold launch's link routes to the Inbox and waits in memory, and Expo no longer holds it for
+    // a Router that starts again.
     const cold =
       'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.com';
     const linking = expoLinking(cold);
