@@ -1442,7 +1442,8 @@ if (draftEditor !== undefined && element !== null) {
     editor: TiptapEditor,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is a class; this only reads it.
     transaction: Transaction,
-    frozen = false,
+    // The host froze the page, with the request it numbered, if any.
+    frozen?: Readonly<{ request: number | undefined }>,
   ) => {
     if (transaction.docChanged) {
       revision += 1;
@@ -1467,10 +1468,11 @@ if (draftEditor !== undefined && element !== null) {
     const update: Update = {
       type: 'update',
       revision,
-      ...(frozen ? { frozen: true as const } : {}),
+      ...(frozen === undefined ? {} : { frozen: true as const }),
+      ...(frozen?.request === undefined ? {} : { request: frozen.request }),
       ...(isHistoryTransaction(transaction) ? { restored: true as const } : {}),
       ...(typeof replaced === 'number' ? { replaced } : {}),
-      ...(transaction.docChanged || frozen
+      ...(transaction.docChanged || frozen !== undefined
         ? {
             document: fromEditor(editor.getJSON(), assets),
             attachments: attachmentsOf(editor.state).flatMap((id) => {
@@ -1733,7 +1735,7 @@ if (draftEditor !== undefined && element !== null) {
       editor.setEditable(command.editable);
       if (!command.editable) {
         editor.commands.blur();
-        post(editor, editor.state.tr, true);
+        post(editor, editor.state.tr, { request: command.request });
       }
     } else if (command.type === 'mark') {
       editor.commands.toggleMark(tiptapMarks[command.mark]);

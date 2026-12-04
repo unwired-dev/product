@@ -109,7 +109,14 @@ their controls stop accepting input and leave VoiceOver immediately.
   its later edits, **Save** and **Don’t Save** change only the copy.
 - **Finishing.** Close, Save Draft and Send finish queued body edits before inspecting
   the Draft. Editing pauses while saving or sending, and resumes if the operation
-  cannot finish. Queued formatting, history and file actions cannot change the
+  cannot finish. A running page that does not confirm its last edits within 5
+  seconds, or whose view is gone, fails the operation with **Try Again** and cancels
+  a pending navigation, window close or Quit, so nothing waits on it for good. Each
+  attempt numbers its freeze and accepts only the page's answer to that number: a
+  late or missing answer never decides a later attempt, and a late answer's body
+  replaces the editor's without clearing **Try Again**
+  ([#3461](https://github.com/unwired-dev/product/issues/3461)). Queued formatting,
+  history and file actions cannot change the
   paused page. A pending navigation continues after the chosen save or deletion.
   A deletion already in progress still removes this editor's conflicting copy if
   its window closes before storage finishes.
