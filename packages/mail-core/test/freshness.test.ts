@@ -76,6 +76,10 @@ async function twoMailboxes(messages = 0, connectOther = true) {
   let beforeRead: (() => Promise<void>) | undefined = undefined;
   // Each connection whose grant verification renewed with its provider, in order.
   const verifications: string[] = [];
+  // Runs as each later verification starts.
+  let duringVerification: (() => void) | undefined = undefined;
+  // Runs once before Alex's next saved Inbox opens.
+  let beforeOpen: (() => Promise<void>) | undefined = undefined;
   // Each push routing, which renews every verified connection's Gmail watch.
   let routings = 0;
   const vault: NativeRegistrationVault = {
@@ -93,6 +97,7 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     // Offline, verification leaves each saved Inbox cache-only until it verifies again.
     refreshMailbox: (connection) => {
       verifications.push(connection);
+      duringVerification?.();
       cacheOnly = !online;
       return online
         ? synthetic.vault.refreshMailbox(connection)
@@ -113,10 +118,24 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     [alex]: {
       native: {
         ...gmail.alex.native,
-        openMailbox: async () => ({
-          ...(await gmail.alex.native.openMailbox()),
-          ...(cacheOnly ? { availability: 'retry' } : {}),
-        }),
+        // Native code opens a connection this process has not verified from its cache only.
+        openMailbox: async () => {
+          const hook = beforeOpen;
+          beforeOpen = undefined;
+          await hook?.();
+          const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
+            await synthetic.vault.registration(),
+          );
+          return {
+            ...(await gmail.alex.native.openMailbox()),
+            ...(cacheOnly ||
+            !mailboxes.some(
+              ({ id, access }) => id === alex && access === 'verified',
+            )
+              ? { availability: 'retry' }
+              : {}),
+          };
+        },
         // Native code saves changes only for a connection this process verified.
         commitMailbox: async (...args) => {
           const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
@@ -157,6 +176,9 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     refuseSignIn: () => {
       synthetic.google.refreshFailure = 'unavailable';
     },
+    allowSignIn: () => {
+      synthetic.google.refreshFailure = undefined;
+    },
     // The access native code keeps for each connection.
     access: async () => {
       const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
@@ -171,6 +193,12 @@ async function twoMailboxes(messages = 0, connectOther = true) {
       synthetic.backend.push.filter((step) => step === 'route').length,
     beforeVerification: (hook: () => Promise<void>) => {
       beforeRead = hook;
+    },
+    whileVerifying: (hook: () => void) => {
+      duringVerification = hook;
+    },
+    beforeOpening: (hook: () => Promise<void>) => {
+      beforeOpen = hook;
     },
     // Another window of this process adds a mailbox, outside this store.
     addElsewhere: () =>
@@ -955,6 +983,208 @@ describe('keeping Gmail fresh through application lifecycles', () => {
       .getSnapshot()
       .find(({ id }) => id === alex)
       ?.inbox.forget();
+  });
+
+  it("keeps Gmail's time across an Inbox the failed Product Sign-In closed, and asks Gmail nothing until it", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+    const mail = await twoMailboxes(2);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    const inbox = () =>
+      mailboxes.getSnapshot().find(({ id }) => id === alex)?.state;
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+        },
+      }),
+    });
+    await mailboxes.load();
+    const requests = mail.gmail.alex.requests.length;
+    mail.refuseSignIn();
+    await mail.registration.resume();
+    expect(inbox()).toBeUndefined();
+
+    // Try Again succeeds before Gmail's time: Alex opens from its cache and waits for it.
+    mail.allowSignIn();
+    mail.verifications.length = 0;
+    const tried = mail.registration.refreshInbox(mailboxes.load);
+    await vi.advanceTimersByTimeAsync(1000);
+    await tried;
+    await vi.waitFor(() => {
+      expect(inbox()).toMatchObject({
+        kind: 'ready',
+        sync: 'retry',
+        limit: { until: '2026-11-20T13:20:00.000Z' },
+      });
+    });
+    expect(mail.verifications).toStrictEqual([other]);
+    expect(mail.gmail.alex.requests).toHaveLength(requests);
+
+    // At Gmail's time Alex verifies and synchronizes again.
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    await vi.waitFor(() => {
+      expect(inbox()).toMatchObject({ sync: 'current' });
+    });
+    expect(mail.verifications).toStrictEqual([other, alex]);
+    vi.useRealTimers();
+  });
+
+  it("verifies a connection at once when Gmail's time passes while Try Again skips it", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+    const mail = await twoMailboxes(2);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+        },
+      }),
+    });
+    await mailboxes.load();
+    mail.refuseSignIn();
+    await mail.registration.resume();
+    mail.allowSignIn();
+    mail.verifications.length = 0;
+    vi.setSystemTime(new Date('2026-11-20T13:19:59.900Z'));
+    mail.whileVerifying(() => {
+      vi.setSystemTime(new Date('2026-11-20T13:20:01.000Z'));
+    });
+    await mail.registration.restore();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => {
+      expect(
+        mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
+      ).toMatchObject({ sync: 'current' });
+    });
+    expect(mail.verifications).toStrictEqual([other, alex]);
+    vi.useRealTimers();
+  });
+
+  it('ends the time Gmail named for a connection removed while its Inbox was closed', async () => {
+    expect.hasAssertions();
+    const mail = await twoMailboxes();
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: { message: `Rate limit exceeded. Retry after ${until}` },
+      }),
+    });
+    await mailboxes.load();
+    mail.refuseSignIn();
+    await mail.registration.resume();
+    expect(mailboxes.paused()).toStrictEqual([alex]);
+    mail.allowSignIn();
+    await mail.registration.removeMailbox(alex);
+    expect(mailboxes.paused()).toStrictEqual([]);
+  });
+
+  it("keeps Gmail's time for a connection whose Inbox a failed Add Mailbox closed with its access verified", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+    const mail = await twoMailboxes(2);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+        },
+      }),
+    });
+    await mailboxes.load();
+    mail.refuseSignIn();
+    await mail.registration.addMailbox('gmail', true);
+    expect(mailboxes.getSnapshot()).toStrictEqual([]);
+    await expect(mail.access()).resolves.toMatchObject({ [alex]: 'verified' });
+    const requests = mail.gmail.alex.requests.length;
+    mail.allowSignIn();
+    mail.verifications.length = 0;
+    // Alex's saved Inbox is still opening when Gmail's time comes.
+    const opened = Promise.withResolvers<undefined>();
+    mail.beforeOpening(async () => {
+      await opened.promise;
+    });
+    await mail.registration.resume();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mail.verifications).toStrictEqual([other]);
+    expect(mail.gmail.alex.requests).toHaveLength(requests);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    opened.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(
+        mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
+      ).toMatchObject({ sync: 'current' });
+    });
+    expect(mail.verifications).toStrictEqual([other, alex]);
+    vi.useRealTimers();
+  });
+
+  it('ends the time Gmail named for the only connection, removed while its Inbox was open', async () => {
+    expect.hasAssertions();
+    const mail = await twoMailboxes(0, false);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: { message: `Rate limit exceeded. Retry after ${until}` },
+      }),
+    });
+    await mailboxes.load();
+    expect(mailboxes.paused()).toStrictEqual([alex]);
+    await mail.registration.removeMailbox(alex);
+    expect(mailboxes.paused()).toStrictEqual([]);
+  });
+
+  it('renews push watches after removing a paused connection whose Inbox was closed', async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+    const mail = await twoMailboxes(2);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+        },
+      }),
+    });
+    await mailboxes.load();
+    // The other connection alone fails grant verification, then a Product Sign-In failure
+    // closes Alex's Inbox and hides the list of connections.
+    mail.whileVerifying(() => {
+      mail.refuseSignIn();
+    });
+    await mail.registration.resume();
+    expect(states(mail.registration)).toMatchObject({
+      [other]: 'authorization',
+    });
+    await mail.registration.resume();
+    expect(mailboxes.getSnapshot()).toStrictEqual([]);
+    mail.allowSignIn();
+    mail.whileVerifying(() => undefined);
+    await mail.registration.removeMailbox(alex);
+    const routings = mail.routings();
+    await mail.registration.resume();
+    expect(states(mail.registration)).toStrictEqual({ [other]: 'connected' });
+    expect(mail.routings()).toBe(routings + 1);
+    vi.useRealTimers();
   });
 
   it("ends the pause at Gmail's time when verification still meets the limit, until it verifies again", async () => {

@@ -424,13 +424,17 @@ export function createRegistrationFlow(
     for (const mailbox of value.mailboxes) {
       yield* verifyRouted(mailbox, routed);
     }
-    const verified = (yield* saved).mailboxes.some(
+    const { mailboxes } = yield* saved;
+    const verified = mailboxes.some(
       (mailbox) =>
         !mailbox.authorizationNeeded && mailbox.access === 'verified',
     );
     if (verified) {
       yield* synchronize;
-      yield* routed === undefined && paused().length === 0
+      // A connection removed while its Inbox was closed may still be paused; it holds nothing back.
+      const held = paused();
+      yield* routed === undefined &&
+      !mailboxes.some(({ id }) => held.includes(id))
         ? pushStep(vault.routeMailboxes)
         : Effect.void;
     }
