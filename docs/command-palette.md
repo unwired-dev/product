@@ -162,7 +162,8 @@ results never appear in the palette. The vocabulary lives in the
   ([#3484](https://github.com/unwired-dev/product/issues/3484)). A native key
   view around each window and each sheet's content takes the key, and with no
   other first responder takes the keys itself; a page with a palette of its own,
-  such as Settings over the Inbox, takes Command-K from the window's. An iPad
+  such as Settings over the Inbox, takes Command-K from the Inbox's, whichever
+  view has focus. An iPad
   input its column hides measures no width, so the palette then attaches to the
   top. The ⌘K key caps on the iPad Command
   inputs follow in [#2670](https://github.com/unwired-dev/product/issues/2670).

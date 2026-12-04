@@ -76,9 +76,6 @@ const PaletteContext = createContext<
     // Offers a visible iPad command input to Command-K until the returned function is called; the
     // latest shown is the one the key opens the palette from, `place` passing where it sits now.
     showInput: (place: (open: (from?: Anchor) => void) => void) => () => void;
-    // Hands Command-K to a page with a palette of its own, such as Settings over the Inbox, until
-    // the returned function is called; the latest shown takes the key, whichever view has focus.
-    showPage: (key: () => void) => () => void;
   }>
 >({
   registry: createCommandRegistry(),
@@ -88,8 +85,20 @@ const PaletteContext = createContext<
   close: () => undefined,
   showSheet: () => () => undefined,
   showInput: () => () => undefined,
-  showPage: () => () => undefined,
 });
+
+// The Command-K of each palette in a window, in the order they were shown: the latest, such as
+// Settings' over the Inbox's, takes the key from any of them, whichever view has focus.
+const KeyScope = createContext<Set<() => void> | null>(null);
+
+export function CommandKeyScope({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
+  const keys = useMemo(() => new Set<() => void>(), []);
+  return <KeyScope value={keys}>{children}</KeyScope>;
+}
 
 // The palette opened from inside a system sheet, which the sheet shows over its own content.
 const SheetPaletteContext = createContext<ReactNode>(null);
@@ -352,7 +361,7 @@ export function CommandPaletteProvider({
 }) {
   const registry = useMemo(() => createCommandRegistry(), []);
   const { t } = useLocalization();
-  const { showPage: showOnOuter } = use(PaletteContext);
+  const keys = use(KeyScope);
   const [opened, setOpened] = useState<readonly Command[]>();
   const [anchor, setAnchor] = useState<Anchor>();
   // The palette drops in from the top and fades away; it keeps the last commands while it leaves,
@@ -373,15 +382,12 @@ export function CommandPaletteProvider({
     },
     [],
   );
-  // The visible iPad command inputs and the pages with palettes of their own, in the order they
-  // were shown.
+  // The visible iPad command inputs, in the order they were shown.
   const inputs = useMemo(
     () => new Set<(open: (from?: Anchor) => void) => void>(),
     [],
   );
   const showInput = useMemo(() => shower(inputs), [inputs]);
-  const pages = useMemo(() => new Set<() => void>(), []);
-  const showPage = useMemo(() => shower(pages), [pages]);
   if (opened !== undefined && opened !== shown) {
     setShown(opened);
   }
@@ -425,20 +431,16 @@ export function CommandPaletteProvider({
       },
       showSheet,
       showInput,
-      showPage,
     }),
-    [registry, opened, anchor, inSheet, t, showSheet, showInput, showPage],
+    [registry, opened, anchor, inSheet, t, showSheet, showInput],
   );
-  // Command-K opens the palette as the visible command input or the header swipe does: a page's
-  // over this one, and the sheet's while a sheet shows one over the window.
+  // Command-K opens the palette as the visible command input or the header swipe does: the
+  // sheet's while a sheet shows one over the window.
   const key = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     key.current = () => {
-      const page = [...pages].at(-1);
       const place = [...inputs].at(-1);
-      if (page !== undefined) {
-        page();
-      } else if (sheets.current > 0 || place === undefined) {
+      if (sheets.current > 0 || place === undefined) {
         value.open(undefined, sheets.current > 0);
       } else {
         place(value.open);
@@ -447,10 +449,12 @@ export function CommandPaletteProvider({
   });
   useEffect(
     () =>
-      showOnOuter(() => {
-        key.current?.();
-      }),
-    [showOnOuter],
+      keys === null
+        ? undefined
+        : shower(keys)(() => {
+            key.current?.();
+          }),
+    [keys],
   );
   const palette =
     motion.shown && shown !== undefined ? (
@@ -469,7 +473,8 @@ export function CommandPaletteProvider({
           style={styles.fill}
           contentStyle={styles.fill}
           onPalette={() => {
-            key.current?.();
+            const latest = keys === null ? undefined : [...keys].at(-1);
+            (latest ?? key.current)?.();
           }}>
           {children}
           {inSheet ? null : palette}
