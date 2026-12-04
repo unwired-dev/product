@@ -78,7 +78,7 @@ const jsonObject = Schema.decodeUnknownOption(
 const notJsonObject = Schema.makeFilter((text: string) =>
   Option.isNone(
     jsonObject(
-      text.replace(/^\s*```[a-z]*\s*\n([\s\S]*?)\n?\s*```\s*$/u, '$1'),
+      text.replace(/^\s*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\s*\1\s*$/u, '$2'),
     ),
   ),
 );

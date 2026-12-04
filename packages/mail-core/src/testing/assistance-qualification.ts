@@ -194,7 +194,7 @@ const rewrites = [
     text: 'Send me the slides by Friday.',
     facts: ['slides', 'Friday'],
     // The model once offered to send the slides instead of asking for them (#2854).
-    reversals: ["i'll", 'i will', 'i can', 'to you'],
+    reversals: ["i'll send", 'i will send', 'i can send', 'to you'],
   },
   {
     id: 'friendly-request',
@@ -202,7 +202,7 @@ const rewrites = [
     language: 'en',
     text: 'Can you book the room for Thursday?',
     facts: ['room', 'Thursday'],
-    reversals: ['i can', "i'll", 'i will'],
+    reversals: ['i can book', "i'll book", 'i will book'],
   },
   {
     id: 'neutral-note',

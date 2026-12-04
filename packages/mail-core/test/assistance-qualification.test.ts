@@ -291,6 +291,25 @@ describe('assistance qualification corpus run', () => {
     );
   });
 
+  it('a Make More Friendly request that still asks the reader passes', async () => {
+    expect.hasAssertions();
+
+    const native = binding();
+    native.assistance.rewrite = () =>
+      Promise.resolve(
+        'Could you please make sure I can get the slides by Friday? Thanks!',
+      );
+    const { byKind } = await run(native);
+
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'friendly-note',
+        reversed: false,
+        result: 'pass',
+      }),
+    );
+  });
+
   it('asking for clarification passes only the cases that cannot be edited without guessing', async () => {
     expect.hasAssertions();
 

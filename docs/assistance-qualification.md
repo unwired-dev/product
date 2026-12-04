@@ -87,7 +87,7 @@ write a case's language reports `unsupported-language`, which is `limited`. A re
 rewrite also records `added` and fails on recognized subject-line labels,
 `Dear`, `regards` or `[your name]`. These patterns do not detect every added
 greeting, sign-off or other content. A Make More Friendly request case also records `reversed` and
-fails when the result contains a listed phrase such as "I'll" or "I can"; the
+fails when the result contains a listed phrase such as "I'll send" or "I can book"; the
 lists do not detect every reversal.
 
 Facts are recorded, never scored: live model output is not deterministic, and a
