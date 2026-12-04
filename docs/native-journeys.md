@@ -1533,7 +1533,9 @@ SwiftUI Edit button to fail Dynamic Type, which the audit reports though the but
 grows with the text size: after the Mailboxes audit the journey relaunches at the largest
 accessibility size, checks that the button is more than two and a half times as tall and still
 in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
-audit permits the unlabeled message-list-row view that some runs report
+audit permits the views without a description that XCTest reports, without an element or as an
+unlabeled view the size of a list row, while its Dynamic Type and Text Clipped audits change the
+text size; the description audit run alone reports none
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette

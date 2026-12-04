@@ -4668,13 +4668,16 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
       return "Mailboxes Edit button, which grows with the text size (#2769)"
-    // Some iPad runs report an unlabeled view the size of a message list row, 77.5pt tall, beside
-    // the Mailboxes sidebar (#2843).
+    // On iPad, with Mailboxes beside the list, the audit of every type reports views it cannot
+    // locate, and in some runs an unlabeled view the size of a list row, as having no description.
+    // The description audit run alone, also right after the Dynamic Type or Text Clipped audit,
+    // reports none: they are views laid out again as XCTest changes the text size (#2843).
     case .sufficientElementDescription
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
-      && issue.element?.elementType == .other && label.isEmpty
-      && abs((issue.element?.frame.height ?? 0) - 77.5) < 1:
-      return "unlabeled list row view (#2843)"
+      && (issue.element == nil
+        || (issue.element?.elementType == .other && label.isEmpty
+          && abs((issue.element?.frame.height ?? 0) - 77.5) < 1)):
+      return "view laying out during the audit's text size change (#2843)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
