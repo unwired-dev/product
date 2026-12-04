@@ -4807,14 +4807,19 @@ final class InboxTests: XCTestCase {
       type("zzqx", into: field)
       let keyboard = app.keyboards.firstMatch
       let noResults = app.staticTexts["Keine Ergebnisse"].firstMatch
-      if pad {
-        // The search key ends editing and keeps the query.
-        keyboard.buttons["search"].tap()
+      // On iPad, the keyboard hidden and the field at the bottom with the query, as drawn.
+      func assertDrawnBar() {
+        guard pad else { return }
         waitUntil { !keyboard.exists }
         let window = app.windows.firstMatch.frame
         XCTAssertGreaterThan(settledFrame(of: field).maxY, window.maxY - 80)
         XCTAssertEqual(field.value as? String, "zzqx")
       }
+      if pad {
+        // The search key ends editing and keeps the query.
+        keyboard.buttons["search"].tap()
+      }
+      assertDrawnBar()
       func clearOfKeyboard(_ element: XCUIElement) {
         if !pad {
           XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
@@ -4835,6 +4840,7 @@ final class InboxTests: XCTestCase {
       let searching = header(
         "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
       XCTAssertTrue(searching.waitForExistence(timeout: 15))
+      assertDrawnBar()
       assertLaidOut([searching, field])
       clearOfKeyboard(searching)
       attachScreen("Search Searching", of: screen, to: self)
@@ -4846,8 +4852,14 @@ final class InboxTests: XCTestCase {
       // #3515: launched in landscape, the split view hides Mailboxes; rotating there shows it.
       XCUIDevice.shared.orientation = .landscapeLeft
       waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+      // Search first, beside the empty reader its frames draw.
+      search()
+      app.buttons["Suche schließen"].tap()
+      waitUntil { jordan.isHittable }
       jordan.tap()
-      app.buttons["Diese Nachricht zusammenfassen"].tap()
+      let summarize = app.buttons["Diese Nachricht zusammenfassen"]
+      XCTAssertTrue(summarize.waitForExistence(timeout: 15))
+      summarize.tap()
       XCTAssertTrue(
         app.staticTexts["Synthetic summary of local mail."].waitForExistence(timeout: 15))
       // The heading names All Inboxes, so its subtitle carries the status alone, as drawn; the
@@ -4881,7 +4893,6 @@ final class InboxTests: XCTestCase {
       shot.name = "Thread (\(environment["UNWIRED_APPEARANCE", default: ""]))"
       shot.lifetime = .keepAlways
       add(shot)
-      search()
       return
     }
 

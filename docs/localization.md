@@ -191,12 +191,12 @@ UNWIRED_JOURNEY=testGermanStrings UNWIRED_APPEARANCE=light \
 
 On an iPad the same journey turns on Mail Assistance while it adds Gmail, relaunches in
 German, turns to landscape (launched there, Mailboxes starts hidden:
-[#3515](https://github.com/unwired-dev/product/issues/3515)) and checks the Inbox with a
-Thread and its summary open: the sidebar, the Command Input, the heading and its subtitle,
-the rows, the reader toolbar and header, and the summary marker, then Search's No Results
-and Searching states after the search key ends editing, as the frames draw them
-([#3516](https://github.com/unwired-dev/product/issues/3516)). Pass the iPad device type
-instead:
+[#3515](https://github.com/unwired-dev/product/issues/3515)) and checks Search's No Results
+and Searching states beside an empty reader, after the search key ends editing, as the frames
+draw them ([#3516](https://github.com/unwired-dev/product/issues/3516)). It then checks the
+Inbox with a Thread and its summary open: the sidebar, the Command Input, the heading and its
+subtitle, the rows, the reader toolbar and header, and the summary marker. Pass the iPad
+device type instead:
 
 ```sh
 UNWIRED_JOURNEY=testGermanStrings UNWIRED_APPEARANCE=light \
