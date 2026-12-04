@@ -3310,7 +3310,9 @@ describe('product registration', () => {
     await press('Confirm Recovery Key');
     // One mailbox: its rows need no mailbox name.
     await expect(
-      screen.findByRole('button', { name: 'Unread. Maya Chen. Only for Alex' }),
+      screen.findByRole('button', {
+        name: 'Unread. Maya Chen. Only for Alex. Attachment',
+      }),
     ).resolves.toBeVisible();
     await openAccount();
     await settings('Email Accounts');
@@ -3332,8 +3334,8 @@ describe('product registration', () => {
     // Both mailboxes together, newest first, each row naming its own mailbox.
     const unified = await screen.findAllByRole('button', { name: /^Unread/u });
     expect(unified.map((row) => row.props.accessibilityLabel)).toStrictEqual([
-      'Unread. Maya Chen. Only for Alex. In alex@example.invalid',
-      'Unread. Maya Chen. Only for Other. In other@example.invalid',
+      'Unread. Maya Chen. Only for Alex. Attachment. In alex@example.invalid',
+      'Unread. Maya Chen. Only for Other. Attachment. In other@example.invalid',
     ]);
     await press('Inbox. In other@example.invalid');
     expect(
@@ -3405,7 +3407,9 @@ describe('product registration', () => {
     expect(screen.queryByText('other@example.invalid')).toBeNull();
     await closeSettings();
     await expect(
-      screen.findByRole('button', { name: 'Unread. Maya Chen. Only for Alex' }),
+      screen.findByRole('button', {
+        name: 'Unread. Maya Chen. Only for Alex. Attachment',
+      }),
     ).resolves.toBeVisible();
     expect(screen.queryByText('Only for Other')).toBeNull();
     expect(gmail.other.modifies).toStrictEqual([]);
@@ -3579,7 +3583,7 @@ describe('product registration', () => {
     await search('CAFE oliver');
     await waitFor(() => {
       expect(rows()).toStrictEqual([
-        'Unread. Oliver Park. Café on Saturday. In alex@example.invalid. Downloads from the mail server when opened',
+        'Unread. Oliver Park. Café on Saturday. Attachment. In alex@example.invalid. Downloads from the mail server when opened',
       ]);
     });
     await search('nothing like this');
@@ -3636,7 +3640,7 @@ describe('product registration', () => {
     // A result opens through the reader; once its body is saved, the result says so.
     await search('cafe');
     await press(
-      'Unread. Oliver Park. Café on Saturday. In alex@example.invalid. Downloads from the mail server when opened',
+      'Unread. Oliver Park. Café on Saturday. Attachment. In alex@example.invalid. Downloads from the mail server when opened',
     );
     expect(opened).toStrictEqual([{ mailbox: alex, id: cafe }]);
     await screen.findByRole('header', { name: 'Café on Saturday' });
@@ -3693,7 +3697,7 @@ describe('product registration', () => {
     await press('Close reader');
     await expect(
       screen.findByRole('button', {
-        name: 'Oliver Park. Café on Saturday. In alex@example.invalid. Saved on this device',
+        name: 'Oliver Park. Café on Saturday. Attachment. In alex@example.invalid. Saved on this device',
       }),
     ).resolves.toBeVisible();
     expect(rows()).toStrictEqual([]);
@@ -3832,9 +3836,9 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
     await waitFor(() => {
       expect(rows().slice(1)).toStrictEqual([
-        'Unread. Maya Chen. Studio review. In alex@example.invalid',
+        'Unread. Maya Chen. Studio review. Attachment. In alex@example.invalid',
         'Unread. Oliver Park. Plans. In other@example.invalid',
-        'Unread. Maya Chen. Studio archive. In alex@example.invalid',
+        'Unread. Maya Chen. Studio archive. Attachment. In alex@example.invalid',
       ]);
     });
     expect(rows()[0]).toMatch(/^Unread\. Maya Chen\. Studio review\./u);
@@ -3861,7 +3865,9 @@ describe('product registration', () => {
     });
 
     // A result outside the Inbox opens through the reader without being saved.
-    await press('Unread. Maya Chen. Studio archive. In alex@example.invalid');
+    await press(
+      'Unread. Maya Chen. Studio archive. Attachment. In alex@example.invalid',
+    );
     await expect(
       screen.findByRole('header', { name: 'Studio archive' }),
     ).resolves.toBeVisible();
@@ -4258,7 +4264,7 @@ describe('product registration', () => {
     // Confirmed setup opens the synchronized Gmail Inbox; Settings stays reachable.
     await expect(
       screen.findByRole('button', {
-        name: 'Unread. Maya Chen. Synthetic message 0',
+        name: 'Unread. Maya Chen. Synthetic message 0. Attachment',
       }),
     ).resolves.toBeVisible();
     // The heading's subtitle names the connected mailbox beside its unread count and
