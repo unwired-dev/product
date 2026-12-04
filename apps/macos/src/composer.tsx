@@ -111,8 +111,8 @@ import {
   imagesOf,
   imageWidthOf,
   editableLinkAt,
+  holdsListItems,
   indentList,
-  isListKind,
   listIndentAt,
   marksAt,
   clip,
@@ -837,10 +837,10 @@ const listTabs = [
   { key: 'Tab', ...plainKey },
   { key: 'Tab', ...plainKey, shiftKey: true },
 ];
-// In a list, Tab and Shift-Tab indent and outdent its items, unless Tab chooses a Recipient
-// Suggestion or a Slash Command Menu block.
-const listTabsOn = (recipients: boolean, slash: boolean, kind: BlockKind) =>
-  !recipients && !slash && isListKind(kind);
+// With list items selected, Tab and Shift-Tab indent and outdent them, unless Tab chooses a
+// Recipient Suggestion or a Slash Command Menu block.
+const listTabsOn = (recipients: boolean, slash: boolean, listed: boolean) =>
+  !recipients && !slash && listed;
 // The keys the body takes from the text view: formatting shortcuts, Recipient Suggestions' keys
 // and, in a list, Tab and Shift-Tab.
 const bodyKeys = (recipientKeys: typeof choosingKeys, tabs: boolean) => [
@@ -3039,8 +3039,126 @@ const reminderOf = (
   profile: string,
 ) => (read?.draft === draft && read.profile === profile ? read : undefined);
 
+// An editor's Send Reminder for the Draft `draft` sent from `connection`, which belongs to the Mail
+// Profile owning that connection: the stored one, read again after each stored change such as one
+// another device synchronized, and the reminder change that last failed. The editor guards each
+// change against its own Save, Send and Discard.
+export function useDraftReminder(draft: string, connection: string) {
+  const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  const sendReminders = useSendReminders();
+  const store = useDraftStore();
+  const [read, setRead] = useState<SendReminder>();
+  const [failed, setFailed] = useState<'set' | 'remove'>();
+  // A pending Remove Reminder, which a reminder change waits for.
+  const removing = useRef(false);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const reminder = reminderOf(read, draft, profile);
+  // Only the latest read applies.
+  // fallow-ignore-next-line code-duplication -- iPhone and iPad's composer keeps its own copy: the apps share no UI package.
+  useEffect(() => {
+    let latest = 0;
+    const load = async () => {
+      latest += 1;
+      const mine = latest;
+      const listed = await sendReminders.reminders(profile);
+      if (mine === latest && listed !== undefined) {
+        setRead(listed.find((each) => each.draft === draft));
+      }
+    };
+    void load();
+    const unsubscribe = sendReminders.subscribe(() => void load());
+    return () => {
+      unsubscribe();
+      latest += 1;
+    };
+  }, [sendReminders, profile, draft]);
+  return {
+    reminder,
+    failed,
+    removing,
+    // Stores the reminder at `dueAt` once `save` saved the Draft and answered its id, while
+    // storage still holds that Draft: an unchanged one another window removed saves nothing.
+    remind: async (
+      dueAt: number,
+      timeZone: string,
+      save: () => Promise<string | undefined>,
+    ) => {
+      setFailed(undefined);
+      let set: SendReminder | undefined = undefined;
+      try {
+        const saved = await save();
+        const state = store.getSnapshot();
+        if (
+          saved !== undefined &&
+          state.kind === 'ready' &&
+          draftOf(state, saved) !== undefined
+        ) {
+          const next = { draft: saved, dueAt, timeZone };
+          if (await sendReminders.remind(profile, next)) {
+            set = { ...next, profile };
+          }
+        }
+      } catch {
+        // An unexpected storage rejection leaves the reminder as it was, to set again.
+      }
+      if (mounted.current) {
+        if (set === undefined) {
+          setFailed('set');
+        } else {
+          setRead(set);
+        }
+      }
+    },
+    // Removes the reminder shown.
+    remove: async () => {
+      if (reminder === undefined || removing.current) {
+        return;
+      }
+      setFailed(undefined);
+      removing.current = true;
+      let removed = false;
+      try {
+        removed = await sendReminders.cancel(reminder.profile, reminder.draft);
+      } catch {
+        // An unexpected storage rejection keeps the reminder, to remove again.
+      }
+      removing.current = false;
+      if (mounted.current) {
+        if (removed) {
+          setRead(undefined);
+        } else {
+          setFailed('remove');
+        }
+      }
+    },
+    // Follows the Draft a Send or Discard removes, as `current` names it through a move to a
+    // conflicting copy; once storage no longer holds it, `forget` removes its reminder.
+    cleanup: (current: () => string) => {
+      let id = current();
+      return {
+        target: () => {
+          id = current();
+          return id;
+        },
+        forget: () => {
+          const state = store.getSnapshot();
+          if (state.kind === 'ready' && draftOf(state, id) === undefined) {
+            void sendReminders.cancel(profile, id);
+          }
+        },
+      };
+    },
+  };
+}
+
 // The Draft's Send Reminder banner, and the reminder change that last failed.
-function DraftReminder({
+export function DraftReminder({
   reminder,
   failed,
   ...banner
@@ -3075,6 +3193,64 @@ function DraftReminder({
   );
 }
 
+type SlashLine = Readonly<{ left: number; top: number; bottom: number }>;
+
+// The line of the character at `at` in the body's text view `bodyID`, once it is known, measured
+// again for each body `width`, which reflows the text.
+function useCharacterLine(
+  bodyID: string | undefined,
+  at: number | undefined,
+  width = 0,
+) {
+  const [line, setLine] = useState<
+    SlashLine & Readonly<{ at: number; width: number }>
+  >();
+  useEffect(() => {
+    if (at === undefined || bodyID === undefined) {
+      return;
+    }
+    let live = true;
+    void (async () => {
+      try {
+        const frame = await windowHost()?.composerCharacterFrame(bodyID, at);
+        if (live && frame !== null && frame !== undefined) {
+          setLine({
+            at,
+            width,
+            left: frame.x,
+            top: frame.y,
+            bottom: frame.y + frame.height,
+          });
+        }
+      } catch {
+        // Without its place the menu stays closed; the typed text is kept.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [at, bodyID, width]);
+  return line;
+}
+// Where a menu hangs from the character at `at`: its line in the body's text view `bodyID`, or the
+// `line` a Draft editor page reports, which the page reports again as it rewraps.
+type Anchoring =
+  | Readonly<{ bodyID: string }>
+  | Readonly<{ line: SlashLine | undefined }>;
+function useAnchor(options: Anchoring, at: number | undefined, width = 0) {
+  const found = useCharacterLine(
+    'bodyID' in options ? options.bodyID : undefined,
+    at,
+    width,
+  );
+  if (!('line' in options)) {
+    return found;
+  }
+  return options.line === undefined || at === undefined
+    ? undefined
+    : { ...options.line, at, width };
+}
+
 // Up to four Recipient Suggestions for an @ in the body: recent correspondents of the Draft's
 // Mail Profile and the people already on the Draft, then for typed text Apple Contacts.
 function bodySuggestions(
@@ -3101,21 +3277,19 @@ const plainEvent = (event: KeyEvent['nativeEvent']) =>
 
 // The Body Recipient Shortcut in an editor's body. Typing @ at a paragraph start or after
 // whitespace opens Recipient Suggestions under it; a space, Escape, a caret move, leaving the body or a choice
-// closes them, keeping the typed text.
-function useBodyRecipients(
+// closes them, keeping the typed text. The suggestions ask the body's text view `bodyID` where the
+// @ is, or hang under the `line` a Draft editor page reports.
+export function useBodyRecipients(
   draft: Draft,
   selection: Selection,
-  {
-    paused,
-    pausedNow,
-    bodyID,
-  }: Readonly<{
+  options: Readonly<{
     paused: boolean;
     // Ahead of rendering, as native events can arrive before a pause commits.
     pausedNow: Readonly<{ current: boolean }>;
-    bodyID: string;
-  }>,
+  }> &
+    Anchoring,
 ) {
+  const { paused, pausedNow } = options;
   const { t } = useLocalization();
   // The @ whose suggestions show.
   const [armed, setArmed] = useState<number>();
@@ -3159,36 +3333,9 @@ function useBodyRecipients(
   const active = suggestions[Math.min(chosen, suggestions.length - 1)];
   // Where the body shows the @, and where the body sits, for the menu under the @. A new body
   // width reflows the text, so the @ is measured again for it.
-  const [anchor, setAnchor] =
-    useState<
-      Readonly<{ at: number; width: number; left: number; top: number }>
-    >();
   const [body, setBody] = useState({ x: 0, y: 0, width: 0 });
   const bodyWidth = body.width;
-  useEffect(() => {
-    if (armed === undefined) {
-      return;
-    }
-    let current = true;
-    void (async () => {
-      try {
-        const frame = await windowHost()?.composerCharacterFrame(bodyID, armed);
-        if (current && frame !== null && frame !== undefined) {
-          setAnchor({
-            at: armed,
-            width: bodyWidth,
-            left: frame.x,
-            top: frame.y + frame.height,
-          });
-        }
-      } catch {
-        // Without its place the menu stays closed; the typed text is kept.
-      }
-    })();
-    return () => {
-      current = false;
-    };
-  }, [armed, bodyID, bodyWidth]);
+  const anchor = useAnchor(options, armed, bodyWidth);
   // A bare @ with no recent correspondent shows nothing; typed text shows No Matches.
   const shown =
     sections !== undefined &&
@@ -3212,7 +3359,7 @@ function useBodyRecipients(
                     body.width - styles.bodySuggestions.width,
                   ),
                 ),
-              top: body.y + anchor.top + spacing.s,
+              top: body.y + anchor.bottom + spacing.s,
             },
           ],
           empty: t('drafts.bodyRecipient.noMatches'),
@@ -3258,6 +3405,22 @@ function useBodyRecipients(
   if (shown !== undefined) {
     keys = suggestions.length === 0 ? closingKeys : choosingKeys;
   }
+  // Up and Down move, Return and Tab choose, Escape closes.
+  const press = (key: string, choose: (recipient: Recipient) => void) => {
+    if (shown === undefined) {
+      return;
+    }
+    const last = suggestions.length - 1;
+    if (key === 'ArrowDown') {
+      setChosen((index) => Math.min(index + 1, last));
+    } else if (key === 'ArrowUp') {
+      setChosen((index) => Math.max(Math.min(index, last) - 1, 0));
+    } else if (key === 'Escape') {
+      close();
+    } else if ((key === 'Enter' || key === 'Tab') && active !== undefined) {
+      choose(active);
+    }
+  };
   return {
     shown,
     keys,
@@ -3311,33 +3474,21 @@ function useBodyRecipients(
     // In written text: the given name, else the display name, else the address.
     name: (recipient: Recipient) =>
       greetingName(recipient, contacts.addresses) ?? recipient.address,
-    // Up and Down move, Return and Tab choose, Escape closes.
+    // The keys a Draft editor page hands over while the suggestions show.
+    press,
     keyDown: (
       event: KeyEvent['nativeEvent'],
       choose: (recipient: Recipient) => void,
     ) => {
-      if (shown === undefined || !plainEvent(event)) {
-        return;
-      }
-      const last = suggestions.length - 1;
-      if (event.key === 'ArrowDown') {
-        setChosen((index) => Math.min(index + 1, last));
-      } else if (event.key === 'ArrowUp') {
-        setChosen((index) => Math.max(Math.min(index, last) - 1, 0));
-      } else if (event.key === 'Escape') {
-        close();
-      } else if (
-        (event.key === 'Enter' || event.key === 'Tab') &&
-        active !== undefined
-      ) {
-        choose(active);
+      if (plainEvent(event)) {
+        press(event.key, choose);
       }
     },
   };
 }
 
 // The body's Recipient Suggestions while they show.
-function BodyRecipientMenu({
+export function BodyRecipientMenu({
   shown,
   onAccept,
 }: {
@@ -3486,41 +3637,6 @@ const slashMenuInset = 7;
 const slashMenuGap = 3;
 
 // Where a body shows the line of the / that opened its Slash Command Menu, from the / on.
-type SlashLine = Readonly<{ left: number; top: number; bottom: number }>;
-
-// The line of the character at `at` in the body's text view `bodyID`, once it is known.
-function useCharacterLine(bodyID: string | undefined, at: number | undefined) {
-  const [line, setLine] = useState<SlashLine & Readonly<{ at: number }>>();
-  useEffect(() => {
-    if (at === undefined || bodyID === undefined) {
-      return;
-    }
-    let live = true;
-    void (async () => {
-      try {
-        const frame = await windowHost()?.composerCharacterFrame(bodyID, at);
-        if (live && frame !== null && frame !== undefined) {
-          setLine({
-            at,
-            left: frame.x,
-            top: frame.y,
-            bottom: frame.y + frame.height,
-          });
-        }
-      } catch {
-        // Without its place the menu stays closed; the typed text is kept.
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [at, bodyID]);
-  return line;
-}
-// A reported `line` for the / at `at`.
-const lineAt = (line: SlashLine | undefined, at: number | undefined) =>
-  line === undefined || at === undefined ? undefined : { ...line, at };
-
 // The Slash Command Menu in an editor's body. Typing / as the first non-whitespace character of a
 // body block outside code opens its Basic Blocks, Insert commands and, as the format bar offers
 // them, the writing tools that apply under the caret's line, or over it when more room is there;
@@ -3535,10 +3651,9 @@ export function useSlashMenu(
     // Ahead of rendering, as native events can arrive before a pause commits.
     pausedNow: Readonly<{ current: boolean }>;
   }> &
-    (Readonly<{ bodyID: string }> | Readonly<{ line: SlashLine | undefined }>),
+    Anchoring,
 ) {
   const { paused, pausedNow } = options;
-  const bodyID = 'bodyID' in options ? options.bodyID : undefined;
   const { t } = useLocalization();
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
@@ -3619,8 +3734,7 @@ export function useSlashMenu(
   const latest = (body: SemanticDocument, at: Selection) =>
     pausedNow.current ? undefined : listed(body, at, armedNow.current);
   // Where the body shows the /'s line, and where the body sits.
-  const found = useCharacterLine(bodyID, armed);
-  const anchor = 'line' in options ? lineAt(options.line, armed) : found;
+  const anchor = useAnchor(options, armed);
   const [body, setBody] = useState({ x: 0, y: 0, width: 0 });
   const wanted = slashMenuHeight(kinds);
   const above =
@@ -4185,39 +4299,12 @@ function Editor({
     history.present,
     imports,
   );
-  const sendReminders = useSendReminders();
-  // The Mail Profile owning this Draft, and so its Send Reminder.
-  const draftProfile = profileOf(
-    history.present.connection,
-    use(AccountContext)?.mailboxes ?? [],
-  );
   useReportDraftSender(history.present.connection);
-  // The Draft's stored Send Reminder, once read, and which reminder change last failed.
-  const [readReminder, setReadReminder] = useState<SendReminder>();
-  const [reminderFailed, setReminderFailed] = useState<'set' | 'remove'>();
-  // A pending Remove Reminder, which a reminder change waits for.
-  const removingReminder = useRef(false);
-  const draftID = history.present.id;
-  const reminder = reminderOf(readReminder, draftID, draftProfile);
-  // Read again after each stored change, such as one another device synchronized; only the
-  // latest read applies.
-  useEffect(() => {
-    let latest = 0;
-    const read = async () => {
-      latest += 1;
-      const mine = latest;
-      const listed = await sendReminders.reminders(draftProfile);
-      if (mine === latest && listed !== undefined) {
-        setReadReminder(listed.find((each) => each.draft === draftID));
-      }
-    };
-    void read();
-    const unsubscribe = sendReminders.subscribe(() => void read());
-    return () => {
-      unsubscribe();
-      latest += 1;
-    };
-  }, [sendReminders, draftProfile, draftID]);
+  const draftReminder = useDraftReminder(
+    history.present.id,
+    history.present.connection,
+  );
+  const { reminder } = draftReminder;
   const caret = useRef<number | undefined>(undefined);
   const typingField = useRef<string | undefined>(undefined);
   const subjectSelection = useRef<Selection>({ start: 0, end: 0 });
@@ -4782,21 +4869,8 @@ function Editor({
   // content under the same id, which keeps its reminder too. `forget` runs whatever the operation
   // resolved, as a removal stored before a later write failed still removed the Draft. One storage
   // could not remove stays harmless, as it names a Draft that no longer exists.
-  const reminderCleanup = () => {
-    let { id } = authored.current;
-    return {
-      target: () => {
-        ({ id } = authored.current);
-        return id;
-      },
-      forget: () => {
-        const state = store.getSnapshot();
-        if (state.kind === 'ready' && draftOf(state, id) === undefined) {
-          void sendReminders.cancel(draftProfile, id);
-        }
-      },
-    };
-  };
+  const reminderCleanup = () =>
+    draftReminder.cleanup(() => authored.current.id);
   // Close asks to save changes, including ones a failed Save left unsaved; an empty Draft is
   // removed and an unchanged one closes.
   const close = async () => {
@@ -4942,7 +5016,7 @@ function Editor({
   const tabsIndent = listTabsOn(
     recipientMenu.choosing,
     slashMenu.choosing,
-    blockKindAt(textOf(draft.body), selection.start),
+    holdsListItems(textOf(draft.body), selection),
   );
   const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
   const toSignatureKeys = toSignature(keys, draft);
@@ -5001,7 +5075,7 @@ function Editor({
     if (
       discarded.current ||
       lifetime.current.finishing > 0 ||
-      removingReminder.current
+      draftReminder.removing.current
     ) {
       return;
     }
@@ -5009,52 +5083,16 @@ function Editor({
       setClosing('recipients');
       return;
     }
-    setReminderFailed(undefined);
     lifetime.current.finishing += 1;
-    let set: SendReminder | undefined = undefined;
-    try {
-      if (await storeAndSave()) {
-        const next = { draft: authored.current.id, dueAt, timeZone };
-        if (await sendReminders.remind(draftProfile, next)) {
-          set = { ...next, profile: draftProfile };
-        }
-      }
-    } catch {
-      // An unexpected storage rejection leaves the reminder as it was, to set again.
-    }
+    await draftReminder.remind(dueAt, timeZone, async () =>
+      (await storeAndSave()) ? authored.current.id : undefined,
+    );
     finishOperation();
-    if (lifetime.current.mounted) {
-      if (set === undefined) {
-        setReminderFailed('set');
-      } else {
-        setReadReminder(set);
-      }
-    }
   };
   // Waits for no pending Save, Send or reminder change, so the reminder stored is the one shown.
   const removeReminder = async () => {
-    if (
-      reminder === undefined ||
-      lifetime.current.finishing > 0 ||
-      removingReminder.current
-    ) {
-      return;
-    }
-    setReminderFailed(undefined);
-    removingReminder.current = true;
-    let removed = false;
-    try {
-      removed = await sendReminders.cancel(reminder.profile, reminder.draft);
-    } catch {
-      // An unexpected storage rejection keeps the reminder, to remove again.
-    }
-    removingReminder.current = false;
-    if (lifetime.current.mounted) {
-      if (removed) {
-        setReadReminder(undefined);
-      } else {
-        setReminderFailed('remove');
-      }
+    if (lifetime.current.finishing === 0) {
+      await draftReminder.remove();
     }
   };
   // Deletes the Draft, as Discard and Don’t Save do; a failed deletion keeps this editor's version.
@@ -5094,11 +5132,13 @@ function Editor({
     }
   };
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
+  // keeps it open. Either answers a pending Close or Quit question, as Save does. Send Now gives a
+  // `delay` of 0, with no Undo Send Window.
   const send = async (delay?: number) => {
     if (discarded.current || lifetime.current.finishing > 0) {
       return;
     }
+    setOpen(undefined);
     if (finishEntries().entries !== undefined) {
       setClosing(undefined);
       setRefused('entries');
@@ -5146,6 +5186,7 @@ function Editor({
     }
     setCheck(undefined);
     finishOperation();
+    answerLeave(refusal === undefined);
     if (lifetime.current.mounted) {
       if (refusal === undefined) {
         onClose();
@@ -5596,7 +5637,7 @@ function Editor({
         />
         <DraftReminder
           reminder={reminder}
-          failed={reminderFailed}
+          failed={draftReminder.failed}
           disabled={paused}
           onRemind={(dueAt, timeZone) => {
             void remind(dueAt, timeZone);

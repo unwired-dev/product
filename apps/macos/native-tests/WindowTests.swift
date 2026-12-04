@@ -44,6 +44,184 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3444: Edit's hidden Pin (Shift-L), Archive (E) and Delete act on the open message, and E and
+  // Delete still edit a focused text field.
+  func testArchiveDeleteAndPinKeys() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    // Shift-L pins the open message's Thread, and unpins it when pressed again.
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Unpin"].waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived: “Gmail update 001”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    row("Gmail update 002").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertTrue(
+      text("Moved to Trash: “Gmail update 002”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 002").waitForNonExistence(timeout: 10))
+
+    // In the search field, E types and Delete deletes, and the open message stays.
+    row("Gmail update 003").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    let search = window.textFields["Search senders and subjects"]
+    search.click()
+    waitForFocus(search)
+    app.typeText("ee")
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertEqual(search.value as? String, "e")
+    XCTAssertTrue(window.buttons["Pin"].exists)
+    XCTAssertFalse(text("Gmail update 003”", in: window).exists)
+  }
+
+  // #3446: V opens the Command Palette at Move to…'s folder choice for the open message, Escape
+  // goes back to the commands as it does there, and v still types into a focused text field.
+  func testMoveShortcut() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let subject = "Gmail update 001"
+    window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch.click()
+    XCTAssertTrue(window.descendants(matching: .any)["Folders"].waitForExistence(timeout: 30))
+    app.typeKey("v", modifierFlags: [])
+    let choice = window.textFields["Choose a folder"]
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    waitForFocus(choice)
+    app.typeKey(.escape, modifierFlags: [])
+    let commands = window.textFields["Type a command"]
+    XCTAssertTrue(commands.waitForExistence(timeout: 10))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(commands.waitForNonExistence(timeout: 10))
+    // In the search field, v types and opens no folder choice.
+    runCommand("Search Mail", in: app)
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
+    waitForFocus(search)
+    app.typeKey("v", modifierFlags: [])
+    waitUntil { search.value as? String == "v" }
+    XCTAssertFalse(choice.exists)
+  }
+
+  // #3442: R starts a Reply to the open message, as the reader's Reply button does, and R,
+  // Shift-R and F still type into a focused text field, where none responds.
+  func testResponseShortcuts() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch.click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+    // In the search field, R and F type and start no other response.
+    runCommand("Search Mail", in: app)
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
+    waitForFocus(search)
+    // Single key presses, as a person types them, including Shift-R.
+    app.typeKey("r", modifierFlags: [])
+    app.typeKey("r", modifierFlags: .shift)
+    app.typeKey("f", modifierFlags: [])
+    waitUntil { search.value as? String == "rRf" }
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+  }
+
+  // #3436: View › Next Message (J) and Previous Message (K) step through the list's messages, and
+  // J and K still type into a focused text field, where both items are unavailable.
+  func testNextAndPreviousMessage() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let view = app.menuBars.menuBarItems["View"]
+    func nextAvailable() -> Bool {
+      view.click()
+      let next = view.menuItems["Next Message"]
+      XCTAssertTrue(next.waitForExistence(timeout: 5))
+      XCTAssertEqual(
+        view.menuItems["Previous Message"].isEnabled, next.isEnabled)
+      let enabled = next.isEnabled
+      app.typeKey(.escape, modifierFlags: [])
+      return enabled
+    }
+    // A message row's label ends with its mailbox; the selected sidebar item, All Inboxes, has none.
+    let selected = window.buttons.matching(
+      NSPredicate(format: "selected == YES AND label CONTAINS %@", ". In "))
+    func selectedLabel() -> String? {
+      waitUntil { selected.count == 1 }
+      return selected.firstMatch.label
+    }
+    XCTAssertEqual(selected.count, 0)
+    XCTAssertTrue(nextAvailable())
+    // Previous Message opens nothing without a selection; Next Message opens the first message.
+    app.typeKey("k", modifierFlags: [])
+    XCTAssertEqual(selected.count, 0)
+    app.typeKey("j", modifierFlags: [])
+    let first = try XCTUnwrap(selectedLabel())
+    app.typeKey("j", modifierFlags: [])
+    waitUntil { selected.firstMatch.label != first }
+    let second = try XCTUnwrap(selectedLabel())
+    XCTAssertNotEqual(second, first)
+    app.typeKey("k", modifierFlags: [])
+    waitUntil { selected.firstMatch.label == first }
+    view.click()
+    view.menuItems["Next Message"].click()
+    waitUntil { selected.firstMatch.label == second }
+    // Stepping down scrolls each message above the floating search bar.
+    let search = window.textFields["Search senders and subjects"]
+    for _ in 0..<12 {
+      let before = selected.firstMatch.label
+      app.typeKey("j", modifierFlags: [])
+      waitUntil { selected.firstMatch.label != before }
+      waitUntil { selected.firstMatch.frame.maxY <= search.frame.minY + 1 }
+    }
+    // In the search field, J and K type and both items are unavailable.
+    search.click()
+    waitForFocus(search)
+    app.typeText("jk")
+    XCTAssertEqual(search.value as? String, "jk")
+    XCTAssertFalse(nextAvailable())
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.
@@ -518,6 +696,66 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
   }
 
+  // #3424: the Draft editor page's Send is the current composer's Send menu. Remind Me to Send…
+  // saves the Draft and keeps the editor open with the reminder's banner, and Remove Reminder
+  // removes it.
+  func testDraftEditorSendReminder() throws {
+    try draftEditorSendReminder(appearance: "Light")
+  }
+
+  func testDraftEditorSendReminderDark() throws {
+    try draftEditorSendReminder(appearance: "Dark")
+  }
+
+  private func draftEditorSendReminder(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.webViews.textViews["Message body"].waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Keys for the flat")
+    let send = window.buttons["Send"].firstMatch
+    send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    // AppKit names the item by its title and subtitle.
+    XCTAssertTrue(app.menuItems["Send Now, No Undo"].waitForExistence(timeout: 5))
+    attach(XCUIScreen.main.screenshot(), "Page Send menu")
+    app.menuItems["Remind Me to Send…"].click()
+    let tomorrow = app.menuItems.matching(
+      NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "Tomorrow Morning", "Tomorrow Morning")
+    ).firstMatch
+    XCTAssertTrue(tomorrow.waitForExistence(timeout: 5))
+    attach(XCUIScreen.main.screenshot(), "Page reminder menu")
+    tomorrow.click()
+    let banner = text("Reminder for tomorrow,", in: window)
+    XCTAssertTrue(banner.waitForExistence(timeout: 15))
+    // The reminder saved the Draft and left the editor open.
+    XCTAssertTrue(window.webViews.textViews["Message body"].exists)
+    attach(window.screenshot(), "Page reminder banner")
+    window.buttons["Remove Reminder"].click()
+    XCTAssertTrue(banner.waitForNonExistence(timeout: 15))
+    attach(window.screenshot(), "Page reminder removed")
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.
@@ -631,6 +869,75 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(webText("Hi", in: window).exists)
   }
 
+  // #3451: @ in the Draft editor page's empty body opens Recipient Suggestions under it; Return
+  // makes the greeting one page edit and adds the person to To, one Undo restores the @ and
+  // removes them, and Redo applies both again.
+  func testDraftEditorBodyRecipientShortcut() throws {
+    try draftEditorBodyRecipientShortcut(appearance: "Light")
+  }
+
+  func testDraftEditorBodyRecipientShortcutDark() throws {
+    try draftEditorBodyRecipientShortcut(appearance: "Dark")
+  }
+
+  private func draftEditorBodyRecipientShortcut(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    let body = window.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    // The toolbar appears once the page is ready and moves the page down; focus it after that.
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    body.click()
+    body.typeText("@")
+    let at = webText("@", in: window)
+    XCTAssertTrue(at.waitForExistence(timeout: 10))
+    // The menu's rows are its accessible elements, each read as name and address; the first is
+    // the newest correspondent, and the menu hangs under the @.
+    let row = window.buttons.matching(
+      NSPredicate(format: "label MATCHES %@", "[^.,]+, [^ ,]+@example\\.invalid")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    let label = row.label
+    let given = try XCTUnwrap(label.split(separator: " ").first)
+    XCTAssertGreaterThanOrEqual(row.frame.minY, at.frame.maxY)
+    attach("Draft editor page Body Recipient Shortcut")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(window.buttons[label].waitForNonExistence(timeout: 10))
+    let greeting = webText("Hi \(given)", in: window)
+    XCTAssertTrue(greeting.waitForExistence(timeout: 10))
+    let token = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "To: "))
+    waitUntil { token.count == 1 }
+    attach("Draft editor page Body Recipient Shortcut greeting")
+    // One Undo restores the @ and removes the person; Redo applies both again.
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(greeting.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(at.waitForExistence(timeout: 10))
+    waitUntil { token.count == 0 }
+    XCTAssertFalse(window.buttons[label].exists)
+    app.typeKey("z", modifierFlags: [.command, .shift])
+    XCTAssertTrue(greeting.waitForExistence(timeout: 10))
+    waitUntil { token.count == 1 }
+  }
+
   // #2597: Outdent and Indent follow the list buttons; Format › Increase Indent (Command-]) and
   // Decrease Indent (Command-[) and Tab and Shift-Tab nest the item three levels deep, Indent
   // switches off at the third, and each change is one Undo step.
@@ -707,6 +1014,52 @@ final class WindowTests: XCTestCase {
     shows(1)
     app.typeKey("[", modifierFlags: .command)
     shows(0)
+  }
+
+  // #3438: a mailto: link opens a new Inbox window of the Startup Profile, whose New Message holds
+  // the link's recipients, subject and body; the window already open keeps its own state.
+  func testMailLink() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    app.open(try XCTUnwrap(URL(string:
+      "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon"
+        + "&from=other@example.invalid")))
+    let linked = app.windows["Inbox 2"]
+    XCTAssertTrue(linked.waitForExistence(timeout: 30))
+    XCTAssertTrue(linked.buttons["Undo"].waitForExistence(timeout: 60))
+    let subject = linked.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Garden plan")
+    XCTAssertEqual(linked.textViews.firstMatch.value as? String, "See you soon")
+    func token(_ role: String, _ address: String) -> XCUIElement {
+      linked.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "\(role): ", address))
+        .firstMatch
+    }
+    XCTAssertTrue(token("To", "maya@example.invalid").exists)
+    XCTAssertTrue(token("Cc", "ana@example.invalid").exists)
+    // The link's from is ignored: the Startup Profile's Default Sending Identity sends it.
+    let from = linked.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from")).firstMatch
+    XCTAssertEqual(from.label, "Send from casey@example.invalid")
+    let attachment = XCTAttachment(screenshot: linked.screenshot())
+    attachment.name = "Mail link New Message"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    // The window already open shows its Inbox, with no composer.
+    XCTAssertTrue(window.buttons["New Message"].exists)
+    XCTAssertFalse(window.textFields["Subject"].exists)
+    // A link that launches the application arrives too.
+    app.terminate()
+    app.open(try XCTUnwrap(URL(string: "mailto:lee@example.invalid?subject=Cold%20start")))
+    XCTAssertTrue(
+      app.textFields.matching(NSPredicate(format: "value == %@", "Cold start")).firstMatch
+        .waitForExistence(timeout: 60))
   }
 
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
@@ -1053,6 +1406,44 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "After Send Now")
   }
 
+  // #3440: Command-Return sends the open Draft as Send does, while a composer field has focus. With
+  // no recipient Send is unavailable, so the key leaves the Draft open; File shows no Send item.
+  func testSendShortcut() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let send = window.buttons["Send"].firstMatch
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Send shortcut check")
+    XCTAssertFalse(send.isEnabled)
+    app.typeKey(.return, modifierFlags: .command)
+    // Two seconds is enough for a send to close the composer, as the second press shows.
+    XCTAssertFalse(subject.waitForNonExistence(timeout: 2))
+    app.menuBars.menuBarItems["File"].click()
+    XCTAssertTrue(app.menuItems["Close Window"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.menuItems["Send"].exists)
+    app.typeKey(.escape, modifierFlags: [])
+    typeRecipient(window.textFields["To"], "jordan@example.invalid")
+    // The address's contact suggestion covers Subject; Return accepts it.
+    window.typeKey(.return, modifierFlags: [])
+    waitUntil { send.isEnabled }
+    subject.click()
+    waitForFocus(subject)
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 2))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+  }
+
   // #2980: Choose Date and Time… opens AppKit's calendar and time field in a popover from Send and
   // from the banner's Change. It starts at tomorrow's Tomorrow Morning time and then at the stored
   // reminder; Return sets the reminder, Escape keeps it, and a time that has passed dims Set
@@ -1375,7 +1766,8 @@ final class WindowTests: XCTestCase {
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
     // The sandboxed runner may write only its run directory, beside Mock.app.
     let file = appURL.deletingLastPathComponent().appendingPathComponent("inline-photo.png")
-    let drawn = NSImage(size: NSSize(width: 600, height: 400), flipped: false) { rect in
+    // Wide enough that the image fits the docked body's height at each display size.
+    let drawn = NSImage(size: NSSize(width: 600, height: 200), flipped: false) { rect in
       NSColor.systemTeal.setFill()
       rect.fill()
       return true
@@ -1434,6 +1826,35 @@ final class WindowTests: XCTestCase {
     waitUntil { inline.frame.width > 60 }
     assertBetweenWords(inline, in: window)
     capture("Draft editor page inline image")
+
+    // #3469: a display size draws the image at that width, fitted to the body with its height
+    // following the aspect ratio; Original shows the thumbnail again.
+    let thumbnail = inline.frame.size
+    func resize(to size: String) {
+      row.rightClick()
+      let sizes = app.menuItems["Image Size"]
+      XCTAssertTrue(sizes.waitForExistence(timeout: 10))
+      sizes.hover()
+      let item = app.menuItems.matching(
+        NSPredicate(format: "title BEGINSWITH %@ OR label CONTAINS %@", size, " at \(size) size")
+      ).firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      item.click()
+    }
+    let ratio = { inline.frame.width / inline.frame.height }
+    resize(to: "Small")
+    // WebKit reports frames rounded out to whole points, so 320 can read as 321.
+    waitUntil { abs(inline.frame.width - 320) <= 1.5 }
+    XCTAssertEqual(ratio(), 3, accuracy: 0.05)
+    capture("Draft editor page inline image at Small")
+    resize(to: "Large")
+    waitUntil { inline.frame.width > 320 + 1.5 }
+    XCTAssertLessThanOrEqual(inline.frame.width, min(1024, body.frame.width))
+    XCTAssertEqual(ratio(), 3, accuracy: 0.05)
+    capture("Draft editor page inline image at Large")
+    resize(to: "Original")
+    waitUntil { abs(inline.frame.width - thumbnail.width) <= 1.5 }
+    XCTAssertEqual(inline.frame.height, thumbnail.height, accuracy: 1.5)
 
     row.rightClick()
     let toAttachment = app.menuItems["Attach Instead"]
@@ -4980,6 +5401,102 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(zoom.waitForExistence(timeout: 10))
     XCTAssertEqual(zoom.label, "Message Zoom…, 100%")
     app.typeKey(.escape, modifierFlags: [])
+  }
+
+  // #3449: More › Print… and File › Print… (Command-P) open the system print panel as a sheet on the
+  // Inbox window for the open message; File's item is dimmed until a message's body has loaded.
+  func testMessagePrint() throws {
+    try messagePrint(appearance: "Light")
+  }
+
+  func testMessagePrintDark() throws {
+    try messagePrint(appearance: "Dark")
+  }
+
+  private func messagePrint(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ shot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: shot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    func fileItem() -> XCUIElement {
+      let file = app.menuBars.menuBarItems["File"]
+      file.click()
+      let item = file.menuItems["Print…"]
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      return item
+    }
+    let first = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 002"))
+      .firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 60))
+    // The frames' 1280×800 window.
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+    // Nothing is open yet, so File › Print… is dimmed.
+    XCTAssertFalse(fileItem().isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    first.click()
+    XCTAssertTrue(window.webViews.firstMatch.waitForExistence(timeout: 15))
+    let more = window.menuButtons["More"]
+    XCTAssertTrue(more.waitForExistence(timeout: 15))
+    more.click()
+    // File's Print… shares the title.
+    let print = more.menuItems["Print…"]
+    XCTAssertTrue(print.waitForExistence(timeout: 10))
+    XCTAssertTrue(print.isEnabled)
+    attach(XCUIScreen.main.screenshot(), "More with Print…")
+    print.click()
+    let panel = window.sheets.firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 20))
+    // The panel looks for printers, so the system asks for the local network; decline this run's
+    // prompt, which outlives the app.
+    let prompt = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter").dialogs
+      .containing(
+        NSPredicate(
+          format: "label CONTAINS %@ OR value CONTAINS %@",
+          "“Mock” to find devices on local networks", "“Mock” to find devices on local networks")
+      ).firstMatch
+    if prompt.waitForExistence(timeout: 10) {
+      prompt.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "Don")).firstMatch.click()
+      XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+    }
+    // The preview shows the page: the reader's header above the formatted body.
+    sleep(2)
+    attach(window.screenshot(), "Print panel from More")
+    // While the panel is open, File › Print… is dimmed, so a second Print… starts nothing.
+    XCTAssertFalse(fileItem().isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    panel.buttons["Cancel"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+    // Command-P prints the open message too.
+    XCTAssertTrue(fileItem().isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey("p", modifierFlags: .command)
+    XCTAssertTrue(panel.waitForExistence(timeout: 20))
+    sleep(2)
+    attach(window.screenshot(), "Print panel from Command-P")
+    panel.buttons["Cancel"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
   }
 
   // #2359: with the German test catalog, the Inbox with a Thread open, the Command Palette, a New

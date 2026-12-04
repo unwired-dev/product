@@ -19,6 +19,7 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import { router, Slot, useGlobalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -47,6 +48,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 
 import { restoreAppearance } from '../src/appearance-settings.tsx';
 import {
+  CommandKeyScope,
   CommandPaletteProvider,
   useCommandRegistry,
   useCommandPalette,
@@ -67,6 +69,7 @@ import {
 import { ipad } from '../src/inbox-styles.ts';
 import { Inbox } from '../src/inbox.tsx';
 import { ShowOutboxContext } from '../src/invitation.tsx';
+import { isMailLink, OpenedMailLinks } from '../src/mail-link.tsx';
 import {
   InboxProvider,
   useDrafts,
@@ -74,9 +77,13 @@ import {
   useProfile,
   WindowProfileScope,
 } from '../src/mailbox.tsx';
+import {
+  followOpenedOutboxes,
+  openOutboxAfterSwitch,
+} from '../src/outbox-taps.ts';
 import { createWindowProfileChoices } from '../src/profile-choices.ts';
 import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
-import { RegistrationGate } from '../src/registration-gate.tsx';
+import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
 import { useKeptPlace, useScenePlace } from '../src/scene-place.ts';
 import {
@@ -376,7 +383,58 @@ function RestoringMailShell(props: Parameters<typeof useScenePlace>[0]) {
       initialPlace={initialPlace}
       initialView={initialPlace?.view ?? {}}
       onPlace={onPlace}
+      onRestored={props.onRestored}
     />
+  );
+}
+
+// A tapped Outbox notification closes Settings and the window's Command Palette, then shows its
+// Mail Profile's Outbox once the composer leaves, switching the window to that Profile first,
+// while its Product Account still has the Profile.
+function useOpenedOutboxes({
+  profile: shown,
+  showOutbox,
+  onRestored,
+}: Readonly<{
+  profile: string;
+  showOutbox: () => void;
+  onRestored: () => void;
+}>) {
+  const leave = useLeaveComposer();
+  const closeSettings = use(AccountContext)?.closeSettings;
+  const { close: closePalette } = useCommandPalette();
+  const open =
+    useRef<
+      (profile: string, current: () => boolean, switched: boolean) => void
+    >(undefined);
+  useLayoutEffect(() => {
+    open.current = (profile, current, switched) => {
+      void (async () => {
+        if (!current()) {
+          return;
+        }
+        // An edited composer's Save Draft or Delete Draft must not wait behind them.
+        closeSettings?.();
+        closePalette();
+        if (!(await leave()) || !current()) {
+          return;
+        }
+        onRestored();
+        if (profile === shown) {
+          showOutbox();
+        } else if (!switched) {
+          openOutboxAfterSwitch(profile, current);
+          router.replace({ pathname: '/', params: { profileId: profile } });
+        }
+      })();
+    };
+  });
+  useEffect(
+    () =>
+      followOpenedOutboxes((profile, current, switched) => {
+        open.current?.(profile, current, switched);
+      }),
+    [],
   );
 }
 
@@ -387,10 +445,12 @@ function MailShell({
   initialPlace,
   initialView,
   onPlace,
+  onRestored,
 }: Readonly<{
   initialPlace: WindowPlace | undefined;
   initialView: MailboxView;
   onPlace: (place: WindowPlace) => void;
+  onRestored: () => void;
 }>) {
   const splitView = useRef<SplitHostCommands>(null);
   const leave = useLeaveComposer();
@@ -557,6 +617,18 @@ function MailShell({
 
   const recovery = useRecoveryOffer(draft, compose);
 
+  function showOutbox() {
+    setView({ outbox: true });
+    setOutboxShown({});
+    sidebarToggle.hideInList();
+    // iPhone's single column returns to the list; beside it, the list is already shown.
+    if (collapsed) {
+      closeReader();
+    }
+  }
+
+  useOpenedOutboxes({ profile: shownProfile, showOutbox, onRestored });
+
   function closeReader() {
     reader.current = {
       id: undefined,
@@ -656,16 +728,7 @@ function MailShell({
         }}
         style={styles.fill}>
         <WindowBarContext value={regular ? windowBar : undefined}>
-          <ShowOutboxContext
-            value={() => {
-              setView({ outbox: true });
-              setOutboxShown({});
-              sidebarToggle.hideInList();
-              // iPhone's single column returns to the list; beside it, the list is already shown.
-              if (collapsed) {
-                closeReader();
-              }
-            }}>
+          <ShowOutboxContext value={showOutbox}>
             <ReaderPaneWidthContext value={setReaderWidth}>
               <SidebarToggleContext value={sidebarToggle.value}>
                 <Split.Host
@@ -867,8 +930,12 @@ export default function RootLayout() {
     }>
   >();
   useEffect(() => {
-    // Router reuses params for identical URLs; a delivered link has no preceding account owner.
-    const subscription = Linking.addEventListener('url', () => {
+    // Router reuses params for identical URLs; a delivered link has no preceding account owner. A
+    // `mailto:` link routes nowhere, so the route keeps its owner.
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      if (isMailLink(url)) {
+        return;
+      }
       restored();
       setRouteAccount(undefined);
     });
@@ -881,35 +948,39 @@ export default function RootLayout() {
   return (
     // Frame-by-frame keyboard tracking for the Inbox's keyboard avoidance.
     <KeyboardProvider>
-      <RegistrationGate>
-        <InboxProvider>
-          <CommandPaletteProvider>
-            <OpenedNotifications onTarget={restored} />
-            {/* A message or Thread link from before Profiles names none and opens in the Default
+      {/* The window's palettes share Command-K, which Settings' takes over the Inbox's. */}
+      <CommandKeyScope>
+        <RegistrationGate>
+          <InboxProvider>
+            <CommandPaletteProvider>
+              <OpenedNotifications onTarget={restored} />
+              <OpenedMailLinks onTarget={restored} />
+              {/* A message or Thread link from before Profiles names none and opens in the Default
                 Profile, which owns every mailbox it can name. */}
-            <WindowProfileScope
-              savedChoices={savedChoices}
-              routeAccount={
-                routeAccount?.params === params
-                  ? routeAccount.account
-                  : undefined
-              }
-              onRouteAccount={(account) => {
-                setRouteAccount({ params, account });
-              }}
-              link={link}>
-              <RestoringMailShell
-                restoring={restoring}
-                stillRestoring={stillRestoring}
-                linked={link !== undefined}
-                // A launch that opens a Draft, such as its link, keeps it over the saved message.
-                drafting={draft !== undefined}
-                onRestored={restored}
-              />
-            </WindowProfileScope>
-          </CommandPaletteProvider>
-        </InboxProvider>
-      </RegistrationGate>
+              <WindowProfileScope
+                savedChoices={savedChoices}
+                routeAccount={
+                  routeAccount?.params === params
+                    ? routeAccount.account
+                    : undefined
+                }
+                onRouteAccount={(account) => {
+                  setRouteAccount({ params, account });
+                }}
+                link={link}>
+                <RestoringMailShell
+                  restoring={restoring}
+                  stillRestoring={stillRestoring}
+                  linked={link !== undefined}
+                  // A launch that opens a Draft, such as its link, keeps it over the saved message.
+                  drafting={draft !== undefined}
+                  onRestored={restored}
+                />
+              </WindowProfileScope>
+            </CommandPaletteProvider>
+          </InboxProvider>
+        </RegistrationGate>
+      </CommandKeyScope>
     </KeyboardProvider>
   );
 }

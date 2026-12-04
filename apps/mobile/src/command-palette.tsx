@@ -56,7 +56,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Glass, SFSymbol, useMenuMotion } from './design.tsx';
+import { ArrowKeys, Glass, SFSymbol, useMenuMotion } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { native } from './registration.ts';
 import { textStyles, useLargeText, usePalette } from './theme.ts';
@@ -70,6 +70,12 @@ const PaletteContext = createContext<
     anchor: Anchor | undefined;
     open: (from?: Anchor, sheet?: boolean) => void;
     close: () => void;
+    // Counts a system sheet with a palette of its own as showing over the window until the
+    // returned function is called.
+    showSheet: () => () => void;
+    // Offers a visible iPad command input to Command-K until the returned function is called; the
+    // latest shown is the one the key opens the palette from, `place` passing where it sits now.
+    showInput: (place: (open: (from?: Anchor) => void) => void) => () => void;
   }>
 >({
   registry: createCommandRegistry(),
@@ -77,7 +83,22 @@ const PaletteContext = createContext<
   anchor: undefined,
   open: () => undefined,
   close: () => undefined,
+  showSheet: () => () => undefined,
+  showInput: () => () => undefined,
 });
+
+// The Command-K of each palette in a window, in the order they were shown: the latest, such as
+// Settings' over the Inbox's, takes the key from any of them, whichever view has focus.
+const KeyScope = createContext<Set<() => void> | null>(null);
+
+export function CommandKeyScope({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
+  const keys = useMemo(() => new Set<() => void>(), []);
+  return <KeyScope value={keys}>{children}</KeyScope>;
+}
 
 // The palette opened from inside a system sheet, which the sheet shows over its own content.
 const SheetPaletteContext = createContext<ReactNode>(null);
@@ -146,8 +167,8 @@ const scrim = 'rgba(0, 0, 0, 0.3)';
 const popoverWidth = (width: number) => (width > 1000 ? 460 : 420);
 // iPadOS draws a window's controls in its navigation bar's row, outside the safe area.
 const windowControlsRow = 50;
-// The esc key cap's 16pt line grows no taller than the ~30pt inside the query field's 36pt focus
-// ring (#3198).
+// The esc and ⌘K key caps' 16pt line grows no taller than the ~30pt inside the 36pt query field's
+// focus ring (#3198) and Command input.
 const keyCapScale = 1.85;
 
 const styles = StyleSheet.create({
@@ -284,6 +305,18 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   pillText: { ...typography.ipadList.body },
+  // The compact window's inputs end in the ⌘K key cap 8pt from their trailing edge, the label
+  // taking the room between.
+  shortcutPill: { paddingEnd: spacing.s },
+  shortcutText: { flex: 1 },
+  shortcut: {
+    ...textStyles.caption1Emphasized,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
   // Matches the reader's header and the composer's top bar, where the input otherwise sits.
   commandRow: {
     width: '100%',
@@ -322,6 +355,71 @@ const styles = StyleSheet.create({
   },
 });
 
+// Adds to `shown`, which keeps the order items were shown in, until the returned function is called.
+function shower<T>(shown: Set<T>) {
+  return (item: T) => {
+    shown.add(item);
+    return () => {
+      shown.delete(item);
+    };
+  };
+}
+
+// Command-K opens the palette as the visible command input or the header swipe does: the
+// sheet's while one of the `sheets` shows over the window, else beneath the latest of the
+// `inputs`. A palette shown later in the window's key scope takes the key first.
+function useCommandKey(
+  {
+    open,
+    opened,
+  }: {
+    readonly open: (from?: Anchor, sheet?: boolean) => void;
+    readonly opened: unknown;
+  },
+  sheets: { readonly current: number },
+  inputs: ReadonlySet<(open: (from?: Anchor) => void) => void>,
+) {
+  const keys = use(KeyScope);
+  const key = useRef<() => void>(undefined);
+  // A measurement opens the palette only if nothing has pressed, opened or closed it since: a late
+  // one would otherwise reopen it over the query typed since, or after it was closed.
+  const changes = useRef(0);
+  const seen = useRef(opened);
+  useLayoutEffect(() => {
+    if (seen.current !== opened) {
+      seen.current = opened;
+      changes.current += 1;
+    }
+    key.current = () => {
+      const place = [...inputs].at(-1);
+      if (sheets.current > 0 || place === undefined) {
+        open(undefined, sheets.current > 0);
+        return;
+      }
+      changes.current += 1;
+      const press = changes.current;
+      place((from) => {
+        if (press === changes.current) {
+          open(from);
+        }
+      });
+    };
+  });
+  useEffect(
+    () =>
+      keys === null
+        ? undefined
+        : shower(keys)(() => {
+            key.current?.();
+          }),
+    [keys],
+  );
+  return () => {
+    const latest = keys === null ? undefined : [...keys].at(-1);
+    (latest ?? key.current)?.();
+  };
+}
+
 // Mounts the palette over its children; every window or root layout has one.
 export function CommandPaletteProvider({
   children,
@@ -339,6 +437,23 @@ export function CommandPaletteProvider({
   const [openings, setOpenings] = useState(0);
   // Opened from a system sheet, which covers the window: the sheet shows the palette itself.
   const [inSheet, setInSheet] = useState(false);
+  // The system sheets with a palette of their own now showing over the window.
+  const sheets = useRef(0);
+  const showSheet = useMemo(
+    () => () => {
+      sheets.current += 1;
+      return () => {
+        sheets.current -= 1;
+      };
+    },
+    [],
+  );
+  // The visible iPad command inputs, in the order they were shown.
+  const inputs = useMemo(
+    () => new Set<(open: (from?: Anchor) => void) => void>(),
+    [],
+  );
+  const showInput = useMemo(() => shower(inputs), [inputs]);
   if (opened !== undefined && opened !== shown) {
     setShown(opened);
   }
@@ -380,9 +495,12 @@ export function CommandPaletteProvider({
         previous.current?.focus();
         previous.current = null;
       },
+      showSheet,
+      showInput,
     }),
-    [registry, opened, anchor, inSheet, t],
+    [registry, opened, anchor, inSheet, t, showSheet, showInput],
   );
+  const onPalette = useCommandKey(value, sheets, inputs);
   const palette =
     motion.shown && shown !== undefined ? (
       <Palette
@@ -396,24 +514,33 @@ export function CommandPaletteProvider({
   return (
     <PaletteContext value={value}>
       <SheetPaletteContext value={inSheet ? palette : null}>
-        <View style={styles.fill}>
+        <ArrowKeys
+          style={styles.fill}
+          contentStyle={styles.fill}
+          onPalette={onPalette}>
           {children}
           {inSheet ? null : palette}
-        </View>
+        </ArrowKeys>
       </SheetPaletteContext>
     </PaletteContext>
   );
 }
 
 // The palette opened from inside a system sheet, shown over the sheet's content as on iPhone; the
-// window's palette lies beneath the sheet. A sheet swiped away closes the palette it showed.
+// window's palette lies beneath the sheet. A sheet swiped away closes the palette it showed. While
+// the sheet shows, Command-K opens this palette, also from a field among `children`, the sheet's
+// content.
 export function SheetPalette({
   leave,
+  children,
 }: {
   readonly leave: () => Promise<boolean>;
+  readonly children: ReactNode;
 }) {
   const palette = use(SheetPaletteContext);
-  const { close } = useCommandPalette();
+  const { close, open } = useCommandPalette();
+  const { showSheet } = use(PaletteContext);
+  useEffect(() => showSheet(), [showSheet]);
   const closeShown = useEffectEvent(() => {
     if (palette !== null) {
       close();
@@ -425,7 +552,17 @@ export function SheetPalette({
     },
     [],
   );
-  return <SheetLeaveContext value={leave}>{palette}</SheetLeaveContext>;
+  return (
+    <ArrowKeys
+      style={styles.fill}
+      contentStyle={styles.fill}
+      onPalette={() => {
+        open(undefined, true);
+      }}>
+      {children}
+      <SheetLeaveContext value={leave}>{palette}</SheetLeaveContext>
+    </ArrowKeys>
+  );
 }
 
 // Closes the palette a system sheet shows, so the question its composer asks about changes is not
@@ -1025,7 +1162,7 @@ export const InSheet = createContext(false);
 
 // The visible command input of iPad layouts; iPhone opens the palette by gesture alone. A sheet's
 // header offers none: a compact iPad window's composer sheet shows its own on the From row, as the
-// command symbol alone.
+// command symbol and the ⌘K key cap.
 export function CommandInput({
   style,
   sheet = false,
@@ -1038,12 +1175,36 @@ export function CommandInput({
   readonly bar?: boolean;
 }) {
   const { open } = useCommandPalette();
+  const { showInput } = use(PaletteContext);
   const colors = usePalette();
   const { t } = useLocalization();
   const input = useRef<ViewInstance>(null);
   // Measured as the press begins, so the popover opens beneath the input wherever it has moved.
   const frame = useRef<Anchor>(undefined);
-  if (!pad || use(InSheet) !== sheet) {
+  const shown = pad && use(InSheet) === sheet;
+  // The approved frames draw the ⌘K key cap only on a compact window's inputs: the reader's
+  // navigation bar and the composer sheet's From row.
+  const shortcut = sheet || bar;
+  // Command-K opens the palette where a tap on this input would; a sheet's palette takes the key
+  // inside its sheet.
+  useEffect(() => {
+    if (!shown || sheet) {
+      return undefined;
+    }
+    return showInput((from) => {
+      const view = input.current;
+      if (bar || view === null) {
+        from();
+        return;
+      }
+      // An input its column hides, such as the Inbox's behind iPad's Mailboxes at accessibility
+      // sizes, measures no width: the palette then attaches to the top.
+      view.measureInWindow((x, y, width) => {
+        from(width > 0 ? { x, y, width } : undefined);
+      });
+    });
+  }, [shown, sheet, bar, showInput]);
+  if (!shown) {
     return null;
   }
   return (
@@ -1062,18 +1223,55 @@ export function CommandInput({
         // on iPhone.
         open(sheet || bar ? undefined : frame.current, sheet);
       }}
-      style={[styles.pill, style, { boxShadow: colors.smallGlassShadow }]}>
+      style={[
+        styles.pill,
+        shortcut && styles.shortcutPill,
+        style,
+        { boxShadow: colors.smallGlassShadow },
+      ]}>
       <Glass cornerRadius={18} />
       <SFSymbol
         name="command"
         color={colors.textSecondary}
       />
-      {sheet ? null : (
-        <Text style={[styles.pillText, { color: colors.textSecondary }]}>
-          {t('commands.open')}
-        </Text>
-      )}
+      {sheet ? null : <InputLabel shortcut={shortcut} />}
+      {shortcut ? <KeyCap /> : null}
     </Pressable>
+  );
+}
+
+const shortcutLabel = { numberOfLines: 1, maxFontSizeMultiplier: keyCapScale };
+
+// The input's label; the navigation bar's fixed height keeps it on one line beside the key cap, and
+// no taller.
+function InputLabel({ shortcut }: { readonly shortcut: boolean }) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <Text
+      {...(shortcut && shortcutLabel)}
+      style={[
+        styles.pillText,
+        shortcut && styles.shortcutText,
+        { color: colors.textSecondary },
+      ]}>
+      {t('commands.open')}
+    </Text>
+  );
+}
+
+function KeyCap() {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <Text
+      maxFontSizeMultiplier={keyCapScale}
+      style={[
+        styles.shortcut,
+        { backgroundColor: colors.fillQuiet, color: colors.textSecondary },
+      ]}>
+      {t('commands.shortcut')}
+    </Text>
   );
 }
 

@@ -3592,7 +3592,7 @@ describe('composing Drafts', () => {
     expect(screen.queryByText('No Mail')).not.toBeOnTheScreen();
     await search('Synthetic message 0');
     const resultName =
-      'Unread. Maya Chen. Synthetic message 0. Downloads from the mail server when opened';
+      'Unread. Maya Chen. Synthetic message 0. Attachment. Downloads from the mail server when opened';
     await expect(
       screen.findByRole('button', { name: resultName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -3603,7 +3603,7 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeOnTheScreen();
-    const onlineName = 'Unread. Maya Chen. Synthetic message 0';
+    const onlineName = 'Unread. Maya Chen. Synthetic message 0. Attachment';
     await expect(
       screen.findByRole('button', { name: onlineName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -3619,7 +3619,8 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('button', { name: draftName }),
     ).resolves.toBeOnTheScreen();
-    const inboxName = /^Unread\. Maya Chen\. Synthetic message 0$/u;
+    const inboxName =
+      /^Unread\. Maya Chen\. Synthetic message 0\. Attachment$/u;
     const inboxRow = () => screen.getByRole('button', { name: inboxName });
     const pressRow = async () => {
       await act(async () => {
@@ -4854,6 +4855,74 @@ describe('composing Drafts', () => {
       ]);
     },
   );
+
+  // Tab follows Indent: a selection that starts in a quote and runs into a list nests the list's
+  // items and leaves the quote alone.
+  it('indents list items with Tab for a selection from a quote into a list', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const created = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(created);
+    const draft = draftsOf(drafts.getSnapshot()).find(
+      ({ id }) => id === created,
+    );
+    ok(draft);
+    await drafts.update(
+      {
+        ...draft,
+        body: [
+          { kind: 'quote', spans: [{ text: 'Note' }] },
+          { kind: 'bulleted', spans: [{ text: 'Plan' }] },
+          { kind: 'paragraph', spans: [{ text: 'Seats' }] },
+        ],
+      },
+      draft,
+    );
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        initialDraft={created}
+      />,
+    );
+    const body = await screen.findByLabelText('Message body');
+    const markers = () => shownLines().map(({ marker }) => marker);
+    const [quote, plan, seats] = markers();
+    await fireEvent(body, 'selectionChange', {
+      // From inside Note to inside Plan, shown as "Note\n• Plan\nSeats".
+      nativeEvent: { selection: { start: 1, end: 8 } },
+    });
+    await openFormat();
+    expect(screen.getByRole('button', { name: 'Indent' })).toBeEnabled();
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+    });
+    expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+    // The field reports no selection the editor places, so Shift-Tab outdents the moved selection.
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: true } });
+    });
+    expect(markers()).toStrictEqual([quote, plan, seats]);
+    // Undo keeps a caret as far from the end, so Tab still indents the item the caret ends.
+    await fireEvent(body, 'selectionChange', {
+      nativeEvent: { selection: { start: 11, end: 11 } },
+    });
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+    });
+    expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+    expect(markers()).toStrictEqual([quote, plan, seats]);
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+  });
 
   // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
   it.each([

@@ -2,8 +2,8 @@ import type {
   RowMotionState,
   ShownRows,
 } from '@private-email/mail-core/mailboxes';
-import type { ReactNode } from 'react';
-import type { LayoutChangeEvent } from 'react-native';
+import type { ReactNode, RefCallback } from 'react';
+import type { HostInstance, LayoutChangeEvent } from 'react-native';
 
 import {
   advanceRowMotion,
@@ -115,10 +115,12 @@ const styles = StyleSheet.create({
 // A list row that collapses and fades as it leaves, and grows back from its current height when it
 // returns. Reduce Motion removes a leaving row at once and only fades a returning one in.
 export function MovingRow({
+  ref,
   motion,
   onSettled,
   children,
 }: {
+  readonly ref: RefCallback<HostInstance>;
   readonly motion: RowMotion | undefined;
   readonly onSettled: () => void;
   readonly children: ReactNode;
@@ -195,6 +197,7 @@ export function MovingRow({
       accessibilityElementsHidden={gone}
       importantForAccessibility={gone ? 'no-hide-descendants' : 'auto'}>
       <View
+        ref={ref}
         style={kind === undefined ? undefined : styles.moving}
         onLayout={measure}>
         {children}

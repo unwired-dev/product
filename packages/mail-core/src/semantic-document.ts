@@ -1401,6 +1401,13 @@ const selectedItems = (document: SemanticDocument, selection: Selection) => {
   return lines.slice(first, last + 1).filter(({ kind }) => isListKind(kind));
 };
 
+// Whether the selection holds a list item, so Tab and Shift-Tab indent and outdent like Indent and
+// Outdent, even when it starts in another block.
+export const holdsListItems = (
+  document: SemanticDocument,
+  selection: Selection,
+) => selectedItems(document, selection).length > 0;
+
 // Whether Outdent and Indent can move the selected list items: the selection holds some, and each
 // of them stays within the list's levels.
 export function listIndentAt(document: SemanticDocument, selection: Selection) {

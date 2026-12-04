@@ -1,4 +1,5 @@
 import type { CommandTarget } from '@private-email/mail-core/commands';
+import type { ErrorReporting } from '@private-email/mail-core/error-reporting';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
@@ -23,6 +24,7 @@ import { threadMessages } from '@private-email/mail-core/inbox-store';
 import { startResponse } from '@private-email/mail-core/responses';
 import { ipadListScale, radius, spacing } from '@private-email/mail-core/theme';
 import {
+  Component,
   createContext,
   use,
   useEffect,
@@ -68,6 +70,7 @@ import {
   scaledToolbarHeight,
   ToolbarButton,
 } from './design.tsx';
+import { ErrorReportingContext } from './error-reporting.tsx';
 import { ImapMessageBody } from './imap-message-body.tsx';
 import { ScrollEdge, WindowBarContext } from './inbox-bar.tsx';
 import { barInset } from './inbox-styles.ts';
@@ -88,6 +91,7 @@ import {
   AnnouncedFailuresContext,
   AssistanceRow,
   AttachContext,
+  BodyUnavailable,
   GmailMessageBody,
   LinkConfirmationProvider,
   QuotedHistoryContext,
@@ -999,6 +1003,64 @@ function ReaderLoading() {
   );
 }
 
+// Shows its fallback in place of children that throw while rendering, and sends the failure to
+// Error Reporting, which keeps it only with consent.
+class Caught extends Component<
+  {
+    readonly reporting: ErrorReporting;
+    readonly fallback: ReactNode;
+    readonly children: ReactNode;
+  },
+  { readonly failed: boolean }
+> {
+  public constructor(props: Caught['props']) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  public static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  public override componentDidCatch(error: unknown) {
+    this.props.reporting.capture(error);
+  }
+
+  public override render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+// A message body that throws while rendering shows the reader's failed state in its place, so the
+// header, the window and a Thread's other messages stay; Try Again renders the body again.
+function BodyBoundary({
+  id,
+  children,
+}: {
+  readonly id: string;
+  readonly children: ReactNode;
+}) {
+  const reporting = use(ErrorReportingContext);
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <Caught
+      key={attempt}
+      reporting={reporting}
+      fallback={
+        <BodyUnavailable
+          id={id}
+          reason="failed"
+          provider={undefined}
+          onTryAgain={() => {
+            setAttempt((last) => last + 1);
+          }}
+        />
+      }>
+      {children}
+    </Caught>
+  );
+}
+
 // The reader for the message's store: an IMAP or Gmail body, or the preview fixture's text.
 function ReaderBody({
   inbox,
@@ -1173,12 +1235,15 @@ function MailboxMessage({
                 status={responseStatus}
                 id={message.id}
               />
-              <ReaderBody
+              <BodyBoundary
                 key={message.id}
-                inbox={actions}
-                message={message}
-                connection={mailbox?.id}
-              />
+                id={message.id}>
+                <ReaderBody
+                  inbox={actions}
+                  message={message}
+                  connection={mailbox?.id}
+                />
+              </BodyBoundary>
             </ReaderScrollView>
             {compact ? (
               <>
@@ -1505,12 +1570,14 @@ function ThreadMessage({
           onLayout={({ nativeEvent }) => {
             setBodyHeight(nativeEvent.layout.height);
           }}>
-          <GmailMessageBody
-            inbox={inbox}
-            id={message.id}
-            subject={message.subject}
-            connection={mailbox?.id}
-          />
+          <BodyBoundary id={message.id}>
+            <GmailMessageBody
+              inbox={inbox}
+              id={message.id}
+              subject={message.subject}
+              connection={mailbox?.id}
+            />
+          </BodyBoundary>
         </View>
       ) : (
         <View style={{ height: bodyHeight }} />

@@ -57,8 +57,13 @@ type MenuEvent =
   | 'newMessage'
   | 'undo'
   | 'zoom'
+  | 'moveSelection'
   | 'allInboxes'
-  | 'search';
+  | 'search'
+  | 'print'
+  | 'sendDraft'
+  | 'respond'
+  | 'organize';
 
 const PaletteContext = createContext<
   Readonly<{
@@ -359,8 +364,11 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
 }
 
 // While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R),
-// File › New Message (Command-N), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
-// Search (Command-F), or one of View's zoom items, which name their `direction`.
+// File › New Message (Command-N), File › Print… (Command-P), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
+// Search (Command-F), one of View's zoom items or its Next Message (J) and Previous Message (K), or
+// File's hidden Reply, Reply All and Forward, which name their `direction`: the zoom, move or
+// response kind, or Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L), which name their
+// action as `direction`.
 export function useMenuCommand(
   event: MenuEvent,
   run: (direction: string | undefined) => void,
@@ -396,6 +404,19 @@ export function useMenuCommand(
       subscription.remove();
     };
   }, [event, identifier, takePending]);
+}
+
+// Command-Return, File's hidden Send, sends the window's open Draft as the palette's Send does,
+// and does nothing while no Draft offers Send.
+function SendFromMenu() {
+  const { registry } = use(PaletteContext);
+  useMenuCommand('sendDraft', () => {
+    void registry
+      .getSnapshot()
+      .find(({ id }) => id === 'send')
+      ?.run?.();
+  });
+  return null;
 }
 
 // Collects the commands the window's screens offer; every window has one, above every screen that
@@ -441,6 +462,7 @@ export function CommandPaletteProvider({
   );
   return (
     <PaletteContext value={value}>
+      <SendFromMenu />
       <OutsideClickContext value={outside}>{children}</OutsideClickContext>
     </PaletteContext>
   );
@@ -542,6 +564,8 @@ export function CommandBar({
   const { t } = useLocalization();
   // The commands as listed when the palette opened, while it is open.
   const [opened, setOpened] = useState<readonly Command[]>();
+  // The command whose choices the palette opened at, as Move to… (V) opens it.
+  const [startChoosing, setStartChoosing] = useState<Command>();
   // The panel drops in from the bar and fades away; it keeps the last commands while it leaves,
   // and each opening starts afresh.
   const motion = useMenuMotion(opened !== undefined, 'drop');
@@ -554,28 +578,38 @@ export function CommandBar({
   const pill = useRef<View>(null);
   const pillFocused = useRef(false);
   const refocusPill = useRef(false);
-  const open = useCallback(() => {
-    if (opened !== undefined) {
-      return;
-    }
-    refocusPill.current = pillFocused.current;
-    pillFocused.current = false;
-    // AppKit keeps the focused control, which closing hands focus back to, since React Native
-    // tracks only text fields.
-    commandMenu()?.saveFocus(identifier);
-    // A New Message window's toolbar bar has no message to select.
-    const placeholders = toolbar
-      ? []
-      : expectedCommands(t, {
-          disabled: t('commands.selectConversation'),
-        });
-    const commands = mergeCommands([
-      ...placeholders,
-      ...registry.getSnapshot(),
-    ]);
-    setOpened(orderCommands(commands));
-    setOpenings((count) => count + 1);
-  }, [registry, opened, t, identifier, toolbar]);
+  // Opens the palette, or with `choice`, the choices of that command, only while it offers them.
+  const open = useCallback(
+    (choice?: string) => {
+      if (opened !== undefined) {
+        return;
+      }
+      const offered = registry.getSnapshot();
+      const choosing = offered.find(
+        ({ id, disabled, choices }) =>
+          id === choice && disabled === undefined && choices !== undefined,
+      );
+      if (choice !== undefined && choosing === undefined) {
+        return;
+      }
+      refocusPill.current = pillFocused.current;
+      pillFocused.current = false;
+      // AppKit keeps the focused control, which closing hands focus back to, since React Native
+      // tracks only text fields.
+      commandMenu()?.saveFocus(identifier);
+      // A New Message window's toolbar bar has no message to select.
+      const placeholders = toolbar
+        ? []
+        : expectedCommands(t, {
+            disabled: t('commands.selectConversation'),
+          });
+      const commands = mergeCommands([...placeholders, ...offered]);
+      setOpened(orderCommands(commands));
+      setStartChoosing(choosing);
+      setOpenings((count) => count + 1);
+    },
+    [registry, opened, t, identifier, toolbar],
+  );
   const close = useCallback(() => {
     setOpened(undefined);
     if (!refocusPill.current) {
@@ -602,7 +636,8 @@ export function CommandBar({
       }
     }
   }, [opened]);
-  // Opens the palette when this window's Commands… menu item, Command-K, is chosen.
+  // Opens the palette when this window's Commands… menu item, Command-K, is chosen, or Move to…'s
+  // choices when its hidden item, V, names that `command`.
   useEffect(() => {
     const menu = commandMenu();
     if (menu === null) {
@@ -610,9 +645,15 @@ export function CommandBar({
     }
     const subscription = new NativeEventEmitter(menu).addListener(
       'openCommandPalette',
-      ({ window }: { readonly window: string }) => {
+      ({
+        window,
+        command,
+      }: {
+        readonly window: string;
+        readonly command?: string;
+      }) => {
         if (window === identifier) {
-          open();
+          open(command);
         }
       },
     );
@@ -673,7 +714,9 @@ export function CommandBar({
               onFocus={() => {
                 pillFocused.current = true;
               }}
-              onPress={open}
+              onPress={() => {
+                open();
+              }}
               ref={pill}
               style={[
                 styles.pill,
@@ -723,6 +766,7 @@ export function CommandBar({
               key={openings}
               open={opened !== undefined}
               opened={shown}
+              startChoosing={startChoosing}
               style={motion.style}
               trailing={!toolbar && floating === undefined}
               panelLeft={
@@ -745,6 +789,7 @@ export function CommandBar({
 // Closed, only its panel stays while it fades away, out of reach of the pointer and VoiceOver.
 function Palette({
   opened,
+  startChoosing,
   open,
   close,
   height,
@@ -753,6 +798,8 @@ function Palette({
   panelLeft,
 }: {
   readonly opened: readonly Command[];
+  // The command whose choices it opens at, instead of the commands.
+  readonly startChoosing: Command | undefined;
   readonly open: boolean;
   readonly close: () => void;
   readonly height: number;
@@ -765,7 +812,7 @@ function Palette({
   const colors = usePalette();
   const { t } = useLocalization();
   const [query, setQuery] = useState('');
-  const [choosing, setChoosing] = useState<Command>();
+  const [choosing, setChoosing] = useState(startChoosing);
   const [choiceQuery, setChoiceQuery] = useState('');
   const [highlighted, setHighlighted] = useState(0);
   // Commands whose message disappeared after the palette opened.

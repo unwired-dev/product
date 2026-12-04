@@ -126,6 +126,8 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
   // The notifications a typed reply posted, and those withdrawn.
   const replied: unknown[] = [];
   const withdrawn: string[] = [];
+  // The Outbox notifications posted.
+  const outboxNotified: unknown[] = [];
   // How often an earlier context's sending notifications were withdrawn.
   const sweeps = { count: 0 };
   // Archive and Mark as Read native code queued for JavaScript; each send settles once completed.
@@ -331,6 +333,10 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
       return Promise.resolve(null);
     },
     scheduleReminderNotifications: () => Promise.resolve(null),
+    postOutboxNotification: (notification) => {
+      outboxNotified.push(notification);
+      return Promise.resolve(null);
+    },
   };
   const host = createHost(
     () => {
@@ -360,6 +366,7 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
     device,
     replied,
     withdrawn,
+    outboxNotified,
     sweeps,
     draftStorage: drafts,
     notificationActions,
@@ -389,6 +396,8 @@ async function replyingHost() {
   // The latest Open Draft's Profile, asked again.
   const reopened = { profile: (): string | undefined => undefined };
   const admitted = { count: 0 };
+  // The Profiles whose Outbox a tapped Outbox notification opened.
+  const outboxes: string[] = [];
   host.followNotificationActions(
     (draft, profile, current) => {
       opened.push({ draft, profile });
@@ -396,6 +405,9 @@ async function replyingHost() {
     },
     () => {
       admitted.count += 1;
+    },
+    (profile) => {
+      outboxes.push(profile);
     },
   );
   const named = {
@@ -423,6 +435,7 @@ async function replyingHost() {
     opened,
     reopened,
     admitted,
+    outboxes,
     reply,
     drafts,
   };
@@ -1882,6 +1895,80 @@ describe('the host assembly', () => {
     expect(reopened.profile()).toBeUndefined();
   });
 
+  it('posts an Outbox notification of a send refused or uncertain while the app is not active, whose tap opens its Profile’s Outbox', async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const {
+      host,
+      gmail,
+      answered,
+      named,
+      reply,
+      outboxNotified,
+      outboxes,
+      notificationActions,
+    } = await replyingHost();
+    const app = { active: true };
+    host.followOutboxNotifications(() => app.active);
+    // Sends the next typed reply once its Undo Send Window ends, after `fail` sets the provider's
+    // answer.
+    const send = async (id: string, fail: () => void) => {
+      await reply(id, answered, 'Thursday works.');
+      fail();
+      vi.setSystemTime(Date.now() + undoSendWindow);
+      await host.outbox.resume();
+      await vi.waitFor(() => {
+        expect(
+          host.outbox.getSnapshot().filter(({ state }) => state === 'waiting'),
+        ).toStrictEqual([]);
+      });
+      return required(host.outbox.getSnapshot().at(-1));
+    };
+
+    // The toast tells while the app is active.
+    await send('active', () => {
+      gmail.failSend({ status: 400 });
+    });
+    app.active = false;
+    const refused = await send('refused', () => {
+      gmail.failSend({ status: 400 });
+    });
+    const unknown = await send('unknown', () => {
+      gmail.failSend({ code: 'delivery-unknown' });
+    });
+    expect({
+      states: host.outbox.getSnapshot().map(({ state }) => state),
+      outboxNotified,
+    }).toStrictEqual({
+      states: ['failed', 'failed', 'unknown'],
+      outboxNotified: [
+        {
+          id: `outbox-notice.${refused.id}:${refused.sendAt}`,
+          owner: named.account,
+          profile: defaultProfile,
+          body: 'Message wasn’t sent',
+        },
+        {
+          id: `outbox-notice.${unknown.id}:${unknown.sendAt}`,
+          owner: named.account,
+          profile: defaultProfile,
+          body: 'Sending status unknown',
+        },
+      ],
+    });
+
+    // Its tap opens the Outbox only of a Profile the notification's Product Account still has.
+    const tap = (id: string, account: string, profile: string) =>
+      notificationActions.send({ id, account, action: 'open-outbox', profile });
+    await tap('default', named.account, defaultProfile);
+    await tap('another account', 'account-other', defaultProfile);
+    await tap('removed Profile', named.account, 'profile-removed');
+    expect(outboxes).toStrictEqual([defaultProfile]);
+  });
+
   it('archives nothing when the connection is recreated while a notification action opens the Drafts', async () => {
     expect.hasAssertions();
     const { host, gmail, answered, named, notificationActions } =
@@ -2393,6 +2480,57 @@ describe('the host assembly', () => {
     gmail.deliver({ subject: 'Hidden in Work' });
     await host.gmailMailboxes.load();
     expect(notified).toHaveLength(1);
+  });
+
+  it('shows a connection removed everywhere, alone or with its Profile, once added again, with its folders in the server order', async () => {
+    expect.hasAssertions();
+    const { host } = syntheticHost(undefined, true);
+    await host.registration.register('google');
+    await host.registration.addMailbox();
+    const connection = required(
+      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
+    ).id;
+    const section = () =>
+      host.inboxPreferences.sections(defaultProfile)?.[connection];
+    const hide = async (profile: string) => {
+      await host.inboxPreferences.showSection(profile, connection, false);
+      await host.inboxPreferences.changeFolders(profile, connection, () => [
+        { name: 'Receipts', shown: false },
+      ]);
+    };
+    await hide(defaultProfile);
+    const hidden = section();
+    await host.registration.removeMailbox(connection);
+    await host.registration.addMailbox();
+    const forgotten = async () => {
+      await vi.waitFor(() => {
+        expect(section()).toStrictEqual({ shown: true, folders: [] });
+      });
+    };
+    await forgotten();
+
+    // Hidden again, then hidden in Work after a move there, it is removed with Work.
+    await hide(defaultProfile);
+    await host.registration.createProfile('Work');
+    const work = required(
+      profilesOf(host.registration.getSnapshot().snapshot).find(
+        ({ name }) => name === 'Work',
+      ),
+    ).id;
+    await host.registration.moveMailbox(connection, work);
+    await hide(work);
+    await host.registration.removeProfile(work, [connection]);
+    await host.registration.addMailbox();
+    await forgotten();
+    expect({
+      hidden,
+      ids: mailboxesOf(host.registration.getSnapshot().snapshot).map(
+        ({ id, profile }) => ({ id, profile }),
+      ),
+    }).toStrictEqual({
+      hidden: { shown: false, folders: [{ name: 'Receipts', shown: false }] },
+      ids: [{ id: connection, profile: defaultProfile }],
+    });
   });
 
   it('keeps a background freshness opportunity alive until notification posting settles', async () => {

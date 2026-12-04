@@ -52,6 +52,7 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 @media (prefers-color-scheme: dark) { .ProseMirror a { color: ${palette.dark.accentInk}; } }
 .ProseMirror code, .ProseMirror pre { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }
 .ProseMirror img { max-width: 100%; max-height: 256px; vertical-align: bottom; border-radius: 6px; }
+.ProseMirror img[width] { max-height: none; height: auto; }
 .ProseMirror img:not([src]) { box-sizing: border-box; width: 44px; height: 44px; border: 1px dashed rgba(128, 128, 128, 0.6); }
 .ProseMirror img.ProseMirror-selectednode { outline: 2px solid Highlight; }
 .ProseMirror .draft-table { overflow-x: auto; margin: 0 0 0.75em; }
@@ -63,6 +64,11 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 .ProseMirror .draft-table.ProseMirror-selectednode { outline: 2px solid Highlight; }
 @media (prefers-color-scheme: dark) { .ProseMirror .draft-focused-cell { outline-color: ${palette.dark.accentFill}; } .ProseMirror .selectedCell { background: ${palette.dark.accentSelectionSubtle}; } }
 `;
+
+// A script's text as it can sit in a <script> element: every `</script` and `<!--`, in any case,
+// starts with `\x3C`, which reads as `<` in a string, template or regular expression.
+const inlineScript = (text) =>
+  text.replaceAll(/<(?=\/script|!--)/giu, String.raw`\x3C`);
 
 // Bundles the page from `directory`, which the files esbuild bundled into it are relative to.
 function page(directory) {
@@ -80,7 +86,7 @@ function page(directory) {
     write: false,
   });
   return {
-    html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style></head><body><div id="editor"></div><script>${script.text.replaceAll('</script', String.raw`<\/script`)}</script></body></html>`,
+    html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style></head><body><div id="editor"></div><script>${inlineScript(script.text)}</script></body></html>`,
     sources: Object.keys(metafile.inputs),
   };
 }
@@ -104,4 +110,4 @@ function buildPage() {
   return output;
 }
 
-module.exports = { buildPage, pageHtml };
+module.exports = { buildPage, inlineScript, pageHtml };

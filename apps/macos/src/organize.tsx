@@ -70,6 +70,7 @@ import {
   useProviderName,
 } from './mailbox.tsx';
 import { useMarkRead } from './mark-read.tsx';
+import { usePrintMenu } from './message-print.tsx';
 import { useZoomMenu } from './message-zoom.tsx';
 import { NewLabel } from './new-label.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
@@ -405,9 +406,14 @@ function Toolbar({
   readonly ref?: Ref<View>;
 }) {
   const { t } = useLocalization();
-  // Message Zoom… follows More's other items, after a separator.
+  // Print… leads More in its own section; Message Zoom… follows More's other items, after a
+  // separator.
+  const print = usePrintMenu();
   const zoom = useZoomMenu();
-  const sections = [{ items: more }, { items: zoom.items }];
+  // An empty group would leave a second separator.
+  const sections = [print, more, zoom.items]
+    .filter((items) => items.length > 0)
+    .map((items) => ({ items }));
   const button = ({ name, label, onPress }: Named) => (
     <ToolbarButton
       key={name}
@@ -416,6 +422,14 @@ function Toolbar({
       onPress={onPress}
     />
   );
+  // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) press the matching button, while
+  // the toolbar offers it; Pin also unpins.
+  useMenuCommand('organize', (action) => {
+    const found = [...actions, ...(pin === undefined ? [] : [pin])].find(
+      ({ name }) => name === action || (action === 'pin' && name === 'unpin'),
+    );
+    found?.onPress();
+  });
   const placing = actions.filter(
     ({ name }) => name === 'archive' || name === 'trash',
   );
@@ -451,7 +465,7 @@ function Toolbar({
       <GlassGroup style={styles.group}>
         {pin === undefined ? null : button(pin)}
         {rest.map(button)}
-        {more.length + zoom.items.length === 0 ? null : (
+        {sections.length === 0 ? null : (
           <PopUp
             accessibilityLabel={t('message.more')}
             icon="ellipsis"

@@ -191,6 +191,7 @@ Inbox window does.
 | File > New Message, Command-N          | Start a Draft in an Inbox window                    |
 | File > New Window, Option-Command-N    | Open an independent Inbox                           |
 | File > Close Window, Command-W         | Close the focused window                            |
+| File > Print…, Command-P               | Print the Inbox's open message                      |
 | Window > Show Inbox, Shift-Command-0   | Focus the first Inbox, or create one if none remain |
 | Window > Next Window, Command-backtick | Cycle through Inbox windows                         |
 | Window > Inbox number                  | Focus that window                                   |
@@ -198,8 +199,16 @@ Inbox window does.
 | Unwired Mail > Quit, Command-Q         | End the process                                     |
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
+| E                                      | Archive the open message                            |
+| Delete                                 | Delete the open message                             |
+| Shift-L                                | Pin or unpin the open message's Thread              |
 | Command-F                              | Focus the Inbox's search field                      |
 | Command-1                              | Show All Inboxes in the Inbox                       |
+| Command-Return                         | Send the window's open Draft                        |
+| R, Shift-R, F                          | Reply, Reply All or Forward to the open message     |
+| View > Next Message, J                 | Open the message below the selected one             |
+| View > Previous Message, K             | Open the message above the selected one             |
+| V                                      | Choose a folder to move the open message to         |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -245,6 +254,24 @@ nothing while that button is unavailable. Chosen in Settings or a New Message
 window, it first brings an Inbox window forward as Show Inbox does; with no
 Inbox window it opens one, which starts the Draft once its New Message is
 available. While a sheet is open on either window, answer it first.
+E, Delete and Shift-L archive, delete, or pin and unpin the key Inbox window's
+open message, as its reader toolbar's Archive, Delete and Pin buttons do, and
+do nothing while the toolbar offers no such button; Edit › Undo (Command-Z)
+undoes Archive and Delete as their Undo notice does. They carry no Command, so
+they work only in an Inbox window with no open sheet and no focused text field,
+text view or web view (a formatted message body or the Draft editor page),
+which keep the keys for typing. Their Edit menu items are hidden, as the
+approved menu frames draw none; the Keyboard Shortcuts sheet will list them
+([#3444](https://github.com/unwired-dev/product/issues/3444)).
+The app registers `mailto:`. Opening a `mailto:` link opens a new Inbox window
+of the Startup Profile, whose New Message starts a Draft from the
+[Default Sending Identity](domain/messages-and-delivery.md) holding the link's To, Cc, Bcc,
+Subject and Body; other fields, such as `from`, are ignored, and nothing is
+sent ([#1943](https://github.com/unwired-dev/product/issues/1943)). The link
+waits in that window's memory until New Message is available; if the Product
+Account it arrived for signs out first, or another Profile is chosen in that
+window, it is dropped.
+
 Command-1 shows All Inboxes in the key Inbox window, as its sidebar row does,
 even when Favorites is collapsed. Command-F focuses the key Inbox window's search field, as the Command
 Palette's Search Mail command does: a Draft that hides the field reveals it
@@ -252,11 +279,39 @@ first, and it does nothing until the Inbox can search. Both work only in an
 Inbox window with no open sheet. Their Edit and View menu items are hidden, as
 the approved menu frames draw neither; the Keyboard Shortcuts sheet will list
 them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
+Command-Return sends the key window's open Draft, in an Inbox window's composer
+or a New Message window, as its Send button does: the same checks run first, and
+it does nothing while that Send is unavailable or no Draft is open. It works from
+any of the composer's fields and is unavailable while a sheet is open on the
+window. Its File menu item is hidden, as the approved menu frames draw none; the
+Keyboard Shortcuts sheet will list it
+([#3440](https://github.com/unwired-dev/product/issues/3440)).
+R, Shift-R and F start a Reply, Reply All or Forward to the key Inbox window's
+open message exactly as its reader toolbar buttons do, and do nothing while the
+reader offers none ([#3442](https://github.com/unwired-dev/product/issues/3442)).
+Their File menu items are hidden, as the approved menu frames draw none. They are
+unavailable outside Inbox windows, while a sheet is open and while a text field,
+text view or web view has focus, so the keys still type there.
+View › Next Message (J) and Previous Message (K) open the message row below or
+above the key Inbox window's selected one, as clicking that row does, and scroll
+it into view; Drafts and Outbox rows are skipped, and with no selection Next
+Message opens the first message. They carry no modifier, so they are available
+only in an Inbox window with no open sheet and no focused text field, text view
+or web view (a formatted message body or the Draft editor page), which keep J
+and K for typing
+([#3436](https://github.com/unwired-dev/product/issues/3436)).
+V opens the key Inbox window's Command Palette at its Move to… folder choice
+for the open message, exactly as the palette's Move to… command does, and does
+nothing while the reader offers no Move to…
+([#3446](https://github.com/unwired-dev/product/issues/3446)). Its View menu item
+is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
+windows, while a sheet is open and while a text field, text view or web view has
+focus, so the key still types there.
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
-Command-P is kept for Print
-([#854](https://github.com/unwired-dev/product/issues/854)). Native menus use AppKit accessibility. Message buttons expose labels and selected
+File › Print… (Command-P) prints the key Inbox window's open message, as More's Print… does.
+Native menus use AppKit accessibility. Message buttons expose labels and selected
 state, support keyboard focus, and show a focus border. React Native macOS 0.83.0 does
 not expose plain nonselectable `Text` to accessibility: wrap it in an accessible view carrying
 its label, or make it selectable so it becomes a native text view. Recycling a selectable
@@ -549,6 +604,19 @@ which keeps that level as Message zoom. View › Zoom In (Command-+), Zoom Out
 Message zoom level at a time, also while the panel is open. For plain text, View
 keeps them listed and dimmed, and the Command Palette leaves them out. The message's own zoom lives in the reader, so opening
 another message drops it. Show Inbox moved to Shift-Command-0 for Actual Size.
+
+**More › Print…**, the first item in its own group, and **File › Print…** (Command-P)
+print the open message ([#3449](https://github.com/unwired-dev/product/issues/3449)). Both
+are dimmed until its body has loaded; File's item also while a sheet is open on the window
+and in other windows. The system print panel opens as a sheet on the window, and a second
+Print… while it is open starts nothing. The page carries the subject, the sender's name and
+address and the full date, then the body as the reader shows it: formatted mail as its
+sanitized document, with only the remote images the reader has already loaded, and plain text as
+text. An offscreen WebKit view lays the page out with no page JavaScript, no stored data and
+no navigation; the page's own policy loads nothing, and the print settings add no header or
+footer. A page that cannot be laid out is explained in a sheet. Printing other messages of a
+Thread, Export as PDF and Share are later slices of
+[#854](https://github.com/unwired-dev/product/issues/854).
 
 ## Settings
 

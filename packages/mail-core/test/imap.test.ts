@@ -694,6 +694,52 @@ describe('connecting IMAP mailboxes', () => {
     expect(rows()).toStrictEqual([1, 1]);
   });
 
+  it('marks a message whose top-level Content-Type is multipart/mixed as having an attachment, and a Thread by its latest message', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const raw = (subject: string, type: readonly string[]) =>
+      crlf([`Subject: ${subject}`, ...type, '', 'Body']);
+    const root = '<report@example.invalid>';
+    imap.deliver('INBOX', {
+      subject: 'Report',
+      messageId: root,
+      raw: raw('Report', ['Content-Type: Multipart/Mixed;', ' boundary="b"']),
+    });
+    imap.deliver('INBOX', {
+      subject: 'Re: Report',
+      inReplyTo: root,
+      raw: raw('Re: Report', ['Content-Type: text/plain; charset=utf-8']),
+    });
+    imap.deliver('INBOX', {
+      subject: 'Newsletter',
+      raw: raw('Newsletter', [
+        'Content-Type: multipart/alternative; boundary=a',
+      ]),
+    });
+    imap.deliver('INBOX', { subject: 'Untyped', raw: raw('Untyped', []) });
+    const inbox = createImapInbox(imap.native);
+    onTestFinished(() => inbox.forget());
+    await inbox.load();
+    const { messages } = ready(inbox.getSnapshot());
+    expect(
+      messages.map(({ subject, attachment }) => [subject, attachment]),
+    ).toStrictEqual([
+      ['Untyped', undefined],
+      ['Newsletter', undefined],
+      ['Re: Report', undefined],
+      ['Report', true],
+    ]);
+    expect(
+      threadRows(
+        messages.map((message) => ({ mailbox: { id: 'imap' }, message })),
+      ).map(({ entry }) => [entry.message.subject, entry.message.attachment]),
+    ).toStrictEqual([
+      ['Untyped', undefined],
+      ['Newsletter', undefined],
+      ['Re: Report', undefined],
+    ]);
+  });
+
   it('refuses an unidentified folder before caching messages and retries with established UIDVALIDITY', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

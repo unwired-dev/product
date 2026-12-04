@@ -1,4 +1,5 @@
 import { ok } from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 // @vitest-environment happy-dom
@@ -36,7 +37,7 @@ import * as Fn from 'effect/Function';
 
 import type { Command, Update } from '../src/messages.ts';
 
-import { pageHtml } from '../build.cjs';
+import { inlineScript, pageHtml } from '../build.cjs';
 import { fillsGrid } from '../src/conversion.ts';
 import { decodeMessage } from '../src/messages.ts';
 
@@ -317,6 +318,17 @@ describe('the Tiptap evaluation page', () => {
     expect(page.match(/<\/script/giu)).toHaveLength(1);
   });
 
+  it('keeps any case of `</script` and `<!--` in its script from ending or escaping the element', () => {
+    expect.hasAssertions();
+    const script =
+      "['</SCRIPT><!--', `</Script <!--`, /<\\/sCript|<!--/u.test('<!--')]";
+    const inline = inlineScript(script);
+    expect(inline).not.toMatch(/<\/script|<!--/iu);
+    expect(runInNewContext(`JSON.stringify(${inline})`)).toBe(
+      JSON.stringify(['</SCRIPT><!--', '</Script <!--', true]),
+    );
+  });
+
   it('round-trips every supported block combination, mark and selection offset', async () => {
     expect.hasAssertions();
     const page = await open(everyCombination);
@@ -355,10 +367,11 @@ describe('the Tiptap evaluation page', () => {
     const page = await open(paragraphs('Before'));
     page.editor.commands.setTextSelection(7);
     page.type(' queued');
-    page.command({ type: 'editable', editable: false });
+    page.command({ type: 'editable', editable: false, request: 3 });
     expect(page.editor.isEditable).toBe(false);
     expect(page.posted.at(-1)).toMatchObject({
       frozen: true,
+      request: 3,
       document: paragraphs('Before queued'),
       attachments: [],
     });
@@ -616,7 +629,39 @@ describe('the Tiptap evaluation page', () => {
     expect(page.posted.at(-1)?.caret).toBeUndefined();
   });
 
-  it('tells the host which edits its replacement and Undo made, so neither opens its menu', async () => {
+  it('reports where an @ query before the caret is, for Recipient Suggestions', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('Hello'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.type(' @an');
+    expect(page.posted.at(-1)?.caret).toStrictEqual({
+      top: expect.any(Number),
+      bottom: expect.any(Number),
+      left: expect.any(Number),
+    });
+    page.type(' ');
+    expect(page.posted.at(-1)?.caret).toBeUndefined();
+    // An @ inside a word starts no query.
+    page.type('mail@');
+    expect(page.posted.at(-1)?.caret).toBeUndefined();
+  });
+
+  it('hands only Escape to the host while its suggestions show No Matches', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('@anz'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.command({ type: 'menu', open: 'escape' });
+    // Return still breaks the line.
+    press(page, 'Enter');
+    expect(press(page, 'Escape')).toBe(true);
+    expect(page.keys).toStrictEqual(['Escape']);
+    page.command({ type: 'menu', open: false });
+    expect(textBodyOf(page)).toStrictEqual(paragraphs('@anz', ''));
+  });
+
+  it('tells the host which edits its replacement, Undo and Redo made, so none opens its menu', async () => {
     expect.hasAssertions();
     const page = await open(paragraphs('Hi'));
     const { editor } = page;
@@ -632,10 +677,26 @@ describe('the Tiptap evaluation page', () => {
     });
     expect(page.posted.at(-1)).toMatchObject({ replaced: base });
     page.command({ type: 'undo' });
+    // The Undo reverted that replacement, and the Redo restores it; other edits leave it alone.
     expect(page.posted.at(-1)).toMatchObject({
       restored: true,
+      replacements: [],
       document: paragraphs('Hi/'),
     });
+    page.command({ type: 'redo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.type('!');
+    page.command({ type: 'undo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.command({ type: 'undo' });
     // A replacement computed from an earlier revision makes no edit to acknowledge.
     const posted = page.posted.length;
     page.command({
@@ -1782,13 +1843,13 @@ describe('the Tiptap evaluation page', () => {
     expect.hasAssertions();
     // WebKit offers "feedback" by replacing the word before the caret; its inline prediction
     // ends in a compositionend at once, a word picked from the bubble does not.
-    const complete = (page: Page, after: () => void) => {
+    const pick = (page: Page, word: string) => {
       const { view } = page.editor;
       page.editor.commands.setTextSelection(14);
       const start = view.domAtPos(8);
       const end = view.domAtPos(14);
       const dataTransfer = new DataTransfer();
-      dataTransfer.setData('text/plain', 'feedback');
+      dataTransfer.setData('text/plain', word);
       const input = Object.assign(
         new InputEvent('beforeinput', {
           inputType: 'insertReplacementText',
@@ -1807,11 +1868,14 @@ describe('the Tiptap evaluation page', () => {
           ],
         },
       );
+      return view.dom.dispatchEvent(input);
+    };
+    const complete = (page: Page, after: () => void) => {
       vi.useFakeTimers();
       onTestFinished(() => {
         vi.useRealTimers();
       });
-      const uncancelled = view.dom.dispatchEvent(input);
+      const uncancelled = pick(page, 'feedback');
       after();
       vi.runAllTimers();
       return [uncancelled, bodyOf(page), page.editor.state.selection.from];
@@ -1867,11 +1931,20 @@ describe('the Tiptap evaluation page', () => {
       }),
     ).toStrictEqual([false, paragraphs('typing phrase'), 14]);
     const frozen = await open(paragraphs('typing feedba'));
-    expect(
-      complete(frozen, () => {
-        frozen.command({ type: 'editable', editable: false });
+    const unfrozen = complete(frozen, () => {
+      frozen.command({ type: 'editable', editable: false });
+    });
+    // A second pick before the first lands replaces it.
+    const repicked = await open(paragraphs('typing feedba'));
+    expect([
+      unfrozen,
+      complete(repicked, () => {
+        pick(repicked, 'feedbag');
       }),
-    ).toStrictEqual([false, paragraphs('typing feedba'), 14]);
+    ]).toStrictEqual([
+      [false, paragraphs('typing feedba'), 14],
+      [false, paragraphs('typing feedbag'), 15],
+    ]);
   });
 
   it('keeps typing after a word the system capitalizes or corrects at Space', async () => {
@@ -2182,6 +2255,53 @@ describe('the Tiptap evaluation page', () => {
         { text: 'b' },
         { text: '￼', image: photo },
       ],
+    });
+  });
+
+  it('shows each Inline Image at its display width and resizes the same image in place', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: '￼', image: photo, width: 640 },
+          { text: '￼', image: photo },
+        ],
+      },
+    ]);
+    page.command({
+      type: 'previews',
+      previews: { [photo.id]: 'data:image/png;base64,iVBORw0KGgo=' },
+    });
+    const images = () => [
+      ...document.querySelectorAll<HTMLImageElement>('img[data-draft-asset]'),
+    ];
+    const widths = () => images().map((image) => image.getAttribute('width'));
+    const before = images();
+    const opened = widths();
+    page.command({ type: 'resize', id: photo.id, width: 1024 });
+    const resized = widths();
+    page.command({ type: 'undo' });
+    const undone = widths();
+    page.command({ type: 'redo' });
+    const redone = widths();
+    page.command({ type: 'resize', id: photo.id, width: null });
+    const original = widths();
+    const after = images();
+    expect({
+      opened,
+      resized,
+      undone,
+      redone,
+      original,
+      same: after.every((image, index) => image === before[index]),
+    }).toStrictEqual({
+      opened: ['640', null],
+      resized: ['1024', '1024'],
+      undone: ['640', null],
+      redone: ['1024', '1024'],
+      original: [null, null],
+      same: true,
     });
   });
 
@@ -3074,6 +3194,40 @@ describe('tables in the Tiptap page', () => {
       paragraph(''),
     ]);
     expect(nth(page.posted, -1).caret).toBeUndefined();
+  });
+
+  it('keeps the caret in the first cell of a body that is only a table', async () => {
+    expect.hasAssertions();
+    const page = await open([handover]);
+    const caret = () => [
+      nth(page.posted, -1).table,
+      page.editor.state.selection.$from.parent.textContent,
+    ];
+    // An image added there becomes an Attachment, as anywhere in a table, in one update.
+    const before = page.posted.length;
+    page.command({
+      type: 'add',
+      images: [photo],
+      attachments: [],
+      at: { revision: 0, offset: 0 },
+    });
+    expect([
+      page.posted.length - before,
+      bodyOf(page),
+      attachmentsOf(page),
+      caret(),
+    ]).toStrictEqual([1, [handover], [photo], [true, 'Item']]);
+    page.command({
+      type: 'replace',
+      revision: 1,
+      document: [handover],
+      selection: { start: 0, end: 0 },
+    });
+    expect([nth(page.posted, -1).replaced, ...caret()]).toStrictEqual([
+      1,
+      true,
+      'Item',
+    ]);
   });
 
   it('applies the host’s edits at their place in the text around a table', async () => {

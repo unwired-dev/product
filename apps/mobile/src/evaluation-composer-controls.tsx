@@ -2,7 +2,7 @@ import type { Command, Update } from '@private-email/draft-editor/messages';
 import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
 import type { MenuSection } from '@private-email/mail-core/context-menu';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
-import type { Asset, Link } from '@private-email/mail-core/semantic-document';
+import type { Link } from '@private-email/mail-core/semantic-document';
 import type { ReactNode } from 'react';
 
 import { linkAt } from '@private-email/draft-editor/messages';
@@ -29,7 +29,6 @@ import {
   fieldSlop,
   layoutStyles,
   Recipients,
-  SendButton,
   WritingTools,
 } from './composer.tsx';
 import {
@@ -49,6 +48,10 @@ import { TranslationContext } from './translation.tsx';
 const s = composerStyles;
 const iphone = Platform.OS === 'ios' && !Platform.isPad;
 const styles = StyleSheet.create({
+  // The frame holds the header's side insets, so the row's percentages resolve against its inner
+  // width as a basis did.
+  headerFrame: { zIndex: 3, paddingHorizontal: spacing.l },
+  headerRow: { paddingHorizontal: 0 },
   header: { flexWrap: 'wrap' },
   headerLeading: {
     flex: 1,
@@ -56,7 +59,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.s,
   },
-  regularHeaderLeading: { flexBasis: '50%' },
+  // A minimum rather than a 50% basis: Yoga keeps a resolved basis after the style changes, so
+  // narrowing the window to compact width kept the regular width's half and pushed Send out (#2924).
+  regularHeaderLeading: { minWidth: '50%' },
   headerTrailing: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -514,28 +519,26 @@ export function DraftFields({
 export function EditorHeader({
   subject,
   busy,
-  waiting,
   asks,
   closeItems,
   sender,
+  send,
   expanded = false,
   onExpand,
   onClose,
-  onSend,
 }: {
   readonly subject: string;
   // Save Draft, Delete Draft or Send is running.
   readonly busy: boolean;
-  // A file still importing, which Send waits for.
-  readonly waiting: Asset | undefined;
   // Whether the Draft has changes to keep or delete, which Close's menu of `closeItems` offers.
   readonly asks: boolean;
   readonly closeItems: MenuSection['items'];
   readonly sender: ReactNode;
+  // The Send control.
+  readonly send: ReactNode;
   readonly expanded?: boolean | undefined;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
-  readonly onSend: () => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -551,69 +554,68 @@ export function EditorHeader({
   return (
     <>
       <View
-        style={[
-          s.header,
-          regular ? styles.header : null,
-          sheet ? s.sheetHeader : null,
-        ]}
+        style={styles.headerFrame}
         {...paletteHeader.swipe}>
         <View
           style={[
-            styles.headerLeading,
-            regular ? styles.regularHeaderLeading : null,
+            s.header,
+            styles.headerRow,
+            regular ? styles.header : null,
+            sheet ? s.sheetHeader : null,
           ]}>
-          {asks ? (
-            <MenuButton
-              accessibilityLabel={t('drafts.close')}
-              disabled={busy}
-              sections={[{ items: closeItems }]}>
-              <Glass
-                cornerRadius={22}
-                style={[styles.close, { boxShadow: colors.smallGlassShadow }]}>
-                <SFSymbol
-                  name="xmark"
-                  color={colors.textPrimary}
-                />
-              </Glass>
-            </MenuButton>
-          ) : (
-            <CloseButton
-              disabled={busy}
-              onPress={onClose}
-            />
-          )}
-          <Text
-            accessibilityLabel={titleLabel}
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={[s.grow, s.title, { color: colors.textPrimary }]}
-            {...paletteHeader.action}>
-            {title}
-          </Text>
-          <CommandInput />
-          {onExpand === undefined ? null : (
-            <ToolbarButton
-              icon={
-                expanded
-                  ? 'arrow.down.right.and.arrow.up.left'
-                  : 'arrow.up.left.and.arrow.down.right'
-              }
-              label={t(expanded ? 'drafts.collapse' : 'drafts.expand')}
-              onPress={onExpand}
-            />
-          )}
-        </View>
-        <View style={styles.headerTrailing}>
-          {regular ? <View style={styles.sender}>{sender}</View> : null}
-          <SendButton
-            disabled={busy || waiting !== undefined}
-            hint={
-              waiting === undefined
-                ? undefined
-                : t('drafts.assets.stillImporting', { name: waiting.name })
-            }
-            onPress={onSend}
-          />
+          <View
+            style={[
+              styles.headerLeading,
+              regular ? styles.regularHeaderLeading : null,
+            ]}>
+            {asks ? (
+              <MenuButton
+                accessibilityLabel={t('drafts.close')}
+                disabled={busy}
+                sections={[{ items: closeItems }]}>
+                <Glass
+                  cornerRadius={22}
+                  style={[
+                    styles.close,
+                    { boxShadow: colors.smallGlassShadow },
+                  ]}>
+                  <SFSymbol
+                    name="xmark"
+                    color={colors.textPrimary}
+                  />
+                </Glass>
+              </MenuButton>
+            ) : (
+              <CloseButton
+                disabled={busy}
+                onPress={onClose}
+              />
+            )}
+            <Text
+              accessibilityLabel={titleLabel}
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={[s.grow, s.title, { color: colors.textPrimary }]}
+              {...paletteHeader.action}>
+              {title}
+            </Text>
+            <CommandInput />
+            {onExpand === undefined ? null : (
+              <ToolbarButton
+                icon={
+                  expanded
+                    ? 'arrow.down.right.and.arrow.up.left'
+                    : 'arrow.up.left.and.arrow.down.right'
+                }
+                label={t(expanded ? 'drafts.collapse' : 'drafts.expand')}
+                onPress={onExpand}
+              />
+            )}
+          </View>
+          <View style={styles.headerTrailing}>
+            {regular ? <View style={styles.sender}>{sender}</View> : null}
+            {send}
+          </View>
         </View>
       </View>
       {regular ? null : (

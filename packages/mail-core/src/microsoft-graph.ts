@@ -18,7 +18,7 @@ import { messageCalendar } from './message-body.ts';
 const graphRoot = 'https://graph.microsoft.com/v1.0';
 
 const listed =
-  'id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories';
+  'id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories,hasAttachments';
 const addressed = `${listed},toRecipients,ccRecipients,bccRecipients,sentDateTime,isDraft`;
 // Only Sent mail keeps its recipients and when it was sent, so no other folder's are asked for.
 const messageFields = (view: string) =>
@@ -151,6 +151,8 @@ const GraphListedSchema = Schema.Struct({
   isRead: Schema.optionalKey(Schema.Boolean),
   from: Schema.optionalKey(Schema.NullOr(RecipientSchema)),
   categories: Schema.optionalKey(Schema.Array(Schema.String)),
+  // False when the message has only inline attachments.
+  hasAttachments: Schema.optionalKey(Schema.Boolean),
   toRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
   ccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
   bccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
@@ -535,6 +537,7 @@ export const listedMessage = (
     ),
     unread: message.isRead === false,
     labels,
+    ...(message.hasAttachments === true ? { attachment: true as const } : {}),
   };
 };
 
