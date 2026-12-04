@@ -39,6 +39,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenStack, ScreenStackItem } from 'react-native-screens';
 
@@ -662,6 +663,10 @@ function SettingsPage({
   );
 }
 
+// Below a focused field's caret on iPad: the rest of the field, the gap and the step's large action
+// beneath it, such as Unlock with Recovery Key, and a margin above the software keyboard.
+const padFieldActionRoom = 96;
+
 // Account setup's groups, and over them a Trusted Device's detail as Settings shows it: in the
 // sheet on iPad, pushed on iPhone.
 function SetupSurface({
@@ -685,10 +690,12 @@ function SetupSurface({
         ]}>
         <View style={[styles.padSheet, { boxShadow: colors.menuShadow }]}>
           <Glass cornerRadius={radius.ipadSheet} />
-          <ScrollView
+          <KeyboardAwareScrollView
             style={styles.padSheetScroll}
             contentContainerStyle={styles.padSheetContent}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            // A focused field keeps the step's action beneath it above the software keyboard (#2743).
+            bottomOffset={padFieldActionRoom}>
             <View
               style={[
                 styles.padSheetGroups,
@@ -721,7 +728,7 @@ function SetupSurface({
                 {detail.content}
               </ArrowKeys>
             )}
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </View>
       </View>
     </View>

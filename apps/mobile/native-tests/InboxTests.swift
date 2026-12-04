@@ -2112,12 +2112,21 @@ final class InboxTests: XCTestCase {
       app.buttons["Use Recovery Key Instead"].tap()
     }
     XCTAssertTrue(app.staticTexts["Use your Recovery Key"].waitForExistence(timeout: 5))
+    let entry = app.textFields["Recovery Key"]
     if UIDevice.current.userInterfaceIdiom == .pad {
-      app.staticTexts["Use your Recovery Key"].firstMatch.swipeUp()
-      attachScreen("Recovery Key step", of: app, to: self)
+      // Focusing the field scrolls it and Unlock above the software keyboard (#2743).
+      focus(entry) { self.hasFocus(entry) }
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      let unlock = app.buttons["Unlock with Recovery Key"]
+      let clear = NSPredicate { _, _ in unlock.frame.maxY <= self.keyboardTop(app) }
+      _ = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 5)
+      XCTAssertLessThanOrEqual(entry.frame.maxY, keyboardTop(app))
+      XCTAssertLessThanOrEqual(unlock.frame.maxY, keyboardTop(app))
+      XCTAssertTrue(unlock.isHittable)
+      attachScreen("Recovery Key step above the keyboard", of: app, to: self)
     }
     // The synthetic account's written Recovery Key, typed as the person would.
-    let entry = app.textFields["Recovery Key"]
     enter("000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFG", into: entry, in: app)
     app.buttons["Unlock with Recovery Key"].tap()
     XCTAssertTrue(app.staticTexts["Sync is on"].waitForExistence(timeout: 15))
