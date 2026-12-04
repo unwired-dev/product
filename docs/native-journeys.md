@@ -1343,6 +1343,17 @@ synthetic model's review panel. The captures "Draft editor page Slash Command Me
 Text from the Draft editor page Slash Command Menu" are named with the appearance. Escape, the
 arrows, Tab and Attach File… are covered by Jest and the page tests.
 
+## iPhone text styles journey
+
+`testTextStyles` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testTextStyles`, once with `UNWIRED_APPEARANCE=light` and once with `dark`; iPad
+skips it ([#2783](https://github.com/unwired-dev/product/issues/2783)). It connects the synthetic
+Gmail mailbox and captures the screens #2088's iOS text styles cover: Settings, whose one-line
+**Notifications** row is 52pt; Account & Devices; Notifications, whose Authorization row offers
+the **Allow…** push button, its 44pt target, above the mailbox's switch; and New Message with a recipient and
+a subject typed and the keyboard up, its Subject field a 44pt row. The captures
+"Settings", "Account & Devices", "Notifications" and "New Message" are named with the appearance.
+
 ## iPhone composer sheet journey
 
 `testComposerSheet` runs on a `registration-declined` Release build with
