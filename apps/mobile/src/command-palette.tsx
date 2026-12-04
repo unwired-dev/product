@@ -1234,30 +1234,44 @@ export function CommandInput({
         name="command"
         color={colors.textSecondary}
       />
-      {sheet ? null : (
-        // The navigation bar's fixed height keeps its label on one line, as tall as the key cap.
-        <Text
-          maxFontSizeMultiplier={shortcut ? keyCapScale : undefined}
-          numberOfLines={shortcut ? 1 : undefined}
-          style={[
-            styles.pillText,
-            shortcut && styles.shortcutText,
-            { color: colors.textSecondary },
-          ]}>
-          {t('commands.open')}
-        </Text>
-      )}
-      {shortcut ? (
-        <Text
-          maxFontSizeMultiplier={keyCapScale}
-          style={[
-            styles.shortcut,
-            { backgroundColor: colors.fillQuiet, color: colors.textSecondary },
-          ]}>
-          {t('commands.shortcut')}
-        </Text>
-      ) : null}
+      {sheet ? null : <InputLabel shortcut={shortcut} />}
+      {shortcut ? <KeyCap /> : null}
     </Pressable>
+  );
+}
+
+const shortcutLabel = { numberOfLines: 1, maxFontSizeMultiplier: keyCapScale };
+
+// The input's label; the navigation bar's fixed height keeps it on one line beside the key cap, and
+// no taller.
+function InputLabel({ shortcut }: { readonly shortcut: boolean }) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <Text
+      {...(shortcut && shortcutLabel)}
+      style={[
+        styles.pillText,
+        shortcut && styles.shortcutText,
+        { color: colors.textSecondary },
+      ]}>
+      {t('commands.open')}
+    </Text>
+  );
+}
+
+function KeyCap() {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <Text
+      maxFontSizeMultiplier={keyCapScale}
+      style={[
+        styles.shortcut,
+        { backgroundColor: colors.fillQuiet, color: colors.textSecondary },
+      ]}>
+      {t('commands.shortcut')}
+    </Text>
   );
 }
 
