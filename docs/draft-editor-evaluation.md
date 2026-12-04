@@ -258,6 +258,16 @@ the current composer's:
   and Writing tools ([#2791](https://github.com/unwired-dev/product/issues/2791)),
   7pt right of the `/`, whose left edge the page reports with the caret's line, and
   the same keys, choice and closing.
+- **Body Recipient Shortcut.** On the Mac an `@` typed at a paragraph start or
+  after whitespace opens the current composer's Recipient Suggestions
+  ([#3451](https://github.com/unwired-dev/product/issues/3451)): the host reads the
+  query from the body and selection the page reports, and the page reports the
+  `@`'s line, so the menu hangs under the `@`. While they show, the page hands
+  Return, Tab, Up Arrow, Down Arrow and Escape to the host, and with **No Matches**
+  only Escape. A choice replaces the query in the reported body revision as one
+  page edit and adds a person not yet on the Draft to To once the page reports
+  that edit; one **Undo** restores the query and removes only that person, and
+  **Redo** applies both again. iPhone and iPad follow as their own slice.
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays

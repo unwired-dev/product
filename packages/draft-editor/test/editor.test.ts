@@ -629,7 +629,39 @@ describe('the Tiptap evaluation page', () => {
     expect(page.posted.at(-1)?.caret).toBeUndefined();
   });
 
-  it('tells the host which edits its replacement and Undo made, so neither opens its menu', async () => {
+  it('reports where an @ query before the caret is, for Recipient Suggestions', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('Hello'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.type(' @an');
+    expect(page.posted.at(-1)?.caret).toStrictEqual({
+      top: expect.any(Number),
+      bottom: expect.any(Number),
+      left: expect.any(Number),
+    });
+    page.type(' ');
+    expect(page.posted.at(-1)?.caret).toBeUndefined();
+    // An @ inside a word starts no query.
+    page.type('mail@');
+    expect(page.posted.at(-1)?.caret).toBeUndefined();
+  });
+
+  it('hands only Escape to the host while its suggestions show No Matches', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('@anz'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.command({ type: 'menu', open: 'escape' });
+    // Return still breaks the line.
+    press(page, 'Enter');
+    expect(press(page, 'Escape')).toBe(true);
+    expect(page.keys).toStrictEqual(['Escape']);
+    page.command({ type: 'menu', open: false });
+    expect(textBodyOf(page)).toStrictEqual(paragraphs('@anz', ''));
+  });
+
+  it('tells the host which edits its replacement, Undo and Redo made, so none opens its menu', async () => {
     expect.hasAssertions();
     const page = await open(paragraphs('Hi'));
     const { editor } = page;
@@ -645,10 +677,26 @@ describe('the Tiptap evaluation page', () => {
     });
     expect(page.posted.at(-1)).toMatchObject({ replaced: base });
     page.command({ type: 'undo' });
+    // The Undo reverted that replacement, and the Redo restores it; other edits leave it alone.
     expect(page.posted.at(-1)).toMatchObject({
       restored: true,
+      replacements: [],
       document: paragraphs('Hi/'),
     });
+    page.command({ type: 'redo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.type('!');
+    page.command({ type: 'undo' });
+    expect(page.posted.at(-1)).toMatchObject({
+      restored: true,
+      replacements: [base],
+      document: paragraphs('Hi'),
+    });
+    page.command({ type: 'undo' });
     // A replacement computed from an earlier revision makes no edit to acknowledge.
     const posted = page.posted.length;
     page.command({
