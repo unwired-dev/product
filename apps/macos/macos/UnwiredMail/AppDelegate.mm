@@ -543,9 +543,11 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
         window.sheetParent == nil && window.attachedSheet == nil;
   }
-  // Reply, Reply All, Forward, Archive, Delete and Pin are offered in an Inbox window with no open
-  // sheet, outside typing.
-  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:)) {
+  // Reply, Reply All, Forward, Archive, Delete, Pin, Next Message and Previous Message are offered
+  // in an Inbox window with no open sheet, outside typing (a text field, text view or web view keeps
+  // their keys).
+  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:) ||
+      item.action == @selector(moveSelection:)) {
     NSWindow *window = NSApp.keyWindow;
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil && !UnwiredTypingFocus(window);
@@ -557,22 +559,6 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   if (item.action == @selector(zoomMessage:)) {
     return UnwiredMessageZoomable(NSApp.mainWindow.identifier) &&
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
-  }
-  // Next Message and Previous Message are offered in an Inbox window with no open sheet, while no
-  // text field, text view or web view (a formatted message body or the Draft editor page) has
-  // focus, which keeps J and K.
-  if (item.action == @selector(moveSelection:)) {
-    NSWindow *window = NSApp.keyWindow;
-    if (![window.identifier hasPrefix:@"inbox-window-"] || window.sheetParent != nil ||
-        window.attachedSheet != nil || [window.firstResponder isKindOfClass:NSText.class]) {
-      return NO;
-    }
-    Class webView = NSClassFromString(@"WKWebView");
-    for (NSView *view = (NSView *)window.firstResponder;
-         [view isKindOfClass:NSView.class]; view = view.superview) {
-      if ([view isKindOfClass:webView]) return NO;
-    }
-    return YES;
   }
   // All Inboxes and Search are offered in an Inbox window with no open sheet.
   if (item.action == @selector(showAllInboxes:) || item.action == @selector(searchInbox:)) {
