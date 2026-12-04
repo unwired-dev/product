@@ -5907,6 +5907,19 @@ final class InboxTests: XCTestCase {
     let outdent = formatControl("Outdent", in: app)
     XCTAssertTrue(outdent.isEnabled)
     attachScreen("Nested list", of: app, to: self)
+    // #2782: the approved iPad frames show the nested list in landscape.
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      XCUIDevice.shared.orientation = .landscapeLeft
+      waitUntil(
+        { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }, timeout: 10)
+      XCTAssertTrue(indent.waitForExistence(timeout: 10))
+      XCTAssertFalse(indent.isEnabled)
+      // The app's screenshot clips a landscape screen; the screen's keeps it whole, turned sideways.
+      attachScreen("Nested list landscape", of: XCUIScreen.main, to: self)
+      XCUIDevice.shared.orientation = .portrait
+      waitUntil(
+        { app.windows.firstMatch.frame.width < app.windows.firstMatch.frame.height }, timeout: 10)
+    }
     verifyFormatPanelBottom(app)
     outdent.tap()
     waitUntil({ body.value as? String == "• Pilot\n\(level)• Start\n\(level)• Seats" }, timeout: 60)
