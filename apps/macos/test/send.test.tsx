@@ -176,6 +176,17 @@ const windowHostWith = (host: TurboModule) => {
     );
 };
 
+// Only the native menu boundary is substituted, so a menu item's event reaches the window.
+const menuHost = () => {
+  const ignore = () => undefined;
+  return windowHostWith({
+    addListener: ignore,
+    removeListeners: ignore,
+    guardClose: ignore,
+    setComposerIndents: ignore,
+  });
+};
+
 const press = async (name: string) => {
   if (
     name === 'New Message' &&
@@ -349,6 +360,58 @@ describe('sending a Draft', () => {
       expect(sender.gmail.sends[0]?.raw).toContain('To: sam@example.invalid');
       expect(screen.queryByRole('header', { name: 'Outbox' })).toBeNull();
     } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('sends with Command-Return only from its own window, and only while Send can', async () => {
+    expect.hasAssertions();
+    const sender = device();
+    const host = menuHost();
+    const commandReturn = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('sendDraft', { window });
+        await Promise.resolve();
+      });
+    };
+    try {
+      await act(async () => {
+        await sender.mailboxes.load();
+      });
+      await render(<App sender={sender} />);
+      // With no Draft open there is nothing to send.
+      await commandReturn('inbox-window-composer');
+      await compose('Lunch');
+      // Another window's Command-Return leaves this Draft open.
+      await commandReturn('inbox-window-other');
+      // While Send is unavailable, Command-Return does nothing either.
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'jürgen@example.invalid',
+      );
+      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+      await commandReturn('inbox-window-composer');
+      expect(screen.getByLabelText('Subject')).toBeOnTheScreen();
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'sam@example.invalid',
+      );
+
+      await commandReturn('inbox-window-composer');
+
+      // As Send does, the composer closes and the message waits out its Undo Send Window.
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Subject')).toBeNull();
+      });
+      await press('Outbox');
+      expect(
+        screen.getByLabelText('Lunch. To sam@example.invalid. Sending soon'),
+      ).toBeOnTheScreen();
+      await later(sender, 10_000);
+      expect(sender.gmail.sends).toHaveLength(1);
+      expect(sender.gmail.sends[0]?.raw).toContain('Subject: Lunch');
+    } finally {
+      host.mockRestore();
       sender.outbox.dispose();
     }
   });

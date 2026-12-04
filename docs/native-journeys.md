@@ -838,6 +838,24 @@ After **Save**, a relaunch and reopening the Draft, the Attachment is still list
 The dropped and reopened page are kept as attachments; the journey closes its Finder
 window and removes the folder.
 
+## Mac Draft editor Send menu journey
+
+The `testDraftEditorSendReminder` journey uses the same build
+([#3424](https://github.com/unwired-dev/product/issues/3424)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorSendReminder
+```
+
+After signing in, a New Message gets a Subject. A right click on **Send** opens the
+Send menu with **Send Now**, and **Remind Me to Send…** › **Tomorrow Morning**
+saves the Draft and keeps the page open with the reminder's banner; **Remove
+Reminder** removes it. The menus, the banner and the page after the removal are
+kept as attachments. It sets Light; `testDraftEditorSendReminderDark` runs it in
+Dark.
+
 ## Mac Slash Command Menu journey
 
 The `testSlashCommandMenu` journey and its `Dark` variant use the same
@@ -943,6 +961,24 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 After Sent is chosen in the sidebar, Command-1 selects All Inboxes again.
 Command-F gives the search field keyboard focus, and `jk` typed next lands in
 it. The View menu shows no All Inboxes item.
+
+## Mac Send shortcut journey
+
+The `testSendShortcut` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3440](https://github.com/unwired-dev/product/issues/3440)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testSendShortcut
+```
+
+In a New Message with a subject but no recipient, Send is unavailable and
+Command-Return leaves the Draft open; the File menu shows no Send item. Once
+`jordan@example.invalid` is added, Command-Return with Subject focused closes the
+composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
 
 ## Mac composer signature journey
 
