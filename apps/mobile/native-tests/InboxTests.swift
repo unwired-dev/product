@@ -4797,6 +4797,8 @@ final class InboxTests: XCTestCase {
     }
     // #2784: Search's No Results and Searching, as #2090's frames draw them, clear of the field
     // and the keyboard. The Mock Mail Session holds the mail server search, so Searching stays.
+    // iPad's frames draw Search after editing ends, with the keyboard hidden and the field at the
+    // bottom; above the keyboard the field covers No Results (#3516), which this does not check.
     func search() {
       let field = app.searchFields.firstMatch
       XCTAssertTrue(field.waitForExistence(timeout: 15))
@@ -4805,15 +4807,26 @@ final class InboxTests: XCTestCase {
       type("zzqx", into: field)
       let keyboard = app.keyboards.firstMatch
       let noResults = app.staticTexts["Keine Ergebnisse"].firstMatch
+      if pad {
+        // The search key ends editing and keeps the query.
+        keyboard.buttons["search"].tap()
+        waitUntil { !keyboard.exists }
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(settledFrame(of: field).maxY, window.maxY - 80)
+        XCTAssertEqual(field.value as? String, "zzqx")
+      }
+      func clearOfKeyboard(_ element: XCUIElement) {
+        if !pad {
+          XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
+        }
+      }
       let servers = app.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
       let detail = text(
         pad
           ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
           : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
       assertLaidOut([noResults, detail, servers, field])
-      for element in [noResults, detail, servers, field] {
-        XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
-      }
+      [noResults, detail, servers, field].forEach(clearOfKeyboard)
       // In landscape, an app screenshot draws the portrait buffer; the screen's is upright.
       let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
       attachScreen("Search No Results", of: screen, to: self)
@@ -4823,14 +4836,15 @@ final class InboxTests: XCTestCase {
         "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
       XCTAssertTrue(searching.waitForExistence(timeout: 15))
       assertLaidOut([searching, field])
-      XCTAssertLessThanOrEqual(searching.frame.maxY, keyboard.frame.minY + 1)
+      clearOfKeyboard(searching)
       attachScreen("Search Searching", of: screen, to: self)
     }
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.
     if pad {
-      XCUIDevice.shared.orientation = .landscapeLeft
       launchInGerman()
+      // #3515: launched in landscape, the split view hides Mailboxes; rotating there shows it.
+      XCUIDevice.shared.orientation = .landscapeLeft
       waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
       jordan.tap()
       app.buttons["Diese Nachricht zusammenfassen"].tap()
