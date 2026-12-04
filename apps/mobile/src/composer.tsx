@@ -5,6 +5,7 @@ import type {
   SlashTool,
   TextTool,
 } from '@private-email/mail-core/assistance';
+import type { MenuItem } from '@private-email/mail-core/context-menu';
 import type {
   AssetPreview,
   BodyRecipientQuery,
@@ -3217,45 +3218,50 @@ export function useTemplateItems({
   };
   // None show until the first read settles.
   const list = templates.has(profile) ? templates.get(profile) : [];
-  return {
-    // The templates' section title when they could not be read, and iPad's, which otherwise says
-    // Insert Template.
-    unavailable:
-      list === undefined ? t('drafts.templates.unavailable') : undefined,
-    heading: t(
-      list === undefined
-        ? 'drafts.templates.unavailable'
-        : 'drafts.templates.insert',
-    ),
-    templates:
-      list === undefined
-        ? [
-            {
-              key: 'try-again',
-              title: t('drafts.templates.tryAgain'),
-              symbol: 'arrow.clockwise',
-              run: () => {
-                void read(profile);
-              },
-            },
-          ]
-        : list.map((template) => ({
-            key: `template-${template.id}`,
-            title: template.name,
-            symbol: 'doc.on.doc',
-            subtitle:
-              template.subject.trim() === ''
-                ? t('drafts.templates.bodyOnly')
-                : t('drafts.templates.subject', { subject: template.subject }),
+  const unavailable =
+    list === undefined ? t('drafts.templates.unavailable') : undefined;
+  const items =
+    list === undefined
+      ? [
+          {
+            key: 'try-again',
+            title: t('drafts.templates.tryAgain'),
+            symbol: 'arrow.clockwise',
             run: () => {
-              onInsert(template);
+              void read(profile);
             },
-          })),
-    save: {
-      key: 'new-template',
-      title: t('drafts.templates.newFromMessage'),
-      symbol: 'plus',
-      run: save,
+          },
+        ]
+      : list.map((template) => ({
+          key: `template-${template.id}`,
+          title: template.name,
+          symbol: 'doc.on.doc',
+          subtitle:
+            template.subject.trim() === ''
+              ? t('drafts.templates.bodyOnly')
+              : t('drafts.templates.subject', { subject: template.subject }),
+          run: () => {
+            onInsert(template);
+          },
+        }));
+  const saveItem = {
+    key: 'new-template',
+    title: t('drafts.templates.newFromMessage'),
+    symbol: 'plus',
+    run: save,
+  };
+  return {
+    // The templates' section title when they could not be read.
+    unavailable,
+    templates: items,
+    save: saveItem,
+    // iPad's menu: the templates, or with none New Template from This Message…, under Insert
+    // Template or Templates unavailable; `shown` are the template rows as the composer offers them.
+    padSections: (shown: readonly MenuItem[] = items) => {
+      const title = unavailable ?? t('drafts.templates.insert');
+      return shown.length === 0
+        ? [{ title, items: [saveItem] }]
+        : [{ title, items: shown }, { items: [saveItem] }];
     },
   };
 }
@@ -6215,13 +6221,7 @@ function Editor({
       void choose(from, inline);
     },
   }));
-  const templateSections = [
-    {
-      title: templates.heading,
-      items: templates.templates,
-    },
-    { items: [templates.save] },
-  ];
+  const templateSections = templates.padSections();
   const formatBar = (
     <FormatBar
       active={active}

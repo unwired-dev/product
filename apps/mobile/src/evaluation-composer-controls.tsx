@@ -311,13 +311,9 @@ export function PadFormatBar({
       onAdd(from, inline);
     },
   }));
-  const templateSections = [
-    {
-      title: templates.heading,
-      items: templateItems(templates, page),
-    },
-    { items: [templates.save] },
-  ];
+  const templateSections = templates.padSections(
+    templateItems(templates, page),
+  );
   return (
     <FormatBar
       active={page.marks}

@@ -1411,44 +1411,58 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it('offers Try Again for templates it cannot read, even while the selection is in a table', async () => {
-    expect.hasAssertions();
-    let readable = true;
-    const templates = templateStore(() => readable);
-    await templates.save(defaultProfile, lease);
-    readable = false;
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    await render(
-      <ComposerLayoutContext
-        value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
-        <App
-          drafts={createDrafts(storage.native, registration)}
-          mailTemplates={templates}
-        />
-      </ComposerLayoutContext>,
-    );
-    await press('New Message');
-    const { report } = simulatedPage();
-    await report({ table: true });
-    const save = [['New Template from This Message…', undefined, undefined]];
-    await waitFor(() => {
-      expect(templateGroups()).toStrictEqual([
-        [['Templates unavailable'], ['Try Again', undefined, false]],
-        save,
-      ]);
-    });
-    readable = true;
-    await chooseTemplateItem('Try Again');
-    await waitFor(() => {
-      expect(templateGroups()).toStrictEqual([
+  const save = [['New Template from This Message…', undefined, undefined]];
+
+  // A Profile without templates keeps Insert Template, with New Template from This Message… under it.
+  it.each([
+    [
+      'a template',
+      [lease],
+      [
         [
           ['Insert Template'],
           ['Lease confirmation', 'Subject: Lease signing on Thursday', true],
         ],
         save,
-      ]);
-    });
-  });
+      ],
+    ],
+    ['no templates', [], [[['Insert Template'], ...save]]],
+  ] as const)(
+    'offers Try Again for templates it cannot read, even while the selection is in a table, then lists %s',
+    async (_, stored, listed) => {
+      expect.hasAssertions();
+      let readable = true;
+      const templates = templateStore(() => readable);
+      for (const template of stored) {
+        await templates.save(defaultProfile, template);
+      }
+      readable = false;
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      await render(
+        <ComposerLayoutContext
+          value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            mailTemplates={templates}
+          />
+        </ComposerLayoutContext>,
+      );
+      await press('New Message');
+      const { report } = simulatedPage();
+      await report({ table: true });
+      await waitFor(() => {
+        expect(templateGroups()).toStrictEqual([
+          [['Templates unavailable'], ['Try Again', undefined, false]],
+          save,
+        ]);
+      });
+      readable = true;
+      await chooseTemplateItem('Try Again');
+      await waitFor(() => {
+        expect(templateGroups()).toStrictEqual(listed);
+      });
+    },
+  );
 
   it('saves the body the page reported as a template and refuses one with a table', async () => {
     expect.hasAssertions();

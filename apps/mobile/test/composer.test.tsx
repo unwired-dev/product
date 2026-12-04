@@ -4997,12 +4997,13 @@ describe('composing Drafts', () => {
     },
   );
 
+  // iPhone's submenu keeps an empty group for no templates, which the system menu does not draw.
   it.each([
-    ['compact', []],
-    ['regular', [['Insert Template']]],
+    ['compact', [], [[]]],
+    ['regular', [['Insert Template']], []],
   ] as const)(
     'says when the Draft’s Profile’s templates cannot be read and reads them on Try Again on %s',
-    async (size, heading) => {
+    async (size, heading, empty) => {
       expect.hasAssertions();
       const templates = await composeWithTemplates(size, (draft) => draft, {
         seed: async (store) => {
@@ -5063,6 +5064,15 @@ describe('composing Drafts', () => {
       await chooseTemplateItem('Try Again');
       await settled();
       expect(templateGroups()).toStrictEqual(listed);
+      // A Profile without templates read on Try Again keeps iPad's Insert Template, with New
+      // Template from This Message… under it.
+      templates.state.unreadable = true;
+      await moveTo('work');
+      expect(templateGroups()).toStrictEqual(unavailable);
+      templates.state.unreadable = false;
+      await chooseTemplateItem('Try Again');
+      await settled('work');
+      expect(templateGroups()).toStrictEqual([...empty, [...heading, ...save]]);
     },
   );
 
