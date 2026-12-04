@@ -201,6 +201,15 @@ const rule = settingsColumns ? ipadListScale : StyleSheet.hairlineWidth;
 // around it keeps the 44pt target without moving the layout.
 const pushButtonHeight = settingsColumns ? 28 * ipadListScale : 36;
 const pushButtonSlop = (44 - pushButtonHeight) / 2;
+// iPhone's label-only action alone in a block, such as Delete Unwired Account…, is the frames'
+// 52pt row: its label's line in the block's padding.
+const labelButtonHeight = 52 - 2 * spacing.m;
+// iPhone's row symbols reach the frames' 16pt ink height in their natural proportions, which the
+// frames stretch (DESIGN.md › Known frame differences); Signature's wide ink keeps within its slot.
+const phoneSymbolSize = 15;
+const phoneSymbolSizes: Readonly<Partial<Record<string, number>>> = {
+  signature: 12.5,
+};
 // Stacked push buttons keep their 44pt hit areas apart.
 const pushButtonGap = Math.max(spacing.s, 2 * pushButtonSlop);
 
@@ -378,8 +387,6 @@ const styles = StyleSheet.create({
   // Beside a busy indicator the button shrinks to the room left.
   pushButtonWrapping: { width: '100%', flexShrink: 1 },
   pushButtonColumn: { gap: pushButtonGap },
-  // The row's wrapping controls drop a child's negative top margin; a column keeps it.
-  pushButtonHost: { marginVertical: -pushButtonSlop },
 });
 
 // The Mail Profile and account monogram: the first letter on brand graphite.
@@ -614,7 +621,7 @@ function DestinationRow({
         <View style={styles.destinationIcon}>
           <SFSymbol
             name={icon}
-            size={20}
+            size={phoneSymbolSizes[icon] ?? phoneSymbolSize}
             color={colors.accentInk}
           />
         </View>
@@ -1306,7 +1313,7 @@ export function SettingsRow({
             size={
               settingsColumns
                 ? (rowSymbolSizes[icon] ?? 16 * ipadListScale)
-                : 20
+                : (phoneSymbolSizes[icon] ?? phoneSymbolSize)
             }
             scale={settingsColumns ? rowSymbolScales[icon] : undefined}
             color={colors.accentInk}
@@ -1589,12 +1596,16 @@ function PushButton({
       : radius.control,
   });
   const side = settingsColumns ? spacing.m * ipadListScale : 14;
+  const labelOnly = !settingsColumns && wrapping && !filled;
+  const height = labelOnly ? labelButtonHeight : pushButtonHeight;
+  const slop = (44 - height) / 2;
   return (
     <View style={wrapping ? styles.pushButtonWrapping : styles.pushButton}>
+      {/* The row's wrapping controls drop a child's negative top margin; a column keeps it. */}
       <Host
         key={wrapping ? 'wrapping' : 'ideal'}
         matchContents={wrapping ? { vertical: true } : true}
-        style={styles.pushButtonHost}>
+        style={{ marginVertical: -slop }}>
         <SwiftUIButton
           role={tone ?? 'default'}
           onPress={onPress}
@@ -1616,11 +1627,11 @@ function PushButton({
               ),
               padding({
                 horizontal: filled ? side : 0,
-                vertical: 6,
+                vertical: labelOnly ? 0 : 6,
               }),
-              frame({ minHeight: pushButtonHeight }),
+              frame({ minHeight: height }),
               ...(filled ? [background(colors.fillQuiet, shape)] : []),
-              padding({ vertical: pushButtonSlop }),
+              padding({ vertical: slop }),
               contentShape(shapes.rectangle()),
             ]}>
             {title}
