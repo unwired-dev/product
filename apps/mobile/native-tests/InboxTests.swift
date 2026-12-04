@@ -4615,7 +4615,7 @@ final class InboxTests: XCTestCase {
     shot.lifetime = .keepAlways
     add(shot)
     var unlocatedText = 0
-    try app.performAccessibilityAudit(for: types) { issue in
+    func handle(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
       var gap = self.knownAccessibilityGap(issue, on: screen)
       if gap == nil && issue.auditType == .elementDetection && issue.element == nil
         && issue.compactDescription == "Potentially inaccessible text"
@@ -4633,6 +4633,12 @@ final class InboxTests: XCTestCase {
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
+    }
+    // Run with the Dynamic Type and Text Clipped audits, which change the text size, the
+    // description audit on iPad reports views it cannot locate, and alone it reports none (#2843).
+    let description = types.intersection(.sufficientElementDescription)
+    for pass in [description, types.subtracting(description)] where !pass.isEmpty {
+      try app.performAccessibilityAudit(for: pass, handle)
     }
   }
 
@@ -4668,16 +4674,6 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
       return "Mailboxes Edit button, which grows with the text size (#2769)"
-    // On iPad, with Mailboxes beside the list, the audit of every type reports views it cannot
-    // locate, and in some runs an unlabeled view the size of a list row, as having no description.
-    // The description audit run alone, also right after the Dynamic Type or Text Clipped audit,
-    // reports none: they are views laid out again as XCTest changes the text size (#2843).
-    case .sufficientElementDescription
-    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
-      && (issue.element == nil
-        || (issue.element?.elementType == .other && label.isEmpty
-          && abs((issue.element?.frame.height ?? 0) - 77.5) < 1)):
-      return "view laying out during the audit's text size change (#2843)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
