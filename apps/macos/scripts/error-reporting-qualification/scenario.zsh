@@ -67,6 +67,7 @@ crash() {
 quit() {
   osascript -e "tell application id \"$bundle\" to quit" > /dev/null
   for _ in {1..80}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+  kill -0 "$pid" 2>/dev/null && fail "the app did not quit within 20 seconds"
   wait "$pid" 2>/dev/null || true
   pid=
   log "quit"
