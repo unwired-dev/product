@@ -1,10 +1,14 @@
+import type { Drafts } from '@private-email/mail-core/drafts';
+import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { ReactNode, RefObject } from 'react';
 
 import { composeCommand } from '@private-email/mail-core/commands';
 import {
+  isEmptyDraft,
   newMessageSender,
   profileOf,
   sendingMailboxes,
+  withMailLink,
 } from '@private-email/mail-core/drafts';
 import { spacing } from '@private-email/mail-core/theme';
 import {
@@ -84,6 +88,48 @@ const styles = StyleSheet.create({
   },
 });
 
+// The `mailto:` link AppKit opened the window for: `take` returns it once, for the window's first
+// New Message to hold its recipients, subject and body; `waiting` until then.
+export const MailLinkContext = createContext<{
+  readonly take: () => Promise<string | undefined>;
+  readonly waiting: boolean;
+}>({ take: () => Promise.resolve(undefined), waiting: false });
+
+// The connection a New Message sends from: one shown mailbox only from itself; the unified Inbox,
+// and a waiting link's Draft whichever mailbox the window shows, from the window Profile's Default
+// Sending Identity, or its first usable mailbox.
+const newMessageFrom = (
+  mailboxes: readonly MailboxConnection[],
+  {
+    profile,
+    scope,
+    linkWaiting,
+  }: Readonly<{
+    profile: string;
+    scope: string | undefined;
+    linkWaiting: boolean;
+  }>,
+) => {
+  const profileSender = newMessageSender(mailboxes, profile);
+  return scope === undefined || (linkWaiting && profileSender !== undefined)
+    ? profileSender
+    : sendingMailboxes(mailboxes, profileOf(scope, mailboxes)).find(
+        ({ id }) => id === scope,
+      );
+};
+
+// Fills a new Draft with a `mailto:` link's fields, never replacing content another editor gave it
+// meanwhile.
+const fillFromLink = (store: Pick<Drafts, 'fill'>, link: string) => ({
+  prepare: (created: string) =>
+    store.fill(
+      created,
+      (each) =>
+        isEmptyDraft(each) ? (withMailLink(each, link) ?? each) : each,
+      [],
+    ),
+});
+
 // File › New Message, Command-N, chosen in this window runs `compose`.
 function NewMessageMenuCommand({ compose }: { readonly compose: () => void }) {
   useMenuCommand('newMessage', compose);
@@ -107,20 +153,17 @@ function NewMessageButton({
   const state = useDrafts();
   const navigation = useComposerNavigation();
   const windowProfile = useProfile();
+  const mailLink = use(MailLinkContext);
   const creating = useRef(false);
   const [creatingShown, setCreatingShown] = useState(false);
   if (account === undefined || state.kind === 'closed') {
     return null;
   }
-  // One shown mailbox sends only from itself; the unified Inbox sends from the window Profile's
-  // Default Sending Identity, or its first usable mailbox.
-  const sender =
-    scope === undefined
-      ? newMessageSender(account.mailboxes, windowProfile)
-      : sendingMailboxes(
-          account.mailboxes,
-          profileOf(scope, account.mailboxes),
-        ).find(({ id }) => id === scope);
+  const sender = newMessageFrom(account.mailboxes, {
+    profile: windowProfile,
+    scope,
+    linkWaiting: mailLink.waiting,
+  });
   const disabled =
     state.kind !== 'ready' || sender === undefined || creatingShown;
   const compose = async () => {
@@ -131,7 +174,12 @@ function NewMessageButton({
     setCreatingShown(true);
     let id: string | undefined = undefined;
     try {
-      id = await navigation.create(store, sender);
+      const link = await mailLink.take();
+      id = await navigation.create(
+        store,
+        sender,
+        link === undefined ? undefined : fillFromLink(store, link),
+      );
     } catch {
       // An unexpected rejection, such as a throwing Draft subscriber, keeps New Message usable.
     }

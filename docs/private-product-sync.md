@@ -733,10 +733,13 @@ seals its approval in TypeScript. The hosted suite opens one such approval with
 CryptoKit. The packaged `registration-recovery`
 journey starts from the same account, whose trusted device is lost. It types the
 synthetic account's written Recovery Key and reads the mailbox after relaunch.
-The Mac journey first types a key with one changed character and sees it rejected. These are deterministic application checks, not real Convex or provider
+The iPad and Mac journeys first type a key with one changed character and see it
+rejected. On iPad, focusing the Recovery Key field, before and after that rejection,
+keeps the field and **Unlock with Recovery Key** above the software keyboard
+([#2743](https://github.com/unwired-dev/product/issues/2743)). These are deterministic application checks, not real Convex or provider
 evidence.
 
-Both packaged journeys passed against the final tree on fresh iPhone 18 Pro and
+On 2026-10-04, before those iPad checks, both packaged journeys passed against the final tree on fresh iPhone 18 Pro and
 iPad Pro 11-inch (M5) 27 simulators using a Release build, one test per device
 and scenario with zero failures. Recovery evidence is retained in
 `artifacts/expo-bootstrap/native-aToLs5/`, and enrollment evidence with the changed

@@ -572,6 +572,7 @@ function RichDocument({
     }
   });
   const near = useRef<() => void>(undefined);
+  // fallow-ignore-start code-duplication -- iPhone and iPad keep the same view-replacement guards: the apps share no UI package.
   // An outgoing document, such as one replaced by a Fit Wide Messages change, withdraws its images.
   const withdraw = useRef(onNear);
   useEffect(() => {
@@ -593,7 +594,12 @@ function RichDocument({
     }
     let active = true;
     let measurement = 0;
+    // The view this render shows, even when the effect runs after a resize replaced it.
+    const shown = layout;
     const request = () => {
+      if (live.current !== shown) {
+        return;
+      }
       measurement += 1;
       const revision = measurement;
       const { offset, height: visible } = viewport.get();
@@ -602,7 +608,7 @@ function RichDocument({
         return;
       }
       container.current?.measureLayout(content, (_left, top) => {
-        if (!active || revision !== measurement) {
+        if (!active || revision !== measurement || live.current !== shown) {
           return;
         }
         // A document taller than its view scrolls inside it; only images inside the view count.
@@ -630,7 +636,7 @@ function RichDocument({
       near.current = undefined;
       unsubscribe();
     };
-  }, [viewport, height, positions, rich, onNear]);
+  }, [viewport, height, positions, rich, onNear, layout]);
   // Wider content, such as unwrappable text, scrolls sideways inside the view.
   const wide = width !== undefined && contentWidth > width;
   const choose = ({ url, navigationType }: ShouldStartLoadRequest) => {
@@ -651,9 +657,11 @@ function RichDocument({
       onLayout={({ nativeEvent }: LayoutChangeEvent) => {
         const next = Math.round(nativeEvent.layout.width);
         if (width !== undefined && width !== next) {
-          inner.current = 0;
-          setHeight(undefined);
+          // The replacement view reports its images afresh; the old ones are withdrawn.
           live.current += 1;
+          inner.current = 0;
+          onNear([]);
+          setHeight(undefined);
           setLayout(live.current);
         }
         setWidth(next);
@@ -664,6 +672,7 @@ function RichDocument({
       {
         <WebView
           key={layout}
+          // fallow-ignore-end code-duplication
           accessibilityLabel={t('messageBody.message')}
           allowsInlineMediaPlayback={false}
           allowsLinkPreview={false}
@@ -724,9 +733,12 @@ function RichDocument({
           }}
           onError={onFailure}
           onShouldStartLoadWithRequest={choose}
+          // fallow-ignore-start code-duplication -- iPhone and iPad keep the same view-replacement guards: the apps share no UI package.
           onScroll={({ nativeEvent }) => {
-            inner.current = nativeEvent.contentOffset.y;
-            near.current?.();
+            if (layout === live.current) {
+              inner.current = nativeEvent.contentOffset.y;
+              near.current?.();
+            }
           }}
           // Every URL reaches `choose`; the wrapper would otherwise open unlisted origins itself.
           originWhitelist={['*']}
@@ -750,6 +762,7 @@ function RichDocument({
             },
             height === undefined ? styles.hidden : undefined,
           ]}
+          // fallow-ignore-end code-duplication
         />
       }
     </View>

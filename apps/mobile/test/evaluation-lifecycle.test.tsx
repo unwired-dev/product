@@ -1,5 +1,6 @@
 import { ok } from 'node:assert/strict';
 
+import { commandScript } from '@private-email/draft-editor/messages';
 import {
   createDrafts,
   draftOf,
@@ -24,8 +25,14 @@ import type { useComposerNavigation } from '../src/mailbox.tsx';
 import { ComposerLayoutContext } from '../src/composer.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
-import { chooseClose, press, simulatedPage } from './evaluation-page.ts';
+import {
+  chooseClose,
+  lastFreeze,
+  press,
+  simulatedPage,
+} from './evaluation-page.ts';
 import { answerAlert, systemMenu } from './system-menu.tsx';
+import { injectedScripts } from './webview.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
 jest.mock('react-native-screens/experimental', () => ({
@@ -137,6 +144,92 @@ describe('evaluation composer lifetime', () => {
       expect(screen.queryByText(/evaluation editor stopped/u)).toBeNull();
     });
     expect(allowed).toBeUndefined();
+  });
+
+  it('fails Close when the page never confirms its freeze, and a later Close finishes (#3461)', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const navigation: {
+      current: ReturnType<typeof useComposerNavigation> | undefined;
+    } = { current: undefined };
+    await render(
+      <App
+        drafts={drafts}
+        onNavigation={(value) => {
+          navigation.current = value;
+        }}
+      />,
+    );
+    await press('New Message');
+    await simulatedPage().report({});
+    ok(navigation.current, 'Expected navigation');
+    const leaving = navigation.current.leave;
+    const results: boolean[] = [];
+    const close = async () =>
+      act(async () => {
+        void (async () => {
+          results.push(await leaving());
+        })();
+      });
+    jest.useFakeTimers();
+    try {
+      // The page, alive but hung, confirms neither freeze in time; the first never reaches it.
+      await close();
+      const first = lastFreeze();
+      await act(async () => {
+        jest.advanceTimersByTime(4999);
+      });
+      expect(results).toStrictEqual([]);
+      await act(async () => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(results).toStrictEqual([false]);
+      await close();
+      expect(lastFreeze()).not.toBe(first);
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+    // Editing resumes with Try Again offered.
+    expect({
+      results,
+      resumed: injectedScripts.at(-1),
+      offered: screen.queryByRole('button', { name: 'Try Again' }) !== null,
+    }).toStrictEqual({
+      results: [false, false],
+      resumed: commandScript({ type: 'editable', editable: true }),
+      offered: true,
+    });
+    // The second freeze's late report brings the page's last edit and changes nothing else.
+    const second = lastFreeze();
+    ok(second !== undefined, 'Expected the second freeze');
+    await simulatedPage().report({
+      frozen: true,
+      request: second,
+      document: [{ kind: 'paragraph', spans: [{ text: 'Late edit' }] }],
+    });
+    expect(screen.getByRole('button', { name: 'Try Again' })).toBeOnTheScreen();
+    // The next Close finishes on its own confirmation rather than an earlier one, then asks.
+    answerAlert('Save Draft');
+    await close();
+    await simulatedPage().report({ frozen: true, request: second });
+    expect(results).toStrictEqual([false, false]);
+    await simulatedPage().report({ frozen: true });
+    // Save Draft freezes the page again before storing its final version.
+    await simulatedPage().report({ frozen: true });
+    await waitFor(() => {
+      expect(results).toStrictEqual([false, false, true]);
+    });
+    expect({
+      page: screen.queryByTestId('message-webview'),
+      body: draftsOf(drafts.getSnapshot())[0]?.body,
+    }).toStrictEqual({
+      page: null,
+      body: [{ kind: 'paragraph', spans: [{ text: 'Late edit' }] }],
+    });
   });
 
   it('journals unsaved edits and restores them in the page (#2944)', async () => {

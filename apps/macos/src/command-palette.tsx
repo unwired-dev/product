@@ -58,7 +58,9 @@ type MenuEvent =
   | 'undo'
   | 'zoom'
   | 'allInboxes'
-  | 'search';
+  | 'search'
+  | 'sendDraft'
+  | 'respond';
 
 const PaletteContext = createContext<
   Readonly<{
@@ -360,7 +362,8 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
 
 // While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R),
 // File › New Message (Command-N), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
-// Search (Command-F), or one of View's zoom items, which name their `direction`.
+// Search (Command-F), one of View's zoom items or File's hidden Reply, Reply All and Forward, which
+// name their `direction`: the zoom or response kind.
 export function useMenuCommand(
   event: MenuEvent,
   run: (direction: string | undefined) => void,
@@ -396,6 +399,19 @@ export function useMenuCommand(
       subscription.remove();
     };
   }, [event, identifier, takePending]);
+}
+
+// Command-Return, File's hidden Send, sends the window's open Draft as the palette's Send does,
+// and does nothing while no Draft offers Send.
+function SendFromMenu() {
+  const { registry } = use(PaletteContext);
+  useMenuCommand('sendDraft', () => {
+    void registry
+      .getSnapshot()
+      .find(({ id }) => id === 'send')
+      ?.run?.();
+  });
+  return null;
 }
 
 // Collects the commands the window's screens offer; every window has one, above every screen that
@@ -441,6 +457,7 @@ export function CommandPaletteProvider({
   );
   return (
     <PaletteContext value={value}>
+      <SendFromMenu />
       <OutsideClickContext value={outside}>{children}</OutsideClickContext>
     </PaletteContext>
   );
