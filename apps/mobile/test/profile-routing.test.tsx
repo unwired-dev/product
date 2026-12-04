@@ -3235,40 +3235,76 @@ describe('mailto links', () => {
     profile: 'work',
     provider: 'gmail',
   } as const;
-  const signedIn = (productAccountId: string) => {
-    const state = {
+  const river = {
+    id: syntheticMailboxes['other@example.invalid'],
+    address: 'other@example.invalid',
+    state: 'connected',
+    profile: 'work',
+    provider: 'gmail',
+    sendingDefault: true,
+  } as const;
+  const connected = (productAccountId: string) =>
+    ({
       snapshot: {
         kind: 'connected',
         productAccountId,
         signInProvider: 'google',
-        mailboxes: JSON.stringify([home, garden]),
+        mailboxes: JSON.stringify([home, garden, river]),
       },
       busy: false,
       failed: false,
-    } as const;
-    return { subscribe: () => () => undefined, getSnapshot: () => state };
+    }) as const;
+  const signedOut = {
+    snapshot: { kind: 'signed-out' },
+    busy: false,
+    failed: false,
+  } as const;
+  // A registration store whose state the test changes.
+  const registrationOf = (
+    initial: ReturnType<typeof connected> | typeof signedOut,
+  ) => {
+    let state = initial;
+    const listeners = new Set<() => void>();
+    return {
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      getSnapshot: () => state,
+      change: (next: typeof state) => {
+        state = next;
+        for (const listener of listeners) {
+          listener();
+        }
+      },
+    };
   };
+  const signedIn = (productAccountId: string) =>
+    registrationOf(connected(productAccountId));
 
-  /* oxlint-disable vitest/max-expects -- One window takes a cold link, a warm one and a foreign one in turn. */
-  it('starts a Draft in the Startup Profile holding the link, after Drafts load and an open composer saves', async () => {
-    expect.hasAssertions();
+  const registrationModule = () =>
+    jest.requireMock<{
+      registration: ReturnType<typeof signedIn>;
+      drafts: ReturnType<typeof createDrafts>;
+    }>('../src/registration.ts');
+  // Work is the Startup Profile, and the window last showed the Primary Profile. Drafts load once
+  // `loading` resolves.
+  const prepare = async (registration: ReturnType<typeof registrationOf>) => {
     const nativeRegistration = TurboModuleRegistry.getEnforcing<
       TurboModule & { preference: (key: string) => Promise<unknown> }
     >('UnwiredRegistration');
-    // The window last showed the Primary Profile; Work is the Startup Profile.
     const saved = new Map([
       ['window-profile', defaultProfile],
       [`startup-profile:${owner}`, 'work'],
     ]);
-    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- An unsaved preference reads as null.
-      Promise.resolve({ value: saved.get(key) ?? null }),
-    );
-    const registrationModule = jest.requireMock<{
-      registration: ReturnType<typeof signedIn>;
-      drafts: ReturnType<typeof createDrafts>;
-    }>('../src/registration.ts');
-    jest.replaceProperty(registrationModule, 'registration', signedIn(owner));
+    jest
+      .spyOn(nativeRegistration, 'preference')
+      .mockImplementation((key) =>
+        Promise.resolve({ value: saved.get(key) ?? null }),
+      );
+    jest.replaceProperty(registrationModule(), 'registration', registration);
     const storage = createSyntheticDrafts(() => owner);
     const loading = Promise.withResolvers<undefined>();
     const drafts = createDrafts(
@@ -3281,124 +3317,153 @@ describe('mailto links', () => {
       },
       signedIn(owner),
     );
-    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    jest.replaceProperty(registrationModule(), 'drafts', drafts);
+    await act(async () => {
+      await profileChoices.load(owner);
+    });
+    showMail('work');
+    route.setParams({});
     const stored = () => {
       const state = drafts.getSnapshot();
       ok(state.kind === 'ready');
       return state.drafts;
     };
-    try {
-      await act(async () => {
-        await profileChoices.load(owner);
-      });
-      showMail('work');
-      route.setParams({});
-      // A cold launch's link routes to the Inbox and waits in memory.
-      expect(
-        redirectSystemPath({
-          path: 'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.com',
-          initial: true,
-        }),
-      ).toBe('/');
-      await render(
-        <AccountContext
-          value={{
-            mailboxes: [home, garden],
-            openAccount: () => undefined,
-            authorizeMailbox: () => Promise.resolve(),
-            refreshInbox: (load) => load(),
-            account: owner,
-            profiles: [{ id: 'work', name: 'Work' }],
-            createProfile: () => Promise.resolve(undefined),
-            chooseFolders: () => Promise.resolve(true),
-          }}>
-          <RootLayout />
-        </AccountContext>,
-      );
-      await screen.findByLabelText('Profile, Primary Profile');
-      expect(route.params()).toStrictEqual({});
-      await act(async () => {
+    const loaded = () =>
+      act(async () => {
         loading.resolve(undefined);
         await drafts.load();
       });
-      // The Startup Profile's Default Sending Identity sends it, and the window shows that Profile.
-      await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-        'value',
-        'Garden plan',
-      );
-      expect(screen.getByLabelText('Profile, Work')).toBeVisible();
-      const [first] = stored();
-      ok(first !== undefined);
-      expect(route.params()).toStrictEqual({
-        draft: first.id,
-        profileId: 'work',
+    return { drafts, stored, loaded };
+  };
+  const show = () =>
+    render(
+      <AccountContext
+        value={{
+          mailboxes: [home, garden, river],
+          openAccount: () => undefined,
+          authorizeMailbox: () => Promise.resolve(),
+          refreshInbox: (load) => load(),
+          account: owner,
+          profiles: [{ id: 'work', name: 'Work' }],
+          createProfile: () => Promise.resolve(undefined),
+          chooseFolders: () => Promise.resolve(true),
+        }}>
+        <RootLayout />
+      </AccountContext>,
+    );
+  // oxlint-disable-next-line vitest/no-hooks -- Each test replaces the host's stores anew.
+  afterEach(async () => {
+    await cleanup();
+    jest.restoreAllMocks();
+    // The shared store keeps the last choices it read; read the device's again.
+    await act(async () => {
+      await profileChoices.load(owner);
+    });
+  });
+
+  /* oxlint-disable vitest/max-expects -- One window takes a cold link, a warm one and a foreign one in turn. */
+  it('starts a Draft in the Startup Profile holding the link, after Drafts load and an open composer saves', async () => {
+    expect.hasAssertions();
+    const { drafts, stored, loaded } = await prepare(signedIn(owner));
+    // A cold launch's link routes to the Inbox and waits in memory.
+    expect(
+      redirectSystemPath({
+        path: 'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.com',
+        initial: true,
+      }),
+    ).toBe('/');
+    await show();
+    await screen.findByLabelText('Profile, Primary Profile');
+    expect(route.params()).toStrictEqual({});
+    await loaded();
+    // The Startup Profile's Default Sending Identity sends it, and the window shows that Profile.
+    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
+      'value',
+      'Garden plan',
+    );
+    expect(screen.getByLabelText('Profile, Work')).toBeVisible();
+    const [first] = stored();
+    ok(first !== undefined);
+    expect(route.params()).toStrictEqual({
+      draft: first.id,
+      profileId: 'work',
+    });
+    expect(first).toMatchObject({
+      from: river.address,
+      to: [{ address: 'maya@example.com' }],
+      cc: [{ address: 'ana@example.com' }],
+      bcc: [],
+      subject: 'Garden plan',
+      body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
+    });
+    // A link while the app runs leaves the open composer as any destination does: Keep Editing
+    // keeps it and drops the link, Save Draft saves it and opens the link's Draft.
+    await fireEvent.changeText(
+      screen.getByLabelText('Subject'),
+      'Garden plan, edited',
+    );
+    const warm = (path: string) =>
+      act(() => {
+        expect(redirectSystemPath({ path, initial: false })).toBeNull();
       });
-      expect(first).toMatchObject({
-        from: garden.address,
-        to: [{ address: 'maya@example.com' }],
-        cc: [{ address: 'ana@example.com' }],
-        bcc: [],
-        subject: 'Garden plan',
-        body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
-      });
-      // A link while the app runs leaves the open composer as any destination does: Keep Editing
-      // keeps it and drops the link, Save Draft saves it and opens the link's Draft.
-      await fireEvent.changeText(
-        screen.getByLabelText('Subject'),
-        'Garden plan, edited',
-      );
-      const warm = (path: string) =>
-        act(() => {
-          expect(redirectSystemPath({ path, initial: false })).toBeNull();
-        });
-      await warm('mailto:sam@example.com?subject=Dropped%20plan');
-      await fireEvent.press(
-        await screen.findByRole('button', { name: 'Keep Editing' }),
-      );
-      expect(screen.getByLabelText('Subject')).toHaveProp(
-        'value',
-        'Garden plan, edited',
-      );
-      expect(stored()).toHaveLength(1);
-      await warm('MAILTO:sam@example.com?subject=River%20plan');
-      await fireEvent.press(
-        await screen.findByRole('button', { name: 'Save Draft' }),
-      );
-      await waitFor(() => {
-        expect(screen.getByLabelText('Subject')).toHaveProp(
-          'value',
-          'River plan',
-        );
-      });
-      const second = stored().find(({ id }) => id !== first.id);
-      ok(second !== undefined);
-      expect(route.params()).toStrictEqual({
-        draft: second.id,
-        profileId: 'work',
-      });
-      expect(draftOf(drafts.getSnapshot(), first.id)?.subject).toBe(
-        'Garden plan, edited',
-      );
-      // A link that arrived for another Product Account is dropped.
-      jest.replaceProperty(
-        registrationModule,
-        'registration',
-        signedIn('another-product-account'),
-      );
-      await warm('mailto:ana@example.com?subject=Other%20plan');
-      expect(stored()).toHaveLength(2);
+    await warm('mailto:sam@example.com?subject=Dropped%20plan');
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Keep Editing' }),
+    );
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Garden plan, edited',
+    );
+    expect(stored()).toHaveLength(1);
+    await warm('MAILTO:sam@example.com?subject=River%20plan');
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Save Draft' }),
+    );
+    await waitFor(() => {
       expect(screen.getByLabelText('Subject')).toHaveProp(
         'value',
         'River plan',
       );
-    } finally {
-      await cleanup();
-      jest.restoreAllMocks();
-      // The shared store keeps the last choices it read; read the device's again.
-      await act(async () => {
-        await profileChoices.load(owner);
-      });
-    }
+    });
+    const second = stored().find(({ id }) => id !== first.id);
+    ok(second !== undefined);
+    expect(route.params()).toStrictEqual({
+      draft: second.id,
+      profileId: 'work',
+    });
+    expect(draftOf(drafts.getSnapshot(), first.id)?.subject).toBe(
+      'Garden plan, edited',
+    );
+    // A link that arrived for another Product Account is dropped.
+    jest.replaceProperty(
+      registrationModule(),
+      'registration',
+      signedIn('another-product-account'),
+    );
+    await warm('mailto:ana@example.com?subject=Other%20plan');
+    expect(stored()).toHaveLength(2);
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'River plan');
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('drops a link that arrived signed out once another Product Account signed in first', async () => {
+    expect.hasAssertions();
+    const registration = registrationOf(signedOut);
+    const { stored, loaded } = await prepare(registration);
+    expect(
+      redirectSystemPath({
+        path: 'mailto:maya@example.com?subject=Garden%20plan',
+        initial: true,
+      }),
+    ).toBe('/');
+    // Another Product Account signs in and out before this one does.
+    registration.change(connected('another-product-account'));
+    registration.change(signedOut);
+    registration.change(connected(owner));
+    await show();
+    await loaded();
+    await screen.findByLabelText('Profile, Primary Profile');
+    expect(stored()).toHaveLength(0);
+    expect(route.params()).toStrictEqual({});
+  });
 });

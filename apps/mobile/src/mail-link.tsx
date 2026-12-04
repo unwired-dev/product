@@ -37,17 +37,27 @@ const publish = () => {
   }
 };
 
+// The Product Account signed in now, also during setup.
+const signedInAccount = () => {
+  const { snapshot } = registration.getSnapshot();
+  return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
+};
+
 // Keeps `url` for a New Message when it is a `mailto:` link; anything else is not for it.
 export function receivedMailLink(url: string) {
   if (!/^mailto:/iu.test(url)) {
     return false;
   }
-  const { snapshot } = registration.getSnapshot();
-  waiting = {
-    link: url,
-    owner:
-      snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId,
-  };
+  const received = { link: url, owner: signedInAccount() };
+  waiting = received;
+  if (received.owner === undefined) {
+    const stop = registration.subscribe(() => {
+      received.owner ??= signedInAccount();
+      if (received.owner !== undefined || waiting !== received) {
+        stop();
+      }
+    });
+  }
   publish();
   return true;
 }
@@ -57,8 +67,8 @@ function takeMailLink(account: string) {
   const taken = waiting;
   waiting = undefined;
   publish();
-  return taken?.owner === undefined || taken.owner === account
-    ? taken?.link
+  return taken !== undefined && (taken.owner ?? signedInAccount()) === account
+    ? taken.link
     : undefined;
 }
 
