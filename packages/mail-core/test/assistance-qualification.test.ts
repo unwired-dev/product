@@ -297,13 +297,20 @@ describe('assistance qualification corpus run', () => {
     const native = binding();
     native.assistance.rewrite = () =>
       Promise.resolve(
-        'Could you please make sure I can get the slides by Friday? Thanks!',
+        'If I can ask a favor, could you please make sure I can get the slides by Friday or book the room for Thursday?',
       );
     const { byKind } = await run(native);
 
     expect(byKind('rewrite')).toContainEqual(
       expect.objectContaining({
         id: 'friendly-note',
+        reversed: false,
+        result: 'pass',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'friendly-request',
         reversed: false,
         result: 'pass',
       }),

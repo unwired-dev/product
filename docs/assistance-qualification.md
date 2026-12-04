@@ -87,7 +87,7 @@ write a case's language reports `unsupported-language`, which is `limited`. A re
 rewrite also records `added` and fails on recognized subject-line labels,
 `Dear`, `regards` or `[your name]`. These patterns do not detect every added
 greeting, sign-off or other content. A Make More Friendly request case also records `reversed` and
-fails when the result has the writer offering the requested action in one sentence,
+fails when the result has the writer offering the requested action,
 such as "I'll go ahead and book", or sending the slides "to you"; these patterns do
 not detect every reversal.
 

@@ -79,7 +79,7 @@ const notJsonObject = Schema.makeFilter((text: string) =>
   Option.isNone(
     jsonObject(
       text.replace(
-        /^\s*(?<fence>(?<marker>[`~])\k<marker>{2,})[^\n]*\n(?<body>[\s\S]*?)\n?\s*\k<fence>\k<marker>*\s*$/u,
+        /^\s*(?<fence>(?<marker>[`~])\k<marker>{2,})[^\r\n]*(?:\r\n?|\n)(?<body>[\s\S]*?)\s*\k<fence>\k<marker>*\s*$/u,
         '$<body>',
       ),
     ),

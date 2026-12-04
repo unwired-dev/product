@@ -87,13 +87,14 @@ const summaries = [
   },
 ] as const;
 
-// The writer offering to do the request's verb themselves in one sentence ("I'll go ahead and
-// book"), or another phrase that only a reversal writes.
+// The writer offering to do the request's verb themselves ("I'll go ahead and book"), or another
+// phrase that only a reversal writes.
 const offers = (verb: string, ...phrases: readonly string[]) =>
   new RegExp(
-    [String.raw`\bi(?:'ll| will| can)\b[^.?!]*\b${verb}\b`, ...phrases].join(
-      '|',
-    ),
+    [
+      String.raw`\bi(?:'ll| will| can)(?: go ahead and| just)? ${verb}\b`,
+      ...phrases,
+    ].join('|'),
     'iu',
   );
 
