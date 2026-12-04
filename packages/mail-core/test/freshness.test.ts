@@ -1132,6 +1132,24 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     vi.useRealTimers();
   });
 
+  it('ends the time Gmail named for the only connection, removed while its Inbox was open', async () => {
+    expect.hasAssertions();
+    const mail = await twoMailboxes(0, false);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: { message: `Rate limit exceeded. Retry after ${until}` },
+      }),
+    });
+    await mailboxes.load();
+    expect(mailboxes.paused()).toStrictEqual([alex]);
+    await mail.registration.removeMailbox(alex);
+    expect(mailboxes.paused()).toStrictEqual([]);
+  });
+
   it('renews push watches after removing a paused connection whose Inbox was closed', async () => {
     expect.hasAssertions();
     vi.useFakeTimers();

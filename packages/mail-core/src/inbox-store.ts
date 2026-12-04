@@ -249,8 +249,12 @@ type Sync = 'syncing' | 'current' | 'authentication' | 'retry';
 // none, for a wait that grows with each limit in a row. `times` counts today's limits.
 export type GmailLimit = Readonly<{ until?: string; times: number }>;
 
-// A time Gmail named, as epoch milliseconds, and the usage limits met today until it.
-export type GmailPause = Readonly<{ until: number; times: number }>;
+// A time Gmail named, as epoch milliseconds, and the usage limits met on `day` until it.
+export type GmailPause = Readonly<{
+  until: number;
+  day: string;
+  times: number;
+}>;
 
 // A Gmail view other than the Inbox: its newest messages with requested changes applied. A view
 // whose last read failed keeps its saved messages.
@@ -4278,11 +4282,7 @@ export function createInboxStore(
   };
 
   if (keptPause !== undefined) {
-    limits = {
-      day: new Date().toDateString(),
-      times: keptPause.times,
-      streak: 1,
-    };
+    limits = { day: keptPause.day, times: keptPause.times, streak: 1 };
     pause = { until: keptPause.until, named: true };
     sync = 'retry';
     resumeAfter(keptPause.until - Date.now());
@@ -4305,7 +4305,7 @@ export function createInboxStore(
     // That time and today's usage limits, which a later Inbox of this connection keeps.
     pause: (): GmailPause | undefined =>
       held() && pause !== undefined
-        ? { until: pause.until, times: limits.times }
+        ? { until: pause.until, day: limits.day, times: limits.times }
         : undefined,
     // Synchronizes again after a registration change when a foreground restore invalidated the
     // latest synchronization, once per invalidation.

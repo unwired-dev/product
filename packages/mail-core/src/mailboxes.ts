@@ -919,13 +919,14 @@ export function createMailboxes(
       repairedImap === undefined
         ? undefined
         : inboxes.get(repairedImap)?.unsubscribe;
-    const { snapshot: account } = registration.getSnapshot();
+    const { snapshot: account, busy, failed } = registration.getSnapshot();
     const open = openMailboxes(account);
     const closed = forgetClosed(open);
     const opened = openNew(open, mailboxLoading);
-    // Registration lists every connection again, or none remain: a connection it did not reopen
-    // was removed or needs authorization, which ends its pause.
-    if (canOpenInbox(account) || account.kind === 'signed-out') {
+    // A pause outlasts its Inbox while registration runs, fails, or names why setup paused, as an
+    // unconfirmed Product Sign-In does. Any other settled change reopened, removed or signed out
+    // its connection, or it needs authorization: that ends its pause.
+    if (!busy && !failed && !('reason' in account)) {
       keptPauses.clear();
     }
     chooseFolders(open);
