@@ -1,5 +1,6 @@
 import type { CommandTarget } from '@private-email/mail-core/commands';
 import type { MenuItem } from '@private-email/mail-core/context-menu';
+import type { ErrorReporting } from '@private-email/mail-core/error-reporting';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
@@ -23,6 +24,7 @@ import { startResponse } from '@private-email/mail-core/responses';
 import { spacing } from '@private-email/mail-core/theme';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {
+  Component,
   createContext,
   use,
   useCallback,
@@ -53,6 +55,7 @@ import {
   useMessageCommands,
 } from './command-palette.tsx';
 import { ContextMenu, GlassGroup, ToolbarButton, useNow } from './design.tsx';
+import { ErrorReportingContext } from './error-reporting.tsx';
 import {
   useLocalization,
   useMessageDateFormat,
@@ -73,6 +76,7 @@ import {
 import {
   AssistanceRow,
   AttachContext,
+  BodyUnavailable,
   LinkConfirmationProvider,
   MessageBody,
   ReaderScrollView,
@@ -587,6 +591,59 @@ function ResponseKeys({
   return null;
 }
 
+// fallow-ignore-start code-duplication -- Mobile keeps its own copy: the apps share no UI package.
+// Shows its fallback in place of children that throw while rendering, and sends the failure to
+// Error Reporting, which keeps it only with consent.
+class Caught extends Component<
+  {
+    readonly reporting: ErrorReporting;
+    readonly fallback: ReactNode;
+    readonly children: ReactNode;
+  },
+  { readonly failed: boolean }
+> {
+  public constructor(props: Caught['props']) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  public static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  public override componentDidCatch(error: unknown) {
+    this.props.reporting.capture(error);
+  }
+
+  public override render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+// A message body that throws while rendering shows the reader's failed state in its place, so the
+// header, the window and a Thread's other messages stay; Try Again renders the body again.
+function BodyBoundary({ children }: { readonly children: ReactNode }) {
+  const reporting = use(ErrorReportingContext);
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <Caught
+      key={attempt}
+      reporting={reporting}
+      fallback={
+        <BodyUnavailable
+          reason="failed"
+          provider={undefined}
+          onTryAgain={() => {
+            setAttempt((last) => last + 1);
+          }}
+        />
+      }>
+      {children}
+    </Caught>
+  );
+}
+// fallow-ignore-end code-duplication
+
 // The reader for the message's store: an IMAP or Gmail body, or the preview fixture's text.
 function ReaderBody({
   inbox,
@@ -895,11 +952,13 @@ function ThreadMessage({
         />
       </View>
       <OutsideMessageZoom>
-        <ReaderBody
-          inbox={inbox}
-          message={message}
-          connection={connection}
-        />
+        <BodyBoundary>
+          <ReaderBody
+            inbox={inbox}
+            message={message}
+            connection={connection}
+          />
+        </BodyBoundary>
       </OutsideMessageZoom>
     </View>
   );
@@ -1039,12 +1098,13 @@ function MailboxMessage({
           status={responseStatus}
           id={message.id}
         />
-        <ReaderBody
-          key={message.id}
-          inbox={actions}
-          message={message}
-          connection={connection}
-        />
+        <BodyBoundary key={message.id}>
+          <ReaderBody
+            inbox={actions}
+            message={message}
+            connection={connection}
+          />
+        </BodyBoundary>
       </>
     );
 
