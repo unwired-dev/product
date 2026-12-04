@@ -605,6 +605,7 @@ export function createMailboxes(
     string,
     GmailPause & Readonly<{ owner: string }>
   >();
+  let keptSnapshot: RegistrationSnapshot | undefined = undefined;
   let order: readonly OpenMailbox[] = [];
   let connections: ReadonlyArray<Mailbox | ImapMailbox> = [];
   let snapshot: readonly Mailbox[] = [];
@@ -924,10 +925,29 @@ export function createMailboxes(
     const closed = forgetClosed(open);
     const opened = openNew(open, mailboxLoading);
     // A pause outlasts its Inbox while registration runs, fails, or names why setup paused, as an
-    // unconfirmed Product Sign-In does. Any other settled change reopened, removed or signed out
-    // its connection, or it needs authorization: that ends its pause.
-    if (!busy && !failed && !('reason' in account)) {
+    // unconfirmed Product Sign-In does. A cancelled sign-in republishes the same snapshot, which
+    // keeps it too. Any other settled change reopened, removed or signed out its connection, or it
+    // needs authorization: that ends its pause.
+    if (
+      account !== keptSnapshot &&
+      !busy &&
+      !failed &&
+      !('reason' in account)
+    ) {
       keptPauses.clear();
+    }
+    // A listed snapshot drops the pauses of connections it no longer lists or that need
+    // authorization again, even while it names a setup reason.
+    if ('mailboxes' in account) {
+      const listed = mailboxesOf(account);
+      for (const id of keptPauses.keys()) {
+        if (!listed.some((m) => m.id === id && m.state !== 'authorization')) {
+          keptPauses.delete(id);
+        }
+      }
+    }
+    if (!busy) {
+      keptSnapshot = account;
     }
     chooseFolders(open);
     if (repairedImap !== undefined) {
