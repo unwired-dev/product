@@ -249,6 +249,9 @@ type Sync = 'syncing' | 'current' | 'authentication' | 'retry';
 // none, for a wait that grows with each limit in a row. `times` counts today's limits.
 export type GmailLimit = Readonly<{ until?: string; times: number }>;
 
+// A time Gmail named, as epoch milliseconds, and the usage limits met today until it.
+export type GmailPause = Readonly<{ until: number; times: number }>;
+
 // A Gmail view other than the Inbox: its newest messages with requested changes applied. A view
 // whose last read failed keeps its saved messages.
 export type GmailView = Readonly<{
@@ -1270,6 +1273,7 @@ export function createInboxStore(
     connection = '',
     provider = 'gmail',
     verify = (load) => load(),
+    keptPause,
   }: Readonly<{
     // Called after native code purged this device because another device removed it; the account
     // page, not the Inbox, explains what happened.
@@ -1286,6 +1290,9 @@ export function createInboxStore(
     // Runs `load` once registration verifies this connection again, as a pull does, so a resume
     // after a usage limit also reaches a connection whose verification met the limit.
     verify?: (load: () => Promise<void>) => Promise<void>;
+    // The time Gmail named for this connection while an earlier Inbox of it was open; until then
+    // this Inbox shows its saved mail and asks Gmail nothing.
+    keptPause?: GmailPause | undefined;
   }> = {},
 ) {
   // Set when the open Inbox closes, until the next synchronization starts; synchronizations run one
@@ -3712,10 +3719,11 @@ export function createInboxStore(
           if (requestedFor !== ownership || admit?.() === false) {
             return Effect.void;
           }
-          // Before Gmail's named time, changes made meanwhile are saved and wait for it.
+          // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
+          // that shows nothing yet shows its saved mail.
           if (held()) {
             return queued.length === 0
-              ? Effect.void
+              ? savedFrom(native.openMailbox)
               : persistence.withPermit(save);
           }
           forgotten = false;
@@ -3810,7 +3818,7 @@ export function createInboxStore(
             yield* ready(
               cache,
               document,
-              cache.availability === 'retry' ? 'retry' : 'syncing',
+              cache.availability === 'retry' || held() ? 'retry' : 'syncing',
             );
           }).pipe(Effect.catchTag('SyncFailure', recover)),
     );
@@ -4264,6 +4272,17 @@ export function createInboxStore(
     return result;
   };
 
+  if (keptPause !== undefined && keptPause.until > Date.now()) {
+    limits = {
+      day: new Date().toDateString(),
+      times: keptPause.times,
+      streak: 1,
+    };
+    pause = { until: keptPause.until, named: true };
+    sync = 'retry';
+    resumeAfter(keptPause.until - Date.now());
+  }
+
   return {
     getSnapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -4278,6 +4297,11 @@ export function createInboxStore(
     load,
     // Gmail named a time still to come: until then nothing may ask Gmail about this mailbox.
     paused: held,
+    // That time and today's usage limits, which a later Inbox of this connection keeps.
+    pause: (): GmailPause | undefined =>
+      held() && pause !== undefined
+        ? { until: pause.until, times: limits.times }
+        : undefined,
     // Synchronizes again after a registration change when a foreground restore invalidated the
     // latest synchronization, once per invalidation.
     resume: () => {

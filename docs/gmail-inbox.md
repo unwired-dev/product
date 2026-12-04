@@ -1817,7 +1817,13 @@ including while locked or unreadable storage hides the pause
 ([#2745](https://github.com/unwired-dev/product/issues/2745)). The mailbox keeps the
 access this process verified, so changes made meanwhile are still saved, and a
 mailbox this process has not verified opens its saved Inbox from its cache; the
-automatic attempt at that time verifies it again. While any Gmail mailbox
+automatic attempt at that time verifies it again. Gmail's time also outlasts the
+Inbox closing, as when the Product Sign-In cannot be confirmed: a **Try Again**
+that succeeds before it verifies the other connections only, and the connection's
+Inbox reopens from its cache, still paused until that time
+([#2748](https://github.com/unwired-dev/product/issues/2748)). The time stays only
+with that connection as added: removing it, or authorization it needs again, ends
+the pause. While any Gmail mailbox
 is paused, full registration verification also skips push watch renewal, which
 asks Gmail, for every connection. Otherwise activation verifies
 the saved grant, as it does for every connection, and the same usage limit on

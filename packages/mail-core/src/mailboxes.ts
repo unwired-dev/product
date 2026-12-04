@@ -36,7 +36,11 @@ import { logNote, rejectionCode } from './diagnostics.ts';
 import { gmailAction } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
 import { createImapInbox } from './imap-inbox.ts';
-import { createBodyLoads, createInboxStore } from './inbox-store.ts';
+import {
+  createBodyLoads,
+  createInboxStore,
+  type GmailPause,
+} from './inbox-store.ts';
 import { folded, queryWords } from './mailbox-matching.ts';
 import { newestFirst } from './mailbox-views.ts';
 import {
@@ -596,6 +600,12 @@ export function createMailboxes(
   // A usage limit's automatic resume verifies its connection first, as a push wake does.
   const { refreshInbox } = registration;
   const inboxes = new Map<string, Opened>();
+  // The time Gmail named for a connection whose Inbox closed while waiting for it, such as when
+  // the Product Sign-In could not be confirmed, kept for that connection's owner.
+  const keptPauses = new Map<
+    string,
+    GmailPause & Readonly<{ owner: string }>
+  >();
   let order: readonly OpenMailbox[] = [];
   let connections: ReadonlyArray<Mailbox | ImapMailbox> = [];
   let snapshot: readonly Mailbox[] = [];
@@ -668,6 +678,11 @@ export function createMailboxes(
         watches.get(id)?.();
         watches.delete(id);
         entry.unsubscribe();
+        const pause =
+          entry.provider === 'imap' ? undefined : entry.inbox.pause();
+        if (pause !== undefined) {
+          keptPauses.set(id, { ...pause, owner: entry.owner });
+        }
         entry.inbox.forget();
         changed = true;
       }
@@ -688,6 +703,8 @@ export function createMailboxes(
       epoch,
       folders,
     } of added) {
+      const kept = keptPauses.get(id);
+      keptPauses.delete(id);
       // Notifications follow the connection while it keeps this owner and its switch is on.
       const eligible = () => {
         const { snapshot: account } = registration.getSnapshot();
@@ -822,6 +839,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 provider,
+                ...(kept?.owner === owner ? { keptPause: kept } : {}),
                 ...(refreshInbox === undefined
                   ? {}
                   : {
@@ -891,9 +909,15 @@ export function createMailboxes(
       repairedImap === undefined
         ? undefined
         : inboxes.get(repairedImap)?.unsubscribe;
-    const open = openMailboxes(registration.getSnapshot().snapshot);
+    const { snapshot: account } = registration.getSnapshot();
+    const open = openMailboxes(account);
     const closed = forgetClosed(open);
     const opened = openNew(open, mailboxLoading);
+    // Registration lists every connection again, or none remain: a connection it did not reopen
+    // was removed or needs authorization, which ends its pause.
+    if (canOpenInbox(account) || account.kind === 'signed-out') {
+      keptPauses.clear();
+    }
     chooseFolders(open);
     if (repairedImap !== undefined) {
       reloadRepaired(repairedImap, held);
@@ -923,12 +947,16 @@ export function createMailboxes(
     // Every connection whose Inbox can open, in the order they were added.
     getConnections: () => connections,
     // The connections whose Inbox waits for a time Gmail named, whatever its storage shows.
-    paused: () =>
-      [...inboxes]
+    paused: () => [
+      ...[...inboxes]
         .filter(
           ([, entry]) => entry.provider !== 'imap' && entry.inbox.paused(),
         )
         .map(([id]) => id),
+      ...[...keptPauses]
+        .filter(([, { until }]) => until > Date.now())
+        .map(([id]) => id),
+    ],
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
