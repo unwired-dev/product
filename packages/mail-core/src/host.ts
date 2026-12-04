@@ -784,14 +784,21 @@ export function createHost(
       }
     },
     // Posts a notification for each send that reaches refused or unknown while `active` says the
-    // application is not, for the life of the process; a later call starts no second follower.
-    followOutboxNotifications: (active: () => boolean) => {
+    // application is not, for the life of the process, and hands `posting` each post until it
+    // settles; a later call starts no second follower.
+    followOutboxNotifications: (
+      active: () => boolean,
+      posting: (posted: Promise<unknown>) => void = () => undefined,
+    ) => {
       if (!followingOutbox) {
         followingOutbox = true;
         followOutboxNotifications(
           {
-            postOutboxNotification: (notification) =>
-              native().postOutboxNotification(notification),
+            postOutboxNotification: (notification) => {
+              const posted = native().postOutboxNotification(notification);
+              posting(posted);
+              return posted;
+            },
           },
           { outbox, registration, translate, active },
         );
@@ -807,7 +814,8 @@ export function createHost(
         current: () => string | undefined,
       ) => void = () => undefined,
       admitted: () => void = () => undefined,
-      openOutbox: (profile: string) => void = () => undefined,
+      openOutbox: (profile: string, current: () => boolean) => void = () =>
+        undefined,
     ) => {
       if (!followingActions) {
         followingActions = true;

@@ -19,6 +19,7 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import { router, Slot, useGlobalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -81,7 +82,7 @@ import {
 } from '../src/outbox-taps.ts';
 import { createWindowProfileChoices } from '../src/profile-choices.ts';
 import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
-import { RegistrationGate } from '../src/registration-gate.tsx';
+import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
 import { useKeptPlace, useScenePlace } from '../src/scene-place.ts';
 import {
@@ -386,8 +387,9 @@ function RestoringMailShell(props: Parameters<typeof useScenePlace>[0]) {
   );
 }
 
-// A tapped Outbox notification shows its Mail Profile's Outbox once the composer leaves,
-// switching the window to that Profile first; a Profile it then cannot show opens nothing.
+// A tapped Outbox notification shows its Mail Profile's Outbox once the composer leaves and
+// Settings closes, switching the window to that Profile first, while its Product Account still has
+// the Profile.
 function useOpenedOutboxes({
   profile: shown,
   showOutbox,
@@ -398,18 +400,23 @@ function useOpenedOutboxes({
   onRestored: () => void;
 }>) {
   const leave = useLeaveComposer();
-  const open = useRef<(profile: string, switched: boolean) => void>(undefined);
+  const closeSettings = use(AccountContext)?.closeSettings;
+  const open =
+    useRef<
+      (profile: string, current: () => boolean, switched: boolean) => void
+    >(undefined);
   useLayoutEffect(() => {
-    open.current = (profile, switched) => {
+    open.current = (profile, current, switched) => {
       void (async () => {
-        if (!(await leave())) {
+        if (!current() || !(await leave()) || !current()) {
           return;
         }
+        closeSettings?.();
         onRestored();
         if (profile === shown) {
           showOutbox();
         } else if (!switched) {
-          openOutboxAfterSwitch(profile);
+          openOutboxAfterSwitch(profile, current);
           router.replace({ pathname: '/', params: { profileId: profile } });
         }
       })();
@@ -417,8 +424,8 @@ function useOpenedOutboxes({
   });
   useEffect(
     () =>
-      followOpenedOutboxes((profile, switched) => {
-        open.current?.(profile, switched);
+      followOpenedOutboxes((profile, current, switched) => {
+        open.current?.(profile, current, switched);
       }),
     [],
   );

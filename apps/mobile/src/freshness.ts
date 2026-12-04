@@ -8,7 +8,7 @@ import {
 import { defineTask } from 'expo-task-manager';
 import { AppState, NativeEventEmitter } from 'react-native';
 
-import { deliverAdmitted } from './delivery.ts';
+import { deliverAdmitted, holdWhilePosting } from './delivery.ts';
 import { openTappedOutbox } from './outbox-taps.ts';
 import {
   followBadge,
@@ -89,7 +89,10 @@ if (!previewInbox) {
     openTappedOutbox,
   );
   // A send refused or left uncertain while the app is not active, where no toast can tell of it.
-  followOutboxNotifications(() => AppState.currentState === 'active');
+  followOutboxNotifications(
+    () => AppState.currentState === 'active',
+    holdWhilePosting,
+  );
 }
 
 export const scheduleGmailFreshness = async () => {

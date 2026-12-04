@@ -2484,7 +2484,7 @@ describe('the mobile Profile Switcher', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
-  it('opens a tapped Outbox notification’s Mail Profile’s Outbox, switching the window to it', async () => {
+  it('opens a tapped Outbox notification’s Mail Profile’s Outbox, closing Settings and switching the window to it, while its Product Account has the Profile', async () => {
     expect.hasAssertions();
     const account = {
       snapshot: {
@@ -2543,19 +2543,35 @@ describe('the mobile Profile Switcher', () => {
       savedPreferences(new Map());
       showMail('work');
       route.setParams({});
-      await render(view());
+      const closeSettings = jest.fn();
+      const { value } = view().props;
+      await render(
+        <AccountContext value={{ ...value, closeSettings }}>
+          <RootLayout />
+        </AccountContext>,
+      );
       await expect(
         screen.findByLabelText('Profile, Primary Profile'),
       ).resolves.toBeVisible();
-      // The tap, as the host hands it over.
+      // The taps, as the host hands them over: one whose Product Account no longer has the Profile.
       await act(() => {
-        openTappedOutbox('work');
+        openTappedOutbox('work', () => false);
+      });
+      expect({
+        route: route.params(),
+        closed: closeSettings.mock.calls.length,
+      }).toStrictEqual({ route: {}, closed: 0 });
+      await act(() => {
+        openTappedOutbox('work', () => true);
       });
       await expect(
         screen.findByRole('header', { name: 'Outbox' }),
       ).resolves.toBeVisible();
       expect(screen.getByLabelText('Profile, Work')).toBeVisible();
-      expect(route.params()).toStrictEqual({ profileId: 'work' });
+      expect({
+        route: route.params(),
+        closed: closeSettings.mock.calls.length > 0,
+      }).toStrictEqual({ route: { profileId: 'work' }, closed: true });
     } finally {
       outbox.dispose();
       jest.restoreAllMocks();

@@ -790,8 +790,9 @@ type Replies = Readonly<{
   ) => void;
   // A typed reply the Outbox admitted, which iPhone and iPad give background delivery time.
   admitted: () => void;
-  // Shows the Mail Profile `profile`'s Outbox.
-  openOutbox: (profile: string) => void;
+  // Shows the Mail Profile `profile`'s Outbox while `current` says the notification's Product
+  // Account is still signed in and has that Profile.
+  openOutbox: (profile: string, current: () => boolean) => void;
 }>;
 
 // The listed message `id`, with the body and headers a reply starts from once its body reads.
@@ -1226,8 +1227,9 @@ async function act(
   chosen: typeof Action.Type,
 ) {
   if (chosen.action === 'open-outbox') {
-    if (holdsProfile(snapshot(), chosen)) {
-      replies.openOutbox(chosen.profile);
+    const current = () => holdsProfile(snapshot(), chosen);
+    if (current()) {
+      replies.openOutbox(chosen.profile, current);
     }
     return;
   }
