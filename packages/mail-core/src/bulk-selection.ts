@@ -244,15 +244,22 @@ const grouped = <Selected extends Readonly<{ store: object }>>(
   return [...groups];
 };
 
-// Each connection's part of the selection.
-const partsOf = (rows: readonly SelectedRow[]): Part[] => [
-  ...grouped(rows.flatMap((row) => (row.imap === true ? [] : [row]))).map(
-    ([store, group]) => part(gmailConnection(store), group),
-  ),
-  ...grouped(rows.flatMap((row) => (row.imap === true ? [row] : []))).map(
-    ([store, group]) => part(imapConnection(store), group),
-  ),
-];
+// Each connection's part of the selection, in the order the connections first appear in it.
+const partsOf = (rows: readonly SelectedRow[]): Part[] =>
+  grouped(rows).flatMap(([, group]) => {
+    const imap = group.flatMap((row) => (row.imap === true ? [row] : []));
+    const gmail = group.flatMap((row) => (row.imap === true ? [] : [row]));
+    const [imapRow] = imap;
+    const [gmailRow] = gmail;
+    return [
+      ...(imapRow === undefined
+        ? []
+        : [part(imapConnection(imapRow.store), imap)]),
+      ...(gmailRow === undefined
+        ? []
+        : [part(gmailConnection(gmailRow.store), gmail)]),
+    ];
+  });
 
 // Each part's plan for `change`, leaving out parts it changes nothing in; undefined unless every
 // part can take it and it changes something.

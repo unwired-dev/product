@@ -431,6 +431,8 @@ describe('organizing a selection across connections', () => {
       ),
       'a change',
     );
+    // Each connection's part follows its first row.
+    expect(made.parts.map(({ ids }) => ids.length)).toStrictEqual([1, 2]);
     // Gmail receives its part while the IMAP server has not answered, and the IMAP part's Undo
     // waits until the server says where its move went.
     await vi.waitFor(() => {
