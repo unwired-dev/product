@@ -518,6 +518,66 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
   }
 
+  // #3424: the Draft editor page's Send is the current composer's Send menu. Remind Me to Send…
+  // saves the Draft and keeps the editor open with the reminder's banner, and Remove Reminder
+  // removes it.
+  func testDraftEditorSendReminder() throws {
+    try draftEditorSendReminder(appearance: "Light")
+  }
+
+  func testDraftEditorSendReminderDark() throws {
+    try draftEditorSendReminder(appearance: "Dark")
+  }
+
+  private func draftEditorSendReminder(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.webViews.textViews["Message body"].waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Keys for the flat")
+    let send = window.buttons["Send"].firstMatch
+    send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    // AppKit names the item by its title and subtitle.
+    XCTAssertTrue(app.menuItems["Send Now, No Undo"].waitForExistence(timeout: 5))
+    attach(XCUIScreen.main.screenshot(), "Page Send menu")
+    app.menuItems["Remind Me to Send…"].click()
+    let tomorrow = app.menuItems.matching(
+      NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "Tomorrow Morning", "Tomorrow Morning")
+    ).firstMatch
+    XCTAssertTrue(tomorrow.waitForExistence(timeout: 5))
+    attach(XCUIScreen.main.screenshot(), "Page reminder menu")
+    tomorrow.click()
+    let banner = text("Reminder for tomorrow,", in: window)
+    XCTAssertTrue(banner.waitForExistence(timeout: 15))
+    // The reminder saved the Draft and left the editor open.
+    XCTAssertTrue(window.webViews.textViews["Message body"].exists)
+    attach(window.screenshot(), "Page reminder banner")
+    window.buttons["Remove Reminder"].click()
+    XCTAssertTrue(banner.waitForNonExistence(timeout: 15))
+    attach(window.screenshot(), "Page reminder removed")
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.

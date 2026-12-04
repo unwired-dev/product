@@ -87,6 +87,7 @@ import {
   composerStyles,
   reviewStyle,
   DraftAssets,
+  DraftReminder,
   noIndents,
   Notice,
   QuotedText,
@@ -95,10 +96,11 @@ import {
   SendingMailbox,
   slashEdit,
   useIndentMenu,
+  useDraftReminder,
   useRecoveryJournal,
   useSlashMenu,
 } from './composer.tsx';
-import { askInSheet, Button, MenuPresence, ToolbarButton } from './design.tsx';
+import { askInSheet, MenuPresence, ToolbarButton } from './design.tsx';
 import {
   copiesShown,
   PageFormatBar,
@@ -121,6 +123,7 @@ import {
 import { AssistanceContext } from './message-summary.tsx';
 import { pageTypingProbe, recordPageProbe } from './page-typing-probe.ts';
 import { AccountContext } from './registration-gate.tsx';
+import { SendMenu } from './send-reminder.tsx';
 import { usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
@@ -260,6 +263,20 @@ function EvaluationEditor({
   const unsaved = useRef(false);
   const [draft, setDraft] = useState(opening);
   useReportDraftSender(draft.connection);
+  const draftReminder = useDraftReminder(draft.id, draft.connection);
+  // Follows the Draft a Send or Don't Save removes, to remove its reminder too.
+  const reminderCleanup = () =>
+    draftReminder.cleanup(() => authored.current.id);
+  // Removes the stored Draft, only an empty one when `onlyIfEmpty`, and then its reminder.
+  const removeDraft = async (onlyIfEmpty: boolean) => {
+    const cleanup = reminderCleanup();
+    const removed = await store.discard(cleanup.target, {
+      onlyIfEmpty,
+      expected: () => stored.current,
+    });
+    cleanup.forget();
+    return removed;
+  };
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
   const pageNow = useRef<PageState>(undefined);
@@ -860,14 +877,33 @@ function EvaluationEditor({
     finishing(storeAndSave, () => {
       onExpand?.(authored.current.id);
     });
+  // Saves the Draft as Save does, keeping the editor open, then stores its reminder at `dueAt`.
+  const remind = (dueAt: number, timeZone: string) => {
+    if (draftReminder.removing.current) {
+      return;
+    }
+    void finishing(async () => {
+      if (!finishEntries()) {
+        setClosing('recipients');
+        return false;
+      }
+      await draftReminder.remind(dueAt, timeZone, async () =>
+        (await storeAndSave()) ? authored.current.id : undefined,
+      );
+      setClosing(undefined);
+      return false;
+    });
+  };
+  // Waits for no pending Save, Send or reminder change, so the reminder stored is the one shown.
+  const removeReminder = () => {
+    if (!busy.current) {
+      void draftReminder.remove();
+    }
+  };
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this Discard.
   // Any failure, including a stopped page or a storage rejection, offers to try discarding again.
   const deleteDraft = async () => {
-    const deleted = await finishing(() =>
-      store.discard(() => authored.current.id, {
-        expected: () => stored.current,
-      }),
-    );
+    const deleted = await finishing(() => removeDraft(false));
     if (!deleted) {
       setClosing((current) =>
         current === 'blocked' ? 'discard-blocked' : current,
@@ -877,8 +913,8 @@ function EvaluationEditor({
   };
   // fallow-ignore-end code-duplication
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open.
-  const send = () =>
+  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
+  const send = (delay?: number) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing(undefined);
@@ -894,11 +930,17 @@ function EvaluationEditor({
         stored.current = authored.current;
         unsaved.current = true;
       }
-      const refusal = await outbox.send(() => ({
-        ...shown,
-        id: authored.current.id,
-        ...(authored.current.conflict ? { conflict: true as const } : {}),
-      }));
+      const cleanup = reminderCleanup();
+      const refusal = await outbox.send(
+        () => ({
+          ...shown,
+          id: cleanup.target(),
+          ...(authored.current.conflict ? { conflict: true as const } : {}),
+        }),
+        undefined,
+        delay,
+      );
+      cleanup.forget();
       if (refusal === undefined) {
         return true;
       }
@@ -920,10 +962,7 @@ function EvaluationEditor({
     }
     return finishing(async () => {
       if (isEmptyDraft(authored.current) && isEmptyDraft(stored.current)) {
-        return store.discard(() => authored.current.id, {
-          onlyIfEmpty: true,
-          expected: () => stored.current,
-        });
+        return removeDraft(true);
       }
       // Another window's failed save leaves this editor's untouched Draft alone.
       if (authored.current === stored.current && !unsaved.current) {
@@ -1043,13 +1082,19 @@ function EvaluationEditor({
     />
   );
   const sendButton = (
-    <Button
+    <SendMenu
+      below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      label={t('drafts.send')}
-      fill="accent"
-      onPress={() => {
+      sendable
+      waiting={undefined}
+      reminder={draftReminder.reminder}
+      onSend={() => {
         void send();
       }}
+      onSendNow={() => {
+        void send(0);
+      }}
+      onRemind={remind}
     />
   );
   return (
@@ -1167,6 +1212,13 @@ function EvaluationEditor({
           onKeepEditing={() => {
             setClosing(undefined);
           }}
+        />
+        <DraftReminder
+          reminder={draftReminder.reminder}
+          failed={draftReminder.failed}
+          disabled={closing === 'saving'}
+          onRemind={remind}
+          onRemove={removeReminder}
         />
         {stopped ? (
           <Notice
