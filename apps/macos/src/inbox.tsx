@@ -152,8 +152,8 @@ interface InboxProps {
   // The mailbox or folder the list shows; every mailbox of the Profile without one.
   readonly view?: MailboxView;
   readonly onView?: (view: MailboxView) => void;
-  // Each new value clears the search, as when View in Outbox shows the Outbox.
-  readonly searchEnded?: object | undefined;
+  // Set to the function that clears the search, which the reader's View in Outbox calls.
+  readonly endSearchRef?: RefObject<(() => void) | undefined>;
   // A control in the window controls' row above the title, such as the window's sidebar toggle.
   readonly leading?: ReactNode;
   // Whether the window's sidebar shows, which reports Gmail's pause in the Sync Status Capsule's
@@ -1011,7 +1011,7 @@ export function Inbox({
   composing,
   view = allInboxes,
   onView = keepView,
-  searchEnded,
+  endSearchRef,
   leading,
   sidebarShown = false,
   reader,
@@ -1072,11 +1072,6 @@ export function Inbox({
   const several = (account === undefined ? mailboxes : connections).length > 1;
   const gmail = account !== undefined;
   const [query, setQuery] = useState('');
-  const [ended, setEnded] = useState(searchEnded);
-  if (ended !== searchEnded) {
-    setEnded(searchEnded);
-    setQuery('');
-  }
   // Set while the list is scrolled from its top, so synchronization keeps the reading position.
   const [keepPosition, setKeepPosition] = useState<typeof keepTopRow>();
   // Typing stays responsive while the list catches up with the latest query.
@@ -1132,6 +1127,15 @@ export function Inbox({
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
   const online = useGmailSearch(shown, searched, scoped);
+  const endSearch = () => {
+    online.typed('');
+    setQuery('');
+  };
+  useEffect(() => {
+    if (endSearchRef !== undefined) {
+      endSearchRef.current = endSearch;
+    }
+  });
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(
@@ -1151,8 +1155,7 @@ export function Inbox({
     listed: outboxView !== undefined,
     // View in Outbox ends a search, which would list mail instead.
     onView: () => {
-      online.typed('');
-      setQuery('');
+      endSearch();
       onView({ outbox: true });
     },
   });

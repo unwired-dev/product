@@ -446,7 +446,11 @@ describe('imap invitation responses on the Mac', () => {
     const opened: Selection[] = [];
     const [roadmap = '', release = ''] = mail.ids;
     const responses = imapInvitationResponses(mail.inbox, mail.outbox, mara.id);
-    const list = (searchEnded?: object) => (
+    // Set by the Inbox to end its search, as the reader's View in Outbox does.
+    const endSearchRef: { current: (() => void) | undefined } = {
+      current: undefined,
+    };
+    const list = () => (
       <mail.Providers>
         <CommandPaletteProvider windowId="outbox">
           <CommandBar />
@@ -459,7 +463,7 @@ describe('imap invitation responses on the Mac', () => {
             selected={undefined}
             view={{ outbox: true }}
             onView={() => undefined}
-            searchEnded={searchEnded}
+            endSearchRef={endSearchRef}
           />
         </CommandPaletteProvider>
       </mail.Providers>
@@ -536,7 +540,9 @@ describe('imap invitation responses on the Mac', () => {
         'roadmap',
       );
       expect(screen.queryByText('Release readiness')).toBeNull();
-      await app.rerender(list({}));
+      await act(() => {
+        endSearchRef.current?.();
+      });
       expect(screen.getByText('Release readiness')).toBeOnTheScreen();
       expect(
         screen.getByLabelText('Search senders and subjects').props.value,

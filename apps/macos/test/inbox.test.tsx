@@ -192,12 +192,12 @@ describe('message list', () => {
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
-      expect(
-        screen.queryByRole('button', { name: /Flight to Zagreb/u }),
-      ).toBeNull();
+      // The saved row, not the mail servers' copy that the search may already list.
+      const saved = 'Unread. Maya Chen. Flight to Zagreb';
+      expect(screen.queryByRole('button', { name: saved })).toBeNull();
       await app.rerender(show({ unified: 'SENT' }));
       await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
+        screen.findByRole('button', { name: saved }),
       ).resolves.toBeVisible();
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
@@ -342,8 +342,11 @@ describe('message list', () => {
         'zagreb',
       );
       await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
+      // The saved row, not the mail servers' copy that the search may already list.
       await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
+        screen.findByRole('button', {
+          name: 'Unread. Maya Chen. Flight to Zagreb',
+        }),
       ).resolves.toBeVisible();
       // The label lists nothing until its first page arrives, which is not an answer.
       expect(

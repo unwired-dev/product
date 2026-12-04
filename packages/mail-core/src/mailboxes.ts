@@ -1442,8 +1442,13 @@ export function createGmailSearch<
     clearTimeout(pause);
     pause = undefined;
   };
+  // Asks only while the field's latest text still matches, so neither the pause, Try Again nor More
+  // asks for text the person has since changed.
   const run = async (previous?: OnlineSearch<M & Searchable>) => {
     wait();
+    if (!current()) {
+      return;
+    }
     request += 1;
     const mine = request;
     asking = true;
@@ -1457,12 +1462,7 @@ export function createGmailSearch<
   };
   const pauseThenAsk = () => {
     clearTimeout(pause);
-    pause = setTimeout(() => {
-      pause = undefined;
-      if (current()) {
-        void run();
-      }
-    }, onlineSearchPause);
+    pause = setTimeout(() => void run(), onlineSearchPause);
   };
   return {
     getSnapshot: () => state,

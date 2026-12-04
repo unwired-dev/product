@@ -3523,9 +3523,12 @@ describe('product registration', () => {
         );
       });
     };
+    // Saved rows only: the mail servers' answers, listed once typing pauses, name no saved state.
     const rows = () =>
       screen
-        .queryAllByRole('button', { name: /^Unread/u })
+        .queryAllByRole('button', {
+          name: /^Unread.*\. (?:Saved on this device|Downloads from the mail server when opened)$/u,
+        })
         .map((row) => row.props.accessibilityLabel);
     await press('Continue');
     await press('Sign in with Google');

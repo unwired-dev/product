@@ -692,6 +692,8 @@ describe('mailbox connections and the unified Inbox', () => {
       await vi.advanceTimersByTimeAsync(450);
       // A keystroke that changes the query cancels the pause at once.
       typed.typed('invoic');
+      // Nor does Try Again ask for the query the field no longer holds.
+      await typed.search();
       await vi.advanceTimersByTimeAsync(100);
       // Typing the query again, with a trailing space, starts the pause again.
       typed.typed('invoice ');

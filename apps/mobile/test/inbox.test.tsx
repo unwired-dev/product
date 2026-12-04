@@ -968,6 +968,16 @@ function connectedMessage(store: ReturnType<typeof createInboxStore>) {
   return state.messages[0];
 }
 
+// Gmail that never answers a mail server search, so a test of saved results is not raced by the
+// search that starts once typing pauses.
+const savedOnly = (native: NativeGmailMailbox): NativeGmailMailbox => ({
+  ...native,
+  gmailRequest: async (path, query, mailbox) =>
+    query.some(([name]) => name === 'q')
+      ? Promise.withResolvers<never>().promise
+      : native.gmailRequest(path, query, mailbox),
+});
+
 async function renderConnected(
   native: NativeGmailMailbox,
   provider: 'gmail' | 'microsoft-graph' = 'gmail',
@@ -1402,7 +1412,7 @@ describe('connected Gmail Inbox', () => {
         gmail.deliver({ subject: 'Lisbon first' });
         gmail.deliver({ subject: 'Lisbon second' });
         gmail.deliver({ subject: 'Lisbon third' });
-        await renderConnected(gmail.native);
+        await renderConnected(savedOnly(gmail.native));
         await screen.findByRole('button', { name: /Lisbon third/u });
         const field = screen.getByLabelText('Search senders and subjects');
         await fireEvent(field, 'focus');
