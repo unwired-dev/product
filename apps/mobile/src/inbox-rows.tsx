@@ -183,7 +183,8 @@ export function MessageRow({
               {attachment ? (
                 <SFSymbol
                   name="paperclip"
-                  size={styles.date.fontSize}
+                  // Two points under the time, as the frames draw it.
+                  size={styles.date.fontSize - 2}
                   color={secondaryColor}
                 />
               ) : null}
