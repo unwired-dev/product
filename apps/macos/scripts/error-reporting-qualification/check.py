@@ -6,7 +6,8 @@ off <state.json>           consent is off
 queued <state.json>        consent is on and a report is queued
 forward <requests.jsonl>   captures carry exactly the field table's native-crash fields
 cancelled <requests.jsonl> prints how many held captures closed before the 10 s request timeout
-scan <requests.jsonl> <requests.log>  no injected value in a decoded request; none blocked
+scan <requests.jsonl> <requests.log>  no injected value in any request, even an interrupted one;
+                                      none blocked
 """
 
 import json
@@ -89,6 +90,7 @@ def scan(path, log):
         text += json.dumps(entry)
         if entry.get('body'):
             text += json.dumps(json.loads(entry['body']), ensure_ascii=False)
+        text += entry.get('partial', '').replace('\\/', '/')
     for value in SENSITIVE:
         require(value not in text, f'a request carried {value}')
 

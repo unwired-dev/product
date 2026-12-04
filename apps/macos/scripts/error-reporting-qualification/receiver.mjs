@@ -1,6 +1,7 @@
 // Loopback stand-in for the Convex error-reporting receiver: records every request verbatim.
 // node receiver.mjs <port> <requests.jsonl>. POST /control/capture with accept, hold or retry.
 // Each capture is also logged when its headers arrive, so a capture abandoned mid-body counts.
+// A request closed before its body ends logs its headers and the bytes that arrived.
 // A held capture logs when the app closes it, with how long it was held.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -24,6 +25,15 @@ createServer((request, response) => {
   let body = '';
   request.on('data', (chunk) => {
     body += chunk;
+  });
+  request.on('close', () => {
+    if (!request.complete) {
+      const { url, headers } = request;
+      appendFileSync(
+        log,
+        `${JSON.stringify({ interrupted: url, headers, partial: body })}\n`,
+      );
+    }
   });
   request.on('end', () => {
     if (request.url === '/control/capture') {
