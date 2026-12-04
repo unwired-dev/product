@@ -564,6 +564,9 @@ message. Its one **Undo** withdraws the moves the server has not received and mo
 other message back from the UID the server reported, as one change with no **Undo** of its
 own; after Not Spam it moves them back to Spam. Undo is offered only while each move can
 still be withdrawn or reversed, as for one message.
+A selection that also lists other connections' mail asks this store for its own part
+([#3514](https://github.com/unwired-dev/product/issues/3514); see
+[Organizing mail](gmail-inbox.md#organizing-mail)).
 
 Read state and the star are kept in the cache once applied; a moved message leaves its
 folder's cache, and a cached destination folder is read again so a message moved back shows

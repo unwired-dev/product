@@ -111,8 +111,8 @@ import {
   imagesOf,
   imageWidthOf,
   editableLinkAt,
+  holdsListItems,
   indentList,
-  isListKind,
   listIndentAt,
   marksAt,
   clip,
@@ -837,10 +837,10 @@ const listTabs = [
   { key: 'Tab', ...plainKey },
   { key: 'Tab', ...plainKey, shiftKey: true },
 ];
-// In a list, Tab and Shift-Tab indent and outdent its items, unless Tab chooses a Recipient
-// Suggestion or a Slash Command Menu block.
-const listTabsOn = (recipients: boolean, slash: boolean, kind: BlockKind) =>
-  !recipients && !slash && isListKind(kind);
+// With list items selected, Tab and Shift-Tab indent and outdent them, unless Tab chooses a
+// Recipient Suggestion or a Slash Command Menu block.
+const listTabsOn = (recipients: boolean, slash: boolean, listed: boolean) =>
+  !recipients && !slash && listed;
 // The keys the body takes from the text view: formatting shortcuts, Recipient Suggestions' keys
 // and, in a list, Tab and Shift-Tab.
 const bodyKeys = (recipientKeys: typeof choosingKeys, tabs: boolean) => [
@@ -3193,6 +3193,64 @@ export function DraftReminder({
   );
 }
 
+type SlashLine = Readonly<{ left: number; top: number; bottom: number }>;
+
+// The line of the character at `at` in the body's text view `bodyID`, once it is known, measured
+// again for each body `width`, which reflows the text.
+function useCharacterLine(
+  bodyID: string | undefined,
+  at: number | undefined,
+  width = 0,
+) {
+  const [line, setLine] = useState<
+    SlashLine & Readonly<{ at: number; width: number }>
+  >();
+  useEffect(() => {
+    if (at === undefined || bodyID === undefined) {
+      return;
+    }
+    let live = true;
+    void (async () => {
+      try {
+        const frame = await windowHost()?.composerCharacterFrame(bodyID, at);
+        if (live && frame !== null && frame !== undefined) {
+          setLine({
+            at,
+            width,
+            left: frame.x,
+            top: frame.y,
+            bottom: frame.y + frame.height,
+          });
+        }
+      } catch {
+        // Without its place the menu stays closed; the typed text is kept.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [at, bodyID, width]);
+  return line;
+}
+// Where a menu hangs from the character at `at`: its line in the body's text view `bodyID`, or the
+// `line` a Draft editor page reports, which the page reports again as it rewraps.
+type Anchoring =
+  | Readonly<{ bodyID: string }>
+  | Readonly<{ line: SlashLine | undefined }>;
+function useAnchor(options: Anchoring, at: number | undefined, width = 0) {
+  const found = useCharacterLine(
+    'bodyID' in options ? options.bodyID : undefined,
+    at,
+    width,
+  );
+  if (!('line' in options)) {
+    return found;
+  }
+  return options.line === undefined || at === undefined
+    ? undefined
+    : { ...options.line, at, width };
+}
+
 // Up to four Recipient Suggestions for an @ in the body: recent correspondents of the Draft's
 // Mail Profile and the people already on the Draft, then for typed text Apple Contacts.
 function bodySuggestions(
@@ -3219,21 +3277,19 @@ const plainEvent = (event: KeyEvent['nativeEvent']) =>
 
 // The Body Recipient Shortcut in an editor's body. Typing @ at a paragraph start or after
 // whitespace opens Recipient Suggestions under it; a space, Escape, a caret move, leaving the body or a choice
-// closes them, keeping the typed text.
-function useBodyRecipients(
+// closes them, keeping the typed text. The suggestions ask the body's text view `bodyID` where the
+// @ is, or hang under the `line` a Draft editor page reports.
+export function useBodyRecipients(
   draft: Draft,
   selection: Selection,
-  {
-    paused,
-    pausedNow,
-    bodyID,
-  }: Readonly<{
+  options: Readonly<{
     paused: boolean;
     // Ahead of rendering, as native events can arrive before a pause commits.
     pausedNow: Readonly<{ current: boolean }>;
-    bodyID: string;
-  }>,
+  }> &
+    Anchoring,
 ) {
+  const { paused, pausedNow } = options;
   const { t } = useLocalization();
   // The @ whose suggestions show.
   const [armed, setArmed] = useState<number>();
@@ -3277,36 +3333,9 @@ function useBodyRecipients(
   const active = suggestions[Math.min(chosen, suggestions.length - 1)];
   // Where the body shows the @, and where the body sits, for the menu under the @. A new body
   // width reflows the text, so the @ is measured again for it.
-  const [anchor, setAnchor] =
-    useState<
-      Readonly<{ at: number; width: number; left: number; top: number }>
-    >();
   const [body, setBody] = useState({ x: 0, y: 0, width: 0 });
   const bodyWidth = body.width;
-  useEffect(() => {
-    if (armed === undefined) {
-      return;
-    }
-    let current = true;
-    void (async () => {
-      try {
-        const frame = await windowHost()?.composerCharacterFrame(bodyID, armed);
-        if (current && frame !== null && frame !== undefined) {
-          setAnchor({
-            at: armed,
-            width: bodyWidth,
-            left: frame.x,
-            top: frame.y + frame.height,
-          });
-        }
-      } catch {
-        // Without its place the menu stays closed; the typed text is kept.
-      }
-    })();
-    return () => {
-      current = false;
-    };
-  }, [armed, bodyID, bodyWidth]);
+  const anchor = useAnchor(options, armed, bodyWidth);
   // A bare @ with no recent correspondent shows nothing; typed text shows No Matches.
   const shown =
     sections !== undefined &&
@@ -3330,7 +3359,7 @@ function useBodyRecipients(
                     body.width - styles.bodySuggestions.width,
                   ),
                 ),
-              top: body.y + anchor.top + spacing.s,
+              top: body.y + anchor.bottom + spacing.s,
             },
           ],
           empty: t('drafts.bodyRecipient.noMatches'),
@@ -3376,6 +3405,22 @@ function useBodyRecipients(
   if (shown !== undefined) {
     keys = suggestions.length === 0 ? closingKeys : choosingKeys;
   }
+  // Up and Down move, Return and Tab choose, Escape closes.
+  const press = (key: string, choose: (recipient: Recipient) => void) => {
+    if (shown === undefined) {
+      return;
+    }
+    const last = suggestions.length - 1;
+    if (key === 'ArrowDown') {
+      setChosen((index) => Math.min(index + 1, last));
+    } else if (key === 'ArrowUp') {
+      setChosen((index) => Math.max(Math.min(index, last) - 1, 0));
+    } else if (key === 'Escape') {
+      close();
+    } else if ((key === 'Enter' || key === 'Tab') && active !== undefined) {
+      choose(active);
+    }
+  };
   return {
     shown,
     keys,
@@ -3429,33 +3474,21 @@ function useBodyRecipients(
     // In written text: the given name, else the display name, else the address.
     name: (recipient: Recipient) =>
       greetingName(recipient, contacts.addresses) ?? recipient.address,
-    // Up and Down move, Return and Tab choose, Escape closes.
+    // The keys a Draft editor page hands over while the suggestions show.
+    press,
     keyDown: (
       event: KeyEvent['nativeEvent'],
       choose: (recipient: Recipient) => void,
     ) => {
-      if (shown === undefined || !plainEvent(event)) {
-        return;
-      }
-      const last = suggestions.length - 1;
-      if (event.key === 'ArrowDown') {
-        setChosen((index) => Math.min(index + 1, last));
-      } else if (event.key === 'ArrowUp') {
-        setChosen((index) => Math.max(Math.min(index, last) - 1, 0));
-      } else if (event.key === 'Escape') {
-        close();
-      } else if (
-        (event.key === 'Enter' || event.key === 'Tab') &&
-        active !== undefined
-      ) {
-        choose(active);
+      if (plainEvent(event)) {
+        press(event.key, choose);
       }
     },
   };
 }
 
 // The body's Recipient Suggestions while they show.
-function BodyRecipientMenu({
+export function BodyRecipientMenu({
   shown,
   onAccept,
 }: {
@@ -3604,41 +3637,6 @@ const slashMenuInset = 7;
 const slashMenuGap = 3;
 
 // Where a body shows the line of the / that opened its Slash Command Menu, from the / on.
-type SlashLine = Readonly<{ left: number; top: number; bottom: number }>;
-
-// The line of the character at `at` in the body's text view `bodyID`, once it is known.
-function useCharacterLine(bodyID: string | undefined, at: number | undefined) {
-  const [line, setLine] = useState<SlashLine & Readonly<{ at: number }>>();
-  useEffect(() => {
-    if (at === undefined || bodyID === undefined) {
-      return;
-    }
-    let live = true;
-    void (async () => {
-      try {
-        const frame = await windowHost()?.composerCharacterFrame(bodyID, at);
-        if (live && frame !== null && frame !== undefined) {
-          setLine({
-            at,
-            left: frame.x,
-            top: frame.y,
-            bottom: frame.y + frame.height,
-          });
-        }
-      } catch {
-        // Without its place the menu stays closed; the typed text is kept.
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [at, bodyID]);
-  return line;
-}
-// A reported `line` for the / at `at`.
-const lineAt = (line: SlashLine | undefined, at: number | undefined) =>
-  line === undefined || at === undefined ? undefined : { ...line, at };
-
 // The Slash Command Menu in an editor's body. Typing / as the first non-whitespace character of a
 // body block outside code opens its Basic Blocks, Insert commands and, as the format bar offers
 // them, the writing tools that apply under the caret's line, or over it when more room is there;
@@ -3653,10 +3651,9 @@ export function useSlashMenu(
     // Ahead of rendering, as native events can arrive before a pause commits.
     pausedNow: Readonly<{ current: boolean }>;
   }> &
-    (Readonly<{ bodyID: string }> | Readonly<{ line: SlashLine | undefined }>),
+    Anchoring,
 ) {
   const { paused, pausedNow } = options;
-  const bodyID = 'bodyID' in options ? options.bodyID : undefined;
   const { t } = useLocalization();
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
@@ -3737,8 +3734,7 @@ export function useSlashMenu(
   const latest = (body: SemanticDocument, at: Selection) =>
     pausedNow.current ? undefined : listed(body, at, armedNow.current);
   // Where the body shows the /'s line, and where the body sits.
-  const found = useCharacterLine(bodyID, armed);
-  const anchor = 'line' in options ? lineAt(options.line, armed) : found;
+  const anchor = useAnchor(options, armed);
   const [body, setBody] = useState({ x: 0, y: 0, width: 0 });
   const wanted = slashMenuHeight(kinds);
   const above =
@@ -5020,7 +5016,7 @@ function Editor({
   const tabsIndent = listTabsOn(
     recipientMenu.choosing,
     slashMenu.choosing,
-    blockKindAt(textOf(draft.body), selection.start),
+    holdsListItems(textOf(draft.body), selection),
   );
   const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
   const toSignatureKeys = toSignature(keys, draft);

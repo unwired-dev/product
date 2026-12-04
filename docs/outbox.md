@@ -192,7 +192,19 @@ it.
   every send it told of moves on. On iPhone and iPad the message list shows the
   same toasts above its search bar, by the same rules, while no message is
   being written; View in Outbox lists the Profile's Outbox, ending a search
-  ([#3472](https://github.com/unwired-dev/product/issues/3472)). The system
+  ([#3472](https://github.com/unwired-dev/product/issues/3472)). While the app
+  is not active, where no toast can show, iPhone and iPad post a system
+  notification instead, by the same rule, where notifications are allowed; one
+  that arrives once the app is active again stays silent, while one arriving
+  under Control Center or another interruption shows. It says only
+  **Message wasn’t sent** or **Sending status unknown** under the application's
+  name, whatever the New Mail previews choice: no subject, sender or
+  recipients. A send refused or left uncertain in background time
+  keeps that time until its notification is posted. Tapping it closes
+  Settings and the Command Palette, leaves an open composer and opens the
+  sending Mail Profile's Outbox, switching the window to that Profile; once
+  another Product Account signs in or the Profile is gone it opens nothing
+  ([#3502](https://github.com/unwired-dev/product/issues/3502)). The Mac
   notification is not built yet.
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show

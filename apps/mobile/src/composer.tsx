@@ -115,8 +115,8 @@ import {
   imagesOf,
   imageWidthOf,
   editableLinkAt,
+  holdsListItems,
   indentList,
-  isListKind,
   listIndentAt,
   marksAt,
   clip,
@@ -4836,10 +4836,10 @@ const bodyMenuKeys = (
   handleEscape: slash.shown === undefined ? undefined : slash.close,
 });
 
-// A hardware keyboard's Tab and Shift-Tab indent and outdent a list's items, and outside a list
-// on iPad Tab moves into the signature, unless Tab chooses a Recipient Suggestion.
-const bodyTabs = (kind: BlockKind, choosing: boolean, signed: boolean) =>
-  !choosing && (isListKind(kind) || (ipad && signed && 'forward'));
+// A hardware keyboard's Tab and Shift-Tab indent and outdent the selected list items, and outside a
+// list on iPad Tab moves into the signature, unless Tab chooses a Recipient Suggestion.
+const bodyTabs = (listed: boolean, choosing: boolean, signed: boolean) =>
+  !choosing && (listed || (ipad && signed && 'forward'));
 
 // On iPhone the Draft fills the editor's visible area and Subject, To and Cc follow below it: the
 // body, or the space after quoted text, grows until the fields start below the fold, and up to the
@@ -5422,12 +5422,22 @@ function Editor({
     if (sendingNow.current) {
       return;
     }
+    const before = displayOf(textOf(authored.current.body)).text.length;
     // fallow-ignore-next-line code-duplication -- Undo and Redo bring back the signature banner as on the Mac: the apps share no UI package.
     commitHistory((current) => keepIdentity(step(current)));
     placeTyping(undefined);
     update(historyNow.current.present);
     if (offers.current.has(historyNow.current.present)) {
       setOffered(offers.current.get(historyNow.current.present));
+    }
+    // The field keeps a caret as far from the end when Undo or Redo replaces its text, and reports
+    // no move, so Tab follows it here.
+    const at = selectionNow.current;
+    if (at.start === at.end) {
+      const after = displayOf(textOf(authored.current.body)).text.length;
+      const kept = Math.max(0, after - before + at.start);
+      selectionNow.current = { start: kept, end: kept };
+      setSelection(selectionNow.current);
     }
   };
   // Choosing a person for the @ replaces it with the greeting, or in written text the name, and
@@ -5734,6 +5744,8 @@ function Editor({
     change({ ...latest, body: withText(latest.body, result.document) });
     selectionNow.current = result.selection ?? at;
     setPlaced(result.selection);
+    // Tab follows the selection the indent placed, which the text view does not report.
+    setSelection(selectionNow.current);
   };
   const editLink = (link: Link, text: string, href?: string) => {
     if (sendingNow.current) {
@@ -6010,6 +6022,7 @@ function Editor({
   const active = typing ?? marksAt(textOf(draft.body), selection);
   const kind = blockKindAt(textOf(draft.body), selection.start);
   const indents = listIndentAt(textOf(draft.body), selection);
+  const listed = holdsListItems(textOf(draft.body), selection);
   const copiesShown = copiesShownOf(draft);
   // An edit in Cc or Bcc keeps both shown for the Draft, even once they are empty.
   const changeCopies = (next: Draft, word: boolean, field: string) => {
@@ -6518,7 +6531,7 @@ function Editor({
                 }
               }}
               tabs={bodyTabs(
-                kind,
+                listed,
                 menuKeys.choosing,
                 draft.signature !== undefined,
               )}
@@ -6531,7 +6544,7 @@ function Editor({
                 travel(again ? redo : undo);
               }}
               onTab={(shift) => {
-                if (isListKind(kind)) {
+                if (listed) {
                   indent(shift ? 'outdent' : 'indent');
                 } else {
                   signatureInput.current?.focus();

@@ -543,9 +543,11 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
         window.sheetParent == nil && window.attachedSheet == nil;
   }
-  // Reply, Reply All, Forward, Archive, Delete and Pin are offered in an Inbox window with no open
-  // sheet, outside typing.
-  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:)) {
+  // Reply, Reply All, Forward, Archive, Delete, Pin, Next Message and Previous Message are offered
+  // in an Inbox window with no open sheet, outside typing (a text field, text view or web view keeps
+  // their keys).
+  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:) ||
+      item.action == @selector(moveSelection:)) {
     NSWindow *window = NSApp.keyWindow;
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil && !UnwiredTypingFocus(window);
@@ -597,6 +599,14 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// View › Next Message (J) and Previous Message (K) open the message row below or above the key
+// Inbox window's selected one; its JavaScript listens for the window.
+- (void)moveSelection:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredMoveSelection" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
 }
 
 // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) archive, delete, or pin or unpin the
@@ -882,6 +892,14 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   allInboxes.target = self;
   allInboxes.hidden = YES;
   allInboxes.allowsKeyEquivalentWhenHidden = YES;
+  [view addItem:[NSMenuItem separatorItem]];
+  // J and K carry no modifier, so they are offered only outside text: see validateMenuItem:.
+  for (NSArray<NSString *> *move in @[@[@"nextMessage", @"j", @"next"], @[@"previousMessage", @"k", @"previous"]]) {
+    NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(move[0]) action:@selector(moveSelection:) keyEquivalent:move[1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = self;
+    item.representedObject = move[2];
+  }
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.
   NSArray<NSArray<NSString *> *> *zooms = @[@[@"zoomIn", @"+", @"in"], @[@"zoomIn", @"=", @"in"],
