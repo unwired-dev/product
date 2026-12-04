@@ -1149,6 +1149,14 @@ describe('composing Drafts', () => {
     expect(body).toHaveTextContent('Note\n\u2003\u2002• Plan\n• Seats', {
       normalizer: (shown) => shown,
     });
+    // The text view reports no selection the editor places, so Shift-Tab outdents the moved
+    // selection.
+    await fireEvent(body, 'keyDown', {
+      nativeEvent: { key: 'Tab', shiftKey: true, metaKey: false },
+    });
+    expect(body).toHaveTextContent('Note\n• Plan\n• Seats', {
+      normalizer: (shown) => shown,
+    });
   });
 
   // Outdent and Indent follow the list buttons; Format › Increase Indent and Decrease Indent

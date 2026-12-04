@@ -249,7 +249,8 @@ transport and known native exit gaps.
   paragraph. List markers are shown, never stored. Lists nest three levels deep:
   **Outdent** and **Indent** follow the list buttons, in the Format panel on
   iPhone and on the format bar on iPad and Mac, and a hardware keyboard's Tab
-  and Shift-Tab do the same inside a list. On Mac, **Format › Increase Indent**
+  and Shift-Tab do the same whenever the selection holds a list item, also in a
+  selection that starts in a quote or paragraph. On Mac, **Format › Increase Indent**
   (Command-]) and **Decrease Indent** (Command-[) do too, while the body has
   focus. They move every selected list item one level and
   leave other blocks alone; each is one Undo step, and each switches off when a

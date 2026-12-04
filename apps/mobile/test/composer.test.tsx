@@ -4901,6 +4901,12 @@ describe('composing Drafts', () => {
       arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
     });
     expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+    // The field reports no selection the editor places, so Shift-Tab outdents the moved selection.
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: true } });
+    });
+    expect(markers()).toStrictEqual([quote, plan, seats]);
   });
 
   // iPhone's submenu carries the heading as its title; iPad's menu starts with it.

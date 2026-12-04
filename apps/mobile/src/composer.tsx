@@ -5633,6 +5633,8 @@ function Editor({
     change({ ...latest, body: withText(latest.body, result.document) });
     selectionNow.current = result.selection ?? at;
     setPlaced(result.selection);
+    // Tab follows the selection the indent placed, which the text view does not report.
+    setSelection(selectionNow.current);
   };
   const editLink = (link: Link, text: string, href?: string) => {
     if (sendingNow.current) {
