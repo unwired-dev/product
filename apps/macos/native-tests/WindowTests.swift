@@ -1717,7 +1717,7 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(ratio(), 3, accuracy: 0.05)
     capture("Draft editor page inline image at Small")
     resize(to: "Large")
-    waitUntil { inline.frame.width > 320 }
+    waitUntil { inline.frame.width > 320 + 1.5 }
     XCTAssertLessThanOrEqual(inline.frame.width, min(1024, body.frame.width))
     XCTAssertEqual(ratio(), 3, accuracy: 0.05)
     capture("Draft editor page inline image at Large")
