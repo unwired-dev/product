@@ -409,13 +409,16 @@ export function createSyntheticGmail({
     return {
       mimeType: 'multipart/mixed',
       filename: '',
-      headers: [
-        ...top,
-        {
-          name: 'Content-Type',
-          value: 'multipart/mixed; boundary="synthetic-mixed"',
-        },
-      ],
+      // A sent message keeps its own top-level Content-Type.
+      headers: top.some(({ name }) => name === 'Content-Type')
+        ? top
+        : [
+            ...top,
+            {
+              name: 'Content-Type',
+              value: 'multipart/mixed; boundary="synthetic-mixed"',
+            },
+          ],
       parts: [
         {
           mimeType: 'multipart/related',
