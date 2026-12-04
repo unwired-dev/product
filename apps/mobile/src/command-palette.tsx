@@ -167,8 +167,8 @@ const scrim = 'rgba(0, 0, 0, 0.3)';
 const popoverWidth = (width: number) => (width > 1000 ? 460 : 420);
 // iPadOS draws a window's controls in its navigation bar's row, outside the safe area.
 const windowControlsRow = 50;
-// The esc key cap's 16pt line grows no taller than the ~30pt inside the query field's 36pt focus
-// ring (#3198).
+// The esc and ⌘K key caps' 16pt line grows no taller than the ~30pt inside the 36pt query field's
+// focus ring (#3198) and Command input.
 const keyCapScale = 1.85;
 
 const styles = StyleSheet.create({
@@ -1235,7 +1235,9 @@ export function CommandInput({
         color={colors.textSecondary}
       />
       {sheet ? null : (
+        // The navigation bar's fixed height keeps its label on one line beside the key cap.
         <Text
+          numberOfLines={shortcut ? 1 : undefined}
           style={[
             styles.pillText,
             shortcut && styles.shortcutText,
@@ -1246,6 +1248,7 @@ export function CommandInput({
       )}
       {shortcut ? (
         <Text
+          maxFontSizeMultiplier={keyCapScale}
           style={[
             styles.shortcut,
             { backgroundColor: colors.fillQuiet, color: colors.textSecondary },

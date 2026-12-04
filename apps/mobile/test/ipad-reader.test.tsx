@@ -812,10 +812,11 @@ describe('iPad reader', () => {
       expect.hasAssertions();
       await replyFromReader(sheet);
       expect(screen.queryAllByText('Commands')).toHaveLength(labels);
-      expect(screen.queryAllByText('⌘K')).toHaveLength(keys);
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Open Command Palette' }),
-      );
+      const input = screen.getByRole('button', {
+        name: 'Open Command Palette',
+      });
+      expect(within(input).queryAllByText('⌘K')).toHaveLength(keys);
+      await fireEvent.press(input);
       // A sheet covers the window, so the palette its input opens shows over the sheet itself.
       expect(palettesInComposer()).toHaveLength(palettes);
       // Closing the composer leaves no palette open behind it.
