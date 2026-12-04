@@ -643,6 +643,43 @@ export const unifiedRow = (t: Translate, role: UnifiedRole) => ({
   icon: gmailViewSymbol(role),
 });
 
+// A Message Row's VoiceOver label: whether it is unread, its sender and subject, whether it has an
+// attachment, and whether it is pinned, which mailbox it is in and its saved-body status.
+export const messageRowLabel = (
+  t: Translate,
+  message: Readonly<{
+    unread: boolean;
+    sender: string;
+    subject: string;
+    attachment?: true | undefined;
+  }>,
+  {
+    pinned,
+    mailbox,
+    status,
+  }: Readonly<{
+    pinned: boolean;
+    mailbox: string | undefined;
+    status: string | undefined;
+  }>,
+) =>
+  t('inbox.rowLabel', {
+    context: [
+      pinned ? 'pinned' : undefined,
+      mailbox === undefined ? undefined : 'mailbox',
+      status === undefined ? undefined : 'status',
+    ]
+      .filter((part) => part !== undefined)
+      .join('_'),
+    row: t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
+      ...(message.attachment ? { context: 'attachment' } : {}),
+      sender: message.sender,
+      subject: message.subject,
+    }),
+    mailbox,
+    status,
+  });
+
 const imapRoles = {
   SENT: 'sent',
   ARCHIVE: 'archive',

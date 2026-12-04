@@ -70,7 +70,8 @@ no handoff from the task; overlapping opportunities share one Outbox pass, so
 the message keeps its original Undo Send deadline and claim and is submitted
 once. Background Inbox refreshes and push wakes do not grant permission to send.
 TypeScript (`apps/mobile/src/delivery.ts`) decides when to request and release
-background time and pauses the Outbox when it ends; Swift (`DeliveryExecution`
+background time, requests it before a background opportunity resumes the
+Outbox and pauses the Outbox when it ends; Swift (`DeliveryExecution`
 and `RegistrationStore.deliveryAllowed`) owns the iOS background task, withdraws
 permission on expiry and refuses provider handoff, so the native check is the
 final gate and the TypeScript pause follows it. The delivery task shares the
@@ -188,8 +189,11 @@ it.
   further send reaching an open toast's outcome leaves it in place, so keyboard
   focus on View in Outbox stays. A toast stays while a message is being
   written, and leaves on View in Outbox, once the Outbox is listed, or once
-  every send it told of moves on. iPhone and iPad toasts and the system
-  notification are not built yet.
+  every send it told of moves on. On iPhone and iPad the message list shows the
+  same toasts above its search bar, by the same rules, while no message is
+  being written; View in Outbox lists the Profile's Outbox, ending a search
+  ([#3472](https://github.com/unwired-dev/product/issues/3472)). The system
+  notification is not built yet.
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show
   it. It hears them whichever list the window shows. In the composer, a refused Send, a Draft that could not be saved on Close or Discard, and the
@@ -386,7 +390,8 @@ Mobile journeys also finish a Send admitted before switching apps within
 synthetic background time, keep a Send queued after background time expires
 before its deadline or is denied, and then send it once on activation. A reply
 admitted from a notification while the app is in the background likewise holds
-time and finishes, or stays queued when the time expires. They run
+time and finishes, or stays queued when the time expires. Both background
+opportunities request time before they resume the Outbox. They run
 the entry's background delivery task after a headless launch: it sends a due
 message once and releases its time, waits while storage is locked, keeps the
 original deadline when its time expires, retries a message left queued offline

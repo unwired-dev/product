@@ -33,10 +33,12 @@ type Asking = Readonly<
 function SenderAlert({
   title,
   message,
+  onDismiss,
   children,
 }: {
   readonly title: string;
   readonly message: string;
+  readonly onDismiss: () => void;
   readonly children: ReactNode;
 }) {
   return (
@@ -44,7 +46,13 @@ function SenderAlert({
       <Host matchContents>
         <Alert
           title={title}
-          isPresented>
+          isPresented
+          // The system can close the alert without a choice; that dismisses it as Cancel does.
+          onIsPresentedChange={(presented) => {
+            if (!presented) {
+              onDismiss();
+            }
+          }}>
           <Alert.Trigger>
             <Spacer modifiers={[frame({ width: 0, height: 0 })]} />
           </Alert.Trigger>
@@ -75,6 +83,10 @@ export function useBlockSender() {
   const done = () => {
     setAsking(undefined);
   };
+  // A late dismissal from an alert another has replaced leaves the newer one open.
+  const dismiss = (shown: Asking) => {
+    setAsking((current) => (current === shown ? undefined : current));
+  };
   const block = async (owner: string, address: string) => {
     done();
     if (!(await store.block(owner, address))) {
@@ -82,14 +94,20 @@ export function useBlockSender() {
     }
   };
   let alert: ReactNode = null;
+  // Each kind is its own alert view, as the native alert presents only when it mounts or its
+  // `isPresented` changes.
   if (asking?.kind === 'confirm') {
     alert = (
       <SenderAlert
+        key="confirm"
         title={t('blockedSenders.confirmTitle', { address: asking.address })}
         message={t('blockedSenders.confirm', {
           profile: profileName(t, asking.profile, account?.profiles ?? []),
           count: asking.count,
-        })}>
+        })}
+        onDismiss={() => {
+          dismiss(asking);
+        }}>
         <Button
           // oxlint-disable-next-line jsx-a11y/aria-role -- SwiftUI button role, not ARIA.
           role="cancel"
@@ -109,8 +127,12 @@ export function useBlockSender() {
   } else if (asking?.kind === 'failed') {
     alert = (
       <SenderAlert
+        key="failed"
         title={t('blockedSenders.blockFailed', { address: asking.address })}
-        message={t('blockedSenders.tryAgain')}>
+        message={t('blockedSenders.tryAgain')}
+        onDismiss={() => {
+          dismiss(asking);
+        }}>
         <Button
           // oxlint-disable-next-line jsx-a11y/aria-role -- SwiftUI button role, not ARIA.
           role="cancel"

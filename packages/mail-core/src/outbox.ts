@@ -45,7 +45,12 @@ import { unsubscribeOfferReturnsAfter } from './unsubscribe.ts';
 
 export type { OutboxCheck, OutboxSnapshotEntry } from './outbox-copy.ts';
 
-export { outboxCopy } from './outbox-copy.ts';
+export {
+  noOutboxNotices,
+  outboxCopy,
+  outboxNotices,
+  outboxStanding,
+} from './outbox-copy.ts';
 
 // The native module's delivery claim through Convex. Native code names the Draft by an identifier
 // derived from the Product Account's Product Sync keys, so Convex learns nothing about the message.

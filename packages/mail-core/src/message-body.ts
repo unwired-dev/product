@@ -340,6 +340,12 @@ const mimeType = (part: GmailPart) => {
   return types.every((type) => type === types[0]) ? (types[0] ?? '') : '';
 };
 
+// Whether a message's top-level Content-Type is `multipart/mixed`: the Inbox's sign, from a
+// metadata read that names no parts, that the message has an attachment. Inline images sent as
+// `multipart/mixed` and list footers read as one; an attachment in another container does not.
+export const mixedContent = (part: GmailPart) =>
+  mimeType(part) === 'multipart/mixed';
+
 // Any present disposition other than a recognized inline one, including a malformed or
 // extension value, keeps a part out of the body and out of prefetch.
 // Every Content-Disposition token a part carries. Untrusted parts can repeat the header, so

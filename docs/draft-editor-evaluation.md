@@ -58,7 +58,7 @@ their controls stop accepting input and leave VoiceOver immediately.
 
 - **Saving.** Nothing is saved while editing, and no save status is shown. The
   Draft is stored only when the person chooses **Save Draft** (**Save** on Mac) or
-  **Send**, as in Mail.
+  **Send**, as in Mail, or sets a Send Reminder.
 - **Close.** An unchanged Draft closes at once, and an empty one is removed. Otherwise
   **Close** on iPhone and iPad is a system menu with **Delete Draft** and **Save Draft**,
   each of which finishes at once with no further question
@@ -87,6 +87,20 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Delete Draft**.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
   no recipients, keeps the editor open with its reason; the Draft stays stored.
+  On Mac, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
+  ([#3424](https://github.com/unwired-dev/product/issues/3424)): **Send Now** sends
+  without the Undo Send Window, and **Remind Me to Send…** saves the Draft as
+  **Save** does, keeping the editor open, then stores its Send Reminder. The editor
+  shows the reminder in the current composer's banner with **Change** and
+  **Remove Reminder**, and sending, **Don’t Save** or closing an empty Draft removes
+  it.
+  On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
+  ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
+  **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,
+  which saves the Draft as **Save Draft** does, keeping the editor open, then stores
+  its Send Reminder. The editor shows the reminder in the current composer's banner
+  with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
+  empty Draft removes it.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
@@ -102,7 +116,14 @@ their controls stop accepting input and leave VoiceOver immediately.
   its later edits, **Save** and **Don’t Save** change only the copy.
 - **Finishing.** Close, Save Draft and Send finish queued body edits before inspecting
   the Draft. Editing pauses while saving or sending, and resumes if the operation
-  cannot finish. Queued formatting, history and file actions cannot change the
+  cannot finish. A running page that does not confirm its last edits within 5
+  seconds, or whose view is gone, fails the operation with **Try Again** and cancels
+  a pending navigation, window close or Quit, so nothing waits on it for good. Each
+  attempt numbers its freeze and accepts only the page's answer to that number: a
+  late or missing answer never decides a later attempt, and a late answer's body
+  replaces the editor's without clearing **Try Again**
+  ([#3461](https://github.com/unwired-dev/product/issues/3461)). Queued formatting,
+  history and file actions cannot change the
   paused page. A pending navigation continues after the chosen save or deletion.
   A deletion already in progress still removes this editor's conflicting copy if
   its window closes before storage finishes.
@@ -290,7 +311,10 @@ the current composer's:
   image pasted or converted into a cell is refused, and images added there become
   Attachments. While a table is selected, alone or with the text around it, an image
   is not converted inline either and images added become Attachments, so neither
-  replaces the table. No control builds a table.
+  replaces the table. In a body that is only a table, a host edit and images placed
+  after an import put the caret in its first cell, or select a kept table, so those
+  images become Attachments too
+  ([#3466](https://github.com/unwired-dev/product/issues/3466)). No control builds a table.
 
 ### Semantic mismatches
 

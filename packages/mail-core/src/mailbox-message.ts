@@ -31,6 +31,10 @@ export const GmailMessageSchema = Schema.Struct({
   // When Microsoft Sent mail was sent, or its receipt where Graph names no such time; beside
   // `recipients`, and absent where they were kept before it. Gmail dates Sent mail by when it was sent.
   sentAt: Schema.optionalKey(Schema.String),
+  // A message with an attachment that isn't inline: Graph's `hasAttachments`, or a Gmail message
+  // whose top-level Content-Type is `multipart/mixed`. Absent otherwise and in rows saved before it
+  // was kept.
+  attachment: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
 

@@ -76,6 +76,7 @@ import {
 import {
   decodeAttachment,
   decodeFullMessage,
+  mixedContent,
   unescapeHtml,
 } from './message-body.ts';
 
@@ -274,6 +275,7 @@ const metadataQuery = [
   ['metadataHeaders', 'To'],
   ['metadataHeaders', 'Cc'],
   ['metadataHeaders', 'Bcc'],
+  ['metadataHeaders', 'Content-Type'],
 ] as const;
 
 // A message as the Inbox lists it; one kept `anywhere` in Gmail, as a search result is, need not be
@@ -301,6 +303,7 @@ const listedMetadata = (
       unread: labels.includes('UNREAD'),
       labels,
       ...(labels.includes('SENT') ? { recipients: addressedTo(headers) } : {}),
+      ...(mixedContent({ headers }) ? { attachment: true as const } : {}),
     })),
   );
 };

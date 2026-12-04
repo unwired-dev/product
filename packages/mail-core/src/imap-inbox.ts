@@ -348,6 +348,9 @@ export type ImapNotice = Readonly<{
   action: ImapAction;
   // The message as shown when the change was made.
   message: ImapMessage;
+  // Every message of a change made to several at once, in the order given; `message` is the
+  // first.
+  batch?: readonly ImapMessage[];
   // The change is itself an Undo, which offers none.
   undoing?: true;
   // Undo reverses the change, at once or after the move under way ends.
@@ -1050,8 +1053,9 @@ export function createImapInbox(
   const speculative = new Map<string, Deferred.Deferred<undefined>>();
   // Changes made in this process and not yet saved with the cache; saving moves them to its queue.
   let queued: readonly ImapPending[] = [];
-  // Undo can withdraw an intent while its first cache commit is still in flight.
-  const withdrawals = new Set<string>();
+  // Changes Undo withdrew, which the next save removes before anything else is sent; also an
+  // intent whose first cache commit is still in flight.
+  let withdrawals: ReadonlySet<string> = new Set();
   let shownStatus: Sync = 'current';
   let authenticationRejected = false;
   // Whether a restore invalidated the shown Inbox's generation since it last opened.
@@ -1084,22 +1088,37 @@ export function createImapInbox(
     string,
     Readonly<{ message: string; destination: string }>
   >();
-  // The change the notice reports, and where the server moved its message, which Undo reverses.
+  // The changes the notice reports, in order, and where the server moved each message, which Undo
+  // reverses.
   let noticed:
-    | Readonly<{ id: string; original: ImapMessage; restore?: ImapMessage }>
+    | ReadonlyArray<
+        Readonly<{ id: string; original: ImapMessage; restore?: ImapMessage }>
+      >
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
-  // Saved and queued changes, the same array while neither changes.
+  // Saved and queued changes not withdrawn, the same array while none of them changes.
   let changeList: Readonly<{
     durable: readonly ImapPending[] | undefined;
     queued: readonly ImapPending[];
+    withdrawn: ReadonlySet<string>;
     all: readonly ImapPending[];
-  }> = { durable: undefined, queued, all: [] };
+  }> = { durable: undefined, queued, withdrawn: withdrawals, all: [] };
   const changes = () => {
     const durable = document?.pending;
-    if (changeList.durable !== durable || changeList.queued !== queued) {
-      changeList = { durable, queued, all: [...(durable ?? []), ...queued] };
+    if (
+      changeList.durable !== durable ||
+      changeList.queued !== queued ||
+      changeList.withdrawn !== withdrawals
+    ) {
+      changeList = {
+        durable,
+        queued,
+        withdrawn: withdrawals,
+        all: [...(durable ?? []), ...queued].filter(
+          ({ id }) => !withdrawals.has(id),
+        ),
+      };
     }
     return changeList.all;
   };
@@ -1389,7 +1408,7 @@ export function createImapInbox(
     notice?.kind === 'done' &&
     notice.undoable === true &&
     noticed !== undefined &&
-    (noticed.restore !== undefined || unsent(noticed.id));
+    noticed.every(({ id, restore }) => restore !== undefined || unsent(id));
   // What row motion reads: messages whose organizing work is unfinished, and the ID each verified
   // move started from.
   const motionFacts = () => {
@@ -1419,7 +1438,8 @@ export function createImapInbox(
       folders: roleFolders(document.folders),
       marked: markedRoles(document.folders),
       capabilities: document.capabilities,
-      pending: changes().length,
+      // An Undo's withdrawals count until saved.
+      pending: changes().length + withdrawals.size,
       blocked: blockedChange()?.id,
       ...(notice === undefined ? {} : { notice }),
       ...motionFacts(),
@@ -2030,8 +2050,10 @@ export function createImapInbox(
     const { action, message } = change;
     if (applied(answer) || change.quiet === true) {
       const restore = movedTo(change, answer);
-      if (noticed?.id === change.id && restore !== undefined) {
-        noticed = { ...noticed, restore };
+      if (restore !== undefined) {
+        noticed = noticed?.map((entry) =>
+          entry.id === change.id ? { ...entry, restore } : entry,
+        );
       }
       return;
     }
@@ -2218,9 +2240,10 @@ export function createImapInbox(
         return;
       }
       const taken = queued;
-      const withdrawn = new Set(withdrawals);
+      const withdrawn = withdrawals;
+      // A change already dispatched is never withdrawn.
       const durable = (document.pending ?? []).filter(
-        ({ id }) => !withdrawn.has(id),
+        ({ id, attempts }) => !withdrawn.has(id) || attempts > 0,
       );
       // A commit whose reply was lost already saved some of them.
       const known = new Set(durable.map(({ id }) => id));
@@ -2229,9 +2252,9 @@ export function createImapInbox(
         pending: [...durable, ...taken.filter(({ id }) => !known.has(id))],
       });
       queued = queued.filter((change) => !taken.includes(change));
-      for (const id of withdrawn) {
-        withdrawals.delete(id);
-      }
+      withdrawals = new Set(
+        [...withdrawals].filter((id) => !withdrawn.has(id)),
+      );
     }
   });
 
@@ -2404,11 +2427,11 @@ export function createImapInbox(
       ),
     );
 
-  // Shows the change at once and saves it on this device; it reaches the server in order. A quiet
-  // change, as opening marks mail read, keeps the latest notice and its Undo.
+  // Shows the changes at once and saves them on this device, each its own pending change; they
+  // reach the server in order. A quiet change, as opening marks mail read, keeps the latest notice
+  // and its Undo; several changes made at once share one notice.
   const organize = async (
-    message: ImapMessage,
-    action: ImapAction,
+    made: ReadonlyArray<Readonly<{ message: ImapMessage; action: ImapAction }>>,
     {
       quiet = false,
       undoing,
@@ -2417,41 +2440,59 @@ export function createImapInbox(
     const undo = undoing === undefined ? {} : { undoing };
     const started = await runLogged(
       Effect.gen(function* () {
-        if (forgotten || opened === undefined || document === undefined) {
+        const [first] = made;
+        if (
+          first === undefined ||
+          forgotten ||
+          opened === undefined ||
+          document === undefined
+        ) {
           return false;
         }
-        const id = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
-        queued = [
-          ...queued,
-          {
-            id,
-            action,
-            message,
-            attempts: 0,
-            ...(quiet ? { quiet: true as const } : {}),
-            ...undo,
-          },
-        ];
-        if (action.kind === 'restore' || (undoing === true && moves(action))) {
-          restoring.set(id, {
-            message: message.id,
-            destination: action.destination,
-          });
+        const entries = [];
+        for (const { message, action } of made) {
+          const id = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
+          entries.push({ id, original: message });
+          queued = [
+            ...queued,
+            {
+              id,
+              action,
+              message,
+              attempts: 0,
+              ...(quiet ? { quiet: true as const } : {}),
+              ...undo,
+            },
+          ];
+          if (
+            action.kind === 'restore' ||
+            (undoing === true && moves(action))
+          ) {
+            restoring.set(id, {
+              message: message.id,
+              destination: action.destination,
+            });
+          }
         }
         if (!quiet) {
           notice = {
             kind: 'done',
-            action,
-            message,
+            action: first.action,
+            message: first.message,
+            ...(made.length > 1
+              ? { batch: made.map(({ message }) => message) }
+              : {}),
             ...undo,
             // An Undo is final, and of the moves back to the Inbox only Not Spam offers one.
             ...(undoing !== true &&
-            moves(action) &&
-            (action.kind !== 'restore' || inSpam(message))
+            made.every(
+              ({ message, action }) =>
+                moves(action) && (action.kind !== 'restore' || inSpam(message)),
+            )
               ? { undoable: true as const }
               : {}),
           };
-          noticed = { id, original: message };
+          noticed = entries;
         }
         render();
         return true;
@@ -2462,57 +2503,45 @@ export function createImapInbox(
     }
   };
 
-  // Withdraws a move the server has not received yet, or moves the message back from where the
-  // server put it.
+  // Withdraws the noticed moves the server has not received yet and moves every other message back
+  // from where the server put it, as one change. Both are saved together before anything else is
+  // sent, so a failed save sends neither.
   const undo = () => {
     const target = noticed;
     if (target === undefined || !undoable()) {
       return Promise.resolve();
     }
-    if (target.restore !== undefined) {
-      return organize(
-        target.restore,
-        {
-          // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is
-          // restored as any move.
-          kind: notice?.action.kind === 'restore' ? 'spam' : 'restore',
-          destination: target.original.folder,
-        },
-        { undoing: true },
-      );
-    }
-    const withdrawn = () => {
-      restoring.delete(target.id);
-      if (noticed === target) {
-        notice = undefined;
-        noticed = undefined;
-      }
-      render();
-    };
-    if (queued.some(({ id }) => id === target.id)) {
-      withdrawals.add(target.id);
-      queued = queued.filter(({ id }) => id !== target.id);
-      withdrawn();
-      return drainNow();
-    }
-    return runLogged(
-      foreground.withPermit(
-        Effect.gen(function* () {
-          if (document !== undefined && unsent(target.id)) {
-            yield* commit({
-              ...document,
-              pending: (document.pending ?? []).filter(
-                ({ id }) => id !== target.id,
-              ),
-            });
-            withdrawn();
-          }
-        }).pipe(
-          // oxlint-disable-next-line promise/prefer-await-to-then -- Effect's typed error channel.
-          Effect.catch(loadFailed),
-        ),
-      ),
+    // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is restored
+    // as any move.
+    const kind =
+      notice?.action.kind === 'restore'
+        ? ('spam' as const)
+        : ('restore' as const);
+    const unsentIds = target.flatMap(({ id, restore }) =>
+      restore === undefined ? [id] : [],
     );
+    withdrawals = new Set([...withdrawals, ...unsentIds]);
+    queued = queued.filter(({ id }) => !unsentIds.includes(id));
+    for (const id of unsentIds) {
+      restoring.delete(id);
+    }
+    notice = undefined;
+    noticed = undefined;
+    const back = target.flatMap(({ original, restore }) =>
+      restore === undefined
+        ? []
+        : [
+            {
+              message: restore,
+              action: { kind, destination: original.folder },
+            },
+          ],
+    );
+    if (back.length > 0) {
+      return organize(back, { undoing: true });
+    }
+    render();
+    return drainNow();
   };
 
   // Saves `response` in place of any record of the same invitation revision, or removes that
@@ -3950,13 +3979,17 @@ export function createImapInbox(
       message: ImapMessage,
       action: ImapAction,
       options?: Readonly<{ quiet?: boolean }>,
-    ) => organize(message, action, options),
+    ) => organize([{ message, action }], options),
+    // Makes one change to several messages at once, in the given order, with one notice and one
+    // Undo.
+    organizeAll: (messages: readonly ImapMessage[], action: ImapAction) =>
+      organize(messages.map((message) => ({ message, action }))),
     // Marks a message the person opened as read, as Mark as Read does, without announcing it.
     // Another reader of the same message may have asked already, so it checks the changes the
     // store holds, not the caller's copy.
     readOpened: (message: ImapMessage) =>
       (messageOf(message.id) ?? projectMessage(message)).unread
-        ? organize(message, { kind: 'read' }, { quiet: true })
+        ? organize([{ message, action: { kind: 'read' } }], { quiet: true })
         : Promise.resolve(),
     undo,
     discardPending,
@@ -4111,7 +4144,7 @@ export function createImapInbox(
       found.clear();
       selectionReference = undefined;
       queued = [];
-      withdrawals.clear();
+      withdrawals = new Set();
       notice = undefined;
       noticed = undefined;
       originalIds = new Map();

@@ -554,6 +554,17 @@ the server in order:
   the UID the server reported for it (COPYUID). A move whose new UID is unknown offers no
   Undo after it is applied.
 
+The store can also make one change to several IMAP messages at once
+([#3498](https://github.com/unwired-dev/product/issues/3498)), as Gmail's and Microsoft's
+can ([Organizing mail](gmail-inbox.md#organizing-mail)), for the bulk selection of
+[#849](https://github.com/unwired-dev/product/issues/849); no host offers it yet. Each
+message's change is its own saved change, sent in the order given behind the connection's
+earlier ones, so a refusal settles only that message. One notice names the change and every
+message. Its one **Undo** withdraws the moves the server has not received and moves every
+other message back from the UID the server reported, as one change with no **Undo** of its
+own; after Not Spam it moves them back to Spam. Undo is offered only while each move can
+still be withdrawn or reversed, as for one message.
+
 Read state and the star are kept in the cache once applied; a moved message leaves its
 folder's cache, and a cached destination folder is read again so a message moved back shows
 there. A cache saved before the star was kept shows no star until the next synchronization
@@ -713,7 +724,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter swi
 ```
 
 The shared organizing tests (`test/imap-organize.test.ts`) cover role mapping and
-capability limits, read state, archive with Undo, an outage across relaunch, unknown
+capability limits, read state, archive with Undo, changes made to several messages at
+once with their one notice and Undo, an outage across relaunch, unknown
 move outcomes, durable COPY continuation, concurrent removals, a new UIDVALIDITY,
 changed roles, a removed destination, settled folder views, search scope and limits,
 and IDLE interruption and recovery. The shared tests use a controlled provider fixture
@@ -953,8 +965,8 @@ password manager by running
    by selector, such as `press 'label="Paste"'`; these save no screenshot. While a field shows the value, step 4 applies instead.
 2. Open the edit menu and press **Paste**: in Google's sign-in sheet, long-press the
    field; in the app, tap the focused field again. The keyboard's own Paste key pastes
-   nothing into the app's fields. On iPad, scroll **Recovery Key** clear of the software
-   keyboard and take step 4's snapshot before the copy
+   nothing into the app's fields. On iPad, focus **Recovery Key**, which scrolls it clear of
+   the software keyboard, and take step 4's snapshot before the copy
    ([#2743](https://github.com/unwired-dev/product/issues/2743)).
 3. `simulator-credentials.zsh clear <udid>` empties the pasteboard at once.
 4. When the field shows its text, as **Recovery Key** does, nothing may read the screen

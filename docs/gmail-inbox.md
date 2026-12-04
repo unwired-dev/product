@@ -575,6 +575,16 @@ Gmail's labels.
 | **Move to** a label           | Adds the label and removes the shown view's label: `INBOX` from the Inbox or All Mail, otherwise that label, Spam or Trash; keeps others |
 | **Undo**                      | Reverses the latest removal from the Inbox                                                                                               |
 
+The store can also make one change to several Gmail or Microsoft messages at once
+([#3433](https://github.com/unwired-dev/product/issues/3433)), the rule the bulk
+selection of [#849](https://github.com/unwired-dev/product/issues/849) will use; no host
+offers it yet. Each message's change is its own waiting change, queued in the order given
+behind the mailbox's earlier ones, so a refusal settles only that message. Unless every
+message can take the change, none does. One notice names the change and every message, and
+its one **Undo** returns each to where it was, keeping the labels each had before, as one
+change with no **Undo** of its own; after Not Spam it moves them back to Spam (Junk Email
+at Microsoft). A batch that could not be saved reports its size like other unsaved changes.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the
@@ -1239,6 +1249,9 @@ sources, including plain HTTP and internationalized host names, stay placeholder
   visible range or one viewport above or below it. Queued work rechecks current
   eligibility before starting. A document taller than the 20,000-point view scrolls inside it, and only
   images inside the view count, and scrolling inside it brings later images near.
+  A width change or a Fit Wide Messages change replaces the view and withdraws
+  its images; the replacement brings its own near, and the old view's late
+  scrolls are ignored.
 - **Requests** run six at a time per message and twelve across the account. Native
   code owns the isolated HTTPS fetch outside WebKit, with no cookies, credentials,
   referrer, user agent or shared session. Any literal or resolved answer that is
@@ -1643,6 +1656,24 @@ download, is refused once it exceeds 40 MiB while it is received, separately fro
 25 MiB attachment download limit below. The encrypted body cache retains only
 attachment descriptors.
 
+A Message Row draws `paperclip` in secondary text colour before its time when the
+message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
+row's label. [Microsoft rows](microsoft-mail.md#reading-the-inbox) take this from
+Graph. IMAP summaries come later
+([#2646](https://github.com/unwired-dev/product/issues/2646)), so IMAP rows show none.
+
+Gmail's metadata reads name no parts, so a Gmail row takes the sign from the message's
+top-level `Content-Type` header instead, which listing, history, search and Thread
+reads ask for beside the envelope headers, with no further request
+([#3479](https://github.com/unwired-dev/product/issues/3479)). A `multipart/mixed`
+message shows the paperclip. The rule is approximate. A message that sends inline
+images as `multipart/mixed` (as Apple Mail does) shows one, as does a mailing-list
+footer that wraps the message, and an invitation's `.ics` part. An attachment inside
+another container, such as `multipart/related` or `multipart/signed`, or a message
+that is a single file, shows none. The reader lists the exact attachments once the
+message is open. A row saved before the indicator shows none until Gmail lists the
+message again.
+
 - **Listing.** The list comes from the message structure Gmail returns with the
   body and is kept with the encrypted body, so it also shows offline. A body cached
   before attachment metadata was kept reads it from Gmail once, on its next online
@@ -1943,7 +1974,8 @@ and relaunch, lost responses, refused and repeated changes, Undo after Gmail
 confirmed a trash, labels changed in Gmail, changes bound to their mailbox, intake
 during a blocked history read, lost local save replies, changes saved under each
 step of a long listing and during action preparation and settlement, mailbox
-changes during conflict reopening, preserving labels on Undo, five-attempt
+changes during conflict reopening, preserving labels on Undo, changes made to several
+messages at once with their one notice and Undo, five-attempt
 stopping and resolution, revoked access, and the cache upgrade. Label creation tests
 cover creating and applying a label, refusing duplicate names, a refused or unreachable
 Gmail applying nothing, immediate and durable label publication during held synchronization,

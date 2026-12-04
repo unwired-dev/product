@@ -708,9 +708,10 @@ form accessories, keyboards, status bar).
   (switch, pop-up, value, button or disclosure). Within a group every row has a
   leading icon or none, so the titles share one edge. The switch track uses the
   accent fill when on and `fill/track` when off. On iPhone the title is Body
-  17/22 and the subtitle Footnote 13/18, the icon sits in a 24pt slot, and a row
-  pads 13pt: at least 52pt tall, 56pt with a switch and 62pt with its 36pt push
-  button.
+  17/22 and the subtitle Footnote 13/18, the icon's 15pt symbol (Signature's
+  12.5pt) sits in a 24pt slot, and a row pads 13pt: at least 52pt tall, 56pt
+  with a switch and 62pt with its 36pt push button. A destructive label alone in
+  its row, such as Delete Unwired Account…, is a 52pt row too.
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF
@@ -780,6 +781,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   composite, which draws the laptop's right edge and base behind the phone
   ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 
+- **iPhone Settings Row symbols:** the frames resize each row's symbol instance
+  into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
+  artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
+  natural proportions, as #2088 requires: at 15pt their ink matches the frames'
+  16pt height, and runs up to about 5pt narrower
+  ([#2783](https://github.com/unwired-dev/product/issues/2783)).
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
   Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
   `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
@@ -856,8 +863,8 @@ app follows under the issue named:
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
   names them. The input there and on the composer's From row has no ⌘K key cap
-  until #2670 gives iPad the shortcut, so the From row shows the command symbol
-  alone. A downward swipe on the composer sheet's header closes the sheet, as
+  until #2670 adds the key caps the shortcut (#3484) now backs, so the From row
+  shows the command symbol alone. A downward swipe on the composer sheet's header closes the sheet, as
   the system sheet does, rather than opening the palette.
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.
