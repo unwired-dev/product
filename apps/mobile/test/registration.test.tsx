@@ -3819,13 +3819,33 @@ describe('product registration', () => {
     expect(
       screen.queryByRole('header', { name: 'Block oliver@example.invalid?' }),
     ).toBeNull();
-    await block();
+    // The system closing the alert without a choice dismisses it, so it opens again.
+    const dismissed = await block();
+    const escape = dismissed.parent?.props.onAccessibilityEscape as () => void;
+    await act(() => {
+      escape();
+    });
+    expect(
+      screen.queryByRole('header', { name: 'Block oliver@example.invalid?' }),
+    ).toBeNull();
+    // The native alert reports a button's dismissal after the button, so the confirmation's report
+    // can arrive once the failure notice has replaced it; that report leaves the notice open.
+    const asked = await block();
+    const report = asked.parent?.props.onAccessibilityEscape as () => void;
     await press('Block Sender');
     await expect(
       screen.findByRole('header', {
         name: 'oliver@example.invalid couldn’t be blocked',
       }),
     ).resolves.toBeVisible();
+    await act(() => {
+      report();
+    });
+    expect(
+      screen.getByRole('header', {
+        name: 'oliver@example.invalid couldn’t be blocked',
+      }),
+    ).toBeVisible();
     await press('OK');
     await block();
     await press('Block Sender');

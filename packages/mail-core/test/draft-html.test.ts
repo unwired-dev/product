@@ -1299,6 +1299,12 @@ describe('stored formatting as a composer shows it', () => {
     expect(
       formatStyleOf({ text: 'a', color: '#000000' }, 'dark'),
     ).toStrictEqual({ color: palette.dark.textPrimary });
+    // A color that is not #rrggbb shows in the theme text color too.
+    for (const color of ['#fff', 'red', '#ff00', '']) {
+      expect(formatStyleOf({ text: 'a', color }, 'dark')).toStrictEqual({
+        color: palette.dark.textPrimary,
+      });
+    }
     expect(
       formatStyleOf({ text: 'a', background: '#ffff00' }, 'dark'),
     ).toStrictEqual({

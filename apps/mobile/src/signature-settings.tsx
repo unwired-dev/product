@@ -14,7 +14,6 @@ import {
   displayOf,
   editableLinkAt,
   emptyDocument,
-  formatStyleOf,
   marksAt,
   plainText,
   setLink,
@@ -29,19 +28,12 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {
-  StyleSheet,
-  Text,
-  TextInput,
-  useColorScheme,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
-  kindStyles,
+  DisplayLines,
   LinkEditor,
   markIcons,
-  markStyle,
   useLinkEditor,
 } from './composer-controls.tsx';
 import { ScaledToolbar, SFSymbol, ToolbarButton } from './design.tsx';
@@ -88,7 +80,6 @@ function SignatureEditor({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  const appearance = useColorScheme() === 'dark' ? 'dark' : 'light';
   const { busy } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const linkEditor = useLinkEditor();
   const { setShown: showLinkEditor } = linkEditor;
@@ -247,6 +238,7 @@ function SignatureEditor({
             });
             show(result.document);
             if (result.selection !== undefined) {
+              // fallow-ignore-next-line code-duplication -- Mac Settings edits signatures the same way: the apps share no UI package.
               select(result.selection);
             }
           }}
@@ -273,30 +265,10 @@ function SignatureEditor({
               color: colors.textPrimary,
             },
           ]}>
-          {display.lines.map((line, index) => (
-            <Text
-              // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
-              key={index}
-              style={[
-                kindStyles[line.kind],
-                line.align === undefined ? null : { textAlign: line.align },
-              ]}>
-              {line.marker}
-              {line.spans.map((span, at) => (
-                <Text
-                  // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
-                  key={at}
-                  style={[
-                    markStyle(span.marks, 'link' in span),
-                    'link' in span ? { color: colors.accentInk } : null,
-                    formatStyleOf(span, appearance),
-                  ]}>
-                  {span.text}
-                </Text>
-              ))}
-              {index < display.lines.length - 1 ? '\n' : ''}
-            </Text>
-          ))}
+          <DisplayLines
+            lines={display.lines}
+            linkColor={colors.accentInk}
+          />
         </TextInput>
       </SettingsBlock>
       <SettingsActionRow

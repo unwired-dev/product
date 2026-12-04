@@ -97,8 +97,9 @@ import {
   slashInserts,
   slashQuery,
   prepareFiles,
+  signatureOffer,
+  signatureOffers,
   withAsset,
-  withSender,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
@@ -219,6 +220,7 @@ import {
   ToolbarButton,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
+import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
 import { native } from './host.ts';
 import { ipad } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
@@ -454,6 +456,9 @@ const styles = StyleSheet.create({
     paddingTop: spacing.m,
     paddingBottom: spacing.m,
   },
+  // The #850 frames draw the signature right after the body's last line, so the body keeps no
+  // empty lines of its own and the space after the signature grows instead.
+  signedBody: { minHeight: 0, flexGrow: 0 },
   // The toggle's 44pt target already leaves the frames' gap above the quote (#3258).
   quoted: { marginHorizontal: inset, marginBottom: spacing.m },
   // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
@@ -674,6 +679,8 @@ export const layoutStyles = {
   compact: StyleSheet.create({
     content: { flexGrow: 1 },
     body: { flexGrow: 1 },
+    // At the body's inset, its 12pt bottom padding apart from the body's last line.
+    signature: { paddingHorizontal: inset },
     quoted: {},
     quotedToggle: {},
     assets: {},
@@ -741,6 +748,11 @@ export const layoutStyles = {
       paddingHorizontal: padInset,
       fontSize: 17,
       lineHeight: 25,
+    },
+    // 16.1pt below the body's last line, of which the body's bottom padding gives 12.
+    signature: {
+      paddingHorizontal: padInset,
+      paddingTop: 14 * ipadListScale - spacing.m,
     },
     quoted: { marginHorizontal: padInset },
     // iPadOS Subheadline Emphasized: 13/16.
@@ -4823,10 +4835,10 @@ const bodyMenuKeys = (
   handleEscape: slash.shown === undefined ? undefined : slash.close,
 });
 
-// In a list, a hardware keyboard's Tab and Shift-Tab indent and outdent its items, unless Tab
-// chooses a Recipient Suggestion.
-const listTabs = (kind: BlockKind, choosing: boolean) =>
-  !choosing && isListKind(kind);
+// A hardware keyboard's Tab and Shift-Tab indent and outdent a list's items, and outside a list
+// on iPad Tab moves into the signature, unless Tab chooses a Recipient Suggestion.
+const bodyTabs = (kind: BlockKind, choosing: boolean, signed: boolean) =>
+  !choosing && (isListKind(kind) || (ipad && signed && 'forward'));
 
 // On iPhone the Draft fills the editor's visible area and Subject, To and Cc follow below it: the
 // body, or the space after quoted text, grows until the fields start below the fold, and up to the
@@ -4835,12 +4847,15 @@ const listTabs = (kind: BlockKind, choosing: boolean) =>
 function useFieldsBelowBody({
   regular,
   pillShown,
+  signed,
   shown,
   blocked,
   saving,
 }: {
   readonly regular: boolean;
   readonly pillShown: boolean;
+  // Whether the signature area shows after the body.
+  readonly signed: boolean;
   // The Draft as Send would take it, with its typed entries.
   readonly shown: Draft;
   readonly blocked: SendRefusal | undefined;
@@ -4900,7 +4915,8 @@ function useFieldsBelowBody({
   };
   const phone = !regular && !ipad;
   const filled = phone && visibleHeight > 0;
-  const quoted = shown.quoted !== undefined;
+  // Quoted text or a signature follows the body, so the space after them grows instead.
+  const followed = shown.quoted !== undefined || signed;
   // The field whose text Send refuses, as useBlockedSend finds it, or To.
   const finished = finishedEntries(shown);
   const waiting =
@@ -4951,10 +4967,11 @@ function useFieldsBelowBody({
       minHeight:
         visibleHeight + fieldsHeight + (pillShown ? pillReserve : spacing.s),
     },
-    body: filled && !quoted && styles.filling,
-    // In a reply the space after the quoted text grows, not the space around the body.
-    bodyKeys: filled && quoted && styles.fixed,
-    afterQuoted: filled && quoted && styles.filling,
+    body: filled && !followed && styles.filling,
+    // In a reply or a signed Draft the space after the quoted text grows, not the space around the
+    // body; on iPad too a signature follows the body's last line.
+    bodyKeys: (filled ? followed : signed) && styles.fixed,
+    afterQuoted: (filled ? followed : signed) && styles.filling,
     pillClear: filled && pillShown && styles.pillClear,
   };
 }
@@ -4992,13 +5009,25 @@ function Editor({
   const [history, setHistory] = useState(() => historyOf(opening));
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
+  // The signature banner each Draft in history shows, as `offered` below.
+  const offers = useRef(signatureOffers(opening));
+  // The connection a From change kept an edited signature for, whose banner offers its own; Undo
+  // and Redo bring back each Draft's from `offers`.
+  const [offered, setOffered] = useState<string>();
+  const signatureInput = useRef<TextInputInstance>(null);
+  // Whether the caret is in the signature, where photos cannot go.
+  const [inSignature, setInSignature] = useState(false);
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its history the same way: the apps share no UI package.
   const commitHistory = useCallback(
     (step: (current: typeof history) => typeof history) => {
-      historyNow.current = step(historyNow.current);
+      const previous = historyNow.current;
+      historyNow.current = step(previous);
+      offers.current.follow(previous, historyNow.current);
       setHistory(historyNow.current);
     },
     [],
   );
+  // fallow-ignore-end code-duplication
   // Native events can arrive before React commits a rebind or an earlier edit.
   const authored = useRef(opening);
   const getDraft = useCallback(() => authored.current, []);
@@ -5011,15 +5040,17 @@ function Editor({
       unsaved.current = false;
     }
   }, [state]);
+  // fallow-ignore-start code-duplication -- The Mac composer rebinds its history the same way: the apps share no UI package.
   const keepIdentity = useCallback((next: typeof history) => {
     if (next.present.id === authored.current.id) {
       return next;
     }
-    const bound = (each: Draft): Draft => ({
-      ...each,
-      id: authored.current.id,
-      conflict: true,
-    });
+    const bound = (each: Draft): Draft =>
+      offers.current.carry(each, {
+        ...each,
+        id: authored.current.id,
+        conflict: true,
+      });
     return {
       ...next,
       past: next.past.map(bound),
@@ -5027,6 +5058,7 @@ function Editor({
       future: next.future.map(bound),
     };
   }, []);
+  // fallow-ignore-end code-duplication
   // Keeps editing, discarding and closing this editor's own version as its conflicting copy.
   const lifetime = useRef({ mounted: true, finishing: 0 });
   // A navigation waiting for the answer to Close's question.
@@ -5158,6 +5190,7 @@ function Editor({
   const subjectSelection = useRef<Selection>({ start: 0, end: 0 });
   const subjectCaret = useRef<number | undefined>(undefined);
   const draft = history.present;
+  const signed = useSignatureShown(draft, offered);
   const [closeRecord, journalNow, settleJournal] = useRecoveryJournal(
     draft,
     useCallback(() => {
@@ -5386,9 +5419,13 @@ function Editor({
     if (sendingNow.current) {
       return;
     }
+    // fallow-ignore-next-line code-duplication -- Undo and Redo bring back the signature banner as on the Mac: the apps share no UI package.
     commitHistory((current) => keepIdentity(step(current)));
     placeTyping(undefined);
     update(historyNow.current.present);
+    if (offers.current.has(historyNow.current.present)) {
+      setOffered(offers.current.get(historyNow.current.present));
+    }
   };
   // Choosing a person for the @ replaces it with the greeting, or in written text the name, and
   // adds a person not yet on the Draft to To, as one edit.
@@ -5988,6 +6025,7 @@ function Editor({
   } = useFieldsBelowBody({
     regular,
     pillShown,
+    signed,
     shown: history.present,
     blocked: blocked.blocked,
     saving: closing === 'saving',
@@ -5997,14 +6035,29 @@ function Editor({
     <SendingMailbox
       draft={draft}
       editable={!sending}
+      // fallow-ignore-next-line code-duplication -- The Mac composer changes From the same way: the apps share no UI package.
       onChange={(mailbox) => {
-        // This composer shows no signature, so From swaps only one the Mac put in, never adds one.
-        const { current } = authored;
-        change(
-          current.signature === undefined
-            ? withSender(current, mailbox)
-            : withSignedSender(current, mailbox),
-        );
+        // One edit changes From and the signature that follows it.
+        const before = authored.current;
+        const next = withSignedSender(before, mailbox);
+        if (next === before) {
+          return;
+        }
+        change(next);
+        // The banner's choice, or the warning when the signature cannot be read and the Draft has
+        // none.
+        const offer = signatureOffer(next, mailbox);
+        offers.current.set(historyNow.current.present, offer);
+        setOffered(offer);
+        if (
+          next.signature !== undefined &&
+          next.signature !== before.signature
+        ) {
+          AccessibilityInfo.announceForAccessibilityWithOptions(
+            t('drafts.signature.changed', { address: mailbox.address }),
+            { queue: true },
+          );
+        }
       }}
     />
   );
@@ -6111,7 +6164,8 @@ function Editor({
     key: label,
     title: t(label),
     symbol: icon,
-    disabled: sending,
+    // A signature holds no Inline Image.
+    disabled: sending || (inline && inSignature),
     run: () => {
       void choose(from, inline);
     },
@@ -6259,6 +6313,7 @@ function Editor({
                 title: t(label),
                 // The paperclip opens this menu, so its Attach File row shows a document.
                 symbol: from === 'files' ? 'doc' : icon,
+                disabled: inline && inSignature,
                 run: () => {
                   void choose(from, inline);
                 },
@@ -6459,10 +6514,25 @@ function Editor({
                   );
                 }
               }}
-              tabs={listTabs(kind, menuKeys.choosing)}
+              tabs={bodyTabs(
+                kind,
+                menuKeys.choosing,
+                draft.signature !== undefined,
+              )}
               onEscape={menuKeys.handleEscape}
+              down={draft.signature !== undefined}
+              onDown={() => {
+                signatureInput.current?.focus();
+              }}
+              onUndo={(again) => {
+                travel(again ? redo : undo);
+              }}
               onTab={(shift) => {
-                indent(shift ? 'outdent' : 'indent');
+                if (isListKind(kind)) {
+                  indent(shift ? 'outdent' : 'indent');
+                } else {
+                  signatureInput.current?.focus();
+                }
               }}
               onLayout={({ nativeEvent }) => {
                 setBodyTop(nativeEvent.layout.y);
@@ -6515,6 +6585,7 @@ function Editor({
                   sized.body,
                   parts.body,
                   below.body,
+                  signed ? styles.signedBody : null,
                   { color: colors.textPrimary },
                 ]}
                 textAlignVertical="top">
@@ -6568,6 +6639,33 @@ function Editor({
               placeRef={placeSuggestions}
               reserve={menuReserve}
               onChoose={chooseBlock}
+            />
+            <DraftSignature
+              draft={draft}
+              getDraft={getDraft}
+              offered={offered}
+              editable={!sending}
+              size={layout.size}
+              style={sized.signature}
+              input={signatureInput}
+              onFocusChange={setInSignature}
+              onTab={() => {
+                bodyInput.current?.focus();
+              }}
+              onUndo={(again) => {
+                travel(again ? redo : undo);
+              }}
+              onChange={(next, word) => {
+                change(next, word, 'signature');
+              }}
+              onMove={() => {
+                placeTyping(undefined);
+                commitHistory((current) => ({ ...current, typing: false }));
+              }}
+              onSettle={() => {
+                offers.current.set(historyNow.current.present, undefined);
+                setOffered(undefined);
+              }}
             />
             <QuotedText quoted={draft.quoted} />
             <View style={below.afterQuoted} />

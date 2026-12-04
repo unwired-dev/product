@@ -265,7 +265,8 @@ transport and known native exit gaps.
   typed text and formatted selections also wait for the redraw until a character
   typed since has been redrawn.
 - **Undo** and **Redo** step through the composer's edits, a word of typing at a
-  time; on Mac, Command-Z and Shift-Command-Z do the same in the body.
+  time; with a hardware keyboard, Command-Z and Shift-Command-Z do the same in
+  the body, and in the signature.
   Each activation moves one step, including repeated commands before the
   composer redraws.
 
@@ -503,11 +504,9 @@ An edit that does not commit shows the stored signature again and says so.
 
 mail-core keeps the rules for the From identity's signature in a Draft
 ([#3307](https://github.com/unwired-dev/product/issues/3307)); the Mac
-composer uses them ([#3366](https://github.com/unwired-dev/product/issues/3366)).
-The iPhone and iPad composers do not show signatures yet
-([#850](https://github.com/unwired-dev/product/issues/850)), but a From change
-there swaps an unedited signature the Mac put in, keeps an edited one, and adds
-none to a Draft without one. A
+composers on the Mac ([#3366](https://github.com/unwired-dev/product/issues/3366))
+and on iPhone and iPad ([#3422](https://github.com/unwired-dev/product/issues/3422))
+use them. A
 Draft records whether its signature is unedited, was edited in it, or was kept
 with Keep Edited Signature; storage and Product Sync keep that. A Draft without
 the record, such as one saved by a client predating it, counts as edited, so
@@ -523,7 +522,7 @@ A signature changed in Settings reaches only new Drafts and later From changes.
 A connection whose signature this device cannot read is marked
 `signatureUnreadable` rather than shown as having none.
 
-On the Mac a New Message, reply or forward starts with its From identity's
+On the Mac, iPhone and iPad a New Message, reply or forward starts with its From identity's
 signature; a reply typed into a notification has none. The composer shows the
 signature as its own text after the body and above the quoted text, under
 "Signature for {address}", or "Edited signature" once it is edited in the
@@ -533,7 +532,10 @@ Signature, and Keep Edited Signature; it closes once answered and is not raised
 by later signature edits. When the From identity's signature cannot be read and
 the Draft has none, a warning with Try Again stands where the signature would
 be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
-signature once it reads, and Send stays available.
+signature once it reads, and Send stays available. With a hardware keyboard,
+Down Arrow from the body's last line moves into the signature; on Mac and iPad,
+Tab outside a list does too, and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
+unavailable while it has the caret.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
@@ -633,7 +635,10 @@ saves as Mail does:
   **Close**.
 - **Leaving.** Opening another Draft, **New Message**, received mail on compact
   layouts, Command-W, the window's close button and **Quit** ask the same question first;
-  they continue once the Draft is saved, deleted or unchanged.
+  they continue once the Draft is saved, deleted, sent or unchanged. A **Send** made
+  while the question waits, as from the sheet about files that were not added, closes
+  the question and answers it: a sent Draft lets them go on, and a refused Send keeps
+  the composer open.
 - **Durability.** Only **Save** or **Send** stores edits in the Draft; reopening
   after the app ends shows the stored version. The composer also keeps its unsaved
   edits in a [composer recovery record](#storage-and-isolation), which its closing removes.
@@ -1471,8 +1476,8 @@ until **Try Again** saves and closes it.
 
 Mac window close, Command-W and **Quit** ask each open composer to finish before
 closing its window. Unfinished recipients and pending, failed or locked saves
-keep the window open; a refusal also cancels Quit. After a successful save or
-explicit discard, Quit continues through the remaining guarded windows. Closing
+keep the window open; a refusal also cancels Quit. After a successful save, explicit
+discard or a Send admitted meanwhile, Quit continues through the remaining guarded windows. Closing
 the last window keeps the application running; Quit stops it. Forced account or
 device invalidation still removes private editor state.
 

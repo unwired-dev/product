@@ -564,6 +564,8 @@ const NativeArrowKeys = requireNativeComponent<
   ViewProps & {
     readonly enabled: boolean;
     readonly tabs: boolean;
+    readonly forwardTab: boolean;
+    readonly backTab: boolean;
     readonly onArrow: (event: NativeSyntheticEvent<{ key: string }>) => void;
     readonly onTab: (event: NativeSyntheticEvent<{ shift: boolean }>) => void;
     readonly escape: boolean;
@@ -572,6 +574,12 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onReturn?: (() => void) | undefined;
     readonly back: boolean;
     readonly onBack?: (() => void) | undefined;
+    readonly down: boolean;
+    readonly onDown?: (() => void) | undefined;
+    readonly undo: boolean;
+    readonly onUndo: (event: NativeSyntheticEvent<{ redo: boolean }>) => void;
+    readonly palette: boolean;
+    readonly onPalette?: (() => void) | undefined;
   }
 >('UnwiredArrowKeys');
 
@@ -579,7 +587,9 @@ const NativeArrowKeys = requireNativeComponent<
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
 // taken ahead of a text field among the children, which would otherwise move its caret or type a
 // tab. While `onReturn` is given, this view also takes Return for its visible picker, and while
-// `onBack` is given, Command-[.
+// `onBack` is given, Command-[. While `down`, Down Arrow from the text field's last line, and
+// while `onUndo` is given, Command-Z and Shift-Command-Z, as `redo`. While `onPalette` is given,
+// Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -588,6 +598,10 @@ export function ArrowKeys({
   onEscape,
   onReturn,
   onBack,
+  down = false,
+  onDown,
+  onUndo,
+  onPalette,
   contentStyle,
   children,
   ...props
@@ -596,8 +610,13 @@ export function ArrowKeys({
   readonly onArrow?: (key: string) => void;
   readonly onReturn?: () => void;
   readonly onBack?: () => void;
+  readonly down?: boolean;
+  readonly onDown?: () => void;
+  readonly onUndo?: (redo: boolean) => void;
+  readonly onPalette?: () => void;
   readonly contentStyle?: ViewProps['style'];
-  readonly tabs?: boolean;
+  // Both Tab and Shift-Tab, or only one of them.
+  readonly tabs?: boolean | 'forward' | 'back';
   readonly onTab?: (shift: boolean) => void;
   readonly onEscape?: (() => void) | undefined;
 }) {
@@ -605,12 +624,22 @@ export function ArrowKeys({
     <NativeArrowKeys
       {...props}
       enabled={enabled}
-      tabs={tabs && onTab !== undefined}
+      tabs={tabs === true && onTab !== undefined}
+      forwardTab={tabs === 'forward' && onTab !== undefined}
+      backTab={tabs === 'back' && onTab !== undefined}
       escape={onEscape !== undefined}
       handlesReturn={onReturn !== undefined}
       onReturn={onReturn}
       back={onBack !== undefined}
       onBack={onBack}
+      down={down && onDown !== undefined}
+      onDown={onDown}
+      undo={onUndo !== undefined}
+      palette={onPalette !== undefined}
+      onPalette={onPalette}
+      onUndo={({ nativeEvent }) => {
+        onUndo?.(nativeEvent.redo);
+      }}
       onArrow={({ nativeEvent }) => {
         onArrow?.(nativeEvent.key);
       }}
@@ -1261,12 +1290,15 @@ export function OnDeviceMarker({
   );
 }
 
+// fallow-ignore-start code-duplication -- The Mac's design.tsx announces outcomes the same way: the apps share no UI package.
 // VoiceOver hears an assistance outcome once when it appears, since iOS and macOS ignore live
 // regions and the alert role: a ready result after current speech, a failure at once. React
-// Native macOS treats any queue option as low priority, so only the plain call interrupts.
+// Native macOS treats any queue option as low priority, so only the plain call interrupts. A new
+// `occasion` repeats the same words.
 export function useOutcomeAnnouncement(
   words: string | undefined,
   queue: boolean,
+  occasion?: unknown,
 ) {
   useEffect(() => {
     if (words !== undefined) {
@@ -1278,7 +1310,8 @@ export function useOutcomeAnnouncement(
         AccessibilityInfo.announceForAccessibility(words);
       }
     }
-  }, [words, queue]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new occasion speaks again.
+  }, [words, queue, occasion]);
 }
 
 // Alert-role text that VoiceOver hears at once when it appears or its words change.
@@ -1298,3 +1331,4 @@ export function AnnouncedAlert({
     </Text>
   );
 }
+// fallow-ignore-end code-duplication

@@ -40,7 +40,9 @@ info['UnwiredErrorReportingChannel'] = reporting_channel
 # The Cloud Pub/Sub topic Gmail watches publish to; without one no push route is registered.
 info.delete('UnwiredGmailTopic')
 info['UnwiredGmailTopic'] = ENV['UNWIRED_GMAIL_PUBSUB_TOPIC'] unless ENV.fetch('UNWIRED_GMAIL_PUBSUB_TOPIC', '').empty?
-info['CFBundleURLTypes'] = client_id.empty? ? [] : [{ 'CFBundleURLSchemes' => [client_id.split('.').reverse.join('.')] }]
+# mailto: links start a New Message (AppDelegate.mm); the Google scheme returns sign-in callbacks.
+info['CFBundleURLTypes'] = [{ 'CFBundleURLName' => 'Email Address', 'CFBundleURLSchemes' => ['mailto'] }] +
+  (client_id.empty? ? [] : [{ 'CFBundleURLSchemes' => [client_id.split('.').reverse.join('.')] }])
 Xcodeproj::Plist.write_to_path(info, 'UnwiredMail/Info.generated.plist')
 info['UnwiredMockScenario'] = scenario if scenario
 Xcodeproj::Plist.write_to_path(info, 'UnwiredMail/Info.testing.plist')

@@ -26,6 +26,7 @@ import type {
   NativeDraftSync,
   Pulled,
 } from './draft-sync.ts';
+import type { History } from './editor-history.ts';
 import type {
   MailboxConnection,
   RegistrationSnapshot,
@@ -33,6 +34,7 @@ import type {
 import type { Registration } from './registration.ts';
 import type {
   Asset,
+  Block,
   BlockKind,
   Edit,
   Selection,
@@ -80,6 +82,7 @@ import {
   emptyDocument,
   clip,
   displayOf,
+  imageCharacter,
   insertImage,
   marksAt,
   canonicalDocument,
@@ -344,6 +347,63 @@ export function addRecipients(
     draft: withEntry(withAdded, field, kept),
     text: kept,
     ...(shown === undefined ? {} : { notice: shown }),
+  };
+}
+
+const percentDecoded = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+};
+
+const lineParagraph = (line: string): Block => ({
+  kind: 'paragraph',
+  spans: line === '' ? [] : [{ text: line }],
+});
+
+// `draft` holding a `mailto:` link's (RFC 6068) recipients, subject and body, or undefined when
+// `link` is no mailto link. Only to, cc, bcc, subject and body are read: other fields, such as
+// from or in-reply-to, would choose the sender or the answered message. A value that does not
+// decode is left out, and recipients are added as typed ones are: invalid text stays in its field.
+export function withMailLink(draft: Draft, link: string): Draft | undefined {
+  // Positional captures: Hermes leaves `groups` unset on some named-group results.
+  const [, path, query = ''] =
+    /^mailto:(?<path>[^?#]*)(?:\?(?<query>[^#]*))?/iu.exec(link) ?? [];
+  if (path === undefined) {
+    return undefined;
+  }
+  // Each path address decodes on its own, so one that does not decode leaves out only itself.
+  const addresses = path.split(',').map((address) => `to=${address}`);
+  const fields = [...addresses, ...query.split('&')].flatMap((field) => {
+    const [name = '', ...value] = field.split('=');
+    const key = percentDecoded(name)?.toLowerCase();
+    const text = percentDecoded(value.join('='));
+    return key === undefined || text === undefined ? [] : [{ key, text }];
+  });
+  const valuesOf = (key: string) =>
+    fields.filter((field) => field.key === key).map(({ text }) => text);
+  let filled = draft;
+  for (const field of ['to', 'cc', 'bcc'] as const) {
+    const text = valuesOf(field).join(', ');
+    filled = addRecipients(filled, { field, text, all: true }).draft;
+  }
+  const [subject = draft.subject] = valuesOf('subject');
+  filled = {
+    ...filled,
+    subject: subject.replaceAll(/[\r\n\u2028\u2029]+/gu, ' '),
+  };
+  const [body] = valuesOf('body');
+  if (body === undefined) {
+    return filled;
+  }
+  const [first = '', ...rest] = body
+    .replaceAll(imageCharacter, '')
+    .split(/\r\n|[\r\n]/u);
+  return {
+    ...filled,
+    body: [lineParagraph(first), ...rest.map(lineParagraph)],
   };
 }
 
@@ -820,6 +880,92 @@ export const keepSignature = (draft: Draft): Draft =>
   draft.signatureEdit === 'unedited'
     ? draft
     : { ...draft, signatureEdit: 'kept' };
+
+// Whether `draft` would hold its identity's signature had it read: it has none, and the person
+// neither deleted one nor kept one here. A Draft saved before the record counts too.
+const awaitsSignature = (draft: Draft) =>
+  draft.signature === undefined &&
+  (draft.signatureEdit === undefined || draft.signatureEdit === 'unedited');
+
+// Whether Try Again would add `draft`'s identity signature: it awaits one, or From just changed to
+// `offered` and the Draft has none, even after its own was deleted, unless the person kept it so.
+export const wantsSignature = (draft: Draft, offered: string | undefined) =>
+  awaitsSignature(draft) ||
+  (offered === draft.connection &&
+    draft.signature === undefined &&
+    draft.signatureEdit !== 'kept');
+
+// What a composer's signature area shows for `draft` from `identity`: the banner choice after a
+// From change to `offered`, whether the signature could not be read, and whether anything shows.
+export const signatureArea = (
+  draft: Draft,
+  identity: MailboxConnection | undefined,
+  offered: string | undefined,
+) => {
+  const choice =
+    offered === draft.connection && identity !== undefined
+      ? signatureChoice(draft, identity)
+      : undefined;
+  const unread =
+    identity?.signatureUnreadable === true && wantsSignature(draft, offered);
+  return {
+    choice,
+    unread,
+    shown: draft.signature !== undefined || choice !== undefined || unread,
+  };
+};
+
+// The connection whose banner the From change to `mailbox` that made `draft` raises: its signature
+// choice, or the warning when that signature cannot be read and the Draft has none.
+export const signatureOffer = (
+  draft: Draft,
+  mailbox: Pick<MailboxConnection, 'id' | 'signature' | 'signatureUnreadable'>,
+) =>
+  signatureChoice(draft, mailbox) !== undefined ||
+  (mailbox.signatureUnreadable === true && draft.signature === undefined)
+    ? mailbox.id
+    : undefined;
+
+// The signature banner each Draft in an editor's history shows: the connection a From change offered
+// its signature for, from `opening` on.
+export const signatureOffers = (opening: Draft) => {
+  const offers = new WeakMap<Draft, string | undefined>([[opening, undefined]]);
+  // `to`, remade from `from`, shows the same banner.
+  const carry = (from: Draft | undefined, to: Draft) => {
+    if (from !== undefined && !offers.has(to) && offers.has(from)) {
+      offers.set(to, offers.get(from));
+    }
+    return to;
+  };
+  return {
+    has: (draft: Draft) => offers.has(draft),
+    get: (draft: Draft) => offers.get(draft),
+    set: (draft: Draft, offer: string | undefined) => {
+      offers.set(draft, offer);
+    },
+    carry,
+    // Carries the banners from `previous` into `next`. A history remade in place, by a rebind or an
+    // import, has only new Drafts, each where the one it remade stood, and keeps their banners. A
+    // full history that records a step keeps its length but holds Drafts it already had. An edit's
+    // Draft keeps the banner of the one it followed.
+    follow: (previous: History<Draft>, next: History<Draft>) => {
+      const { past, present, future } = next;
+      if (
+        past.length === previous.past.length &&
+        future.length === previous.future.length &&
+        ![...past, ...future].some((each) => offers.has(each))
+      ) {
+        for (const [index, each] of past.entries()) {
+          carry(previous.past[index], each);
+        }
+        for (const [index, each] of future.entries()) {
+          carry(previous.future[index], each);
+        }
+      }
+      carry(previous.present, present);
+    },
+  };
+};
 
 // The provider thread a reply joins: only while it sends from the mailbox that received the
 // message, as a thread belongs to that mailbox. From any other sender, or for IMAP, which has no

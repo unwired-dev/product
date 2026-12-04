@@ -2112,12 +2112,39 @@ final class InboxTests: XCTestCase {
       app.buttons["Use Recovery Key Instead"].tap()
     }
     XCTAssertTrue(app.staticTexts["Use your Recovery Key"].waitForExistence(timeout: 5))
+    let entry = app.textFields["Recovery Key"]
     if UIDevice.current.userInterfaceIdiom == .pad {
-      app.staticTexts["Use your Recovery Key"].firstMatch.swipeUp()
-      attachScreen("Recovery Key step", of: app, to: self)
+      // Focusing the field scrolls it and Unlock above the software keyboard, with or without a
+      // rejected key's alert between them (#2743).
+      let unlock = app.buttons["Unlock with Recovery Key"]
+      let aboveKeyboard = { (name: String) in
+        self.focus(entry) { self.hasFocus(entry) }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let clear = NSPredicate { _, _ in unlock.frame.maxY <= self.keyboardTop(app) }
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 5)
+        XCTAssertLessThanOrEqual(entry.frame.maxY, self.keyboardTop(app))
+        XCTAssertLessThanOrEqual(unlock.frame.maxY, self.keyboardTop(app))
+        XCTAssertTrue(unlock.isHittable)
+        attachScreen(name, of: app, to: self)
+      }
+      aboveKeyboard("Recovery Key step above the keyboard")
+      // A key with one changed character unlocks nothing.
+      type("100G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFG", into: entry)
+      entry.typeText("\n")
+      unlock.tap()
+      XCTAssertTrue(
+        text("does not unlock this Unwired account", in: app).waitForExistence(timeout: 15))
+      aboveKeyboard("Rejected Recovery Key above the keyboard")
+      // The tap can leave the cursor inside the rejected key.
+      app.typeKey("a", modifierFlags: .command)
+      entry.typeText(XCUIKeyboardKey.delete.rawValue)
+      waitUntil {
+        let value = entry.value as? String ?? ""
+        return value.isEmpty || value == entry.placeholderValue
+      }
     }
     // The synthetic account's written Recovery Key, typed as the person would.
-    let entry = app.textFields["Recovery Key"]
     enter("000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFG", into: entry, in: app)
     app.buttons["Unlock with Recovery Key"].tap()
     XCTAssertTrue(app.staticTexts["Sync is on"].waitForExistence(timeout: 15))
@@ -4126,7 +4153,8 @@ final class InboxTests: XCTestCase {
     let settings = app.buttons[settingsExit]
     XCTAssertTrue(settings.waitForExistence(timeout: 10))
     try audit(app, "Settings")
-    openPalette(app, header: app.staticTexts["Settings"].firstMatch)
+    // #3484: Command-K opens Settings' own palette, not the Inbox's beneath it.
+    app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
     submit("Inbox", into: query, in: app)
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
@@ -4160,8 +4188,8 @@ final class InboxTests: XCTestCase {
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
     // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette. #3209: the command
     // rows are system buttons too: a scroll of the list that starts on one runs nothing, and a tap
-    // on Move to… opens the picker.
-    openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
+    // on Move to… opens the picker. #3484: Command-K opens the palette with no field focused.
+    app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
     let palette = app.descendants(matching: .any).matching(identifier: "command-palette").firstMatch
     let move = palette.buttons["Move to…"]
@@ -4201,6 +4229,12 @@ final class InboxTests: XCTestCase {
       app.buttons["Collapse"].tap()
       XCTAssertTrue(app.buttons["Expand"].waitForExistence(timeout: 10))
     }
+    focus(subject) { self.hasFocus(subject) }
+    // #3484: Command-K opens the palette from the focused Subject too, iPhone's over its sheet.
+    app.typeKey("k", modifierFlags: .command)
+    waitForFocus(query)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     focus(subject) { self.hasFocus(subject) }
     app.typeKey(.rightArrow, modifierFlags: .command)
     press(" by keyboard", in: app)

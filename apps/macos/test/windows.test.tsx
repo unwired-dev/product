@@ -1,6 +1,9 @@
 import { ok } from 'node:assert/strict';
 
-import type { MailboxConnection } from '@private-email/mail-core/registration';
+import type {
+  MailboxConnection,
+  Registration,
+} from '@private-email/mail-core/registration';
 import type { ComponentProps, ReactNode } from 'react';
 import type { AppStateStatus, TurboModule } from 'react-native';
 
@@ -8,6 +11,7 @@ import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
 import {
   createDrafts,
   draftOf,
+  draftsOf,
   ownerOf,
 } from '@private-email/mail-core/drafts';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -47,6 +51,8 @@ import {
   within,
   waitFor,
 } from '@testing-library/react-native';
+import * as Predicate from 'effect/Predicate';
+import * as Struct from 'effect/Struct';
 import {
   AccessibilityInfo,
   Alert,
@@ -56,6 +62,7 @@ import {
   ScrollView,
   Settings,
   StyleSheet,
+  TextInput,
   TurboModuleRegistry,
   View,
 } from 'react-native';
@@ -64,6 +71,7 @@ import type { mailboxes } from '../src/private-storage.ts';
 import type { usePalette } from '../src/theme.ts';
 
 import { BlockedSendersContext } from '../src/blocked-senders.tsx';
+import { MailboxesContext } from '../src/mailbox-list.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { InboxPreferencesContext } from '../src/preview-lines.tsx';
@@ -168,6 +176,45 @@ const commandModule = (menu: TurboModule) => {
     .mockImplementation((name) =>
       name === 'UnwiredCommands' ? menu : get(name),
     );
+};
+
+// The native menu boundary of a window AppKit opened for `link`, which it hands over once; the
+// result reads the link AppKit still holds.
+const mailLinkModule = (link: string) => {
+  let kept: string | null = link;
+  const host: TurboModule &
+    Readonly<{
+      addListener: () => void;
+      removeListeners: () => void;
+      setWindowProfile: () => void;
+      guardClose: () => void;
+      setComposerIndents: () => void;
+      forgetComposerTyping: () => void;
+      showComposerSelection: () => void;
+      takeMailLink: () => Promise<string | null>;
+    }> = {
+    addListener: () => undefined,
+    removeListeners: () => undefined,
+    setWindowProfile: () => undefined,
+    // The New Message composer reports its close guard, indents and typing marks.
+    guardClose: () => undefined,
+    setComposerIndents: () => undefined,
+    forgetComposerTyping: () => undefined,
+    showComposerSelection: () => undefined,
+    takeMailLink: async () => {
+      const taken = kept;
+      kept = null;
+      return taken;
+    },
+  };
+  commandModule(host);
+  return () => kept;
+};
+
+// The Product Account signed in to `store`, if any.
+const signedInAccount = (store: Registration) => {
+  const { snapshot } = store.getSnapshot();
+  return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
 };
 
 // Opens a window's Profile Switcher and chooses a Profile Menu item, as a click would.
@@ -1707,6 +1754,63 @@ describe('mac window selection with the shared mock mailbox', () => {
       nativeEvent: { collapsed: false },
     });
     expect(app.getByRole('button', { name: 'Hide Sidebar' })).toBeVisible();
+  });
+
+  it('shows All Inboxes and focuses the search field from the menu bar, in its own window only', async () => {
+    expect.hasAssertions();
+    const app = await render(
+      <Windows
+        first
+        second
+      />,
+    );
+    const first = within(await app.findByTestId('inbox-window-first'));
+    const second = within(await app.findByTestId('inbox-window-second'));
+    const choose = async (event: 'allInboxes' | 'search', window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit(event, { window: `inbox-window-${window}` });
+        await Promise.resolve();
+      });
+    };
+    const allInboxes = (window: typeof first) =>
+      window.getByRole('button', { name: 'All Inboxes' });
+    await fireEvent.press(
+      await first.findByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    await fireEvent.press(
+      await second.findByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    expect(allInboxes(first)).not.toBeSelected();
+    // View › All Inboxes, Command-1, selects it in the window it was chosen in, as its row does.
+    await choose('allInboxes', 'first');
+    expect(allInboxes(first)).toBeSelected();
+    expect(allInboxes(second)).not.toBeSelected();
+    // Edit › Search, Command-F, focuses that window's search field, told apart by its query.
+    await fireEvent.changeText(
+      first.getByLabelText('Search senders and subjects'),
+      'first',
+    );
+    await fireEvent.changeText(
+      second.getByLabelText('Search senders and subjects'),
+      'second',
+    );
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    // The queries of the search fields given focus.
+    const focused = () =>
+      focus.mock.contexts
+        .filter(
+          (input: TextInput) =>
+            input.props.accessibilityLabel === 'Search senders and subjects',
+        )
+        .map((input: TextInput) => input.props.value);
+    try {
+      await choose('search', 'other');
+      expect(focused()).toStrictEqual([]);
+      await choose('search', 'second');
+      expect(focused()).toStrictEqual(['second']);
+    } finally {
+      focus.mockRestore();
+    }
   });
 
   it('shows saved search matches with the default row preview and result count', async () => {
@@ -3761,6 +3865,82 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('opens Move to…’s folder choice for the open message when View’s hidden Move to… is chosen in its window', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const travel = gmail.createLabel('Travel');
+    const id = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    const { registration } = await connectedRegistration();
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const choose = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window,
+          command: 'move',
+        });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      const row = await window.findByRole('button', { name: oliver });
+      // With no open message the reader offers no Move to…, so the palette stays closed.
+      await choose('inbox-window-first');
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+      expect(window.queryByPlaceholderText('Type a command')).toBeNull();
+      await fireEvent.press(row);
+      await window.findByRole('button', { name: 'Folders' });
+      // Another window's choice opens nothing here.
+      await choose('inbox-window-other');
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+      await choose('inbox-window-first');
+      const palette = within(window.getByTestId('command-palette'));
+      expect(window.getByPlaceholderText('Choose a folder')).toBeVisible();
+      expect(palette.getByText('Saturday, by the river?')).toBeOnTheScreen();
+      await act(async () => {
+        await fireEvent.press(palette.getByRole('button', { name: 'Travel' }));
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(id)).not.toContain('INBOX');
+      });
+      expect(gmail.labelsOf(id)).toContain(travel);
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+    }
+  });
+
   it('zooms the open message alone from More and the View menu, and drops it with the message', async () => {
     expect.hasAssertions();
     // The stored Message zoom is 100% until Use … for All Messages keeps another.
@@ -4680,6 +4860,271 @@ describe('mac windows of different Mail Profiles', () => {
       prompt.mockRestore();
       read.mockRestore();
       replaced.restore();
+    }
+  });
+
+  // The saved registration with the `id` connection saved without SMTP, as a receive-only one.
+  const withoutSmtp = (saved: unknown, id: string) =>
+    Predicate.hasProperty(saved, 'mailboxes') && Array.isArray(saved.mailboxes)
+      ? {
+          ...saved,
+          mailboxes: saved.mailboxes.map(
+            (mailbox: Readonly<{ id: string; smtp?: unknown }>) =>
+              mailbox.id === id ? Struct.omit(mailbox, ['smtp']) : mailbox,
+          ),
+        }
+      : saved;
+
+  it('starts a Draft from a mailto link in a new window of the Startup Profile (#3438)', async () => {
+    expect.hasAssertions();
+    const {
+      vault,
+      work,
+      imap,
+      registration: previous,
+    } = await createTwoProfileRegistration();
+    await previous.connectImap({
+      address: 'imap@example.invalid',
+      host: 'imap.example.invalid',
+      port: 993,
+      username: 'imap',
+      password: imap.password,
+      smtp: {
+        host: 'smtp.example.invalid',
+        port: 465,
+        security: 'tls',
+        username: 'imap',
+      },
+    });
+    const receiveOnly = mailboxesOf(previous.getSnapshot().snapshot).find(
+      ({ address }) => address === 'imap@example.invalid',
+    )?.id;
+    ok(receiveOnly !== undefined);
+    await previous.moveMailbox(receiveOnly, work);
+    // The Work Profile's IMAP connection was saved without SMTP, so it only receives.
+    const store = createRegistration({
+      ...vault,
+      registration: async () =>
+        withoutSmtp(await vault.registration(), receiveOnly),
+    });
+    await store.restore();
+    const { snapshot } = store.getSnapshot();
+    ok(snapshot.kind !== 'signed-out');
+    const owner = snapshot.productAccountId;
+    const backend = createSyntheticDrafts(() => owner).native;
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold Drafts loading while an Inbox is selected.
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const drafts = createDrafts(
+      {
+        ...backend,
+        openDrafts: async () => {
+          await hold;
+          return backend.openDrafts();
+        },
+      },
+      store,
+    );
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      drafts: typeof drafts;
+    }>('../src/registration.ts');
+    jest.replaceProperty(registrationModule, 'registration', store);
+    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    // The Work Profile's window lists the receive-only connection.
+    const list = singleMailbox(
+      createInboxStore(createSyntheticGmail().native),
+      receiveOnly,
+    );
+    let listed = list.getSnapshot();
+    let shown = listed.map((each) => ({ ...each, profile: work }));
+    showMailboxes({
+      ...list,
+      getSnapshot: () => {
+        const next = list.getSnapshot();
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- A stable snapshot until the Inbox changes.
+        if (next !== listed) {
+          listed = next;
+          shown = next.map((each) => ({ ...each, profile: work }));
+        }
+        return shown;
+      },
+    });
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
+      Promise.resolve({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Startup Profile is saved.
+        value: key === `startup-profile:${owner}` ? work : null,
+      }),
+    );
+    mailLinkModule(
+      'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon',
+    );
+    try {
+      const app = await render(
+        <RegisteredWindow
+          windowId="link"
+          mailLink
+        />,
+      );
+      // Selecting the receive-only Inbox while Drafts load does not keep the link waiting.
+      await fireEvent.press(
+        await app.findByRole('button', { name: `Inbox. In ${receiveOnly}` }),
+      );
+      await act(async () => {
+        release();
+        await drafts.load();
+      });
+      // The Startup Profile's Default Sending Identity sends it, changeable in From.
+      await expect(
+        app.findByRole('button', { name: 'Send from other@example.invalid' }),
+      ).resolves.toBeEnabled();
+      expect(app.getByLabelText('Profile, Work')).toBeVisible();
+      await act(async () => {
+        await drafts.save();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        {
+          from: 'other@example.invalid',
+          to: [{ address: 'maya@example.com' }],
+          cc: [{ address: 'ana@example.com' }],
+          bcc: [],
+          subject: 'Garden plan',
+          body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
+        },
+      ]);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      // The shared store keeps the last choices it read; read the device's again.
+      await act(async () => {
+        await profileChoices.load(owner);
+      });
+    }
+  });
+
+  type Leave = (
+    app: Awaited<ReturnType<typeof render>>,
+    store: Registration,
+    recoveryKey: string | undefined,
+  ) => Promise<void>;
+  // Another Product Account signs in, or the window shows another Profile, before Drafts load.
+  const signOut: Leave = async (app, store, recoveryKey) => {
+    await act(async () => {
+      await store.signOut();
+      await store.register('apple');
+      await store.addMailbox();
+      ok(recoveryKey !== undefined);
+      await store.confirmRecoveryKey(recoveryKey.slice(-4));
+    });
+    await fireEvent.press(
+      await app.findByRole('button', { name: 'Open Inbox' }),
+    );
+  };
+
+  const chooseAnother: Leave = async (app) => {
+    await chooseProfile(app.getByLabelText('Profile, Work'), 'Primary Profile');
+  };
+
+  it.each([
+    ['its Product Account signs out', signOut],
+    ['another Profile is chosen in its window', chooseAnother],
+  ])('drops a waiting mailto link when %s (#3438)', async (_, leave) => {
+    expect.hasAssertions();
+    const {
+      vault,
+      work,
+      device,
+      registration: previous,
+    } = await createTwoProfileRegistration();
+    // A cold launch: the window opens before the registration restores.
+    const store = createRegistration({
+      ...vault,
+      registration: () => vault.registration(),
+    });
+    const { snapshot } = previous.getSnapshot();
+    ok(snapshot.kind !== 'signed-out');
+    const owner = snapshot.productAccountId;
+    const backend = createSyntheticDrafts(() => signedInAccount(store)).native;
+    // Drafts load only after the next Product Account signs in, so the link waits until then.
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold Drafts loading until the next sign-in.
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const drafts = createDrafts(
+      {
+        ...backend,
+        openDrafts: async () => {
+          await hold;
+          return backend.openDrafts();
+        },
+      },
+      store,
+    );
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      drafts: typeof drafts;
+    }>('../src/registration.ts');
+    jest.replaceProperty(registrationModule, 'registration', store);
+    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    const list = singleMailbox(inbox, alex);
+    showMailboxes(list);
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
+      Promise.resolve({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Startup Profile is saved.
+        value: key === `startup-profile:${owner}` ? work : null,
+      }),
+    );
+    const held = mailLinkModule(
+      'mailto:maya@example.com?subject=Garden%20plan',
+    );
+    try {
+      // The account page that signing in shows lists every Profile's mailboxes.
+      const app = await render(
+        <MailboxesContext value={list}>
+          <RegisteredWindow
+            windowId="link"
+            mailLink
+          />
+        </MailboxesContext>,
+      );
+      await act(async () => {
+        await store.restore();
+      });
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      await leave(app, store, device.productSync.vault?.recoveryKey);
+      // AppKit no longer holds the dropped link either.
+      expect(held()).toBeNull();
+      await act(async () => {
+        release();
+        await drafts.load();
+      });
+      // The window still starts its New Message, without the link's fields.
+      await expect(
+        app.findByRole('button', { name: /^Send from /u }),
+      ).resolves.toBeEnabled();
+      await act(async () => {
+        await drafts.save();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        { to: [], subject: '' },
+      ]);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      // The shared store keeps the last choices it read; read the device's again.
+      await act(async () => {
+        await profileChoices.load(owner);
+      });
     }
   });
 

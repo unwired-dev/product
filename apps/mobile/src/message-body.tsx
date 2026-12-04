@@ -36,6 +36,7 @@ import {
   accessibilityAddTraits,
   accessibilityHint,
   accessibilityIdentifier,
+  accessibilityLabel as spokenLabel,
   accessibilityRemoveTraits,
   background,
   buttonStyle,
@@ -572,7 +573,8 @@ function RichDocument({
     }
     let active = true;
     let measurement = 0;
-    const shown = live.current;
+    // The view this render shows, even when the effect runs after a resize replaced it.
+    const shown = layout;
     const request = () => {
       if (live.current !== shown) {
         return;
@@ -614,7 +616,7 @@ function RichDocument({
       near.current = undefined;
       unsubscribe();
     };
-  }, [viewport, height, positions, rich, onNear]);
+  }, [viewport, height, positions, rich, onNear, layout]);
   // Wider content, such as unwrappable text, scrolls sideways inside the view.
   const wide = width !== undefined && contentWidth > width;
   const choose = ({ url, navigationType }: ShouldStartLoadRequest) => {
@@ -1329,11 +1331,14 @@ export function BodyUnavailable({
 // A Schedule Banner's button: the frame's 28pt capsule inside a 44pt touch target, at 1.15 on iPad.
 export function BannerButton({
   label,
+  accessibilityLabel,
   disabled = false,
   widen = 0,
   onPress,
 }: {
   readonly label: string;
+  // What VoiceOver says in place of the label.
+  readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
   // Extra points on each side of the label.
   readonly widen?: number;
@@ -1346,7 +1351,13 @@ export function BannerButton({
       <Button
         onPress={onPress}
         // The plain style dims a disabled button.
-        modifiers={[buttonStyle('plain'), swiftDisabled(disabled)]}>
+        modifiers={[
+          buttonStyle('plain'),
+          swiftDisabled(disabled),
+          ...(accessibilityLabel === undefined
+            ? []
+            : [spokenLabel(accessibilityLabel)]),
+        ]}>
         <SwiftUIText
           modifiers={[
             ipad

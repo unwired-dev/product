@@ -58,15 +58,15 @@ export const markersOf = (lines: readonly Line[]) => {
 
 const darkSurface = luminanceOf(channelsOf(palette.dark.surfaceContent));
 
-// An authored text color as Dark shows it on `surface/content`; near-black explicitly uses
-// text/primary, including inside a quote with secondary ink. Below 4.5:1 it lightens toward white
-// a tenth at a time.
+// An authored text color as Dark shows it on `surface/content`; near-black and anything but
+// #rrggbb explicitly use text/primary, including inside a quote with secondary ink. Below 4.5:1 it
+// lightens toward white a tenth at a time; white always passes.
 const darkTextColor = (color: string) => {
   const channels = channelsOf(color);
-  if (luminanceOf(channels) < 0.02) {
+  if (!/^#[\da-f]{6}$/iu.test(color) || luminanceOf(channels) < 0.02) {
     return palette.dark.textPrimary;
   }
-  for (let tenths = 0; ; tenths += 1) {
+  for (let tenths = 0; tenths < 10; tenths += 1) {
     const shown = channels.map((channel) =>
       Math.round(channel + ((255 - channel) * tenths) / 10),
     );
@@ -74,6 +74,7 @@ const darkTextColor = (color: string) => {
       return `#${shown.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
     }
   }
+  return '#ffffff';
 };
 
 // CSS generic families show in the matching system design.
