@@ -28,6 +28,7 @@ import {
   composerStyles,
   fieldSlop,
   layoutStyles,
+  padTemplateSections,
   Recipients,
   WritingTools,
 } from './composer.tsx';
@@ -303,6 +304,11 @@ export function PadFormatBar({
       },
     },
   ];
+  const templateSections = padTemplateSections(
+    templates.heading,
+    templateItems(templates, page),
+    templates.save,
+  );
   const assets = assetPickers.map(([label, from, inline, icon]) => ({
     key: label,
     title: t(label),
@@ -311,9 +317,6 @@ export function PadFormatBar({
       onAdd(from, inline);
     },
   }));
-  const templateSections = templates.padSections(
-    templateItems(templates, page),
-  );
   return (
     <FormatBar
       active={page.marks}

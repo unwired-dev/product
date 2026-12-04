@@ -5,7 +5,10 @@ import type {
   SlashTool,
   TextTool,
 } from '@private-email/mail-core/assistance';
-import type { MenuItem } from '@private-email/mail-core/context-menu';
+import type {
+  MenuItem,
+  MenuSection,
+} from '@private-email/mail-core/context-menu';
 import type {
   AssetPreview,
   BodyRecipientQuery,
@@ -3253,18 +3256,23 @@ export function useTemplateItems({
   return {
     // The templates' section title when they could not be read.
     unavailable,
+    // iPad's section title, which otherwise says Insert Template.
+    heading: unavailable ?? t('drafts.templates.insert'),
     templates: items,
     save: saveItem,
-    // iPad's menu: the templates, or with none New Template from This Message…, under Insert
-    // Template or Templates unavailable; `shown` are the template rows as the composer offers them.
-    padSections: (shown: readonly MenuItem[] = items) => {
-      const title = unavailable ?? t('drafts.templates.insert');
-      return shown.length === 0
-        ? [{ title, items: [saveItem] }]
-        : [{ title, items: shown }, { items: [saveItem] }];
-    },
   };
 }
+
+// iPad's Templates menu: the template `rows`, or with none New Template from This Message… alone,
+// under the `heading` title.
+export const padTemplateSections = (
+  heading: string,
+  rows: readonly MenuItem[],
+  save: MenuItem,
+): MenuSection[] =>
+  rows.length === 0
+    ? [{ title: heading, items: [save] }]
+    : [{ title: heading, items: rows }, { items: [save] }];
 
 // The Link Editor and Generate a Draft's prompt, kept above the composer's layouts so an open one
 // outlives a resize between them. On iPhone the Link Editor's sheet opens from the Format panel,
@@ -6221,7 +6229,11 @@ function Editor({
       void choose(from, inline);
     },
   }));
-  const templateSections = templates.padSections();
+  const templateSections = padTemplateSections(
+    templates.heading,
+    templates.templates,
+    templates.save,
+  );
   const formatBar = (
     <FormatBar
       active={active}
