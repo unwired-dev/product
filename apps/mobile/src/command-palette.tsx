@@ -357,26 +357,40 @@ function shower<T>(shown: Set<T>) {
 // sheet's while one of the `sheets` shows over the window, else beneath the latest of the
 // `inputs`. A palette shown later in the window's key scope takes the key first.
 function useCommandKey(
-  open: (from?: Anchor, sheet?: boolean) => void,
+  {
+    open,
+    opened,
+  }: {
+    readonly open: (from?: Anchor, sheet?: boolean) => void;
+    readonly opened: unknown;
+  },
   sheets: { readonly current: number },
   inputs: ReadonlySet<(open: (from?: Anchor) => void) => void>,
 ) {
   const keys = use(KeyScope);
   const key = useRef<() => void>(undefined);
-  // The latest `open`, which a measurement arriving late reaches: it opens nothing once a tap or
-  // another press has opened the palette, keeping the query typed since.
-  const current = useRef(open);
+  // A measurement opens the palette only if nothing has pressed, opened or closed it since: a late
+  // one would otherwise reopen it over the query typed since, or after it was closed.
+  const changes = useRef(0);
+  const seen = useRef(opened);
   useLayoutEffect(() => {
-    current.current = open;
+    if (seen.current !== opened) {
+      seen.current = opened;
+      changes.current += 1;
+    }
     key.current = () => {
       const place = [...inputs].at(-1);
       if (sheets.current > 0 || place === undefined) {
         open(undefined, sheets.current > 0);
-      } else {
-        place((from) => {
-          current.current(from);
-        });
+        return;
       }
+      changes.current += 1;
+      const press = changes.current;
+      place((from) => {
+        if (press === changes.current) {
+          open(from);
+        }
+      });
     };
   });
   useEffect(
@@ -474,7 +488,7 @@ export function CommandPaletteProvider({
     }),
     [registry, opened, anchor, inSheet, t, showSheet, showInput],
   );
-  const onPalette = useCommandKey(value.open, sheets, inputs);
+  const onPalette = useCommandKey(value, sheets, inputs);
   const palette =
     motion.shown && shown !== undefined ? (
       <Palette

@@ -953,60 +953,68 @@ describe('iPad reader', () => {
     },
   );
 
+  // Holds `measureInWindow` callbacks until `deliver` hands them the input's frame, as the native
+  // measurement returns later than the press that asked for it.
+  const holdMeasurements = () => {
+    const measured: Array<(x: number, y: number, width: number) => void> = [];
+    const measure = jest
+      .spyOn<
+        {
+          measureInWindow: (
+            done: (x: number, y: number, width: number) => void,
+          ) => void;
+        },
+        'measureInWindow'
+      >(View.prototype, 'measureInWindow')
+      .mockImplementation((done) => {
+        measured.push(done);
+      });
+    const deliver = async (pending: typeof measured) => {
+      await act(() => {
+        for (const done of pending) {
+          done(input.x, input.y, input.width);
+        }
+      });
+    };
+    return { measured, deliver, restore: () => measure.mockRestore() };
+  };
+
   // A Command-K measurement arriving after a second press or a tap has opened the palette opens
   // nothing more, keeping the query typed since.
   it.each([
     {
       next: 'Command-K',
-      // The first press's measurement opens the palette the query is typed into.
-      first: 1,
       act: async () => {
         await commandK(subject());
       },
+      // The second press's measurement opens the palette the query is typed into.
+      opening: [1],
     },
     {
       next: 'tap',
-      first: 0,
       act: async () => {
         await fireEvent.press(
           screen.getByRole('button', { name: 'Open Command Palette' }),
         );
       },
+      opening: [],
     },
   ])(
     'keeps the query when a Command-K measurement arrives late (next=$next)',
-    async ({ act: second, first }) => {
+    async ({ act: second, opening }) => {
       expect.hasAssertions();
-      const measured: Array<(x: number, y: number, width: number) => void> = [];
-      const measure = jest
-        .spyOn<
-          {
-            measureInWindow: (
-              done: (x: number, y: number, width: number) => void,
-            ) => void;
-          },
-          'measureInWindow'
-        >(View.prototype, 'measureInWindow')
-        .mockImplementation((done) => {
-          measured.push(done);
-        });
-      const deliver = async (pending: typeof measured) => {
-        await act(() => {
-          for (const done of pending) {
-            done(input.x, input.y, input.width);
-          }
-        });
-      };
+      const { measured, deliver, restore } = holdMeasurements();
       try {
         await replyFromReader(false);
         await commandK(subject());
         await second();
-        await deliver(measured.splice(0, first));
+        const pending = [...measured];
+        await deliver(pending.filter((_, index) => opening.includes(index)));
         await fireEvent.changeText(
           screen.getByLabelText('Type a command'),
           'Arch',
         );
-        await deliver(measured.splice(0));
+        await deliver(pending.filter((_, index) => !opening.includes(index)));
         expect(
           screen.getAllByTestId('command-palette', {
             includeHiddenElements: true,
@@ -1017,10 +1025,31 @@ describe('iPad reader', () => {
           'Arch',
         );
       } finally {
-        measure.mockRestore();
+        restore();
       }
     },
   );
+
+  it('leaves the palette closed when a Command-K measurement arrives after it closed', async () => {
+    expect.hasAssertions();
+    const { measured, deliver, restore } = holdMeasurements();
+    try {
+      await replyFromReader(false);
+      await commandK(subject());
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Open Command Palette' }),
+      );
+      await fireEvent.press(
+        within(screen.getByTestId('command-palette')).getByRole('button', {
+          name: 'Cancel',
+        }),
+      );
+      await deliver(measured);
+      expect(screen.queryByLabelText('Type a command')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
 
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();
