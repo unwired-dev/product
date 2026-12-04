@@ -157,7 +157,7 @@ registration store already offers these operations:
   and no other; an empty order resets them to the order they were added. A device
   that has only some of the Profile's connections places its own in the positions
   they held and renumbers the Profile's arranged connections without ties, so every
-  Trusted Device reads the same order
+  Trusted Device reads the arranged connections in the same order
   ([#2652](https://github.com/unwired-dev/product/issues/2652)). The snapshot
   lists each Profile's arranged connections first, then the rest in the order they
   were added, and gives a connection the Profile Color key it was given. Each
