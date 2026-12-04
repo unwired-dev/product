@@ -353,6 +353,41 @@ function shower<T>(shown: Set<T>) {
   };
 }
 
+// Command-K opens the palette as the visible command input or the header swipe does: the
+// sheet's while one of the `sheets` shows over the window, else beneath the latest of the
+// `inputs`. A palette shown later in the window's key scope takes the key first.
+function useCommandKey(
+  open: (from?: Anchor, sheet?: boolean) => void,
+  sheets: { readonly current: number },
+  inputs: ReadonlySet<(open: (from?: Anchor) => void) => void>,
+) {
+  const keys = use(KeyScope);
+  const key = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    key.current = () => {
+      const place = [...inputs].at(-1);
+      if (sheets.current > 0 || place === undefined) {
+        open(undefined, sheets.current > 0);
+      } else {
+        place(open);
+      }
+    };
+  });
+  useEffect(
+    () =>
+      keys === null
+        ? undefined
+        : shower(keys)(() => {
+            key.current?.();
+          }),
+    [keys],
+  );
+  return () => {
+    const latest = keys === null ? undefined : [...keys].at(-1);
+    (latest ?? key.current)?.();
+  };
+}
+
 // Mounts the palette over its children; every window or root layout has one.
 export function CommandPaletteProvider({
   children,
@@ -361,7 +396,6 @@ export function CommandPaletteProvider({
 }) {
   const registry = useMemo(() => createCommandRegistry(), []);
   const { t } = useLocalization();
-  const keys = use(KeyScope);
   const [opened, setOpened] = useState<readonly Command[]>();
   const [anchor, setAnchor] = useState<Anchor>();
   // The palette drops in from the top and fades away; it keeps the last commands while it leaves,
@@ -434,28 +468,7 @@ export function CommandPaletteProvider({
     }),
     [registry, opened, anchor, inSheet, t, showSheet, showInput],
   );
-  // Command-K opens the palette as the visible command input or the header swipe does: the
-  // sheet's while a sheet shows one over the window.
-  const key = useRef<() => void>(undefined);
-  useLayoutEffect(() => {
-    key.current = () => {
-      const place = [...inputs].at(-1);
-      if (sheets.current > 0 || place === undefined) {
-        value.open(undefined, sheets.current > 0);
-      } else {
-        place(value.open);
-      }
-    };
-  });
-  useEffect(
-    () =>
-      keys === null
-        ? undefined
-        : shower(keys)(() => {
-            key.current?.();
-          }),
-    [keys],
-  );
+  const onPalette = useCommandKey(value.open, sheets, inputs);
   const palette =
     motion.shown && shown !== undefined ? (
       <Palette
@@ -472,10 +485,7 @@ export function CommandPaletteProvider({
         <ArrowKeys
           style={styles.fill}
           contentStyle={styles.fill}
-          onPalette={() => {
-            const latest = keys === null ? undefined : [...keys].at(-1);
-            (latest ?? key.current)?.();
-          }}>
+          onPalette={onPalette}>
           {children}
           {inSheet ? null : palette}
         </ArrowKeys>
