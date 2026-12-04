@@ -4054,7 +4054,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     };
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
-      const row = await window.findByRole('button', { name: oliver });
+      const row = await window.findByRole('button', { name: gmailOliver });
       // With no open message the reader offers no Move to…, so the palette stays closed.
       await choose('inbox-window-first');
       expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
