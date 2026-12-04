@@ -370,7 +370,7 @@ all five scenarios passed on 4 December 2026:
   report or queued projection remained, and no capture was sent within 75
   seconds.
 - **Withdrawn in flight:** the receiver held captures. Withdrawing during a
-  retried forward cancelled the held request after 0.7 seconds, before its
+  retried forward cancelled the held request in under a second, before its
   10-second timeout, and sent a revoke. After relaunch,
   nothing remained on disk and no capture was sent. While the forward started
   at launch is pending, Settings shows the loading state and the switch is

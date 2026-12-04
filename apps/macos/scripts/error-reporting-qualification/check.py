@@ -10,7 +10,6 @@ scan <requests.jsonl> <requests.log>  no injected value in a decoded request; no
 """
 
 import json
-import os
 import sys
 
 SENSITIVE = [
@@ -21,6 +20,11 @@ SENSITIVE = [
     'boathouse',
     's3cr3t',
 ]
+
+
+def require(condition, message):
+    if not condition:
+        sys.exit(message)
 
 
 def state(path):
@@ -50,31 +54,43 @@ def forward(path):
     bodies = captures(path)
     reports = [report for body in bodies for report in body['reports']]
     for body in bodies:
-        assert set(body) == {'credential', 'generation', 'installationId', 'metadata', 'reports'}
-        assert set(body['metadata']) == {
-            'appNamespace', 'platform', 'appVersion', 'build', 'osVersion', 'channel'
-        }
-        assert body['metadata']['appNamespace'] == 'dev.unwired.mail'
+        require(
+            set(body) == {'credential', 'generation', 'installationId', 'metadata', 'reports'},
+            f'capture fields {sorted(body)}',
+        )
+        require(
+            set(body['metadata'])
+            == {'appNamespace', 'platform', 'appVersion', 'build', 'osVersion', 'channel'},
+            f'metadata fields {sorted(body["metadata"])}',
+        )
+        require(body['metadata']['appNamespace'] == 'dev.unwired.mail', 'app namespace')
     for report in reports:
-        assert set(report) == {'breadcrumbs', 'causes', 'code', 'createdAt', 'frames', 'id', 'name'}
-        assert report['breadcrumbs'] == [] and report['causes'] == []
+        require(
+            set(report) == {'breadcrumbs', 'causes', 'code', 'createdAt', 'frames', 'id', 'name'},
+            f'report fields {sorted(report)}',
+        )
+        require(report['breadcrumbs'] == [] and report['causes'] == [], 'breadcrumbs or causes')
         for frame in report['frames']:
-            assert set(frame) == {'address', 'imageAddress', 'imageUuid', 'kind'}
-            assert frame['kind'] == 'native'
-    assert any(
-        r['code'] == 'native-crash' and r['name'] == 'NSInvalidArgumentException' for r in reports
-    ), 'no native crash report'
+            require(
+                set(frame) == {'address', 'imageAddress', 'imageUuid', 'kind'}
+                and frame['kind'] == 'native',
+                f'frame {frame}',
+            )
+    require(
+        any(r['code'] == 'native-crash' and r['name'] == 'NSInvalidArgumentException' for r in reports),
+        'no native crash report',
+    )
 
 
 def scan(path, log):
-    text = open(log).read() if os.path.exists(log) else ''
-    assert ' blocked' not in text, f'a request outside the receiver:\n{text}'
+    text = open(log).read()
+    require(' blocked' not in text, f'a request outside the receiver:\n{text}')
     for entry in requests(path):
         text += json.dumps(entry)
         if entry.get('body'):
             text += json.dumps(json.loads(entry['body']), ensure_ascii=False)
     for value in SENSITIVE:
-        assert value not in text, f'a request carried {value}'
+        require(value not in text, f'a request carried {value}')
 
 
 command, *files = sys.argv[1:]

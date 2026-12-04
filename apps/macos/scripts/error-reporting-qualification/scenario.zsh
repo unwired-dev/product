@@ -42,7 +42,7 @@ for _ in {1..40}; do control accept && break; sleep 0.25; done
 
 ax() { "$tools/ax" "$pid" "$@" || fail "ax $*"; }
 mode() { control "$1"; log "receiver capture mode $1"; }
-captures() { grep -c '"url":"/api/error-reporting/capture"' "$out/requests.jsonl" || true; }
+captures() { grep -c '"arrived":"/api/error-reporting/capture"' "$out/requests.jsonl" || true; }
 launches() { cat "$out/events.log" 2>/dev/null | grep -c launch; }
 launch() {
   local before=$(launches)

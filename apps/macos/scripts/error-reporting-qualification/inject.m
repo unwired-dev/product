@@ -14,16 +14,13 @@
 static NSString *directory;
 static NSString *port;
 
+// One O_APPEND write per record keeps concurrent records whole; a lost record ends the run.
 static void note(NSString *file, NSString *line) {
-  NSString *path = [directory stringByAppendingPathComponent:file];
-  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-  if (!handle) {
-    [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
-    handle = [NSFileHandle fileHandleForWritingAtPath:path];
-  }
-  [handle seekToEndOfFile];
-  [handle writeData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
-  [handle closeFile];
+  NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+  int fd = open([directory stringByAppendingPathComponent:file].fileSystemRepresentation,
+                O_WRONLY | O_APPEND | O_CREAT, 0644);
+  if (fd < 0 || write(fd, data.bytes, data.length) != (ssize_t)data.length) abort();
+  close(fd);
 }
 
 @interface QualificationProtocol : NSURLProtocol
@@ -190,6 +187,7 @@ __attribute__((constructor)) static void install(void) {
                                        @selector(sessionWithConfiguration:delegate:delegateQueue:));
   originalSession = (void *)method_setImplementation(method, (IMP)qualificationSession);
   [NSURLProtocol registerClass:QualificationProtocol.class];
+  note(@"requests.log", @"");
   note(@"events.log", [NSString stringWithFormat:@"%@ launch pid=%d", [NSDate date],
                                                  NSProcessInfo.processInfo.processIdentifier]);
   dispatch_source_t timer =
