@@ -2411,7 +2411,7 @@ describe('composing Drafts', () => {
     expect(screen.queryByText('No Mail')).not.toBeOnTheScreen();
     await search('Synthetic message 0');
     const resultName =
-      'Unread. Maya Chen. Synthetic message 0. Downloads from the mail server when opened';
+      'Unread. Maya Chen. Synthetic message 0. Attachment. Downloads from the mail server when opened';
     await expect(
       screen.findByRole('button', { name: resultName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -2422,7 +2422,7 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeOnTheScreen();
-    const onlineName = 'Unread. Maya Chen. Synthetic message 0';
+    const onlineName = 'Unread. Maya Chen. Synthetic message 0. Attachment';
     await expect(
       screen.findByRole('button', { name: onlineName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });

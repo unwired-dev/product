@@ -1690,7 +1690,7 @@ describe('connected Gmail Inbox', () => {
     const store = connected.store();
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     expect(screen.getByText(/^alex@example\.invalid ·/u)).toBeVisible();
@@ -2319,7 +2319,7 @@ describe('connected Gmail Inbox', () => {
     const store = connected.store();
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     expect(screen.getByText('oliver@example.invalid')).toBeVisible();
@@ -2328,7 +2328,7 @@ describe('connected Gmail Inbox', () => {
     // Pin is product state, so it does not wait for Gmail access.
     expect(
       screen.getByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).toHaveProp('accessibilityActions', [{ name: 'pin', label: 'Pin' }]);
     // Local search still reports no match while the cached Inbox is synchronizing.
@@ -2353,7 +2353,7 @@ describe('connected Gmail Inbox', () => {
     // Once Gmail access verifies, the open message is read, without announcing it.
     await expect(
       screen.findByRole('button', {
-        name: 'Oliver Park. Saturday, by the river?',
+        name: 'Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).resolves.toBeVisible();
     expect(
@@ -2436,7 +2436,7 @@ describe('connected Gmail Inbox', () => {
     await waitFor(() => {
       expect(
         screen.getByRole('button', {
-          name: 'Oliver Park. Saturday, by the river?',
+          name: 'Oliver Park. Saturday, by the river?. Attachment',
         }),
       ).toBeVisible();
     });
@@ -2447,7 +2447,7 @@ describe('connected Gmail Inbox', () => {
 
     // VoiceOver offers the same actions on each row; removing the open message closes the reader.
     const lisbon = screen.getByRole('button', {
-      name: 'Unread. Maya Chen. Tickets for Lisbon',
+      name: 'Unread. Maya Chen. Tickets for Lisbon. Attachment',
     });
     await fireEvent.press(lisbon);
     expect(
@@ -2487,7 +2487,7 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await fireEvent(
         screen.getByRole('button', {
-          name: 'Oliver Park. Saturday, by the river?',
+          name: 'Oliver Park. Saturday, by the river?. Attachment',
         }),
         'accessibilityAction',
         { nativeEvent: { actionName: 'archive' } },
@@ -2507,7 +2507,7 @@ describe('connected Gmail Inbox', () => {
     // Foreground verification can close saving after the reader offered Archive.
     await fireEvent.press(
       screen.getByRole('button', {
-        name: 'Oliver Park. Saturday, by the river?',
+        name: 'Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     held.becomeCacheOnly();
@@ -3149,7 +3149,7 @@ describe('connected Gmail Inbox', () => {
         await fireEvent.press(await screen.findByRole('button', { name }));
       });
     };
-    await press('Unread. Alza.cz. Black Friday');
+    await press('Unread. Alza.cz. Black Friday. Attachment');
     await screen.findByText('This week only.');
     // The banner names the list, and More offers the same request.
     expect(screen.getByText('Alza.cz newsletter')).toBeVisible();
@@ -3194,7 +3194,7 @@ describe('connected Gmail Inbox', () => {
       'Unsubscribe…',
     );
     // A message without an offer shows neither.
-    await press('Unread. Oliver Park. Saturday, by the river?');
+    await press('Unread. Oliver Park. Saturday, by the river?. Attachment');
     await screen.findByText('oliver@example.invalid');
     expect(screen.queryByText('Unsubscribe request sent')).toBeNull();
     expect(menuSections(screen.getByLabelText('More')).flat()).not.toContain(
@@ -3239,7 +3239,7 @@ describe('connected Gmail Inbox', () => {
         await fireEvent.press(await screen.findByRole('button', { name }));
       });
     };
-    await press('Unread. Alza.cz. Black Friday');
+    await press('Unread. Alza.cz. Black Friday. Attachment');
     await press('Unsubscribe…');
     await press('Unsubscribe');
     await expect(
@@ -3252,8 +3252,8 @@ describe('connected Gmail Inbox', () => {
       sentAt: Date.UTC(2026, 10, 8, 9),
     };
     // Opened again, the message shows the stored request in place of the failure.
-    await press('Unread. Oliver Park. Saturday, by the river?');
-    await press('Alza.cz. Black Friday');
+    await press('Unread. Oliver Park. Saturday, by the river?. Attachment');
+    await press('Alza.cz. Black Friday. Attachment');
     await expect(
       screen.findByText(
         'To Alza.cz on Nov 8. If their mail keeps coming after 14 days, you can try again.',
@@ -3484,7 +3484,7 @@ describe('connected Gmail Inbox', () => {
     });
     const { synthetic } = await renderConnected(gmail.native);
     const row = await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
     });
     // Native code purges this device when the write's Trusted Device check finds it removed.
     await synthetic.vault.purge('revoked');
@@ -4153,7 +4153,7 @@ describe('command palette', () => {
     });
     await renderConnected(gmail.native);
     const row = await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
     });
     // Nothing open: the mail commands stay listed, disabled, with the reason.
     await openPalette(screen.getByRole('header', { name: 'Inbox' }));
@@ -4238,7 +4238,7 @@ describe('command palette', () => {
     const connected = await renderConnected(gmail.native);
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4273,7 +4273,7 @@ describe('command palette', () => {
     await renderConnected(gmail.native);
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4299,7 +4299,7 @@ describe('command palette', () => {
     await renderConnected(gmail.native);
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4328,7 +4328,7 @@ describe('command palette', () => {
     });
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4358,7 +4358,7 @@ describe('command palette', () => {
     });
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4384,7 +4384,7 @@ describe('command palette', () => {
     });
     await renderConnected(gmail.native);
     await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
     });
     const press = async (name: string) => {
       await act(async () => {
@@ -4445,7 +4445,7 @@ describe('command palette', () => {
     expect(screen.queryByRole('header', { name: 'Settings' })).toBeNull();
     await expect(
       screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).resolves.toBeVisible();
     // The list's Back closes Settings over what it covered.
@@ -4454,7 +4454,7 @@ describe('command palette', () => {
     expect(screen.queryByRole('header', { name: 'Settings' })).toBeNull();
     expect(
       screen.getByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).toBeVisible();
   });
@@ -4682,8 +4682,8 @@ describe('context menus', () => {
 });
 
 describe('pinning', () => {
-  const row = 'Oliver Park. Saturday, by the river?';
-  const replyRow = 'Oliver Park. Re: Saturday, by the river?';
+  const row = 'Oliver Park. Saturday, by the river?. Attachment';
+  const replyRow = 'Oliver Park. Re: Saturday, by the river?. Attachment';
 
   // A Thread of two Gmail messages, its first open in the reader, with Pin storage on this device
   // that refuses the next write while `storage.refusing`. `another` writes that storage without

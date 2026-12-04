@@ -256,6 +256,9 @@ function fills(row: Parameters<typeof fireEvent.press>[0]) {
 
 const maya = 'Unread. Maya Chen. A little more room to think';
 const oliver = 'Unread. Oliver Park. Saturday, by the river?';
+// These multipart Gmail fixtures attach notes.txt, so their rows say so.
+const gmailMaya = `${maya}. Attachment`;
+const gmailOliver = `${oliver}. Attachment`;
 
 function Windows({
   first,
@@ -2460,7 +2463,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(first.getByRole('header', { name: 'Archive' })).toBeVisible();
       // The row names its connection even when the Profile has only one.
       const receipt = await first.findByRole('button', {
-        name: /Kept receipt\. In alex@example\.invalid/u,
+        name: /Kept receipt\. Attachment\. In alex@example\.invalid/u,
       });
       expect(
         within(receipt).getByText('In alex@example.invalid'),
@@ -2925,8 +2928,12 @@ describe('mac windows over a connected Gmail mailbox', () => {
     );
     const first = within(await app.findByTestId('inbox-window-first'));
     const second = within(app.getByTestId('inbox-window-second'));
-    await fireEvent.press(await first.findByRole('button', { name: maya }));
-    await fireEvent.press(await second.findByRole('button', { name: oliver }));
+    await fireEvent.press(
+      await first.findByRole('button', { name: gmailMaya }),
+    );
+    await fireEvent.press(
+      await second.findByRole('button', { name: gmailOliver }),
+    );
     expect(first.getByText('maya@example.invalid')).toBeVisible();
     expect(second.getByText('oliver@example.invalid')).toBeVisible();
     // Searching one window does not wait for the shared provider listing.
@@ -2937,7 +2944,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     expect(
       first.getByText(/^No saved mail in .+ matches “No saved match”\./u),
     ).toBeVisible();
-    expect(second.getByRole('button', { name: oliver })).toBeVisible();
+    expect(second.getByRole('button', { name: gmailOliver })).toBeVisible();
     await fireEvent.changeText(
       first.getByLabelText('Search senders and subjects'),
       '',
@@ -2946,18 +2953,18 @@ describe('mac windows over a connected Gmail mailbox', () => {
     // Each window reads its own message's body; a body another window opened is not read again.
     await expect(first.findByText('Synthetic body.')).resolves.toBeVisible();
     await expect(second.findByText('Synthetic body.')).resolves.toBeVisible();
-    await fireEvent.press(second.getByRole('button', { name: maya }));
+    await fireEvent.press(second.getByRole('button', { name: gmailMaya }));
     expect(second.getByText('maya@example.invalid')).toBeVisible();
     expect(second.getByText('Synthetic body.')).toBeVisible();
     expect(
       gmail.requests.filter(({ query }) => query.get('format') === 'full'),
     ).toHaveLength(2);
-    await fireEvent.press(second.getByRole('button', { name: oliver }));
+    await fireEvent.press(second.getByRole('button', { name: gmailOliver }));
     for (const window of [first, second]) {
       expect(window.queryByRole('button', { name: 'Archive' })).toBeNull();
       expect(window.queryByRole('button', { name: 'Folders' })).toBeNull();
       // Pin is product state, so it does not wait for Gmail access.
-      expect(window.getByRole('button', { name: maya })).toHaveProp(
+      expect(window.getByRole('button', { name: gmailMaya })).toHaveProp(
         'accessibilityActions',
         [{ name: 'pin', label: 'Pin' }],
       );
@@ -2968,8 +2975,8 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await list.load();
     });
     // Once Gmail access verifies, each window's open message is read.
-    const readMaya = 'Maya Chen. A little more room to think';
-    const readOliver = 'Oliver Park. Saturday, by the river?';
+    const readMaya = 'Maya Chen. A little more room to think. Attachment';
+    const readOliver = 'Oliver Park. Saturday, by the river?. Attachment';
     expect(first.getByRole('button', { name: 'Folders' })).toBeVisible();
     expect(second.getByRole('button', { name: 'Folders' })).toBeVisible();
     // Archiving in one window closes its reader and updates the other, which keeps its selection;
@@ -3131,7 +3138,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     );
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
-      const row = await window.findByRole('button', { name: oliver });
+      const row = await window.findByRole('button', { name: gmailOliver });
       // Issue #905 requires destructive actions last, superseding the Mac frame's grouping.
       expect(menuSections(contextMenuOf(row))).toStrictEqual([
         ['Archive'],
@@ -3206,7 +3213,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       // Opening the message marks it read, which renames its row.
       const day = () => ({
@@ -3288,7 +3295,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       const sender = contextMenuOf(
         await window.findByText('Oliver@Example.invalid'),
@@ -3611,8 +3618,8 @@ describe('mac windows over a connected Gmail mailbox', () => {
         </RegistrationGate>
       </PinsContext>,
     );
-    const row = 'Oliver Park. Saturday, by the river?';
-    const replyRow = 'Oliver Park. Re: Saturday, by the river?';
+    const row = 'Oliver Park. Saturday, by the river?. Attachment';
+    const replyRow = 'Oliver Park. Re: Saturday, by the river?. Attachment';
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       const press = async (name: string) => {
@@ -3744,7 +3751,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         'Garden',
       );
       await press('Search Mail Servers for “Garden”');
-      const result = 'Oliver Park. Garden plans';
+      const result = 'Oliver Park. Garden plans. Attachment';
       const found = await window.findByRole('button', { name: result });
       expect(menuSections(contextMenuOf(found))).toStrictEqual([['Pin']]);
       expect(found).toHaveProp('accessibilityActions', [
@@ -3814,7 +3821,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       const more = await window.findByRole('button', { name: 'More' });
       expect(window.queryByRole('button', { name: 'Labels' })).toBeNull();
@@ -3998,7 +4005,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       await expect(zoomed()).resolves.toBe(1);
       // View offers the zoom items while the window's reader shows formatted mail.
@@ -4055,7 +4062,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       // Another message opens at the stored Message zoom, and so does this one when it returns.
       await fireEvent.press(
         await window.findByRole('button', {
-          name: 'Unread. Mara Novak. Invoice 2026-114',
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
         }),
       );
       await waitFor(() => {
@@ -4142,7 +4149,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       const more = await window.findByRole('button', { name: 'More' });
       // New Label… opens Labels below the toolbar; Apply creates the label in Gmail and applies it.
@@ -4365,7 +4372,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         <InboxWindow windowId="first" />
       </RegistrationGate>,
     );
-    const row = await app.findByRole('button', { name: maya });
+    const row = await app.findByRole('button', { name: gmailMaya });
     // Native code purges this device when the write's Trusted Device check finds it removed.
     await synthetic.vault.purge('revoked');
     gmail.failModify({ code: 'mailbox-revoked' });
