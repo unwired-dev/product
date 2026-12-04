@@ -1470,7 +1470,7 @@ On iPhone it then drags the Inbox up 200pt and checks that the first row follows
 the finger, scrolls further, and checks that the navigation title and the floating
 bar keep their frames, attaching a screenshot of each state.
 Each Command Palette command is typed and run with Return: Account opens Settings,
-Inbox leaves it, and Search Mail focuses search. It types a query into search,
+Inbox, from the palette Command-K opens over Settings, leaves it, and Search Mail focuses search. It types a query into search,
 then selects, cuts and pastes it back with Command-A, Command-X and Command-V,
 and Return submits it. On iPad each audit permits the Mailboxes sidebar's
 SwiftUI Edit button to fail Dynamic Type
@@ -1478,14 +1478,16 @@ SwiftUI Edit button to fail Dynamic Type
 audit permits the unlabeled message-list-row view that some runs report
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
-under it, so its Composer audit permits that finding. In the reader, the palette's
+under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
+([#3484](https://github.com/unwired-dev/product/issues/3484)), whose
 **Move to…** row, tapped, opens the folder picker, whose **Back to commands**, a system button,
 returns to the commands, and **Cancel** closes the palette
 ([#3149](https://github.com/unwired-dev/product/issues/3149)); on iPad that is the
 **esc** key cap, a system button too ([#3198](https://github.com/unwired-dev/product/issues/3198)).
 The command rows are system buttons as well
 ([#3209](https://github.com/unwired-dev/product/issues/3209)): a scroll of the list that starts on
-**Move to…** runs nothing. Reply from the palette opens a Draft. Typing extends its
+**Move to…** runs nothing. Reply from the palette opens a Draft. With its subject
+focused, Command-K opens the palette, over the sheet on iPhone, and **Cancel** closes it. Typing extends its
 subject, Tab moves focus to its recipients, and the body takes typing.
 Shift-Option-Left selects the reply's last word for the Link Editor, opened from
 iPad's format bar as a popover and from iPhone's Format panel as a sheet. It

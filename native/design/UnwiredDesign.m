@@ -1838,7 +1838,9 @@ RCT_EXPORT_METHOD(refresh)
 // Command Menu. Command-[ while `back`: it leaves an iPad Settings detail, which takes the keys once
 // its text field stops editing. Down Arrow from the last line of the text view inside while `down`:
 // it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
-// ahead of the text view's own undo: they step through the composer's Draft history.
+// ahead of the text view's own undo: they step through the composer's Draft history. Command-K
+// while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
+// opens the Command Palette.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1856,6 +1858,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onDown;
 @property (nonatomic) BOOL undo;
 @property (nonatomic, copy) RCTDirectEventBlock onUndo;
+@property (nonatomic) BOOL palette;
+@property (nonatomic, copy) RCTDirectEventBlock onPalette;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -1866,6 +1870,27 @@ static UITextView *UnwiredEditingTextView(UIView *view)
     if (found) return found;
   }
   return nil;
+}
+
+@interface UIViewController (UnwiredPaletteKey)
+- (void)unwiredPaletteKey:(UIKeyCommand *)command;
+@end
+
+// The views in a window with `palette` set, the window's own and any sheet's.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredPaletteViews;
+
+// Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
+// passes the keys it does not take up to the window's root view controller. That controller hands
+// Command-K to a `palette` view in its window, without taking the keys from a popover's Escape.
+static void UnwiredAddPaletteKey(UIWindow *window)
+{
+  UIViewController *root = window.rootViewController;
+  for (UIKeyCommand *command in root.keyCommands) {
+    if (command.action == @selector(unwiredPaletteKey:)) return;
+  }
+  UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"k" modifierFlags:UIKeyModifierCommand action:@selector(unwiredPaletteKey:)];
+  command.wantsPriorityOverSystemBehavior = YES;
+  [root addKeyCommand:command];
 }
 
 @implementation UnwiredArrowKeysView {
@@ -1883,10 +1908,28 @@ static UITextView *UnwiredEditingTextView(UIView *view)
   }
 }
 
+- (void)updatePalette
+{
+  if (!UnwiredPaletteViews) UnwiredPaletteViews = [NSHashTable weakObjectsHashTable];
+  if (self.palette && self.window) {
+    [UnwiredPaletteViews addObject:self];
+    UnwiredAddPaletteKey(self.window);
+  } else {
+    [UnwiredPaletteViews removeObject:self];
+  }
+}
+
+- (void)setPalette:(BOOL)palette
+{
+  _palette = palette;
+  [self updatePalette];
+}
+
 - (void)didMoveToWindow
 {
   [super didMoveToWindow];
   [self updateResponder];
+  [self updatePalette];
 }
 
 - (void)setHandlesReturn:(BOOL)handlesReturn
@@ -1963,6 +2006,11 @@ static UITextView *UnwiredEditingTextView(UIView *view)
     command.wantsPriorityOverSystemBehavior = YES;
     [commands addObject:command];
   }
+  if (self.palette) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"k" modifierFlags:UIKeyModifierCommand action:@selector(paletteKey:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
+  }
   return commands;
 }
 
@@ -1993,6 +2041,11 @@ static UITextView *UnwiredEditingTextView(UIView *view)
   if (self.onBack) self.onBack(@{});
 }
 
+- (void)paletteKey:(UIKeyCommand *)command
+{
+  if (self.onPalette) self.onPalette(@{});
+}
+
 - (void)returnKey:(UIKeyCommand *)command
 {
   if (self.onReturn) self.onReturn(@{});
@@ -2013,6 +2066,19 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 {
   if (!self.onTab) return;
   self.onTab(@{@"shift": @((command.modifierFlags & UIKeyModifierShift) != 0)});
+}
+@end
+
+@implementation UIViewController (UnwiredPaletteKey)
+- (void)unwiredPaletteKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  for (UnwiredArrowKeysView *view in UnwiredPaletteViews) {
+    if (view.palette && view.window == window) {
+      [view paletteKey:command];
+      return;
+    }
+  }
 }
 @end
 
@@ -2037,6 +2103,8 @@ RCT_EXPORT_VIEW_PROPERTY(down, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onDown, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(undo, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onUndo, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(palette, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onPalette, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif
