@@ -57,7 +57,7 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
         return []
       }
     #endif
-    Self.logger.info("New mail notification presented while the application is in use")
+    Self.logger.info("Notification presented while the application is in use")
     return [.banner, .list, .sound]
   }
 
