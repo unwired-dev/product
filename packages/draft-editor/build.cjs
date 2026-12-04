@@ -64,6 +64,11 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 @media (prefers-color-scheme: dark) { .ProseMirror .draft-focused-cell { outline-color: ${palette.dark.accentFill}; } .ProseMirror .selectedCell { background: ${palette.dark.accentSelectionSubtle}; } }
 `;
 
+// A script's text as it can sit in a <script> element: every `</script` and `<!--`, in any case,
+// starts with `\x3C`, which reads as `<` in a string, template or regular expression.
+const inlineScript = (text) =>
+  text.replaceAll(/<(?=\/script|!--)/giu, String.raw`\x3C`);
+
 // Bundles the page from `directory`, which the files esbuild bundled into it are relative to.
 function page(directory) {
   const {
@@ -80,7 +85,7 @@ function page(directory) {
     write: false,
   });
   return {
-    html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style></head><body><div id="editor"></div><script>${script.text.replaceAll('</script', String.raw`<\/script`)}</script></body></html>`,
+    html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${style}</style></head><body><div id="editor"></div><script>${inlineScript(script.text)}</script></body></html>`,
     sources: Object.keys(metafile.inputs),
   };
 }
@@ -104,4 +109,4 @@ function buildPage() {
   return output;
 }
 
-module.exports = { buildPage, pageHtml };
+module.exports = { buildPage, inlineScript, pageHtml };

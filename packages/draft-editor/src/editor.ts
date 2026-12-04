@@ -1256,6 +1256,7 @@ const DraftBehavior = Extension.create<unknown, { typing: boolean }>({
                 }
                 event.preventDefault();
                 const { doc } = view.state;
+                clearTimeout(completion);
                 completion = setTimeout(() => {
                   // Only into the body and caret it was offered for, before the host freezes it;
                   // it replaces the word as other replacements do, keeping its link and format.
