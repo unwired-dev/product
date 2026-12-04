@@ -363,14 +363,22 @@ function useCommandKey(
 ) {
   const keys = use(KeyScope);
   const key = useRef<() => void>(undefined);
+  // Only the latest press's measurement opens: an earlier one arriving after it saw no palette.
+  const presses = useRef(0);
   useLayoutEffect(() => {
     key.current = () => {
       const place = [...inputs].at(-1);
       if (sheets.current > 0 || place === undefined) {
         open(undefined, sheets.current > 0);
-      } else {
-        place(open);
+        return;
       }
+      presses.current += 1;
+      const press = presses.current;
+      place((from) => {
+        if (press === presses.current) {
+          open(from);
+        }
+      });
     };
   });
   useEffect(

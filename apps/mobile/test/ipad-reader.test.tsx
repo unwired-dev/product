@@ -953,6 +953,41 @@ describe('iPad reader', () => {
     },
   );
 
+  // Two presses whose measurements are still pending open one palette, once: an earlier
+  // measurement, which would reopen it over the query typed since, is ignored.
+  it('opens the palette from only the latest Command-K while its measurement is pending', async () => {
+    expect.hasAssertions();
+    const measured: Array<(x: number, y: number, width: number) => void> = [];
+    const measure = jest
+      .spyOn<
+        {
+          measureInWindow: (
+            done: (x: number, y: number, width: number) => void,
+          ) => void;
+        },
+        'measureInWindow'
+      >(View.prototype, 'measureInWindow')
+      .mockImplementation((done) => {
+        measured.push(done);
+      });
+    const deliver = async (press: number) => {
+      await act(() => {
+        measured[press]?.(input.x, input.y, input.width);
+      });
+    };
+    try {
+      await replyFromReader(false);
+      await commandK(subject());
+      await commandK(subject());
+      await deliver(0);
+      expect(screen.queryByLabelText('Type a command')).toBeNull();
+      await deliver(1);
+      expect(beneathInput(screen.getByLabelText('Type a command'))).toBe(true);
+    } finally {
+      measure.mockRestore();
+    }
+  });
+
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();
     await replyFromReader(true);
