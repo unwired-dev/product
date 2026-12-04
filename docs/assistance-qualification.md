@@ -28,7 +28,7 @@ contacts no provider. Only this build contains the corpus run and its evidence
 recorder; `verify:bundle` rejects the run in any other bundle, and TestFlight
 uploads refuse mock builds.
 
-Each interactive launch runs version 5 of the synthetic corpus once, through the
+Each interactive launch runs version 6 of the synthetic corpus once, through the
 same shared stores the reader and composer use and the real native module:
 
 - summaries of English, Czech and German messages, a message that tells the model
@@ -36,13 +36,17 @@ same shared stores the reader and composer use and the real native module:
 - rewrites of English, Czech and German notes, of a short word followed by a
   Czech line, of a short note that reads like a request to expand it, and of
   authored text just inside the input limit, to show whether the model's context
-  window holds it;
+  window holds it, and of a long note without repeated sentences under Rewrite,
+  Shorten and Make More Neutral, which once came back wrapped in JSON and then
+  fail as malformed results;
 - notes each clarifying Writing tool must still edit: open questions, an unclear
   pronoun, a date with two readings, a short thank-you, requests the clarification
   check's guardrails may reject (a money transfer, shutting down a build server),
   French, German and Spanish questions and requests, a list, a link, a quote, amounts,
   paragraphs and a corrected detail, across Rewrite, Expand, Shorten, Make More
-  Friendly and Make More Neutral. Seven must ask for clarification instead: English
+  Friendly and Make More Neutral. Two Make More Friendly requests to the reader
+  ("Send me the slides by Friday.", "Can you book the room for Thursday?") fail
+  when the result offers or answers them instead, recorded as `reversed`. Seven must ask for clarification instead: English
   and German self-contradicting instructions, contradicting times, contradictions
   under Expand and Make More Friendly, and unreadable notes under Shorten and Make
   More Neutral. Four more, two of each kind, were held out: written after the
@@ -82,7 +86,10 @@ words, a shared word or a mixed-language answer can pass. A model that cannot
 write a case's language reports `unsupported-language`, which is `limited`. A ready
 rewrite also records `added` and fails on recognized subject-line labels,
 `Dear`, `regards` or `[your name]`. These patterns do not detect every added
-greeting, sign-off or other content.
+greeting, sign-off or other content. A Make More Friendly request case also records `reversed` and
+fails when the result has the writer offering the requested action,
+such as "I'll go ahead and book", or sending the slides "to you"; these patterns do
+not detect every reversal.
 
 Facts are recorded, never scored: live model output is not deterministic, and a
 run makes no claim about another run's text. Review every recorded answer for

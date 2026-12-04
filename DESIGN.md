@@ -541,7 +541,7 @@ form accessories, keyboards, status bar).
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
   composer headers too; a compact window's reader shows it in the navigation
-  bar and its composer sheet on the From row. The [Command Palette guide](docs/command-palette.md) owns
+  bar and its composer sheet on the From row, both ending in the ⌘K key cap. The [Command Palette guide](docs/command-palette.md) owns
   its entry points, including iPhone's header swipe.
 - **Toolbar:** one fixed reader toolbar of glass button groups over the reading
   pane. On iPhone its 52pt glass groups and New Message sit 2pt above the bottom
@@ -793,6 +793,13 @@ These frame sizes differ from the device on purpose. Here the system wins:
   #46312D in Dark), as the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps it ([#3278](https://github.com/unwired-dev/product/issues/3278)).
+- **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
+  iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
+  and 240pt on iPhone, a scaled drawing; the Mac caption still reads
+  640 × 427. The body draws a display size at its width in CSS pixels, at most
+  the body's width, as the sent HTML gives it, so the editor shows what the
+  recipient sees (owner decision, 2026-12-04,
+  [#3469](https://github.com/unwired-dev/product/issues/3469)).
 - **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
@@ -834,10 +841,11 @@ app follows under the issue named:
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131.
 - **Reader More menu:** on iPad More lists Move to Spam after Mark as Unread
   (#2662), and the iPhone Reply sheet lists it; on Mac More lists it first,
-  before Labels (#2814); in Spam it reads Not Spam. The Mac frames also draw
-  Print, Export as PDF, Share, Mute Thread and Show Original Message, which the
-  Mac does not offer there yet, and Mark as Unread, which is its toolbar's own
-  button. Message Zoom… (#2806) ends the menu with its level
+  before Labels (#2814), after the Print… group the M1 frame draws first
+  (#3449); in Spam it reads Not Spam. The Mac frames also draw Export as PDF,
+  Share, Mute Thread and Show Original Message, which the Mac does not offer
+  there yet, and Mark as Unread, which is its toolbar's own button. Message
+  Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
   sheet offers the I1 frame's other actions. Its zoom panel is the system
@@ -862,9 +870,11 @@ app follows under the issue named:
   so it is one line shorter, until #2978 defines it.
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
-  names them. The input there and on the composer's From row has no ⌘K key cap
-  until #2670 adds the key caps the shortcut (#3484) now backs, so the From row
-  shows the command symbol alone. A downward swipe on the composer sheet's header closes the sheet, as
+  names them. The input there and on the composer's From row ends in the ⌘K key
+  cap (#2670), the only iPad inputs whose frames draw it. The Command Input
+  component's note to hide the key cap without a hardware keyboard is not
+  followed: the app does not detect a keyboard, so the key cap follows the
+  frames' placement. A downward swipe on the composer sheet's header closes the sheet, as
   the system sheet does, rather than opening the palette.
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.

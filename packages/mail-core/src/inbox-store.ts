@@ -253,6 +253,13 @@ type Sync = 'syncing' | 'current' | 'authentication' | 'retry';
 // none, for a wait that grows with each limit in a row. `times` counts today's limits.
 export type GmailLimit = Readonly<{ until?: string; times: number }>;
 
+// A time Gmail named, as epoch milliseconds, and the usage limits met on `day` until it.
+export type GmailPause = Readonly<{
+  until: number;
+  day: string;
+  times: number;
+}>;
+
 // A Gmail view other than the Inbox: its newest messages with requested changes applied. A view
 // whose last read failed keeps its saved messages.
 export type GmailView = Readonly<{
@@ -1274,6 +1281,7 @@ export function createInboxStore(
     connection = '',
     provider = 'gmail',
     verify = (load) => load(),
+    keptPause,
   }: Readonly<{
     // Called after native code purged this device because another device removed it; the account
     // page, not the Inbox, explains what happened.
@@ -1290,6 +1298,10 @@ export function createInboxStore(
     // Runs `load` once registration verifies this connection again, as a pull does, so a resume
     // after a usage limit also reaches a connection whose verification met the limit.
     verify?: (load: () => Promise<void>) => Promise<void>;
+    // The time Gmail named for this connection while an earlier Inbox of it was open; until then
+    // this Inbox shows its saved mail and asks Gmail nothing, and then it verifies again, at once
+    // when the time already passed.
+    keptPause?: GmailPause | undefined;
   }> = {},
 ) {
   // Set when the open Inbox closes, until the next synchronization starts; synchronizations run one
@@ -3698,6 +3710,35 @@ export function createInboxStore(
     Effect.catchTag('SyncFailure', recover),
   );
 
+  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
+  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
+  // connections share one open. A running operation is not awaited: a synchronization shows the
+  // saved listing itself before it asks the provider, and after any other, such as Retry of a
+  // blocked change, the listing shows once it ends.
+  const savedFrom = (opening: () => Promise<unknown>) =>
+    Effect.suspend(() =>
+      forgotten || state.kind !== 'loading'
+        ? Effect.void
+        : Effect.gen(function* () {
+            const cache = yield* storage(opening);
+            if (!forgotten) {
+              opened = {
+                address: cache.address,
+                generation: cache.generation,
+              };
+            }
+            const document = Option.getOrUndefined(yield* documentOf(cache));
+            yield* ready(
+              cache,
+              document,
+              // A time Gmail named keeps its pause, also once it passes while the cache opens, so
+              // the attempt at that time still synchronizes.
+              cache.availability === 'retry' || pause?.named === true
+                ? 'retry'
+                : 'syncing',
+            );
+          }).pipe(Effect.catchTag('SyncFailure', recover)),
+    );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
   const loadWhen = (admit?: () => boolean) => {
@@ -3716,10 +3757,11 @@ export function createInboxStore(
           if (requestedFor !== ownership || admit?.() === false) {
             return Effect.void;
           }
-          // Before Gmail's named time, changes made meanwhile are saved and wait for it.
+          // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
+          // that shows nothing yet shows its saved mail.
           if (held()) {
             return queued.length === 0
-              ? Effect.void
+              ? savedFrom(native.openMailbox)
               : persistence.withPermit(save);
           }
           forgotten = false;
@@ -3793,31 +3835,6 @@ export function createInboxStore(
     );
   }
 
-  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
-  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
-  // connections share one open. A running operation is not awaited: a synchronization shows the
-  // saved listing itself before it asks the provider, and after any other, such as Retry of a
-  // blocked change, the listing shows once it ends.
-  const savedFrom = (opening: () => Promise<unknown>) =>
-    Effect.suspend(() =>
-      forgotten || state.kind !== 'loading'
-        ? Effect.void
-        : Effect.gen(function* () {
-            const cache = yield* storage(opening);
-            if (!forgotten) {
-              opened = {
-                address: cache.address,
-                generation: cache.generation,
-              };
-            }
-            const document = Option.getOrUndefined(yield* documentOf(cache));
-            yield* ready(
-              cache,
-              document,
-              cache.availability === 'retry' ? 'retry' : 'syncing',
-            );
-          }).pipe(Effect.catchTag('SyncFailure', recover)),
-    );
   const showSaved = (read: () => Promise<unknown> = native.openMailbox) =>
     runLogged(
       semaphore
@@ -4276,6 +4293,13 @@ export function createInboxStore(
     return result;
   };
 
+  if (keptPause !== undefined) {
+    limits = { day: keptPause.day, times: keptPause.times, streak: 1 };
+    pause = { until: keptPause.until, named: true };
+    sync = 'retry';
+    resumeAfter(keptPause.until - Date.now());
+  }
+
   return {
     getSnapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -4290,6 +4314,11 @@ export function createInboxStore(
     load,
     // Gmail named a time still to come: until then nothing may ask Gmail about this mailbox.
     paused: held,
+    // That time and today's usage limits, which a later Inbox of this connection keeps.
+    pause: (): GmailPause | undefined =>
+      held() && pause !== undefined
+        ? { until: pause.until, day: limits.day, times: limits.times }
+        : undefined,
     // Synchronizes again after a registration change when a foreground restore invalidated the
     // latest synchronization, once per invalidation.
     resume: () => {

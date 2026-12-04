@@ -28,6 +28,7 @@ import { createDrafts, draftOf } from '@private-email/mail-core/drafts';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
+import { createOutbox } from '@private-email/mail-core/outbox';
 import {
   defaultProfile,
   mailboxesOf,
@@ -65,6 +66,7 @@ import type { MailboxList } from '../src/private-storage.ts';
 import { redirectSystemPath } from '../app/+native-intent.tsx';
 import RootLayout from '../app/_layout.tsx';
 import { InboxPreferencesContext } from '../src/list-density.tsx';
+import { openTappedOutbox } from '../src/outbox-taps.ts';
 import { profileChoices } from '../src/profile-choices.ts';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { inboxPreferences } from '../src/registration.ts';
@@ -2497,6 +2499,117 @@ describe('the mobile Profile Switcher', () => {
     }
   });
   /* oxlint-enable vitest/max-expects */
+
+  /* oxlint-disable vitest/max-expects -- One tap is refused, one switches the window and one waits for an edited composer. */
+  it('opens a tapped Outbox notification’s Mail Profile’s Outbox, closing Settings and switching the window to it, while its Product Account has the Profile', async () => {
+    expect.hasAssertions();
+    const account = {
+      snapshot: {
+        kind: 'connected',
+        productAccountId: 'synthetic-product-account',
+        signInProvider: 'google',
+        mailboxes: JSON.stringify([garden]),
+      },
+      busy: false,
+      failed: false,
+    } as const;
+    const registration = {
+      subscribe: () => () => undefined,
+      getSnapshot: () => account,
+      resume: () => Promise.resolve(),
+    };
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    const outbox = createOutbox({
+      drafts,
+      mailboxes: { getConnections: () => [], subscribe: () => () => undefined },
+      registration,
+      claims: undefined,
+    });
+    outbox.pause();
+    await drafts.load();
+    // A message of the Work Profile that waits in its Outbox.
+    const id = await drafts.create({
+      id: 'garden',
+      address: 'alex@example.invalid',
+    });
+    const draft = draftOf(drafts.getSnapshot(), id);
+    ok(draft);
+    await drafts.update(
+      {
+        ...draft,
+        subject: 'Quarterly plan',
+        to: [{ address: 'sam@example.invalid' }],
+      },
+      draft,
+    );
+    const current = draftOf(drafts.getSnapshot(), id);
+    ok(current);
+    await expect(
+      outbox.send(() => current, undefined, 3_600_000),
+    ).resolves.toBeUndefined();
+    const stores = jest.requireMock<{
+      drafts: typeof drafts;
+      outbox: typeof outbox;
+    }>('../src/registration.ts');
+    jest.replaceProperty(stores, 'drafts', drafts);
+    jest.replaceProperty(stores, 'outbox', outbox);
+    try {
+      savedPreferences(new Map());
+      showMail('work');
+      route.setParams({});
+      const closeSettings = jest.fn();
+      const { value } = view().props;
+      await render(
+        <AccountContext value={{ ...value, closeSettings }}>
+          <RootLayout />
+        </AccountContext>,
+      );
+      await expect(
+        screen.findByLabelText('Profile, Primary Profile'),
+      ).resolves.toBeVisible();
+      // The taps, as the host hands them over: one whose Product Account no longer has the Profile.
+      await act(() => {
+        openTappedOutbox('work', () => false);
+      });
+      expect({
+        route: route.params(),
+        closed: closeSettings.mock.calls.length,
+      }).toStrictEqual({ route: {}, closed: 0 });
+      await act(() => {
+        openTappedOutbox('work', () => true);
+      });
+      await expect(
+        screen.findByRole('header', { name: 'Outbox' }),
+      ).resolves.toBeVisible();
+      expect(screen.getByLabelText('Profile, Work')).toBeVisible();
+      expect(route.params()).toStrictEqual({ profileId: 'work' });
+      expect(closeSettings).toHaveBeenCalledWith();
+      // A tap over an edited composer closes Settings before the composer asks.
+      await fireEvent.press(inboxNewMessage());
+      await fireEvent.changeText(
+        await screen.findByLabelText('Message body'),
+        'Unsent thought.',
+      );
+      closeSettings.mockClear();
+      await act(() => {
+        openTappedOutbox('work', () => true);
+      });
+      expect(closeSettings).toHaveBeenCalledWith();
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Delete Draft' }),
+      );
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Message body')).toBeNull();
+      });
+      expect(screen.getByRole('header', { name: 'Outbox' })).toBeVisible();
+    } finally {
+      outbox.dispose();
+      jest.restoreAllMocks();
+    }
+  });
 
   /* oxlint-disable vitest/max-expects -- One scene relaunches with its place, with a message that has gone and with a link. */
   it('restores the scene’s view and message in its Mail Profile after relaunch (#3406)', async () => {

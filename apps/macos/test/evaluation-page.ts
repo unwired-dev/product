@@ -111,6 +111,7 @@ export function simulatedPage(
       // The caret's line and its /, which the page reports while that line starts with a slash.
       caret?: Readonly<{ top: number; bottom: number; left: number }>;
       restored?: true;
+      replacements?: readonly number[];
       replaced?: number;
     }>,
   ) => {

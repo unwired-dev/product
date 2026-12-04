@@ -112,6 +112,8 @@ export const AccountContext = createContext<
         onInbox?: () => void,
         scope?: Readonly<{ profile?: string; mailbox?: string }>,
       ) => void;
+      // Closes Settings, uncovering the Inbox beneath it.
+      closeSettings?: () => void;
       authorizeMailbox: (connection: string) => Promise<unknown>;
       refreshInbox: (load: () => Promise<void>) => Promise<void>;
       // The signed-in Product Account, whose Mail Profiles a window's choices belong to.
@@ -249,6 +251,9 @@ function RegistrationGateContent({
             mailbox,
           });
         }
+      },
+      closeSettings: () => {
+        setSettings(undefined);
       },
       authorizeMailbox: store.authorizeMailbox,
       refreshInbox: store.refreshInbox,

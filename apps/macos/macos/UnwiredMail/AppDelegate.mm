@@ -20,6 +20,8 @@ extern "C" NSString *UnwiredWindowProfile(NSString *identifier);
 extern "C" void UnwiredRecordWindowProfile(NSString *identifier, NSString *profile);
 // UnwiredCommands.m: whether an Inbox window's reader shows formatted mail, which zooms.
 extern "C" BOOL UnwiredMessageZoomable(NSString *identifier);
+// UnwiredCommands.m: whether an Inbox window's reader can print its open message.
+extern "C" BOOL UnwiredMessagePrintable(NSString *identifier);
 // UnwiredCommands.m: whether a composer body's selected list items allow Increase or Decrease Indent.
 extern "C" BOOL UnwiredComposerIndents(NSString *body, BOOL indent);
 // ComposerFormatting.m: the key window's focused composer body.
@@ -491,6 +493,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredNewMessage" object:window.identifier];
 }
 
+// Command-P prints the key Inbox window's open message, as More's Print… does; its JavaScript listens
+// for the window. A custom action, so a focused text or web view does not print itself instead.
+- (void)printMessage:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredPrint" object:NSApp.keyWindow.identifier];
+}
+
 // Command-Return, File's hidden Send, sends the key window's open Draft as its Send button does;
 // its JavaScript listens for the window.
 - (void)sendDraft:(id)sender
@@ -543,9 +552,11 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
         window.sheetParent == nil && window.attachedSheet == nil;
   }
-  // Reply, Reply All, Forward, Archive, Delete and Pin are offered in an Inbox window with no open
-  // sheet, outside typing.
-  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:)) {
+  // Reply, Reply All, Forward, Archive, Delete, Pin, Next Message and Previous Message are offered
+  // in an Inbox window with no open sheet, outside typing (a text field, text view or web view keeps
+  // their keys).
+  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:) ||
+      item.action == @selector(moveSelection:)) {
     NSWindow *window = NSApp.keyWindow;
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil && !UnwiredTypingFocus(window);
@@ -564,8 +575,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil;
   }
-  if (item.action != @selector(undoOrganizing:)) return YES;
   NSWindow *window = NSApp.keyWindow;
+  // Print… is offered while the key Inbox window's reader can print, with no sheet open on it.
+  if (item.action == @selector(printMessage:)) {
+    return UnwiredMessagePrintable(window.identifier) && window.attachedSheet == nil;
+  }
+  if (item.action != @selector(undoOrganizing:)) return YES;
   return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
       window.attachedSheet == nil && ![window.firstResponder isKindOfClass:NSText.class];
 }
@@ -597,6 +612,14 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// View › Next Message (J) and Previous Message (K) open the message row below or above the key
+// Inbox window's selected one; its JavaScript listens for the window.
+- (void)moveSelection:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredMoveSelection" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
 }
 
 // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) archive, delete, or pin or unpin the
@@ -814,6 +837,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.allowsKeyEquivalentWhenHidden = YES;
   }
   [file addItemWithTitle:UnwiredNativeText(@"closeWindow") action:@selector(performClose:) keyEquivalent:@"w"];
+  [file addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *print = [file addItemWithTitle:UnwiredNativeText(@"print") action:@selector(printMessage:) keyEquivalent:@"p"];
+  print.target = self;
   // Send (Command-Return) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts
   // sheet (a later #849 slice) lists it.
   NSMenuItem *send = [file addItemWithTitle:UnwiredNativeText(@"send") action:@selector(sendDraft:) keyEquivalent:@"\r"];
@@ -882,6 +908,14 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   allInboxes.target = self;
   allInboxes.hidden = YES;
   allInboxes.allowsKeyEquivalentWhenHidden = YES;
+  [view addItem:[NSMenuItem separatorItem]];
+  // J and K carry no modifier, so they are offered only outside text: see validateMenuItem:.
+  for (NSArray<NSString *> *move in @[@[@"nextMessage", @"j", @"next"], @[@"previousMessage", @"k", @"previous"]]) {
+    NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(move[0]) action:@selector(moveSelection:) keyEquivalent:move[1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = self;
+    item.representedObject = move[2];
+  }
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.
   NSArray<NSArray<NSString *> *> *zooms = @[@[@"zoomIn", @"+", @"in"], @[@"zoomIn", @"=", @"in"],

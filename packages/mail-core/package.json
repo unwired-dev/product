@@ -9,6 +9,7 @@
     "./profile-windows": "./src/profile-windows.ts",
     "./inbox-store": "./src/inbox-store.ts",
     "./gmail-actions": "./src/gmail-actions.ts",
+    "./bulk-selection": "./src/bulk-selection.ts",
     "./imap-inbox": "./src/imap-inbox.ts",
     "./imap-actions": "./src/imap-actions.ts",
     "./imap-setup": "./src/imap-setup.ts",

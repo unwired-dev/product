@@ -1097,6 +1097,68 @@ describe('composing Drafts', () => {
     expect(body()).toHaveTextContent('• aa');
   });
 
+  // Tab follows Indent: a selection that starts in a quote and runs into a list nests the list's
+  // items and leaves the quote alone.
+  it('indents list items with Tab for a selection from a quote into a list', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const created = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(created);
+    const draft = draftsOf(drafts.getSnapshot()).find(
+      ({ id }) => id === created,
+    );
+    ok(draft);
+    await drafts.update(
+      {
+        ...draft,
+        body: [
+          { kind: 'quote', spans: [{ text: 'Note' }] },
+          { kind: 'bulleted', spans: [{ text: 'Plan' }] },
+          { kind: 'bulleted', spans: [{ text: 'Seats' }] },
+        ],
+      },
+      draft,
+    );
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        initialDraft={created}
+      />,
+    );
+    const body = await screen.findByLabelText('Message body');
+    // From inside Note to inside Plan, shown as "Note\n• Plan\n• Seats".
+    await fireEvent(body, 'selectionChange', {
+      nativeEvent: { selection: { start: 1, end: 8 } },
+    });
+    expect(screen.getByRole('button', { name: 'Indent' })).toBeEnabled();
+    expect(
+      body.props.keyDownEvents.filter(
+        ({ key }: { key: string }) => key === 'Tab',
+      ),
+    ).toHaveLength(2);
+    await fireEvent(body, 'keyDown', {
+      nativeEvent: { key: 'Tab', shiftKey: false, metaKey: false },
+    });
+    expect(body).toHaveTextContent('Note\n\u2003\u2002• Plan\n• Seats', {
+      normalizer: (shown) => shown,
+    });
+    // The text view reports no selection the editor places, so Shift-Tab outdents the moved
+    // selection.
+    await fireEvent(body, 'keyDown', {
+      nativeEvent: { key: 'Tab', shiftKey: true, metaKey: false },
+    });
+    expect(body).toHaveTextContent('Note\n• Plan\n• Seats', {
+      normalizer: (shown) => shown,
+    });
+  });
+
   // Outdent and Indent follow the list buttons; Format › Increase Indent and Decrease Indent
   // (Command-] and Command-[) and Tab and Shift-Tab do the same inside a list.
   it('indents and outdents list items within three levels, each as one Undo step', async () => {
