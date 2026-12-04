@@ -75,7 +75,8 @@ const substitutePayload = (
   const observed = { images: [] as string[], full: 0 };
   gmail.native.gmailRequest = (...args) => {
     const preflight = args[1].some(
-      ([name, value]) => name === 'metadataHeaders' && value === 'Content-Type',
+      ([name, value]) =>
+        name === 'metadataHeaders' && value === 'Content-Disposition',
     );
     const full = args[1].some(
       ([name, value]) => name === 'format' && value === 'full',

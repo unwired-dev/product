@@ -75,7 +75,13 @@ function DeviceConfirmation({
       <Alert
         testID="device-removal-confirmation"
         title={t('revocation.confirmTitle', { name })}
-        isPresented>
+        isPresented
+        // The system can close the alert without a choice; that cancels the removal as Cancel does.
+        onIsPresentedChange={(presented) => {
+          if (!presented) {
+            onCancel();
+          }
+        }}>
         {/* SwiftUI drops an alert attached to an empty view, so it anchors on a zero-size spacer. */}
         <Alert.Trigger>
           <Spacer modifiers={[frame({ width: 0, height: 0 })]} />

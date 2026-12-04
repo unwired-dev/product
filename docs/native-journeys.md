@@ -838,6 +838,24 @@ After **Save**, a relaunch and reopening the Draft, the Attachment is still list
 The dropped and reopened page are kept as attachments; the journey closes its Finder
 window and removes the folder.
 
+## Mac Draft editor Send menu journey
+
+The `testDraftEditorSendReminder` journey uses the same build
+([#3424](https://github.com/unwired-dev/product/issues/3424)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorSendReminder
+```
+
+After signing in, a New Message gets a Subject. A right click on **Send** opens the
+Send menu with **Send Now**, and **Remind Me to Send…** › **Tomorrow Morning**
+saves the Draft and keeps the page open with the reminder's banner; **Remove
+Reminder** removes it. The menus, the banner and the page after the removal are
+kept as attachments. It sets Light; `testDraftEditorSendReminderDark` runs it in
+Dark.
+
 ## Mac Slash Command Menu journey
 
 The `testSlashCommandMenu` journey and its `Dark` variant use the same
@@ -962,6 +980,58 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 After Sent is chosen in the sidebar, Command-1 selects All Inboxes again.
 Command-F gives the search field keyboard focus, and `jk` typed next lands in
 it. The View menu shows no All Inboxes item.
+
+## Mac Send shortcut journey
+
+The `testSendShortcut` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3440](https://github.com/unwired-dev/product/issues/3440)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testSendShortcut
+```
+
+In a New Message with a subject but no recipient, Send is unavailable and
+Command-Return leaves the Draft open; the File menu shows no Send item. Once
+`jordan@example.invalid` is added, Command-Return with Subject focused closes the
+composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
+
+## Mac response shortcuts journey
+
+The `testResponseShortcuts` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3442](https://github.com/unwired-dev/product/issues/3442)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testResponseShortcuts
+```
+
+With a message open, R opens a Reply whose Subject starts with "Re: ". Then
+R, Shift-R and F pressed one by one in the search field type `rRf` there and
+start no other response.
+
+## Mac Move to… shortcut journey
+
+The `testMoveShortcut` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3446](https://github.com/unwired-dev/product/issues/3446)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testMoveShortcut
+```
+
+With a message open, V opens the Command Palette at "Choose a folder" with
+keyboard focus; Escape goes back to "Type a command" and a second Escape closes
+it. Then v pressed in the search field types `v` there and opens no folder choice.
 
 ## Mac composer signature journey
 
@@ -1177,6 +1247,15 @@ long press on Send opens the Send menu, whose **Send Now** must say "No Undo"
 with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with Send Now" and
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
+
+`testMailLink` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
+It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`
+while the app runs: the composer opens holding its To, Cc and Subject, and not its `from`.
+After Close saves that Draft, it terminates the app and opens another link, which launches
+the app into its New Message. The captures "Mail link New Message" and "Mail link New Message
+after a cold launch" are kept. Choosing the app in system defaults needs Apple's mail-client
+entitlement and is not covered ([#1944](https://github.com/unwired-dev/product/issues/1944)).
 
 `testEditFavorites` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testEditFavorites`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
@@ -1436,22 +1515,26 @@ On iPhone it then drags the Inbox up 200pt and checks that the first row follows
 the finger, scrolls further, and checks that the navigation title and the floating
 bar keep their frames, attaching a screenshot of each state.
 Each Command Palette command is typed and run with Return: Account opens Settings,
-Inbox leaves it, and Search Mail focuses search. It types a query into search,
+Inbox, from the palette Command-K opens over Settings, leaves it, and Search Mail focuses search. It types a query into search,
 then selects, cuts and pastes it back with Command-A, Command-X and Command-V,
 and Return submits it. On iPad each audit permits the Mailboxes sidebar's
-SwiftUI Edit button to fail Dynamic Type
-([#2769](https://github.com/unwired-dev/product/issues/2769)), and its Mailboxes
+SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
+grows with the text size: after the Mailboxes audit the journey relaunches at the largest
+accessibility size, checks that the button is more than two and a half times as tall and still
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
 audit permits the unlabeled message-list-row view that some runs report
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
-under it, so its Composer audit permits that finding. In the reader, the palette's
+under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
+([#3484](https://github.com/unwired-dev/product/issues/3484)), whose
 **Move to…** row, tapped, opens the folder picker, whose **Back to commands**, a system button,
 returns to the commands, and **Cancel** closes the palette
 ([#3149](https://github.com/unwired-dev/product/issues/3149)); on iPad that is the
 **esc** key cap, a system button too ([#3198](https://github.com/unwired-dev/product/issues/3198)).
 The command rows are system buttons as well
 ([#3209](https://github.com/unwired-dev/product/issues/3209)): a scroll of the list that starts on
-**Move to…** runs nothing. Reply from the palette opens a Draft. Typing extends its
+**Move to…** runs nothing. Reply from the palette opens a Draft. With its subject
+focused, Command-K opens the palette, over the sheet on iPhone, and **Cancel** closes it. Typing extends its
 subject, Tab moves focus to its recipients, and the body takes typing.
 Shift-Option-Left selects the reply's last word for the Link Editor, opened from
 iPad's format bar as a popover and from iPhone's Format panel as a sheet. It

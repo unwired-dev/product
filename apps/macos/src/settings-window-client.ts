@@ -90,6 +90,8 @@ interface WindowHost extends TurboModule {
     readonly width: number;
     readonly height: number;
   } | null>;
+  // The `mailto:` link AppKit opened `window` for, once; null afterwards.
+  readonly takeMailLink: (window: string) => Promise<string | null>;
   // `Testing` builds only: writes one note of the Draft editor page's typing probe to the journey
   // evidence, its times converted from the page's clock to the app's (#2962).
   readonly recordPageProbe?: (
