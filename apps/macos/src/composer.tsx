@@ -111,8 +111,8 @@ import {
   imagesOf,
   imageWidthOf,
   editableLinkAt,
+  holdsListItems,
   indentList,
-  isListKind,
   listIndentAt,
   marksAt,
   clip,
@@ -837,10 +837,10 @@ const listTabs = [
   { key: 'Tab', ...plainKey },
   { key: 'Tab', ...plainKey, shiftKey: true },
 ];
-// In a list, Tab and Shift-Tab indent and outdent its items, unless Tab chooses a Recipient
-// Suggestion or a Slash Command Menu block.
-const listTabsOn = (recipients: boolean, slash: boolean, kind: BlockKind) =>
-  !recipients && !slash && isListKind(kind);
+// With list items selected, Tab and Shift-Tab indent and outdent them, unless Tab chooses a
+// Recipient Suggestion or a Slash Command Menu block.
+const listTabsOn = (recipients: boolean, slash: boolean, listed: boolean) =>
+  !recipients && !slash && listed;
 // The keys the body takes from the text view: formatting shortcuts, Recipient Suggestions' keys
 // and, in a list, Tab and Shift-Tab.
 const bodyKeys = (recipientKeys: typeof choosingKeys, tabs: boolean) => [
@@ -5016,7 +5016,7 @@ function Editor({
   const tabsIndent = listTabsOn(
     recipientMenu.choosing,
     slashMenu.choosing,
-    blockKindAt(textOf(draft.body), selection.start),
+    holdsListItems(textOf(draft.body), selection),
   );
   const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
   const toSignatureKeys = toSignature(keys, draft);

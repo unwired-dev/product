@@ -140,15 +140,35 @@ const InlineImage = Node.create({
       },
     ];
   },
+  // A resize, its Undo and Redo change the shown width in place, keeping the decoded thumbnail.
   addNodeView:
     () =>
     ({ node }) => {
       const id = String(node.attrs.id);
       const dom = document.createElement('img');
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's node is a class; this only reads it.
+      const size = (shown: ProseMirrorNode) => {
+        const width: unknown = shown.attrs.width;
+        if (isImageWidth(width)) {
+          dom.width = width;
+        } else {
+          dom.removeAttribute('width');
+        }
+      };
       dom.dataset.draftAsset = id;
       dom.alt = assets.get(id)?.name ?? '';
       show(dom);
-      return { dom };
+      size(node);
+      return {
+        dom,
+        update: (next) => {
+          if (next.type !== node.type || next.attrs.id !== id) {
+            return false;
+          }
+          size(next);
+          return true;
+        },
+      };
     },
 });
 

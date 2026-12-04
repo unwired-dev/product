@@ -585,6 +585,23 @@ its one **Undo** returns each to where it was, keeping the labels each had befor
 change with no **Undo** of its own; after Not Spam it moves them back to Spam (Junk Email
 at Microsoft). A batch that could not be saved reports its size like other unsaved changes.
 
+A selection may span Mailbox Connections, as All Inboxes lists them
+([#3514](https://github.com/unwired-dev/product/issues/3514), mail-core
+`@private-email/mail-core/bulk-selection`; no host offers it yet). It offers **Archive** and
+**Delete** only when every selected message offers that change at its own connection (Gmail,
+Microsoft or [IMAP](imap-mailboxes.md#organizing)), **Mark as Read** when some selected
+message is unread and every selected unread message offers it, changing only those, and when none
+is unread, **Mark as Unread** if every selected message offers it. Making the
+change groups the selected messages by connection, in list order, and asks each connection's
+store once for its own, as above; the connections do not wait for each other: one that cannot
+make its part leaves the others' made. While every connection's latest notice is still the one its
+part produced, the selection reports one outcome, the change and how many messages it changed,
+with one **Undo** when every part offers one; that Undo undoes each part, and does nothing while
+an IMAP move still has to learn where the server put it or while a Gmail or Microsoft connection
+has only its saved Inbox open; a connection whose latest notice changed meanwhile keeps that
+change. Once a connection reports something else, such as a refusal, a later change or its Undo,
+each connection reports its own outcome again, even when it later repeats the same change.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the

@@ -1766,7 +1766,8 @@ final class WindowTests: XCTestCase {
     let appURL = URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"]))
     // The sandboxed runner may write only its run directory, beside Mock.app.
     let file = appURL.deletingLastPathComponent().appendingPathComponent("inline-photo.png")
-    let drawn = NSImage(size: NSSize(width: 600, height: 400), flipped: false) { rect in
+    // Wide enough that the image fits the docked body's height at each display size.
+    let drawn = NSImage(size: NSSize(width: 600, height: 200), flipped: false) { rect in
       NSColor.systemTeal.setFill()
       rect.fill()
       return true
@@ -1825,6 +1826,35 @@ final class WindowTests: XCTestCase {
     waitUntil { inline.frame.width > 60 }
     assertBetweenWords(inline, in: window)
     capture("Draft editor page inline image")
+
+    // #3469: a display size draws the image at that width, fitted to the body with its height
+    // following the aspect ratio; Original shows the thumbnail again.
+    let thumbnail = inline.frame.size
+    func resize(to size: String) {
+      row.rightClick()
+      let sizes = app.menuItems["Image Size"]
+      XCTAssertTrue(sizes.waitForExistence(timeout: 10))
+      sizes.hover()
+      let item = app.menuItems.matching(
+        NSPredicate(format: "title BEGINSWITH %@ OR label CONTAINS %@", size, " at \(size) size")
+      ).firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      item.click()
+    }
+    let ratio = { inline.frame.width / inline.frame.height }
+    resize(to: "Small")
+    // WebKit reports frames rounded out to whole points, so 320 can read as 321.
+    waitUntil { abs(inline.frame.width - 320) <= 1.5 }
+    XCTAssertEqual(ratio(), 3, accuracy: 0.05)
+    capture("Draft editor page inline image at Small")
+    resize(to: "Large")
+    waitUntil { inline.frame.width > 320 + 1.5 }
+    XCTAssertLessThanOrEqual(inline.frame.width, min(1024, body.frame.width))
+    XCTAssertEqual(ratio(), 3, accuracy: 0.05)
+    capture("Draft editor page inline image at Large")
+    resize(to: "Original")
+    waitUntil { abs(inline.frame.width - thumbnail.width) <= 1.5 }
+    XCTAssertEqual(inline.frame.height, thumbnail.height, accuracy: 1.5)
 
     row.rightClick()
     let toAttachment = app.menuItems["Attach Instead"]

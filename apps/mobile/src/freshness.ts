@@ -8,11 +8,13 @@ import {
 import { defineTask } from 'expo-task-manager';
 import { AppState, NativeEventEmitter } from 'react-native';
 
-import { deliverAdmitted } from './delivery.ts';
+import { deliverAdmitted, holdWhilePosting } from './delivery.ts';
+import { openTappedOutbox } from './outbox-taps.ts';
 import {
   followBadge,
   followReminderNotifications,
   followNotificationActions,
+  followOutboxNotifications,
   followWakes,
   freshness,
   gmailMailboxes,
@@ -75,13 +77,22 @@ if (!previewInbox) {
   });
   // Likewise Archive, Mark as Read and a typed reply chosen on a notification, without opening the
   // app.
-  followNotificationActions((draft, _, profile) => {
-    if (openDraft === undefined) {
-      waitingDraft = [draft, profile];
-    } else {
-      openDraft(draft, profile);
-    }
-  }, deliverAdmitted);
+  followNotificationActions(
+    (draft, _, profile) => {
+      if (openDraft === undefined) {
+        waitingDraft = [draft, profile];
+      } else {
+        openDraft(draft, profile);
+      }
+    },
+    deliverAdmitted,
+    openTappedOutbox,
+  );
+  // A send refused or left uncertain while the app is not active, where no toast can tell of it.
+  followOutboxNotifications(
+    () => AppState.currentState === 'active',
+    holdWhilePosting,
+  );
 }
 
 export const scheduleGmailFreshness = async () => {
