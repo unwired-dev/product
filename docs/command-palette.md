@@ -161,7 +161,8 @@ results never appear in the palette. The vocabulary lives in the
   none, and while a composer sheet shows, the sheet's palette
   ([#3484](https://github.com/unwired-dev/product/issues/3484)). A native key
   view around each window and each sheet's content takes the key, and with no
-  other first responder takes the keys itself; a page with a palette of its own,
+  field focused the window's root view controller hands it to them, so a
+  popover keeps its own Escape; a page with a palette of its own,
   such as Settings over the Inbox, takes Command-K from the Inbox's, whichever
   view has focus. An iPad
   input its column hides measures no width, so the palette then attaches to the

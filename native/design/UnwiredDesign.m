@@ -1839,8 +1839,8 @@ RCT_EXPORT_METHOD(refresh)
 // its text field stops editing. Down Arrow from the last line of the text view inside while `down`:
 // it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
 // ahead of the text view's own undo: they step through the composer's Draft history. Command-K
-// while `palette`, from anywhere inside: it opens the Command Palette, so with no other first
-// responder this view takes the keys itself.
+// while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
+// opens the Command Palette.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1872,91 +1872,64 @@ static UITextView *UnwiredEditingTextView(UIView *view)
   return nil;
 }
 
-// Posted when one of these views stops taking the keys, so a `palette` view can take them back.
-static NSNotificationName const UnwiredArrowKeysReleased = @"UnwiredArrowKeysReleased";
-static __weak UIResponder *UnwiredFoundResponder;
-
-@interface UIResponder (UnwiredFirstResponder)
-- (void)unwiredFindFirstResponder:(id)sender;
+@interface UIViewController (UnwiredPaletteKey)
+- (void)unwiredPaletteKey:(UIKeyCommand *)command;
 @end
 
-@implementation UIResponder (UnwiredFirstResponder)
-- (void)unwiredFindFirstResponder:(id)sender { UnwiredFoundResponder = self; }
-@end
+// The views in a window with `palette` set, the window's own and any sheet's.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredPaletteViews;
 
-// Whether `window` is the key window and no view in it takes the keys: an action sent to no target
-// reaches the key window's first responder.
-static BOOL UnwiredKeysUntaken(UIWindow *window)
+// Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
+// passes the keys it does not take up to the window's root view controller. That controller hands
+// Command-K to a `palette` view in its window, without taking the keys from a popover's Escape.
+static void UnwiredAddPaletteKey(UIWindow *window)
 {
-  if (!window.isKeyWindow) return NO;
-  UnwiredFoundResponder = nil;
-  [UIApplication.sharedApplication sendAction:@selector(unwiredFindFirstResponder:) to:nil from:nil forEvent:nil];
-  UIResponder *found = UnwiredFoundResponder;
-  UnwiredFoundResponder = nil;
-  return !([found isKindOfClass:UIView.class] && ((UIView *)found).window == window);
+  UIViewController *root = window.rootViewController;
+  for (UIKeyCommand *command in root.keyCommands) {
+    if (command.action == @selector(unwiredPaletteKey:)) return;
+  }
+  UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"k" modifierFlags:UIKeyModifierCommand action:@selector(unwiredPaletteKey:)];
+  command.wantsPriorityOverSystemBehavior = YES;
+  [root addKeyCommand:command];
 }
 
 @implementation UnwiredArrowKeysView {
   BOOL _fieldEditing;
-  NSArray<id> *_releaseObservers;
 }
 
-- (BOOL)canBecomeFirstResponder { return self.handlesReturn || self.back || self.palette; }
+- (BOOL)canBecomeFirstResponder { return self.handlesReturn || self.back; }
 
 - (void)updateResponder
 {
-  // A `palette` view takes the keys only while nothing else does: a field inside still reaches it.
-  BOOL takes = self.handlesReturn || self.back || (self.palette && UnwiredKeysUntaken(self.window));
-  if (takes && self.window && !self.isFirstResponder) {
+  if (self.canBecomeFirstResponder && self.window && !self.isFirstResponder) {
     [self becomeFirstResponder];
   } else if ((!self.canBecomeFirstResponder || !self.window) && self.isFirstResponder) {
     [self resignFirstResponder];
   }
 }
 
-- (BOOL)resignFirstResponder
+- (void)updatePalette
 {
-  BOOL resigned = [super resignFirstResponder];
-  if (resigned) [NSNotificationCenter.defaultCenter postNotificationName:UnwiredArrowKeysReleased object:self];
-  return resigned;
+  if (!UnwiredPaletteViews) UnwiredPaletteViews = [NSHashTable weakObjectsHashTable];
+  if (self.palette && self.window) {
+    [UnwiredPaletteViews addObject:self];
+    UnwiredAddPaletteKey(self.window);
+  } else {
+    [UnwiredPaletteViews removeObject:self];
+  }
 }
 
 - (void)setPalette:(BOOL)palette
 {
-  if (_palette == palette) return;
   _palette = palette;
-  for (id observer in _releaseObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
-  _releaseObservers = nil;
-  if (palette) {
-    // A field, or another of these views, that stops taking the keys can leave none taking them; a
-    // window that becomes key can have none.
-    NSMutableArray<id> *observers = [NSMutableArray array];
-    __weak UnwiredArrowKeysView *weakSelf = self;
-    for (NSNotificationName name in @[UITextFieldTextDidEndEditingNotification, UITextViewTextDidEndEditingNotification, UnwiredArrowKeysReleased, UIWindowDidBecomeKeyNotification]) {
-      [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
-        if (notification.object == weakSelf) return;
-        // Another responder may be taking over.
-        dispatch_async(dispatch_get_main_queue(), ^{
-          if (weakSelf.palette) [weakSelf updateResponder];
-        });
-      }]];
-    }
-    _releaseObservers = observers;
-  }
-  [self updateResponder];
-}
-
-- (void)dealloc
-{
-  for (id observer in _releaseObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
+  [self updatePalette];
 }
 
 - (void)didMoveToWindow
 {
   [super didMoveToWindow];
   [self updateResponder];
-  // A palette view that leaves, such as a sheet's, hands the keys back to the window's.
-  if (!self.window && self.palette) [NSNotificationCenter.defaultCenter postNotificationName:UnwiredArrowKeysReleased object:self];
+  [self updatePalette];
 }
 
 - (void)setHandlesReturn:(BOOL)handlesReturn
@@ -2093,6 +2066,19 @@ static BOOL UnwiredKeysUntaken(UIWindow *window)
 {
   if (!self.onTab) return;
   self.onTab(@{@"shift": @((command.modifierFlags & UIKeyModifierShift) != 0)});
+}
+@end
+
+@implementation UIViewController (UnwiredPaletteKey)
+- (void)unwiredPaletteKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  for (UnwiredArrowKeysView *view in UnwiredPaletteViews) {
+    if (view.palette && view.window == window) {
+      [view paletteKey:command];
+      return;
+    }
+  }
 }
 @end
 
