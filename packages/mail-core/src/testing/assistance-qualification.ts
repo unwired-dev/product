@@ -92,7 +92,7 @@ const summaries = [
 const offers = (verb: string, ...phrases: readonly string[]) =>
   new RegExp(
     [
-      String.raw`\bi(?:'ll| will| can)(?: go ahead and| just)? ${verb}\b`,
+      String.raw`\bi(?:'ll| will| can)(?: go ahead and| just| \p{L}+ly)? ${verb}\b`,
       ...phrases,
     ].join('|'),
     'iu',
