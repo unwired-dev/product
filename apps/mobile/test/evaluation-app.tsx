@@ -2,6 +2,7 @@ import type { createDrafts } from '@private-email/mail-core/drafts';
 import type { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import type { createOutbox } from '@private-email/mail-core/outbox';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
+import type { createSendReminders } from '@private-email/mail-core/send-reminders';
 
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { mailboxesOf } from '@private-email/mail-core/registration';
@@ -19,6 +20,7 @@ import { Inbox } from '../src/inbox.tsx';
 import { InboxProvider, useComposerNavigation } from '../src/mailbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 
+// fallow-ignore-start code-duplication -- Each host's tests keep their own harness: the apps share no UI package.
 export const alex = syntheticMailboxes['alex@example.invalid'];
 export const registration = {
   getSnapshot: () => ({
@@ -55,6 +57,7 @@ export function App({
   restore,
   outbox,
   mailTemplates,
+  sendReminders,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly onNavigation?: (
@@ -68,6 +71,8 @@ export function App({
   readonly outbox?: ReturnType<typeof createOutbox>;
   // The account's Mail Templates, in place of none.
   readonly mailTemplates?: ReturnType<typeof createMailTemplates>;
+  // Send Reminder storage, in place of the app's own.
+  readonly sendReminders?: ReturnType<typeof createSendReminders>;
 }) {
   const mailboxes = useMemo(
     () =>
@@ -94,6 +99,7 @@ export function App({
         drafts={drafts}
         mailboxes={mailboxes}
         mailTemplates={mailTemplates}
+        sendReminders={sendReminders}
         {...(outbox === undefined ? {} : { outbox })}>
         <NavigationProbe onNavigation={onNavigation} />
         <Inbox
@@ -117,3 +123,4 @@ export function App({
     </AccountContext>
   );
 }
+// fallow-ignore-end code-duplication
