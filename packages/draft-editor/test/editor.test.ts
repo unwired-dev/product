@@ -2258,6 +2258,53 @@ describe('the Tiptap evaluation page', () => {
     });
   });
 
+  it('shows each Inline Image at its display width and resizes the same image in place', async () => {
+    expect.hasAssertions();
+    const page = await open([
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: '￼', image: photo, width: 640 },
+          { text: '￼', image: photo },
+        ],
+      },
+    ]);
+    page.command({
+      type: 'previews',
+      previews: { [photo.id]: 'data:image/png;base64,iVBORw0KGgo=' },
+    });
+    const images = () => [
+      ...document.querySelectorAll<HTMLImageElement>('img[data-draft-asset]'),
+    ];
+    const widths = () => images().map((image) => image.getAttribute('width'));
+    const before = images();
+    const opened = widths();
+    page.command({ type: 'resize', id: photo.id, width: 1024 });
+    const resized = widths();
+    page.command({ type: 'undo' });
+    const undone = widths();
+    page.command({ type: 'redo' });
+    const redone = widths();
+    page.command({ type: 'resize', id: photo.id, width: null });
+    const original = widths();
+    const after = images();
+    expect({
+      opened,
+      resized,
+      undone,
+      redone,
+      original,
+      same: after.every((image, index) => image === before[index]),
+    }).toStrictEqual({
+      opened: ['640', null],
+      resized: ['1024', '1024'],
+      undone: ['640', null],
+      redone: ['1024', '1024'],
+      original: [null, null],
+      same: true,
+    });
+  });
+
   it('shows only native thumbnails, and never reads pasted or dropped files', async () => {
     expect.hasAssertions();
     const page = await open([

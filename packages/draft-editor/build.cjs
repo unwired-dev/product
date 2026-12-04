@@ -52,6 +52,7 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 @media (prefers-color-scheme: dark) { .ProseMirror a { color: ${palette.dark.accentInk}; } }
 .ProseMirror code, .ProseMirror pre { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }
 .ProseMirror img { max-width: 100%; max-height: 256px; vertical-align: bottom; border-radius: 6px; }
+.ProseMirror img[width] { max-height: none; height: auto; }
 .ProseMirror img:not([src]) { box-sizing: border-box; width: 44px; height: 44px; border: 1px dashed rgba(128, 128, 128, 0.6); }
 .ProseMirror img.ProseMirror-selectednode { outline: 2px solid Highlight; }
 .ProseMirror .draft-table { overflow-x: auto; margin: 0 0 0.75em; }
