@@ -1583,6 +1583,20 @@ describe('profile-scoped mobile routes', () => {
   });
 });
 
+// The nearest native palette key around `element`, which a hardware keyboard's Command-K reaches
+// through the responder chain from it.
+const paletteKeyAround = (element: Parameters<typeof fireEvent.press>[0]) => {
+  let key = element.parent;
+  while (
+    key !== null &&
+    !(key.type === 'UnwiredArrowKeys' && key.props.palette === true)
+  ) {
+    key = key.parent;
+  }
+  ok(key !== null);
+  return key;
+};
+
 describe('the mobile Profile Switcher', () => {
   const work = { id: 'work', name: 'Work' };
   const garden = {
@@ -1667,6 +1681,56 @@ describe('the mobile Profile Switcher', () => {
       await expect(
         screen.findByLabelText('Profile, Work'),
       ).resolves.toBeVisible();
+    } finally {
+      store.restore();
+      mode.restore();
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('hands Command-K from the covered Inbox to Settings’ palette (#3484)', async () => {
+    expect.hasAssertions();
+    const { registration } = await createTwoProfileRegistration();
+    const mode = jest.replaceProperty(
+      jest.requireMock<{ previewInbox: boolean }>(
+        '@private-email/mail-core/registration-mode',
+      ),
+      'previewInbox',
+      false,
+    );
+    const store = jest.replaceProperty(
+      jest.requireMock<{ registration: typeof registration }>(
+        '../src/registration.ts',
+      ),
+      'registration',
+      registration,
+    );
+    try {
+      savedPreferences(new Map());
+      showMail(defaultProfile);
+      route.setParams({});
+      await render(<RootLayout />);
+      const switcher = await screen.findByLabelText('Profile, Primary Profile');
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Account' }),
+      );
+      await screen.findByRole('button', { name: 'Appearance' });
+      // A hardware keyboard's Command-K, which the Inbox's palette key takes while a view in the
+      // covered Inbox has focus.
+      await act(() => {
+        paletteKeyAround(switcher).props.onPalette();
+      });
+      // Settings' palette opened: its Inbox leaves Settings.
+      await fireEvent.press(
+        within(
+          screen.getByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).getByRole('button', { name: 'Inbox', includeHiddenElements: true }),
+      );
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
+      });
     } finally {
       store.restore();
       mode.restore();

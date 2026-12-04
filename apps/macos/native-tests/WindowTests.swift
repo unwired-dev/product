@@ -44,6 +44,41 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3442: R starts a Reply to the open message, as the reader's Reply button does, and R,
+  // Shift-R and F still type into a focused text field, where none responds.
+  func testResponseShortcuts() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch.click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+    // In the search field, R and F type and start no other response.
+    runCommand("Search Mail", in: app)
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
+    waitForFocus(search)
+    // Single key presses, as a person types them, including Shift-R.
+    app.typeKey("r", modifierFlags: [])
+    app.typeKey("r", modifierFlags: .shift)
+    app.typeKey("f", modifierFlags: [])
+    waitUntil { search.value as? String == "rRf" }
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.
@@ -518,6 +553,66 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
   }
 
+  // #3424: the Draft editor page's Send is the current composer's Send menu. Remind Me to Send…
+  // saves the Draft and keeps the editor open with the reminder's banner, and Remove Reminder
+  // removes it.
+  func testDraftEditorSendReminder() throws {
+    try draftEditorSendReminder(appearance: "Light")
+  }
+
+  func testDraftEditorSendReminderDark() throws {
+    try draftEditorSendReminder(appearance: "Dark")
+  }
+
+  private func draftEditorSendReminder(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.webViews.textViews["Message body"].waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Keys for the flat")
+    let send = window.buttons["Send"].firstMatch
+    send.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    // AppKit names the item by its title and subtitle.
+    XCTAssertTrue(app.menuItems["Send Now, No Undo"].waitForExistence(timeout: 5))
+    attach(XCUIScreen.main.screenshot(), "Page Send menu")
+    app.menuItems["Remind Me to Send…"].click()
+    let tomorrow = app.menuItems.matching(
+      NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "Tomorrow Morning", "Tomorrow Morning")
+    ).firstMatch
+    XCTAssertTrue(tomorrow.waitForExistence(timeout: 5))
+    attach(XCUIScreen.main.screenshot(), "Page reminder menu")
+    tomorrow.click()
+    let banner = text("Reminder for tomorrow,", in: window)
+    XCTAssertTrue(banner.waitForExistence(timeout: 15))
+    // The reminder saved the Draft and left the editor open.
+    XCTAssertTrue(window.webViews.textViews["Message body"].exists)
+    attach(window.screenshot(), "Page reminder banner")
+    window.buttons["Remove Reminder"].click()
+    XCTAssertTrue(banner.waitForNonExistence(timeout: 15))
+    attach(window.screenshot(), "Page reminder removed")
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.
@@ -707,6 +802,52 @@ final class WindowTests: XCTestCase {
     shows(1)
     app.typeKey("[", modifierFlags: .command)
     shows(0)
+  }
+
+  // #3438: a mailto: link opens a new Inbox window of the Startup Profile, whose New Message holds
+  // the link's recipients, subject and body; the window already open keeps its own state.
+  func testMailLink() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    app.open(try XCTUnwrap(URL(string:
+      "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon"
+        + "&from=other@example.invalid")))
+    let linked = app.windows["Inbox 2"]
+    XCTAssertTrue(linked.waitForExistence(timeout: 30))
+    XCTAssertTrue(linked.buttons["Undo"].waitForExistence(timeout: 60))
+    let subject = linked.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Garden plan")
+    XCTAssertEqual(linked.textViews.firstMatch.value as? String, "See you soon")
+    func token(_ role: String, _ address: String) -> XCUIElement {
+      linked.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "\(role): ", address))
+        .firstMatch
+    }
+    XCTAssertTrue(token("To", "maya@example.invalid").exists)
+    XCTAssertTrue(token("Cc", "ana@example.invalid").exists)
+    // The link's from is ignored: the Startup Profile's Default Sending Identity sends it.
+    let from = linked.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from")).firstMatch
+    XCTAssertEqual(from.label, "Send from casey@example.invalid")
+    let attachment = XCTAttachment(screenshot: linked.screenshot())
+    attachment.name = "Mail link New Message"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    // The window already open shows its Inbox, with no composer.
+    XCTAssertTrue(window.buttons["New Message"].exists)
+    XCTAssertFalse(window.textFields["Subject"].exists)
+    // A link that launches the application arrives too.
+    app.terminate()
+    app.open(try XCTUnwrap(URL(string: "mailto:lee@example.invalid?subject=Cold%20start")))
+    XCTAssertTrue(
+      app.textFields.matching(NSPredicate(format: "value == %@", "Cold start")).firstMatch
+        .waitForExistence(timeout: 60))
   }
 
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
@@ -1051,6 +1192,44 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(
       window.buttons["Outbox"].waitForNonExistence(timeout: max(0, deadline.timeIntervalSinceNow)))
     attach(window.screenshot(), "After Send Now")
+  }
+
+  // #3440: Command-Return sends the open Draft as Send does, while a composer field has focus. With
+  // no recipient Send is unavailable, so the key leaves the Draft open; File shows no Send item.
+  func testSendShortcut() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let send = window.buttons["Send"].firstMatch
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Send shortcut check")
+    XCTAssertFalse(send.isEnabled)
+    app.typeKey(.return, modifierFlags: .command)
+    // Two seconds is enough for a send to close the composer, as the second press shows.
+    XCTAssertFalse(subject.waitForNonExistence(timeout: 2))
+    app.menuBars.menuBarItems["File"].click()
+    XCTAssertTrue(app.menuItems["Close Window"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.menuItems["Send"].exists)
+    app.typeKey(.escape, modifierFlags: [])
+    typeRecipient(window.textFields["To"], "jordan@example.invalid")
+    // The address's contact suggestion covers Subject; Return accepts it.
+    window.typeKey(.return, modifierFlags: [])
+    waitUntil { send.isEnabled }
+    subject.click()
+    waitForFocus(subject)
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 2))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
   }
 
   // #2980: Choose Date and Time… opens AppKit's calendar and time field in a popover from Send and

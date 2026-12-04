@@ -3,6 +3,7 @@ import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 
 import { rowContextMenu } from '@private-email/mail-core/context-menu';
+import { messageRowLabel } from '@private-email/mail-core/mailboxes';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -70,21 +71,8 @@ export function MessageRow({
   const [focused, setFocused] = useState(false);
   const previewLines = usePreviewLines(useProfile());
   const inset = sidebarInset();
-  const label = t('inbox.rowLabel', {
-    context: [
-      pinned ? 'pinned' : undefined,
-      mailbox === undefined ? undefined : 'mailbox',
-      status === undefined ? undefined : 'status',
-    ]
-      .filter((part) => part !== undefined)
-      .join('_'),
-    row: t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
-      sender: message.sender,
-      subject: message.subject,
-    }),
-    mailbox,
-    status,
-  });
+  const attachment = 'attachment' in message && message.attachment;
+  const label = messageRowLabel(t, message, { pinned, mailbox, status });
   return (
     <ContextMenu sections={rowContextMenu(t, message.id, actions)}>
       <Pressable
@@ -139,6 +127,18 @@ export function MessageRow({
                   color={selected ? colors.accentOnFill : colors.statusWarning}
                 />
               ) : null}
+              {
+                // fallow-ignore-start code-duplication -- iPhone and iPad draw the same paperclip: the apps share no UI package.
+                attachment ? (
+                  <SFSymbol
+                    name="paperclip"
+                    // Two points under the time, as the frames draw it.
+                    size={styles.date.fontSize - 2}
+                    color={secondaryColor}
+                  />
+                ) : null
+                // fallow-ignore-end code-duplication
+              }
               <Text
                 numberOfLines={1}
                 style={[styles.date, { color: secondaryColor }]}>

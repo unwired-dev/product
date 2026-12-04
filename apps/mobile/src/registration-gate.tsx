@@ -39,13 +39,18 @@ import {
   Text,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenStack, ScreenStackItem } from 'react-native-screens';
 
 import type { SettingsDestination, SettingsDetail } from './settings.tsx';
 
 import { AccountPage } from './account-page.tsx';
-import { AccountActions, AccountSettings } from './account-settings.tsx';
+import {
+  AccountActions,
+  AccountSettings,
+  RecoveryFailureRoom,
+} from './account-settings.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
@@ -662,6 +667,10 @@ function SettingsPage({
   );
 }
 
+// Below a focused field's caret on iPad: the rest of the field, the gap and the step's large action
+// beneath it, such as Unlock with Recovery Key, and a margin above the software keyboard.
+const padFieldActionRoom = 96;
+
 // Account setup's groups, and over them a Trusted Device's detail as Settings shows it: in the
 // sheet on iPad, pushed on iPhone.
 function SetupSurface({
@@ -673,6 +682,7 @@ function SetupSurface({
 }) {
   const insets = useSafeAreaInsets();
   const colors = usePalette();
+  const [failureRoom, setFailureRoom] = useState(0);
   return settingsColumns ? (
     <View style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
       <View
@@ -685,16 +695,21 @@ function SetupSurface({
         ]}>
         <View style={[styles.padSheet, { boxShadow: colors.menuShadow }]}>
           <Glass cornerRadius={radius.ipadSheet} />
-          <ScrollView
+          <KeyboardAwareScrollView
             style={styles.padSheetScroll}
             contentContainerStyle={styles.padSheetContent}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            // A focused field keeps the step's action beneath it above the software keyboard, with a
+            // Recovery Key failure between them; a new offset scrolls the field again (#2743).
+            bottomOffset={padFieldActionRoom + failureRoom}>
             <View
               style={[
                 styles.padSheetGroups,
                 detail !== undefined && styles.covered,
               ]}>
-              {children}
+              <RecoveryFailureRoom value={setFailureRoom}>
+                {children}
+              </RecoveryFailureRoom>
             </View>
             {detail === undefined ? null : (
               <ArrowKeys
@@ -721,7 +736,7 @@ function SetupSurface({
                 {detail.content}
               </ArrowKeys>
             )}
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </View>
       </View>
     </View>
