@@ -4112,6 +4112,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["All Inboxes"].waitForExistence(timeout: 10))
     try audit(app, "Mailboxes")
+    if !phone { verifyMailboxesEditLargestText(app) }
     app.buttons["All Inboxes"].tap()
     let inbox = app.staticTexts[phone ? "Inbox" : "All Inboxes"].firstMatch
     XCTAssertTrue(inbox.waitForExistence(timeout: 10))
@@ -4252,6 +4253,29 @@ final class InboxTests: XCTestCase {
     ]
     try verifySettingsLargestText(app)
     try verifyComposerLargestText(app, draft: draft, pad: pad)
+  }
+
+  // #2769: the iPad Mailboxes sidebar's SwiftUI Edit button grows with the text size, though the
+  // Dynamic Type audit reports it, so the journey measures it at the largest size instead. Mailboxes
+  // is showing; it shows again, at the system's text size, when this returns.
+  private func verifyMailboxesEditLargestText(_ app: XCUIApplication) {
+    let edit = app.buttons["mailboxes-edit"]
+    let height = edit.frame.height
+    XCTAssertGreaterThan(height, 0)
+    let arguments = app.launchArguments
+    func relaunch() {
+      app.terminate()
+      app.launch()
+      showSidebar(app)
+      XCTAssertTrue(edit.waitForExistence(timeout: 20))
+    }
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    relaunch()
+    XCTAssertGreaterThan(edit.frame.height, height * 1.5)
+    app.launchArguments = arguments
+    relaunch()
   }
 
   // #2230: at the largest accessibility text size the reopened Draft's composer, whose body holds a
@@ -4603,7 +4627,8 @@ final class InboxTests: XCTestCase {
         "Composer fields at the largest text size",
       ].contains(screen):
       return "React Native multiline text input (#2231)"
-    // The iPad Mailboxes sidebar's SwiftUI Edit button (#2769).
+    // The iPad Mailboxes sidebar's SwiftUI Edit button, which grows with the text size all the
+    // same: verifyMailboxesEditLargestText measures it (#2769).
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
