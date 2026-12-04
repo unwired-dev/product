@@ -305,6 +305,18 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   pillText: { ...typography.ipadList.body },
+  // The compact window's inputs end in the ⌘K key cap 8pt from their trailing edge, the label
+  // taking the room between.
+  shortcutPill: { paddingEnd: spacing.s },
+  shortcutText: { flex: 1 },
+  shortcut: {
+    ...textStyles.caption1Emphasized,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
   // Matches the reader's header and the composer's top bar, where the input otherwise sits.
   commandRow: {
     width: '100%',
@@ -1150,7 +1162,7 @@ export const InSheet = createContext(false);
 
 // The visible command input of iPad layouts; iPhone opens the palette by gesture alone. A sheet's
 // header offers none: a compact iPad window's composer sheet shows its own on the From row, as the
-// command symbol alone.
+// command symbol and the ⌘K key cap.
 export function CommandInput({
   style,
   sheet = false,
@@ -1170,6 +1182,9 @@ export function CommandInput({
   // Measured as the press begins, so the popover opens beneath the input wherever it has moved.
   const frame = useRef<Anchor>(undefined);
   const shown = pad && use(InSheet) === sheet;
+  // The approved frames draw the ⌘K key cap only on a compact window's inputs: the reader's
+  // navigation bar and the composer sheet's From row.
+  const shortcut = sheet || bar;
   // Command-K opens the palette where a tap on this input would; a sheet's palette takes the key
   // inside its sheet.
   useEffect(() => {
@@ -1208,17 +1223,36 @@ export function CommandInput({
         // on iPhone.
         open(sheet || bar ? undefined : frame.current, sheet);
       }}
-      style={[styles.pill, style, { boxShadow: colors.smallGlassShadow }]}>
+      style={[
+        styles.pill,
+        shortcut && styles.shortcutPill,
+        style,
+        { boxShadow: colors.smallGlassShadow },
+      ]}>
       <Glass cornerRadius={18} />
       <SFSymbol
         name="command"
         color={colors.textSecondary}
       />
       {sheet ? null : (
-        <Text style={[styles.pillText, { color: colors.textSecondary }]}>
+        <Text
+          style={[
+            styles.pillText,
+            shortcut && styles.shortcutText,
+            { color: colors.textSecondary },
+          ]}>
           {t('commands.open')}
         </Text>
       )}
+      {shortcut ? (
+        <Text
+          style={[
+            styles.shortcut,
+            { backgroundColor: colors.fillQuiet, color: colors.textSecondary },
+          ]}>
+          {t('commands.shortcut')}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

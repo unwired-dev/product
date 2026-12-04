@@ -541,7 +541,7 @@ form accessories, keyboards, status bar).
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
   composer headers too; a compact window's reader shows it in the navigation
-  bar and its composer sheet on the From row. The [Command Palette guide](docs/command-palette.md) owns
+  bar and its composer sheet on the From row, both ending in the ⌘K key cap. The [Command Palette guide](docs/command-palette.md) owns
   its entry points, including iPhone's header swipe.
 - **Toolbar:** one fixed reader toolbar of glass button groups over the reading
   pane. On iPhone its 52pt glass groups and New Message sit 2pt above the bottom
@@ -855,9 +855,11 @@ app follows under the issue named:
   so it is one line shorter, until #2978 defines it.
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
-  names them. The input there and on the composer's From row has no ⌘K key cap
-  until #2670 adds the key caps the shortcut (#3484) now backs, so the From row
-  shows the command symbol alone. A downward swipe on the composer sheet's header closes the sheet, as
+  names them. The input there and on the composer's From row ends in the ⌘K key
+  cap (#2670), the only iPad inputs whose frames draw it. The Command Input
+  component's note to hide the key cap without a hardware keyboard is not
+  followed: the app does not detect a keyboard, so the key cap follows the
+  frames' placement. A downward swipe on the composer sheet's header closes the sheet, as
   the system sheet does, rather than opening the palette.
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.
