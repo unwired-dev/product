@@ -48,10 +48,15 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
     // An Outbox notification posted as the application became active stays silent: its toast tells.
-    if notification.request.identifier.hasPrefix("outbox-notice.") {
-      Self.logger.info("Outbox notification silenced while the application is in use")
-      return []
-    }
+    // One arriving while it is only inactive, such as under Control Center, shows.
+    #if os(iOS)
+      if notification.request.identifier.hasPrefix("outbox-notice."),
+        await MainActor.run(body: { UIApplication.shared.applicationState == .active })
+      {
+        Self.logger.info("Outbox notification silenced while the application is active")
+        return []
+      }
+    #endif
     Self.logger.info("New mail notification presented while the application is in use")
     return [.banner, .list, .sound]
   }
