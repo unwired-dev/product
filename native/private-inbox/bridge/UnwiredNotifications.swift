@@ -47,6 +47,11 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
+    // An Outbox notification posted as the application became active stays silent: its toast tells.
+    if notification.request.identifier.hasPrefix("outbox-notice.") {
+      Self.logger.info("Outbox notification silenced while the application is in use")
+      return []
+    }
     Self.logger.info("New mail notification presented while the application is in use")
     return [.banner, .list, .sound]
   }
