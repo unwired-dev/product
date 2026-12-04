@@ -1004,7 +1004,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     mail.allowSignIn();
     mail.verifications.length = 0;
     const tried = mail.registration.refreshInbox(mailboxes.load);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(1000);
     await tried;
     await vi.waitFor(() => {
       expect(inbox()).toMatchObject({
@@ -1050,7 +1050,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
       vi.setSystemTime(new Date('2026-11-20T13:20:01.000Z'));
     });
     await mail.registration.restore();
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(1000);
     await vi.waitFor(() => {
       expect(
         mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
@@ -1079,6 +1079,73 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     mail.allowSignIn();
     await mail.registration.removeMailbox(alex);
     expect(mailboxes.paused()).toStrictEqual([]);
+  });
+
+  it("keeps Gmail's time for a connection whose Inbox a failed Add Mailbox closed with its access verified", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+    const mail = await twoMailboxes(2);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+        },
+      }),
+    });
+    await mailboxes.load();
+    mail.refuseSignIn();
+    await mail.registration.addMailbox('gmail', true);
+    expect(mailboxes.getSnapshot()).toStrictEqual([]);
+    expect(await mail.access()).toMatchObject({ [alex]: 'verified' });
+    const requests = mail.gmail.alex.requests.length;
+    mail.allowSignIn();
+    mail.verifications.length = 0;
+    await mail.registration.resume();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mail.verifications).toStrictEqual([other]);
+    expect(mail.gmail.alex.requests).toHaveLength(requests);
+    vi.useRealTimers();
+  });
+
+  it('renews push watches after removing a paused connection whose Inbox was closed', async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+    const mail = await twoMailboxes(2);
+    const { mailboxes } = mail.launch();
+    await loaded(mailboxes);
+    mail.gmail.alex.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+        },
+      }),
+    });
+    await mailboxes.load();
+    // The other connection alone fails grant verification, then a Product Sign-In failure
+    // closes Alex's Inbox and hides the list of connections.
+    mail.whileVerifying(() => {
+      mail.refuseSignIn();
+    });
+    await mail.registration.resume();
+    expect(states(mail.registration)).toMatchObject({
+      [other]: 'authorization',
+    });
+    await mail.registration.resume();
+    expect(mailboxes.getSnapshot()).toStrictEqual([]);
+    mail.allowSignIn();
+    mail.whileVerifying(() => undefined);
+    await mail.registration.removeMailbox(alex);
+    const routings = mail.routings();
+    await mail.registration.resume();
+    expect(states(mail.registration)).toStrictEqual({ [other]: 'connected' });
+    expect(mail.routings()).toBe(routings + 1);
+    vi.useRealTimers();
   });
 
   it("ends the pause at Gmail's time when verification still meets the limit, until it verifies again", async () => {

@@ -17,6 +17,7 @@ import type {
   GmailInbox,
   GmailInboxState,
   GmailMessage,
+  GmailPause,
   GmailSearchPage,
   HistoryWrite,
   NativeGmailMailbox,
@@ -36,11 +37,7 @@ import { logNote, rejectionCode } from './diagnostics.ts';
 import { gmailAction } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
 import { createImapInbox } from './imap-inbox.ts';
-import {
-  createBodyLoads,
-  createInboxStore,
-  type GmailPause,
-} from './inbox-store.ts';
+import { createBodyLoads, createInboxStore } from './inbox-store.ts';
 import { folded, queryWords } from './mailbox-matching.ts';
 import { newestFirst } from './mailbox-views.ts';
 import {
@@ -691,13 +688,14 @@ export function createMailboxes(
     }
     return changed;
   };
-  // Gmail's time for a connection reopened with the same owner. Verification skipped one it
-  // paused, which then opens from its cache: its Inbox verifies at that time, or at once if it
-  // passed meanwhile.
+  // Gmail's time for a connection reopened with the same owner, while it is still to come. Once it
+  // passed, verification that skipped the connection left it opening from its cache: its Inbox
+  // verifies at once.
   const keptPauseOf = ({ id, owner, state }: OpenMailbox) => {
     const kept = keptPauses.get(id);
     keptPauses.delete(id);
-    return kept?.owner === owner && state === 'cached'
+    return kept?.owner === owner &&
+      (kept.until > Date.now() || state === 'cached')
       ? { keptPause: kept }
       : {};
   };
@@ -706,7 +704,7 @@ export function createMailboxes(
     mailboxLoading: 'automatic' | 'explicit',
   ) => {
     const added = open.filter(({ id }) => !inboxes.has(id));
-    for (const mailbox of added) {
+    for (const opening of added) {
       const {
         id,
         provider,
@@ -715,8 +713,8 @@ export function createMailboxes(
         account: productAccount,
         epoch,
         folders,
-      } = mailbox;
-      const kept = keptPauseOf(mailbox);
+      } = opening;
+      const kept = keptPauseOf(opening);
       // Notifications follow the connection while it keeps this owner and its switch is on.
       const eligible = () => {
         const { snapshot: account } = registration.getSnapshot();

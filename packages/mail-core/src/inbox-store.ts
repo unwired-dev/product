@@ -3702,6 +3702,31 @@ export function createInboxStore(
     Effect.catchTag('SyncFailure', recover),
   );
 
+  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
+  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
+  // connections share one open. A running operation is not awaited: a synchronization shows the
+  // saved listing itself before it asks the provider, and after any other, such as Retry of a
+  // blocked change, the listing shows once it ends.
+  const savedFrom = (opening: () => Promise<unknown>) =>
+    Effect.suspend(() =>
+      forgotten || state.kind !== 'loading'
+        ? Effect.void
+        : Effect.gen(function* () {
+            const cache = yield* storage(opening);
+            if (!forgotten) {
+              opened = {
+                address: cache.address,
+                generation: cache.generation,
+              };
+            }
+            const document = Option.getOrUndefined(yield* documentOf(cache));
+            yield* ready(
+              cache,
+              document,
+              cache.availability === 'retry' || held() ? 'retry' : 'syncing',
+            );
+          }).pipe(Effect.catchTag('SyncFailure', recover)),
+    );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
   const loadWhen = (admit?: () => boolean) => {
@@ -3798,31 +3823,6 @@ export function createInboxStore(
     );
   }
 
-  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
-  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
-  // connections share one open. A running operation is not awaited: a synchronization shows the
-  // saved listing itself before it asks the provider, and after any other, such as Retry of a
-  // blocked change, the listing shows once it ends.
-  const savedFrom = (opening: () => Promise<unknown>) =>
-    Effect.suspend(() =>
-      forgotten || state.kind !== 'loading'
-        ? Effect.void
-        : Effect.gen(function* () {
-            const cache = yield* storage(opening);
-            if (!forgotten) {
-              opened = {
-                address: cache.address,
-                generation: cache.generation,
-              };
-            }
-            const document = Option.getOrUndefined(yield* documentOf(cache));
-            yield* ready(
-              cache,
-              document,
-              cache.availability === 'retry' || held() ? 'retry' : 'syncing',
-            );
-          }).pipe(Effect.catchTag('SyncFailure', recover)),
-    );
   const showSaved = (read: () => Promise<unknown> = native.openMailbox) =>
     runLogged(
       semaphore
