@@ -363,22 +363,20 @@ function useCommandKey(
 ) {
   const keys = use(KeyScope);
   const key = useRef<() => void>(undefined);
-  // Only the latest press's measurement opens: an earlier one arriving after it saw no palette.
-  const presses = useRef(0);
+  // The latest `open`, which a measurement arriving late reaches: it opens nothing once a tap or
+  // another press has opened the palette, keeping the query typed since.
+  const current = useRef(open);
   useLayoutEffect(() => {
+    current.current = open;
     key.current = () => {
       const place = [...inputs].at(-1);
       if (sheets.current > 0 || place === undefined) {
         open(undefined, sheets.current > 0);
-        return;
+      } else {
+        place((from) => {
+          current.current(from);
+        });
       }
-      presses.current += 1;
-      const press = presses.current;
-      place((from) => {
-        if (press === presses.current) {
-          open(from);
-        }
-      });
     };
   });
   useEffect(
