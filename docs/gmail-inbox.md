@@ -575,6 +575,16 @@ Gmail's labels.
 | **Move to** a label           | Adds the label and removes the shown view's label: `INBOX` from the Inbox or All Mail, otherwise that label, Spam or Trash; keeps others |
 | **Undo**                      | Reverses the latest removal from the Inbox                                                                                               |
 
+The store can also make one change to several Gmail or Microsoft messages at once
+([#3433](https://github.com/unwired-dev/product/issues/3433)), the rule the bulk
+selection of [#849](https://github.com/unwired-dev/product/issues/849) will use; no host
+offers it yet. Each message's change is its own waiting change, queued in the order given
+behind the mailbox's earlier ones, so a refusal settles only that message. Unless every
+message can take the change, none does. One notice names the change and every message, and
+its one **Undo** returns each to where it was, keeping the labels each had before, as one
+change with no **Undo** of its own; after Not Spam it moves them back to Spam (Junk Email
+at Microsoft). A batch that could not be saved reports its size like other unsaved changes.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the
@@ -1943,7 +1953,8 @@ and relaunch, lost responses, refused and repeated changes, Undo after Gmail
 confirmed a trash, labels changed in Gmail, changes bound to their mailbox, intake
 during a blocked history read, lost local save replies, changes saved under each
 step of a long listing and during action preparation and settlement, mailbox
-changes during conflict reopening, preserving labels on Undo, five-attempt
+changes during conflict reopening, preserving labels on Undo, changes made to several
+messages at once with their one notice and Undo, five-attempt
 stopping and resolution, revoked access, and the cache upgrade. Label creation tests
 cover creating and applying a label, refusing duplicate names, a refused or unreachable
 Gmail applying nothing, immediate and durable label publication during held synchronization,
