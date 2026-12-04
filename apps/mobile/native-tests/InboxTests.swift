@@ -5447,6 +5447,48 @@ final class InboxTests: XCTestCase {
     attachScreen("After Send Now", of: app, to: self)
   }
 
+  // #3493: a mailto: link, while the app runs and when it launches the app, opens a New Message
+  // holding the link's recipients, subject and body; the link's from is ignored.
+  func testMailLink() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let labelled = { (value: String) in
+      app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", value))
+        .firstMatch
+    }
+    let subject = app.textFields["Subject"]
+    app.open(
+      URL(
+        string:
+          "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.invalid"
+      )!)
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertEqual(subject.value as? String, "Garden plan")
+    XCTAssertTrue(labelled("maya@example.invalid").exists)
+    XCTAssertTrue(labelled("ana@example.invalid").exists)
+    XCTAssertFalse(labelled("boss@example.invalid").exists)
+    attachScreen("Mail link New Message", of: app, to: self)
+    // Close keeps the link's Draft, so the next launch offers no recovery.
+    app.buttons["Close"].tap()
+    let save = app.buttons["Save Draft"]
+    if save.waitForExistence(timeout: 5) { save.tap() }
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 15))
+    app.terminate()
+    app.open(URL(string: "mailto:sam@example.invalid?subject=River%20plan")!)
+    XCTAssertTrue(subject.waitForExistence(timeout: 60))
+    XCTAssertEqual(subject.value as? String, "River plan")
+    XCTAssertTrue(labelled("sam@example.invalid").exists)
+    attachScreen("Mail link New Message after a cold launch", of: app, to: self)
+  }
+
   // #2611: Edit hides a Favorites row and reorders two, hides and shows the Gmail mailbox, drags its
   // Trash folder above its Inbox and hides its Spam folder; Mailboxes keeps them after a relaunch.
   // Hiding the selected folder selects All Inboxes.

@@ -1229,6 +1229,15 @@ with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with 
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
 
+`testMailLink` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
+It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`
+while the app runs: the composer opens holding its To, Cc and Subject, and not its `from`.
+After Close saves that Draft, it terminates the app and opens another link, which launches
+the app into its New Message. The captures "Mail link New Message" and "Mail link New Message
+after a cold launch" are kept. Choosing the app in system defaults needs Apple's mail-client
+entitlement and is not covered ([#1944](https://github.com/unwired-dev/product/issues/1944)).
+
 `testEditFavorites` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testEditFavorites`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
 ([#2611](https://github.com/unwired-dev/product/issues/2611)). It connects the synthetic Gmail
