@@ -1215,6 +1215,7 @@ export function createMailProfileProgram<E>(
     ) {
       return yield* failWith('profile-changed');
     }
+    return epochs;
   });
 
   // Moves the current incarnation of one of this device's connections to a published Profile, or
@@ -1406,15 +1407,41 @@ export function createMailProfileProgram<E>(
     if (from !== undefined && stored.join('\n') !== from.join('\n')) {
       return;
     }
-    yield* stillLive(incarnations);
-    yield* commitDisplay(
-      state,
-      incarnations.map(({ id, record, epoch }) => {
-        const position = order.indexOf(id);
+    const epochs = yield* stillLive(incarnations);
+    // The Profile's arranged connections only other devices have keep their places in the shared
+    // order, and this device's take the places its own held, so every device reads one order.
+    const elsewhere =
+      order.length === 0
+        ? []
+        : (state.display ?? []).filter(
+            ({ record, epoch, position, ...display }) =>
+              position !== undefined &&
+              display.profile === profile &&
+              ownerOf(state, record, epoch) === profile &&
+              display.ownership === ownershipVersion(state, record, epoch) &&
+              epochs.get(record) === epoch &&
+              !incarnations.some((own) => own.record === record),
+          );
+    const shared = Arr.sort(
+      [
+        ...stored.map((id) => ({ id, position: positions.get(id) })),
+        ...elsewhere,
+      ],
+      Order.mapInput(
+        Order.Number,
+        ({ position }: Readonly<{ position?: number }>) => position ?? Infinity,
+      ),
+    );
+    const places = shared.flatMap((item, index) =>
+      'id' in item ? [index] : [],
+    );
+    yield* commitDisplay(state, [
+      ...incarnations.map(({ id, record, epoch }) => {
+        const position = places[order.indexOf(id)];
         return {
           record,
           epoch,
-          ...(position === -1
+          ...(position === undefined
             ? {}
             : {
                 profile,
@@ -1424,7 +1451,22 @@ export function createMailProfileProgram<E>(
           ...colorOf(displayOf(state, record, epoch)),
         };
       }),
-    );
+      // Renumbered without gaps or ties.
+      ...shared.flatMap((item, position) =>
+        'id' in item
+          ? []
+          : [
+              {
+                record: item.record,
+                epoch: item.epoch,
+                profile,
+                position,
+                ownership: ownershipVersion(state, item.record, item.epoch),
+                ...colorOf(item),
+              },
+            ],
+      ),
+    ]);
   });
 
   // Gives the current incarnation of one of this device's connections a display Color, or none.
