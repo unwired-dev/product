@@ -1302,7 +1302,9 @@ iPhone's in the Format panel and iPad's on the format bar, is off there and **Ou
 Outdent moves the item out and one **Undo** nests it again. On iPhone the Format panel ends 8pt
 above the screen's bottom edge, with **Quote** and **Code Block** in full
 ([#3264](https://github.com/unwired-dev/product/issues/3264)). The capture "Nested list" is named with
-the appearance.
+the appearance; on iPad the journey also rotates to landscape for "Nested list landscape", as in the
+approved frames, and back ([#2782](https://github.com/unwired-dev/product/issues/2782)). That capture
+is of the screen, turned sideways: the app's own screenshot clips a landscape screen.
 
 `testRecipientSuggestions` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testRecipientSuggestions` on iPhone and iPad. Its Recipient Suggestions rows are
