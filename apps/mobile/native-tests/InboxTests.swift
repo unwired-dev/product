@@ -4160,8 +4160,8 @@ final class InboxTests: XCTestCase {
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
     // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette. #3209: the command
     // rows are system buttons too: a scroll of the list that starts on one runs nothing, and a tap
-    // on Move to… opens the picker.
-    openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
+    // on Move to… opens the picker. #3484: Command-K opens the palette with no field focused.
+    app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
     let palette = app.descendants(matching: .any).matching(identifier: "command-palette").firstMatch
     let move = palette.buttons["Move to…"]
@@ -4201,6 +4201,12 @@ final class InboxTests: XCTestCase {
       app.buttons["Collapse"].tap()
       XCTAssertTrue(app.buttons["Expand"].waitForExistence(timeout: 10))
     }
+    focus(subject) { self.hasFocus(subject) }
+    // #3484: Command-K opens the palette from the focused Subject too, iPhone's over its sheet.
+    app.typeKey("k", modifierFlags: .command)
+    waitForFocus(query)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     focus(subject) { self.hasFocus(subject) }
     app.typeKey(.rightArrow, modifierFlags: .command)
     press(" by keyboard", in: app)

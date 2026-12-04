@@ -154,9 +154,13 @@ results never appear in the palette. The vocabulary lives in the
   again from its notification. The
   sheet sliding away still shows the closed composer, which no longer asks
   about leaving. Elsewhere, tapping the input or
-  the header swipe opens the palette. Command-K from a hardware keyboard is
-  deferred to [#2670](https://github.com/unwired-dev/product/issues/2670): React Native exposes no key commands on iOS without a native
-  module, and the Mac host owns the only keyboard entry today.
+  the header swipe opens the palette. Command-K from a hardware keyboard opens
+  it as the swipe does, attached to the top, with or without a field focused,
+  and while a composer sheet shows, the sheet's palette
+  ([#3484](https://github.com/unwired-dev/product/issues/3484)). A native key
+  view around each window and each sheet's content takes the key; with no other
+  first responder it takes the keys itself. The ⌘K key caps on the iPad Command
+  inputs follow in [#2670](https://github.com/unwired-dev/product/issues/2670).
 - On iPhone and iPad the palette is a panel attached to the top of the screen
   with the input focused, the software keyboard shown when needed, and the
   commands beneath; any command can be tapped without typing. Commands the

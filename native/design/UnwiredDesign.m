@@ -1838,7 +1838,9 @@ RCT_EXPORT_METHOD(refresh)
 // Command Menu. Command-[ while `back`: it leaves an iPad Settings detail, which takes the keys once
 // its text field stops editing. Down Arrow from the last line of the text view inside while `down`:
 // it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
-// ahead of the text view's own undo: they step through the composer's Draft history.
+// ahead of the text view's own undo: they step through the composer's Draft history. Command-K
+// while `palette`, from anywhere inside: it opens the Command Palette, so with no other first
+// responder this view takes the keys itself.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1856,6 +1858,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onDown;
 @property (nonatomic) BOOL undo;
 @property (nonatomic, copy) RCTDirectEventBlock onUndo;
+@property (nonatomic) BOOL palette;
+@property (nonatomic, copy) RCTDirectEventBlock onPalette;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -1868,19 +1872,83 @@ static UITextView *UnwiredEditingTextView(UIView *view)
   return nil;
 }
 
-@implementation UnwiredArrowKeysView {
-  BOOL _fieldEditing;
+// Posted when one of these views stops taking the keys, so a `palette` view can take them back.
+static NSNotificationName const UnwiredArrowKeysReleased = @"UnwiredArrowKeysReleased";
+static __weak UIResponder *UnwiredFoundResponder;
+
+@interface UIResponder (UnwiredFirstResponder)
+- (void)unwiredFindFirstResponder:(id)sender;
+@end
+
+@implementation UIResponder (UnwiredFirstResponder)
+- (void)unwiredFindFirstResponder:(id)sender { UnwiredFoundResponder = self; }
+@end
+
+// Whether `window` is the key window and no view in it takes the keys: an action sent to no target
+// reaches the key window's first responder.
+static BOOL UnwiredKeysUntaken(UIWindow *window)
+{
+  if (!window.isKeyWindow) return NO;
+  UnwiredFoundResponder = nil;
+  [UIApplication.sharedApplication sendAction:@selector(unwiredFindFirstResponder:) to:nil from:nil forEvent:nil];
+  UIResponder *found = UnwiredFoundResponder;
+  UnwiredFoundResponder = nil;
+  return !([found isKindOfClass:UIView.class] && ((UIView *)found).window == window);
 }
 
-- (BOOL)canBecomeFirstResponder { return self.handlesReturn || self.back; }
+@implementation UnwiredArrowKeysView {
+  BOOL _fieldEditing;
+  NSArray<id> *_releaseObservers;
+}
+
+- (BOOL)canBecomeFirstResponder { return self.handlesReturn || self.back || self.palette; }
 
 - (void)updateResponder
 {
-  if (self.canBecomeFirstResponder && self.window && !self.isFirstResponder) {
+  // A `palette` view takes the keys only while nothing else does: a field inside still reaches it.
+  BOOL takes = self.handlesReturn || self.back || (self.palette && UnwiredKeysUntaken(self.window));
+  if (takes && self.window && !self.isFirstResponder) {
     [self becomeFirstResponder];
   } else if ((!self.canBecomeFirstResponder || !self.window) && self.isFirstResponder) {
     [self resignFirstResponder];
   }
+}
+
+- (BOOL)resignFirstResponder
+{
+  BOOL resigned = [super resignFirstResponder];
+  if (resigned) [NSNotificationCenter.defaultCenter postNotificationName:UnwiredArrowKeysReleased object:self];
+  return resigned;
+}
+
+- (void)setPalette:(BOOL)palette
+{
+  if (_palette == palette) return;
+  _palette = palette;
+  for (id observer in _releaseObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
+  _releaseObservers = nil;
+  if (palette) {
+    // A field, or another of these views, that stops taking the keys can leave none taking them; a
+    // window that becomes key can have none.
+    NSMutableArray<id> *observers = [NSMutableArray array];
+    __weak UnwiredArrowKeysView *weakSelf = self;
+    for (NSNotificationName name in @[UITextFieldTextDidEndEditingNotification, UITextViewTextDidEndEditingNotification, UnwiredArrowKeysReleased, UIWindowDidBecomeKeyNotification]) {
+      [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+        if (notification.object == weakSelf) return;
+        // Another responder may be taking over.
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (weakSelf.palette) [weakSelf updateResponder];
+        });
+      }]];
+    }
+    _releaseObservers = observers;
+  }
+  [self updateResponder];
+}
+
+- (void)dealloc
+{
+  for (id observer in _releaseObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
 }
 
 - (void)didMoveToWindow
@@ -1963,6 +2031,11 @@ static UITextView *UnwiredEditingTextView(UIView *view)
     command.wantsPriorityOverSystemBehavior = YES;
     [commands addObject:command];
   }
+  if (self.palette) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"k" modifierFlags:UIKeyModifierCommand action:@selector(paletteKey:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
+  }
   return commands;
 }
 
@@ -1991,6 +2064,11 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 - (void)backKey:(UIKeyCommand *)command
 {
   if (self.onBack) self.onBack(@{});
+}
+
+- (void)paletteKey:(UIKeyCommand *)command
+{
+  if (self.onPalette) self.onPalette(@{});
 }
 
 - (void)returnKey:(UIKeyCommand *)command
@@ -2037,6 +2115,8 @@ RCT_EXPORT_VIEW_PROPERTY(down, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onDown, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(undo, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onUndo, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(palette, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onPalette, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif

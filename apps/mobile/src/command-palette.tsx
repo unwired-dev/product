@@ -56,7 +56,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Glass, SFSymbol, useMenuMotion } from './design.tsx';
+import { ArrowKeys, Glass, SFSymbol, useMenuMotion } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { native } from './registration.ts';
 import { textStyles, useLargeText, usePalette } from './theme.ts';
@@ -70,6 +70,9 @@ const PaletteContext = createContext<
     anchor: Anchor | undefined;
     open: (from?: Anchor, sheet?: boolean) => void;
     close: () => void;
+    // Counts a system sheet with a palette of its own as showing over the window until the
+    // returned function is called.
+    showSheet: () => () => void;
   }>
 >({
   registry: createCommandRegistry(),
@@ -77,6 +80,7 @@ const PaletteContext = createContext<
   anchor: undefined,
   open: () => undefined,
   close: () => undefined,
+  showSheet: () => () => undefined,
 });
 
 // The palette opened from inside a system sheet, which the sheet shows over its own content.
@@ -339,6 +343,17 @@ export function CommandPaletteProvider({
   const [openings, setOpenings] = useState(0);
   // Opened from a system sheet, which covers the window: the sheet shows the palette itself.
   const [inSheet, setInSheet] = useState(false);
+  // The system sheets with a palette of their own now showing over the window.
+  const sheets = useRef(0);
+  const showSheet = useMemo(
+    () => () => {
+      sheets.current += 1;
+      return () => {
+        sheets.current -= 1;
+      };
+    },
+    [],
+  );
   if (opened !== undefined && opened !== shown) {
     setShown(opened);
   }
@@ -380,8 +395,9 @@ export function CommandPaletteProvider({
         previous.current?.focus();
         previous.current = null;
       },
+      showSheet,
     }),
-    [registry, opened, anchor, inSheet, t],
+    [registry, opened, anchor, inSheet, t, showSheet],
   );
   const palette =
     motion.shown && shown !== undefined ? (
@@ -396,24 +412,37 @@ export function CommandPaletteProvider({
   return (
     <PaletteContext value={value}>
       <SheetPaletteContext value={inSheet ? palette : null}>
-        <View style={styles.fill}>
+        {/* Command-K opens the palette as the header swipe does: the sheet's while a sheet shows
+            one over the window. */}
+        <ArrowKeys
+          style={styles.fill}
+          contentStyle={styles.fill}
+          onPalette={() => {
+            value.open(undefined, sheets.current > 0);
+          }}>
           {children}
           {inSheet ? null : palette}
-        </View>
+        </ArrowKeys>
       </SheetPaletteContext>
     </PaletteContext>
   );
 }
 
 // The palette opened from inside a system sheet, shown over the sheet's content as on iPhone; the
-// window's palette lies beneath the sheet. A sheet swiped away closes the palette it showed.
+// window's palette lies beneath the sheet. A sheet swiped away closes the palette it showed. While
+// the sheet shows, Command-K opens this palette, also from a field among `children`, the sheet's
+// content.
 export function SheetPalette({
   leave,
+  children,
 }: {
   readonly leave: () => Promise<boolean>;
+  readonly children: ReactNode;
 }) {
   const palette = use(SheetPaletteContext);
-  const { close } = useCommandPalette();
+  const { close, open } = useCommandPalette();
+  const { showSheet } = use(PaletteContext);
+  useEffect(() => showSheet(), [showSheet]);
   const closeShown = useEffectEvent(() => {
     if (palette !== null) {
       close();
@@ -425,7 +454,17 @@ export function SheetPalette({
     },
     [],
   );
-  return <SheetLeaveContext value={leave}>{palette}</SheetLeaveContext>;
+  return (
+    <ArrowKeys
+      style={styles.fill}
+      contentStyle={styles.fill}
+      onPalette={() => {
+        open(undefined, true);
+      }}>
+      {children}
+      <SheetLeaveContext value={leave}>{palette}</SheetLeaveContext>
+    </ArrowKeys>
+  );
 }
 
 // Closes the palette a system sheet shows, so the question its composer asks about changes is not

@@ -847,6 +847,56 @@ describe('iPad reader', () => {
     },
   );
 
+  // A hardware keyboard's Command-K, which the nearest palette key around `inside` takes, as the
+  // responder chain from a focused field reaches it.
+  const commandK = async (inside: Parameters<typeof fireEvent.press>[0]) => {
+    let node = inside.parent;
+    while (
+      node !== null &&
+      !(node.type === 'UnwiredArrowKeys' && node.props.palette === true)
+    ) {
+      node = node.parent;
+    }
+    ok(node !== null);
+    await act(() => {
+      node.props.onPalette();
+    });
+  };
+
+  // The open palette hides what lies beneath it.
+  const subject = () =>
+    screen.getByLabelText('Subject', { includeHiddenElements: true });
+  // The sheet itself lies outside its own key, within the window's.
+  const composerSheet = () =>
+    screen.getByTestId('composer-sheet', { includeHiddenElements: true });
+
+  it.each([
+    { sheet: false, from: 'Subject', field: subject, palettes: 0 },
+    { sheet: true, from: 'Subject', field: subject, palettes: 1 },
+    // The window's key, taking the keys while nothing has focus, opens the sheet's palette too.
+    { sheet: true, from: 'window', field: composerSheet, palettes: 1 },
+  ])(
+    'opens the palette from Command-K, the sheet’s while it shows (sheet=$sheet, from=$from)',
+    async ({ sheet, field, palettes }) => {
+      expect.hasAssertions();
+      await replyFromReader(sheet);
+      await commandK(field());
+      expect(
+        screen.getAllByTestId('command-palette', {
+          includeHiddenElements: true,
+        }),
+      ).toHaveLength(1);
+      expect(palettesInComposer()).toHaveLength(palettes);
+      // Command-K while it is open opens no second palette.
+      await commandK(field());
+      expect(
+        screen.getAllByTestId('command-palette', {
+          includeHiddenElements: true,
+        }),
+      ).toHaveLength(1);
+    },
+  );
+
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();
     await replyFromReader(true);

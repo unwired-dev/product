@@ -104,12 +104,13 @@ export function ComposerSheet({
           testID="composer-overlay"
           pointerEvents={draft === undefined ? 'none' : 'auto'}
           style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
-          <InSheet value>
-            <ComposerPresentedContext value={presented}>
-              {composer(shown)}
-            </ComposerPresentedContext>
-          </InSheet>
-          <SheetPalette leave={leave} />
+          <SheetPalette leave={leave}>
+            <InSheet value>
+              <ComposerPresentedContext value={presented}>
+                {composer(shown)}
+              </ComposerPresentedContext>
+            </InSheet>
+          </SheetPalette>
           {Platform.OS === 'ios' && !Platform.isPad ? <SheetGrabber /> : null}
         </View>
       )}
