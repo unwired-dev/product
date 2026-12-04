@@ -169,6 +169,18 @@ compact Back or swipe from the reader closes its route, a cancelled swipe change
 nothing, and Draft exit guards preserve an open Draft. The app also owns the Command
 Palette entry points on its titles: a downward swipe, an accessibility action and its hint.
 
+The app registers `mailto:` beside `unwired-mail:`.
+[`+native-intent.tsx`](../apps/mobile/app/+native-intent.tsx) keeps a `mailto:` link in
+memory instead of routing it. Once a Draft can start (sign-in, Profile Lock and Drafts
+loading), [`mail-link.tsx`](../apps/mobile/src/mail-link.tsx) starts one from the Startup
+Profile's [Default Sending Identity](domain/messages-and-delivery.md), holding the link's
+To, Cc, Bcc, Subject and Body as on the Mac; `from` and other fields are ignored, and
+nothing is sent. The window then shows that Profile with the Draft open. An open composer
+is left first, as for any other destination, and **Keep Editing** drops the link. If the
+Product Account the link arrived for signs out first, the link is dropped. Choosing
+Unwired Mail as the default email app also needs Apple's mail-client entitlement
+([#1944](https://github.com/unwired-dev/product/issues/1944)).
+
 Two native adapters in [`UnwiredDesign.m`](../native/design/UnwiredDesign.m)
 fill the remaining gaps. Delete each when its condition holds:
 

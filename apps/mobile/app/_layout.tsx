@@ -68,6 +68,7 @@ import {
 import { ipad } from '../src/inbox-styles.ts';
 import { Inbox } from '../src/inbox.tsx';
 import { ShowOutboxContext } from '../src/invitation.tsx';
+import { OpenedMailLinks } from '../src/mail-link.tsx';
 import {
   InboxProvider,
   useDrafts,
@@ -888,6 +889,7 @@ export default function RootLayout() {
           <InboxProvider>
             <CommandPaletteProvider>
               <OpenedNotifications onTarget={restored} />
+              <OpenedMailLinks onTarget={restored} />
               {/* A message or Thread link from before Profiles names none and opens in the Default
                 Profile, which owns every mailbox it can name. */}
               <WindowProfileScope
