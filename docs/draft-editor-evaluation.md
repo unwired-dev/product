@@ -294,7 +294,10 @@ the current composer's:
   image pasted or converted into a cell is refused, and images added there become
   Attachments. While a table is selected, alone or with the text around it, an image
   is not converted inline either and images added become Attachments, so neither
-  replaces the table. No control builds a table.
+  replaces the table. In a body that is only a table, a host edit and images placed
+  after an import put the caret in its first cell, or select a kept table, so those
+  images become Attachments too
+  ([#3466](https://github.com/unwired-dev/product/issues/3466)). No control builds a table.
 
 ### Semantic mismatches
 

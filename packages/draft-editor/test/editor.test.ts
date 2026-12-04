@@ -3101,6 +3101,40 @@ describe('tables in the Tiptap page', () => {
     expect(nth(page.posted, -1).caret).toBeUndefined();
   });
 
+  it('keeps the caret in the first cell of a body that is only a table', async () => {
+    expect.hasAssertions();
+    const page = await open([handover]);
+    const caret = () => [
+      nth(page.posted, -1).table,
+      page.editor.state.selection.$from.parent.textContent,
+    ];
+    // An image added there becomes an Attachment, as anywhere in a table, in one update.
+    const before = page.posted.length;
+    page.command({
+      type: 'add',
+      images: [photo],
+      attachments: [],
+      at: { revision: 0, offset: 0 },
+    });
+    expect([
+      page.posted.length - before,
+      bodyOf(page),
+      attachmentsOf(page),
+      caret(),
+    ]).toStrictEqual([1, [handover], [photo], [true, 'Item']]);
+    page.command({
+      type: 'replace',
+      revision: 1,
+      document: [handover],
+      selection: { start: 0, end: 0 },
+    });
+    expect([nth(page.posted, -1).replaced, ...caret()]).toStrictEqual([
+      1,
+      true,
+      'Item',
+    ]);
+  });
+
   it('applies the host’s edits at their place in the text around a table', async () => {
     expect.hasAssertions();
     const page = await open(letter);
