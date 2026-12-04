@@ -75,6 +75,10 @@ import {
   useProfile,
   WindowProfileScope,
 } from '../src/mailbox.tsx';
+import {
+  followOpenedOutboxes,
+  openOutboxAfterSwitch,
+} from '../src/outbox-taps.ts';
 import { createWindowProfileChoices } from '../src/profile-choices.ts';
 import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
@@ -377,7 +381,46 @@ function RestoringMailShell(props: Parameters<typeof useScenePlace>[0]) {
       initialPlace={initialPlace}
       initialView={initialPlace?.view ?? {}}
       onPlace={onPlace}
+      onRestored={props.onRestored}
     />
+  );
+}
+
+// A tapped Outbox notification shows its Mail Profile's Outbox once the composer leaves,
+// switching the window to that Profile first; a Profile it then cannot show opens nothing.
+function useOpenedOutboxes({
+  profile: shown,
+  showOutbox,
+  onRestored,
+}: Readonly<{
+  profile: string;
+  showOutbox: () => void;
+  onRestored: () => void;
+}>) {
+  const leave = useLeaveComposer();
+  const open = useRef<(profile: string, switched: boolean) => void>(undefined);
+  useLayoutEffect(() => {
+    open.current = (profile, switched) => {
+      void (async () => {
+        if (!(await leave())) {
+          return;
+        }
+        onRestored();
+        if (profile === shown) {
+          showOutbox();
+        } else if (!switched) {
+          openOutboxAfterSwitch(profile);
+          router.replace({ pathname: '/', params: { profileId: profile } });
+        }
+      })();
+    };
+  });
+  useEffect(
+    () =>
+      followOpenedOutboxes((profile, switched) => {
+        open.current?.(profile, switched);
+      }),
+    [],
   );
 }
 
@@ -388,10 +431,12 @@ function MailShell({
   initialPlace,
   initialView,
   onPlace,
+  onRestored,
 }: Readonly<{
   initialPlace: WindowPlace | undefined;
   initialView: MailboxView;
   onPlace: (place: WindowPlace) => void;
+  onRestored: () => void;
 }>) {
   const splitView = useRef<SplitHostCommands>(null);
   const leave = useLeaveComposer();
@@ -558,6 +603,18 @@ function MailShell({
 
   const recovery = useRecoveryOffer(draft, compose);
 
+  function showOutbox() {
+    setView({ outbox: true });
+    setOutboxShown({});
+    sidebarToggle.hideInList();
+    // iPhone's single column returns to the list; beside it, the list is already shown.
+    if (collapsed) {
+      closeReader();
+    }
+  }
+
+  useOpenedOutboxes({ profile: shownProfile, showOutbox, onRestored });
+
   function closeReader() {
     reader.current = {
       id: undefined,
@@ -657,16 +714,7 @@ function MailShell({
         }}
         style={styles.fill}>
         <WindowBarContext value={regular ? windowBar : undefined}>
-          <ShowOutboxContext
-            value={() => {
-              setView({ outbox: true });
-              setOutboxShown({});
-              sidebarToggle.hideInList();
-              // iPhone's single column returns to the list; beside it, the list is already shown.
-              if (collapsed) {
-                closeReader();
-              }
-            }}>
+          <ShowOutboxContext value={showOutbox}>
             <ReaderPaneWidthContext value={setReaderWidth}>
               <SidebarToggleContext value={sidebarToggle.value}>
                 <Split.Host
