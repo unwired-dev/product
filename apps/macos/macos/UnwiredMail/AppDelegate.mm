@@ -20,6 +20,8 @@ extern "C" NSString *UnwiredWindowProfile(NSString *identifier);
 extern "C" void UnwiredRecordWindowProfile(NSString *identifier, NSString *profile);
 // UnwiredCommands.m: whether an Inbox window's reader shows formatted mail, which zooms.
 extern "C" BOOL UnwiredMessageZoomable(NSString *identifier);
+// UnwiredCommands.m: whether an Inbox window's reader can print its open message.
+extern "C" BOOL UnwiredMessagePrintable(NSString *identifier);
 // UnwiredCommands.m: whether a composer body's selected list items allow Increase or Decrease Indent.
 extern "C" BOOL UnwiredComposerIndents(NSString *body, BOOL indent);
 // ComposerFormatting.m: the key window's focused composer body.
@@ -491,6 +493,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredNewMessage" object:window.identifier];
 }
 
+// Command-P prints the key Inbox window's open message, as More's Print… does; its JavaScript listens
+// for the window. A custom action, so a focused text or web view does not print itself instead.
+- (void)printMessage:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredPrint" object:NSApp.keyWindow.identifier];
+}
+
 // Command-Return, File's hidden Send, sends the key window's open Draft as its Send button does;
 // its JavaScript listens for the window.
 - (void)sendDraft:(id)sender
@@ -566,8 +575,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil;
   }
-  if (item.action != @selector(undoOrganizing:)) return YES;
   NSWindow *window = NSApp.keyWindow;
+  // Print… is offered while the key Inbox window's reader can print, with no sheet open on it.
+  if (item.action == @selector(printMessage:)) {
+    return UnwiredMessagePrintable(window.identifier) && window.attachedSheet == nil;
+  }
+  if (item.action != @selector(undoOrganizing:)) return YES;
   return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
       window.attachedSheet == nil && ![window.firstResponder isKindOfClass:NSText.class];
 }
@@ -824,6 +837,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.allowsKeyEquivalentWhenHidden = YES;
   }
   [file addItemWithTitle:UnwiredNativeText(@"closeWindow") action:@selector(performClose:) keyEquivalent:@"w"];
+  [file addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *print = [file addItemWithTitle:UnwiredNativeText(@"print") action:@selector(printMessage:) keyEquivalent:@"p"];
+  print.target = self;
   // Send (Command-Return) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts
   // sheet (a later #849 slice) lists it.
   NSMenuItem *send = [file addItemWithTitle:UnwiredNativeText(@"send") action:@selector(sendDraft:) keyEquivalent:@"\r"];

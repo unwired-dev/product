@@ -85,6 +85,7 @@ import {
   DownloadsContext,
   SaveOutcomeContext,
 } from './message-body.tsx';
+import { MessagePrintScope, OutsideMessagePrint } from './message-print.tsx';
 import { MessageSummary } from './message-summary.tsx';
 import {
   MessageZoomScope,
@@ -362,12 +363,14 @@ export function MessageDetail({
   }
   const message = (
     <MessageZoomScope id={`${mailbox}/${id}`}>
-      <MailboxMessage
-        id={id}
-        folder={folder}
-        onClose={onClose}
-        onCompose={onCompose}
-      />
+      <MessagePrintScope>
+        <MailboxMessage
+          id={id}
+          folder={folder}
+          onClose={onClose}
+          onCompose={onCompose}
+        />
+      </MessagePrintScope>
     </MessageZoomScope>
   );
   return (
@@ -952,13 +955,15 @@ function ThreadMessage({
         />
       </View>
       <OutsideMessageZoom>
-        <BodyBoundary>
-          <ReaderBody
-            inbox={inbox}
-            message={message}
-            connection={connection}
-          />
-        </BodyBoundary>
+        <OutsideMessagePrint>
+          <BodyBoundary>
+            <ReaderBody
+              inbox={inbox}
+              message={message}
+              connection={connection}
+            />
+          </BodyBoundary>
+        </OutsideMessagePrint>
       </OutsideMessageZoom>
     </View>
   );
