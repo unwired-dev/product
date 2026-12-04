@@ -465,6 +465,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredNewMessage" object:window.identifier];
 }
 
+// Command-Return, File's hidden Send, sends the key window's open Draft as its Send button does;
+// its JavaScript listens for the window.
+- (void)sendDraft:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSendDraft" object:NSApp.keyWindow.identifier];
+}
+
 // Command-Z undoes the key Inbox window's last organizing action, as its Undo notice does; its
 // JavaScript listens for the window.
 - (void)undoOrganizing:(id)sender
@@ -476,6 +483,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // text field or text view keeps Command-Z: the item is unavailable, so the key reaches the field.
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+  // Send is offered in an Inbox or New Message window with no open sheet; the window's Draft sends
+  // only while its own Send can.
+  if (item.action == @selector(sendDraft:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
+        window.sheetParent == nil && window.attachedSheet == nil;
+  }
   if (item.action == @selector(increaseIndent:) || item.action == @selector(decreaseIndent:)) {
     return UnwiredComposerIndents(UnwiredFocusedComposerBody(), item.action == @selector(increaseIndent:));
   }
@@ -712,6 +726,12 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   newItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   newItem.target = self;
   [file addItemWithTitle:UnwiredNativeText(@"closeWindow") action:@selector(performClose:) keyEquivalent:@"w"];
+  // Send (Command-Return) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts
+  // sheet (a later #849 slice) lists it.
+  NSMenuItem *send = [file addItemWithTitle:UnwiredNativeText(@"send") action:@selector(sendDraft:) keyEquivalent:@"\r"];
+  send.target = self;
+  send.hidden = YES;
+  send.allowsKeyEquivalentWhenHidden = YES;
 
   NSMenuItem *editItem = [main addItemWithTitle:UnwiredNativeText(@"edit") action:nil keyEquivalent:@""];
   NSMenu *edit = [[NSMenu alloc] initWithTitle:UnwiredNativeText(@"edit")];

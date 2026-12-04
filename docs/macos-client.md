@@ -200,6 +200,7 @@ Inbox window does.
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view            |
 | Command-F                              | Focus the Inbox's search field                      |
 | Command-1                              | Show All Inboxes in the Inbox                       |
+| Command-Return                         | Send the window's open Draft                        |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
 "Close windows when quitting an application" turned off) or after the app ends
@@ -252,6 +253,13 @@ first, and it does nothing until the Inbox can search. Both work only in an
 Inbox window with no open sheet. Their Edit and View menu items are hidden, as
 the approved menu frames draw neither; the Keyboard Shortcuts sheet will list
 them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
+Command-Return sends the key window's open Draft, in an Inbox window's composer
+or a New Message window, as its Send button does: the same checks run first, and
+it does nothing while that Send is unavailable or no Draft is open. It works from
+any of the composer's fields and is unavailable while a sheet is open on the
+window. Its File menu item is hidden, as the approved menu frames draw none; the
+Keyboard Shortcuts sheet will list it
+([#3440](https://github.com/unwired-dev/product/issues/3440)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
