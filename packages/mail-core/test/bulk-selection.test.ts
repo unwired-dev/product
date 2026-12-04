@@ -331,6 +331,67 @@ describe('organizing a selection across connections', () => {
     ]).toStrictEqual([0, 1, 1]);
   });
 
+  it('leaves a connection’s later change when it comes while Undo runs', async () => {
+    expect.hasAssertions();
+    const { stores } = await connections();
+    const made = required(
+      organizeSelection(selection(stores, readMail), 'archive'),
+      'a change',
+    );
+    await made.settled;
+    const undo = required(selectionOutcome(made)?.undo, 'an Undo');
+    const [unread] = listed(stores.microsoft);
+    let later: Promise<void> | undefined = undefined;
+    // Gmail's Undo prompts an archive at Microsoft before the selection reaches Microsoft's part.
+    const unsubscribe = stores.google.subscribe(() => {
+      later ??= stores.microsoft.organize(
+        required(unread, 'the unread message'),
+        gmailAction.archive,
+      );
+    });
+    await undo.run();
+    unsubscribe();
+    await later;
+    expect([
+      listed(stores.google).length,
+      listed(stores.microsoft).length,
+    ]).toStrictEqual([2, 0]);
+  });
+
+  it('offers no ready Undo while a connection can no longer save a change', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 1 });
+    const graph = createSyntheticGraph({ messages: 1 });
+    let availability: Readonly<{ availability?: 'retry' }> = {};
+    const google = createInboxStore({
+      ...gmail.native,
+      openMailbox: async () => ({
+        ...(await gmail.native.openMailbox()),
+        ...availability,
+      }),
+    });
+    const microsoft = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await Promise.all([google.load(), microsoft.load()]);
+    const rows: SelectedRow[] = [google, microsoft].flatMap((store) =>
+      listed(store).map((message) => ({
+        store,
+        message,
+        offers: quickActions(english, message),
+      })),
+    );
+    const made = required(organizeSelection(rows, 'archive'), 'a change');
+    await made.settled;
+    // Gmail reopens with only its saved Inbox, keeping its notice.
+    availability = { availability: 'retry' };
+    await google.load();
+    const undo = required(selectionOutcome(made)?.undo, 'an Undo');
+    expect(undo.ready).toBe(false);
+    await undo.run();
+    expect(listed(microsoft)).toStrictEqual([]);
+  });
+
   it('does not hold one connection’s part behind another’s', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 2 });

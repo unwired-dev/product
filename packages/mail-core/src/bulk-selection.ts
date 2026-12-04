@@ -156,16 +156,27 @@ const part =
           }
         })();
         watch();
+        const ours = () => {
+          const latest = connection.notice();
+          return latest !== undefined && latest === produced
+            ? latest
+            : undefined;
+        };
         return {
           ids,
           settled,
           reported: () => {
-            const latest = connection.notice();
-            return latest !== undefined && latest === produced
-              ? connection.reported(latest)
-              : undefined;
+            const notice = ours();
+            return notice === undefined
+              ? undefined
+              : connection.reported(notice);
           },
-          undo: connection.undo,
+          // The store undoes its latest notice, so only while that is still this part's.
+          undo: async () => {
+            if (ours() !== undefined) {
+              await connection.undo();
+            }
+          },
         };
       },
     };
@@ -183,13 +194,17 @@ const gmailConnection = (
     const state = store.getSnapshot();
     return state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   },
-  // Undo returns the messages only when it can tell where each one was.
-  reported: (notice) => ({
-    undo: (notice.batch ?? [notice.message]).every(
-      (message) => undoOf({ ...notice, message }) !== undefined,
-    ),
-    ready: true,
-  }),
+  // Undo returns the messages only when it can tell where each one was, and only while the store
+  // can save a change: not while only the saved Inbox is open.
+  reported: (notice) => {
+    const state = store.getSnapshot();
+    return {
+      undo: (notice.batch ?? [notice.message]).every(
+        (message) => undoOf({ ...notice, message }) !== undefined,
+      ),
+      ready: state.kind === 'ready' && 'sync' in state && state.organize,
+    };
+  },
 });
 
 const imapConnection = (

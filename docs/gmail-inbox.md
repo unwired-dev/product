@@ -596,9 +596,10 @@ store once for its own, as above; the connections do not wait for each other: on
 make its part leaves the others' made. While every connection's latest notice is still the one its
 part produced, the selection reports one outcome, the change and how many messages it changed,
 with one **Undo** when every part offers one; that Undo undoes each part, and does nothing while
-an IMAP move still has to learn where the server put it. Once a connection reports something else,
-such as a refusal, a later change or its Undo, each connection reports its own outcome again, even
-when it later repeats the same change.
+an IMAP move still has to learn where the server put it or while a Gmail or Microsoft connection
+has only its saved Inbox open; a connection whose latest notice changed meanwhile keeps that
+change. Once a connection reports something else, such as a refusal, a later change or its Undo,
+each connection reports its own outcome again, even when it later repeats the same change.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
