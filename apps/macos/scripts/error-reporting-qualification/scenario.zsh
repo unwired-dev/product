@@ -71,12 +71,17 @@ quit() {
   pid=
   log "quit"
 }
+check() { python3 "$here/check.py" "$@"; }
+# Each snapshot is written fresh by the running app; a failed Keychain read fails the run.
 dump() {
+  rm -f "$out/state.json"
   : > "$out/dump"
-  for _ in {1..40}; do [[ -e "$out/dump" ]] || break; sleep 0.25; done
-  sleep 0.5
+  for _ in {1..40}; do [[ -e "$out/state.json" ]] && break; sleep 0.25; done
+  [[ -e "$out/state.json" ]] || fail "no state snapshot $1"
+  local summary
+  summary=$(check summary "$out/state.json") || fail "unreadable state snapshot $1"
   cp "$out/state.json" "$out/state-$1.json"
-  log "state $1: $(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); d=json.loads(s.get("document") or "{}"); print(json.dumps({"enabled": s.get("enabled"), "generation": s.get("generation"), "native": len(s.get("native", [])), "queue": len(d.get("queue", [])), "files": s["errorReportingFiles"]}))' "$out/state.json")"
+  log "state $1: $summary"
 }
 settings() { "$tools/ax" "$pid" wait "Share error reports" 1 2>/dev/null || ax press "Privacy & Data"; }
 # Toggles Share error reports and confirms the stored consent. A press that misses the switch is
@@ -100,9 +105,10 @@ await_capture() {
   fail "no capture request"
 }
 clean() {
-  python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); d=json.loads(s.get("document") or "{}"); raw=[f for f in s["errorReportingFiles"] if "/Reports/" in f or "/envelopes/" in f]; sys.exit(1 if raw or s.get("native") or d.get("queue") else 0)' "$out/state.json" || fail "a raw crash report or queued projection remains"
+  check clean "$out/state.json" || fail "a raw crash report or queued projection remains"
   log "no raw crash report, native report or queued projection on disk"
 }
+off() { check off "$out/state.json" || fail "consent is on"; log "consent is off"; }
 mark() { baseline=$(captures); }
 quiet() {
   sleep 75
@@ -113,22 +119,32 @@ quiet() {
 case $scenario in
   forward)
     launch; consent on; crash
-    launch; await_capture 1; dump after-capture; quit ;;
+    launch; await_capture 1; dump after-capture; quit
+    check forward "$out/requests.jsonl" || fail "a capture is not the expected native crash report"
+    log "the capture carries only the field table's native crash fields" ;;
   before-crash)
     launch; consent on; consent off; crash
-    mark; launch; dump relaunch; clean; quiet; quit ;;
+    mark; launch; dump relaunch; off; clean; quiet; quit ;;
   in-flight)
     # The receiver holds captures; the launch forward keeps Settings loading, so withdraw during
     # the retried forward.
     mode hold
     launch; consent on; crash
-    launch; settings; await_capture 2; consent off; quit
+    launch; settings; await_capture 2
+    cancelled=$(check cancelled "$out/requests.jsonl")
+    consent off
+    (( $(check cancelled "$out/requests.jsonl") > cancelled )) ||
+      fail "withdrawal did not cancel the held capture before its 10 s timeout"
+    log "withdrawal cancelled the held capture"
+    quit
     mode accept
-    mark; launch; dump relaunch; clean; quiet; quit ;;
+    mark; launch; dump relaunch; off; clean; quiet; quit ;;
   expired)
     launch; consent on; crash
-    find "$container/collector" -type f -exec touch -t "$(date -v-25H +%Y%m%d%H%M)" {} +
-    log "aged collector files by 25 h"
+    reports=$(find "$container/collector" -type f -path '*/Reports/*' | wc -l | tr -d ' ')
+    (( reports > 0 )) || fail "no raw crash report after the crash"
+    find "$container/collector" -type f -path '*/Reports/*' -exec touch -t "$(date -v-25H +%Y%m%d%H%M)" {} +
+    log "aged $reports raw crash report(s) by 25 h"
     mark; launch; dump relaunch; clean; quiet; quit ;;
   sign-out)
     # The receiver asks for a retry, so the crash stays queued until sign-out.
@@ -139,16 +155,14 @@ case $scenario in
     log "signed in"
     crash
     launch; await_capture 1; dump queued
+    check queued "$out/state.json" || fail "no crash report is queued"
     ax press "Sign Out of This Device"; ax wait "Your other devices" 15
     ax press "Sign Out of This Device"; ax wait "Your mail," 15; log "signed out"
-    dump signed-out; quit
+    dump signed-out; off; clean; quit
     mode accept
-    mark; launch; dump relaunch; clean; quiet; quit ;;
+    mark; launch; dump relaunch; off; clean; quiet; quit ;;
   *) fail "unknown scenario $scenario" ;;
 esac
-for value in alex@example.invalid CAF4qualification /Users/alex mail.example.invalid boathouse s3cr3t; do
-  grep -qF -- "$value" "$out/requests.jsonl" "$out/requests.log" 2>/dev/null && fail "a request carried $value"
-done
-grep -q not-handled "$out/requests.log" 2>/dev/null && fail "a request outside the receiver: $(grep not-handled "$out/requests.log")"
+check scan "$out/requests.jsonl" "$out/requests.log" || fail "a request carried an injected value or left the receiver"
 log "no injected value in any request; no request outside the receiver"
 log "PASS $scenario"

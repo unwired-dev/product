@@ -1,5 +1,6 @@
 // Loopback stand-in for the Convex error-reporting receiver: records every request verbatim.
 // node receiver.mjs <port> <requests.jsonl>. POST /control/capture with accept, hold or retry.
+// A held capture logs when the app closes it, with how long it was held.
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
@@ -34,6 +35,11 @@ createServer((request, response) => {
     );
     const operation = url.replace('/api/error-reporting/', '');
     if (operation === 'capture' && capture === 'hold') {
+      const started = Date.now();
+      response.on('close', () => {
+        const heldMs = Date.now() - started;
+        appendFileSync(log, `${JSON.stringify({ closed: url, heldMs })}\n`);
+      });
       return;
     }
     const reply =

@@ -325,17 +325,35 @@ revoke/crash and off/on relaunch without resurrection using the disconnected
 collector. This is feasibility evidence only.
 
 The Mac host qualification (#2819) ran the collector inside the React Native
-Mac host and forwarded through the app to a loopback receiver. Generate a
-Testing host with `UNWIRED_MOCK_SCENARIO=registration-enrollment`,
-`UNWIRED_ERROR_REPORTING_QUALIFICATION=1`,
-`UNWIRED_ERROR_REPORTING_CHANNEL=qualification`,
-`UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1` and
-`UNWIRED_CONVEX_URL=https://qualification-loopback.convex.site`, then run
-`pnpm --filter @private-email/macos qualify:error-reporting <Testing UnwiredMail.app>`
-from a terminal with Accessibility access. Each scenario runs a disposable Mock
-Mail Session copy with a test-only inserted library. The library sends the app's
-Convex requests to a loopback receiver that records them, and logs every URL
-request any app session starts. Before the uncaught exception, it puts a mailbox
+Mac host and forwarded through the app to a loopback receiver. From a terminal
+with Accessibility access, with the Mock Mail Session signing inputs described
+in [Mock Mail Sessions](mock-mail-sessions.md):
+
+```sh
+UNWIRED_MOCK_SCENARIO=registration-enrollment \
+UNWIRED_ERROR_REPORTING_QUALIFICATION=1 \
+UNWIRED_ERROR_REPORTING_CHANNEL=qualification \
+UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1 \
+UNWIRED_CONVEX_URL=https://qualification-loopback.convex.site \
+mise exec -- pnpm --filter @private-email/macos native:build Testing
+UNWIRED_SIGNING_IDENTITY='Apple Development' \
+UNWIRED_MOCK_PROFILE='/absolute/path/to/mock-only.provisionprofile' \
+mise exec -- pnpm --filter @private-email/macos qualify:error-reporting \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app"
+UNWIRED_KEYCHAIN_TESTS=1 \
+UNWIRED_SIGNING_IDENTITY='Apple Development' \
+UNWIRED_DEVELOPMENT_TEAM='<your team>' \
+UNWIRED_STORAGE_PROFILE='/absolute/path/to/storage-probe.provisionprofile' \
+mise exec -- zsh native/private-inbox/integration/test.zsh macos
+```
+
+The last command is the entitled-Keychain purge test described in
+[Private Inbox storage](private-inbox-storage.md).
+
+Each scenario runs a disposable Mock Mail Session copy with a test-only inserted
+library. The library takes every URL Loading System request in the app process:
+it sends the app's Convex requests to a loopback receiver that records them, and
+logs and fails any other request before it connects. Before the uncaught exception, it puts a mailbox
 address, message identifier, file path, URL and typed text into the exception
 reason, a breadcrumb, scope context, an extra and a tag. The copy, its storage
 and its Keychain items are removed afterwards. Evidence is written to
@@ -352,7 +370,8 @@ all five scenarios passed on 4 December 2026:
   report or queued projection remained, and no capture was sent within 75
   seconds.
 - **Withdrawn in flight:** the receiver held captures. Withdrawing during a
-  retried forward cancelled the request and sent a revoke. After relaunch,
+  retried forward cancelled the held request after 0.7 seconds, before its
+  10-second timeout, and sent a revoke. After relaunch,
   nothing remained on disk and no capture was sent. While the forward started
   at launch is pending, Settings shows the loading state and the switch is
   disabled until the request ends (up to 10 seconds).

@@ -1,7 +1,8 @@
 // Test-only library inserted into a disposable Mock Mail Session copy (never shipped).
 // UNWIRED_QUALIFICATION_DIR names the run directory the mock signing lets the sandbox write.
-// - Records every URL request any app session asks to start (requests.log).
-// - Forwards the app's own *.convex.site requests to the loopback receiver (UNWIRED_QUALIFICATION_PORT).
+// - Takes every URL Loading System request in the process and records it (requests.log).
+// - Forwards the app's own Convex requests to the loopback receiver (UNWIRED_QUALIFICATION_PORT)
+//   and fails every other request before it connects.
 // - On <dir>/crash: injects sensitive values into the Sentry scope, then throws an uncaught
 //   NSException carrying them from a background thread.
 // - On <dir>/dump: writes the error-reporting Keychain state, credential redacted, to <dir>/state.json.
@@ -37,11 +38,19 @@ static void note(NSString *file, NSString *line) {
   note(@"requests.log", [NSString stringWithFormat:@"%@ %@ %@ %@",
                                                    [NSDate date], request.HTTPMethod,
                                                    request.URL.absoluteString,
-                                                   convex ? @"forwarded" : @"not-handled"]);
-  return convex;
+                                                   convex ? @"forwarded" : @"blocked"]);
+  return YES;
 }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
 - (void)startLoading {
+  NSString *host = self.request.URL.host ?: @"";
+  if (![host hasSuffix:@".convex.site"] && ![host hasSuffix:@".convex.cloud"]) {
+    [self.client URLProtocol:self
+            didFailWithError:[NSError errorWithDomain:NSURLErrorDomain
+                                                 code:NSURLErrorNotConnectedToInternet
+                                             userInfo:nil]];
+    return;
+  }
   NSMutableURLRequest *forward = [self.request mutableCopy];
   NSURLComponents *components = [NSURLComponents componentsWithURL:forward.URL
                                            resolvingAgainstBaseURL:NO];
@@ -180,6 +189,7 @@ __attribute__((constructor)) static void install(void) {
   Method method = class_getClassMethod(NSURLSession.class,
                                        @selector(sessionWithConfiguration:delegate:delegateQueue:));
   originalSession = (void *)method_setImplementation(method, (IMP)qualificationSession);
+  [NSURLProtocol registerClass:QualificationProtocol.class];
   note(@"events.log", [NSString stringWithFormat:@"%@ launch pid=%d", [NSDate date],
                                                  NSProcessInfo.processInfo.processIdentifier]);
   dispatch_source_t timer =
