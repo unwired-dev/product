@@ -46,7 +46,11 @@ import { ScreenStack, ScreenStackItem } from 'react-native-screens';
 import type { SettingsDestination, SettingsDetail } from './settings.tsx';
 
 import { AccountPage } from './account-page.tsx';
-import { AccountActions, AccountSettings } from './account-settings.tsx';
+import {
+  AccountActions,
+  AccountSettings,
+  RecoveryFailureRoom,
+} from './account-settings.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
@@ -678,6 +682,7 @@ function SetupSurface({
 }) {
   const insets = useSafeAreaInsets();
   const colors = usePalette();
+  const [failureRoom, setFailureRoom] = useState(0);
   return settingsColumns ? (
     <View style={[styles.page, { backgroundColor: colors.surfaceContent }]}>
       <View
@@ -694,14 +699,17 @@ function SetupSurface({
             style={styles.padSheetScroll}
             contentContainerStyle={styles.padSheetContent}
             keyboardShouldPersistTaps="handled"
-            // A focused field keeps the step's action beneath it above the software keyboard (#2743).
-            bottomOffset={padFieldActionRoom}>
+            // A focused field keeps the step's action beneath it above the software keyboard, with a
+            // Recovery Key failure between them; a new offset scrolls the field again (#2743).
+            bottomOffset={padFieldActionRoom + failureRoom}>
             <View
               style={[
                 styles.padSheetGroups,
                 detail !== undefined && styles.covered,
               ]}>
-              {children}
+              <RecoveryFailureRoom value={setFailureRoom}>
+                {children}
+              </RecoveryFailureRoom>
             </View>
             {detail === undefined ? null : (
               <ArrowKeys

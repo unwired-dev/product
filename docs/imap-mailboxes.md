@@ -953,8 +953,8 @@ password manager by running
    by selector, such as `press 'label="Paste"'`; these save no screenshot. While a field shows the value, step 4 applies instead.
 2. Open the edit menu and press **Paste**: in Google's sign-in sheet, long-press the
    field; in the app, tap the focused field again. The keyboard's own Paste key pastes
-   nothing into the app's fields. On iPad, scroll **Recovery Key** clear of the software
-   keyboard and take step 4's snapshot before the copy
+   nothing into the app's fields. On iPad, focus **Recovery Key**, which scrolls it clear of
+   the software keyboard, and take step 4's snapshot before the copy
    ([#2743](https://github.com/unwired-dev/product/issues/2743)).
 3. `simulator-credentials.zsh clear <udid>` empties the pasteboard at once.
 4. When the field shows its text, as **Recovery Key** does, nothing may read the screen

@@ -731,11 +731,11 @@ Gmail still needs authorization. The synthetic relay reads the code from the
 run's Keychain in place of a person typing it, and the synthetic trusted device
 seals its approval in TypeScript. The hosted suite opens one such approval with
 CryptoKit. The packaged `registration-recovery`
-journey starts from the same account, whose trusted device is lost. On iPad it
-first checks that focusing the Recovery Key field keeps the field and **Unlock with
-Recovery Key** above the software keyboard. It types the
+journey starts from the same account, whose trusted device is lost. It types the
 synthetic account's written Recovery Key and reads the mailbox after relaunch.
-The Mac journey first types a key with one changed character and sees it rejected. These are deterministic application checks, not real Convex or provider
+The iPad and Mac journeys first type a key with one changed character and see it
+rejected. On iPad, focusing the Recovery Key field, before and after that rejection,
+keeps the field and **Unlock with Recovery Key** above the software keyboard. These are deterministic application checks, not real Convex or provider
 evidence.
 
 Both packaged journeys passed against the final tree on fresh iPhone 18 Pro and
