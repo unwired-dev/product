@@ -40,9 +40,17 @@ import {
 import {
   ipadListScale,
   palette,
+  spacing,
   typography,
 } from '@private-email/mail-core/theme';
-import { use, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  use,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -95,6 +103,8 @@ const device = Platform.OS === 'ios' && Platform.isPad ? 'ipad' : 'iphone';
 const phone = Platform.OS === 'ios' && !Platform.isPad;
 // iPad draws the Recovery Key steps on the brand fill too, at its onboarding sizes.
 const ipad = Platform.OS === 'ios' && Platform.isPad;
+// The gap between an iPad brand step's rows, as TrustCard draws it.
+const cardGap = spacing.m * ipadListScale;
 // How often the iPhone approval step checks for its approval while it is on screen and the app is
 // not in the background; a request and its approval each last 15 minutes.
 const approvalInterval = 10_000;
@@ -997,6 +1007,12 @@ function PrivateSync({
   );
 }
 
+// Receives the room a Recovery Key failure takes between the field and Unlock, so iPad's setup
+// sheet keeps Unlock above the software keyboard (#2743).
+export const RecoveryFailureRoom = createContext<
+  ((room: number) => void) | undefined
+>(undefined);
+
 // Without an available trusted device, the Recovery Key unlocks this one; nothing offers a reset.
 function RecoveryKeyUnlock({
   offered,
@@ -1020,6 +1036,17 @@ function RecoveryKeyUnlock({
   };
   const { t } = useLocalization();
   const [entry, setEntry] = useState('');
+  const reportFailureRoom = use(RecoveryFailureRoom);
+  const shown = offered && failure !== undefined;
+  // The room goes with the failure, or with this step.
+  useEffect(() => {
+    if (!shown) {
+      return;
+    }
+    return () => {
+      reportFailureRoom?.(0);
+    };
+  }, [shown, reportFailureRoom]);
   if (!offered) {
     return null;
   }
@@ -1041,14 +1068,19 @@ function RecoveryKeyUnlock({
           value={entry}
         />
         {failure === undefined ? null : (
-          <AnnouncedAlert
-            style={[
-              styles.text,
-              ipad && styles.padSheetText,
-              { color: colors.textPrimary },
-            ]}>
-            {t(`recovery.${failure}`)}
-          </AnnouncedAlert>
+          <View
+            onLayout={({ nativeEvent }) => {
+              reportFailureRoom?.(nativeEvent.layout.height + cardGap);
+            }}>
+            <AnnouncedAlert
+              style={[
+                styles.text,
+                ipad && styles.padSheetText,
+                { color: colors.textPrimary },
+              ]}>
+              {t(`recovery.${failure}`)}
+            </AnnouncedAlert>
+          </View>
         )}
         <StepAction
           label={t('recovery.unlock')}

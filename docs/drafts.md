@@ -636,7 +636,10 @@ saves as Mail does:
   **Close**.
 - **Leaving.** Opening another Draft, **New Message**, received mail on compact
   layouts, Command-W, the window's close button and **Quit** ask the same question first;
-  they continue once the Draft is saved, deleted or unchanged.
+  they continue once the Draft is saved, deleted, sent or unchanged. A **Send** made
+  while the question waits, as from the sheet about files that were not added, closes
+  the question and answers it: a sent Draft lets them go on, and a refused Send keeps
+  the composer open.
 - **Durability.** Only **Save** or **Send** stores edits in the Draft; reopening
   after the app ends shows the stored version. The composer also keeps its unsaved
   edits in a [composer recovery record](#storage-and-isolation), which its closing removes.
@@ -1474,8 +1477,8 @@ until **Try Again** saves and closes it.
 
 Mac window close, Command-W and **Quit** ask each open composer to finish before
 closing its window. Unfinished recipients and pending, failed or locked saves
-keep the window open; a refusal also cancels Quit. After a successful save or
-explicit discard, Quit continues through the remaining guarded windows. Closing
+keep the window open; a refusal also cancels Quit. After a successful save, explicit
+discard or a Send admitted meanwhile, Quit continues through the remaining guarded windows. Closing
 the last window keeps the application running; Quit stops it. Forced account or
 device invalidation still removes private editor state.
 
