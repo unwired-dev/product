@@ -605,6 +605,31 @@ describe('organizing IMAP mail', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
+  it('moves an applied change back when another message is starred while Undo starts', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    const uid = imap.deliver('INBOX', { subject: 'First' });
+    const other = imap.deliver('INBOX', { subject: 'Second' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const second = inboxMessage(inbox.getSnapshot(), 'Second');
+    const firstMessage = inboxMessage(inbox.getSnapshot(), 'First');
+    await inbox.organize(
+      firstMessage,
+      action(inbox.getSnapshot(), firstMessage, 'archive'),
+    );
+    await Promise.all([inbox.undo(), inbox.organize(second, { kind: 'star' })]);
+    expect(imap.server.changes).toStrictEqual([
+      `move INBOX ${uid} Archive`,
+      'move Archive 1 INBOX',
+      `flag INBOX ${other}`,
+    ]);
+    expect(subjects(inbox.getSnapshot()).toSorted()).toStrictEqual([
+      'First',
+      'Second',
+    ]);
+  });
+
   it.each(['received', 'lost'])(
     'withdraws Undo durably during a pending-action save whose reply is %s',
     async (reply) => {
@@ -1695,6 +1720,7 @@ describe('organizing several IMAP messages at once', () => {
     const inbox = createImapInbox({
       ...imap.native,
       imapMove: async (scope, request) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- The server refuses only the middle message's move.
         request.uid === secondUid
           ? Promise.reject(
               Object.assign(new Error('Refused'), { code: 'imap-rejected' }),
