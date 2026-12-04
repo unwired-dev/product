@@ -2484,6 +2484,7 @@ describe('the mobile Profile Switcher', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
+  /* oxlint-disable vitest/max-expects -- One tap is refused, one switches the window and one waits for an edited composer. */
   it('opens a tapped Outbox notification’s Mail Profile’s Outbox, closing Settings and switching the window to it, while its Product Account has the Profile', async () => {
     expect.hasAssertions();
     const account = {
@@ -2568,10 +2569,26 @@ describe('the mobile Profile Switcher', () => {
         screen.findByRole('header', { name: 'Outbox' }),
       ).resolves.toBeVisible();
       expect(screen.getByLabelText('Profile, Work')).toBeVisible();
-      expect({
-        route: route.params(),
-        closed: closeSettings.mock.calls.length > 0,
-      }).toStrictEqual({ route: { profileId: 'work' }, closed: true });
+      expect(route.params()).toStrictEqual({ profileId: 'work' });
+      expect(closeSettings).toHaveBeenCalledWith();
+      // A tap over an edited composer closes Settings before the composer asks.
+      await fireEvent.press(inboxNewMessage());
+      await fireEvent.changeText(
+        await screen.findByLabelText('Message body'),
+        'Unsent thought.',
+      );
+      closeSettings.mockClear();
+      await act(() => {
+        openTappedOutbox('work', () => true);
+      });
+      expect(closeSettings).toHaveBeenCalledWith();
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Delete Draft' }),
+      );
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Message body')).toBeNull();
+      });
+      expect(screen.getByRole('header', { name: 'Outbox' })).toBeVisible();
     } finally {
       outbox.dispose();
       jest.restoreAllMocks();

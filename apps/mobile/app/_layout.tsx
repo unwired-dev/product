@@ -387,9 +387,9 @@ function RestoringMailShell(props: Parameters<typeof useScenePlace>[0]) {
   );
 }
 
-// A tapped Outbox notification shows its Mail Profile's Outbox once the composer leaves and
-// Settings closes, switching the window to that Profile first, while its Product Account still has
-// the Profile.
+// A tapped Outbox notification closes Settings and the window's Command Palette, then shows its
+// Mail Profile's Outbox once the composer leaves, switching the window to that Profile first,
+// while its Product Account still has the Profile.
 function useOpenedOutboxes({
   profile: shown,
   showOutbox,
@@ -401,6 +401,7 @@ function useOpenedOutboxes({
 }>) {
   const leave = useLeaveComposer();
   const closeSettings = use(AccountContext)?.closeSettings;
+  const { close: closePalette } = useCommandPalette();
   const open =
     useRef<
       (profile: string, current: () => boolean, switched: boolean) => void
@@ -408,10 +409,15 @@ function useOpenedOutboxes({
   useLayoutEffect(() => {
     open.current = (profile, current, switched) => {
       void (async () => {
-        if (!current() || !(await leave()) || !current()) {
+        if (!current()) {
           return;
         }
+        // An edited composer's Save Draft or Delete Draft must not wait behind them.
         closeSettings?.();
+        closePalette();
+        if (!(await leave()) || !current()) {
+          return;
+        }
         onRestored();
         if (profile === shown) {
           showOutbox();

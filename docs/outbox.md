@@ -198,10 +198,10 @@ it.
   says only **Message wasn’t sent** or **Sending status unknown** under the
   application's name, whatever the New Mail previews choice: no subject,
   sender or recipients. A send refused or left uncertain in background time
-  keeps that time until its notification is posted. Tapping it leaves an open
-  composer, closes Settings and opens the sending Mail Profile's Outbox,
-  switching the window to that Profile; once another Product Account signs in
-  or the Profile is gone it opens nothing
+  keeps that time until its notification is posted. Tapping it closes
+  Settings and the Command Palette, leaves an open composer and opens the
+  sending Mail Profile's Outbox, switching the window to that Profile; once
+  another Product Account signs in or the Profile is gone it opens nothing
   ([#3502](https://github.com/unwired-dev/product/issues/3502)). The Mac
   notification is not built yet.
 - VoiceOver announces each change of where a message stands, and each answer to
