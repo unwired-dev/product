@@ -1,7 +1,11 @@
 import type { GmailAction } from './gmail-actions.ts';
-import type { ImapInbox } from './imap-inbox.ts';
+import type { ImapInbox, ImapNotice } from './imap-inbox.ts';
 import type { ImapAction, ImapMessage } from './imap-model.ts';
-import type { GmailInbox, GmailMessage } from './inbox-store.ts';
+import type {
+  GmailInbox,
+  GmailMessage,
+  OrganizeNotice,
+} from './inbox-store.ts';
 
 import { undoOf } from './gmail-actions.ts';
 
@@ -15,32 +19,18 @@ export type SelectionChange = (typeof selectionChanges)[number];
 
 type Offer<Action> = Readonly<{ name: string; action: Action }>;
 
-// A connection's selected messages, in list order, with the changes its store offers for each:
-// its quick actions for the view that lists them.
-type Selected<Message, Action> = Readonly<{
-  messages: readonly Message[];
-  offers: (message: Message) => ReadonlyArray<Offer<Action>>;
+type Row<Message, Action> = Readonly<{
+  message: Message;
+  offers: ReadonlyArray<Offer<Action>>;
 }>;
 
-// What a part's store says of its latest change while that change is the part's.
-type Reported = Readonly<{ undo: boolean; ready: boolean }>;
-
-// One connection's part of a selection.
-export type SelectedPart = Readonly<{
-  // The messages `change` changes here, and how to make it; undefined when one of them cannot take
-  // it.
-  plan: (
-    change: SelectionChange,
-  ) =>
-    | Readonly<{ ids: readonly string[]; make: () => Promise<unknown> }>
-    | undefined;
-  // How the store reports its latest change, while that is `change` made to exactly `ids`.
-  reported: (
-    change: SelectionChange,
-    ids: readonly string[],
-  ) => Reported | undefined;
-  undo: () => Promise<unknown>;
-}>;
+// A selected message, as its list shows it, with its connection's store and the changes that store
+// offers it there: its quick actions for the view that lists it.
+export type SelectedRow =
+  | (Row<GmailMessage, GmailAction> &
+      Readonly<{ store: Readonly<GmailInbox>; imap?: false }>)
+  | (Row<ImapMessage, ImapAction> &
+      Readonly<{ store: Readonly<ImapInbox>; imap: true }>);
 
 type Notice = Readonly<{
   kind: string;
@@ -50,208 +40,279 @@ type Notice = Readonly<{
   undoing?: true;
 }>;
 
+// What a store says of its latest notice: whether Undo reverses it, and whether it can yet.
+type Reported = Readonly<{ undo: boolean; ready: boolean }>;
+
+// What a selection needs of a connection's store.
+type Connection<Message, Action, Noticed extends Notice> = Readonly<{
+  organizeAll: (
+    messages: readonly Message[],
+    action: Action,
+  ) => Promise<unknown>;
+  undo: () => Promise<unknown>;
+  subscribe: (listener: () => void) => () => void;
+  notice: () => Noticed | undefined;
+  reported: (notice: Noticed) => Reported;
+}>;
+
+const messagesOf = (notice: Notice) => notice.batch ?? [notice.message];
+
 const destination = (action: object) =>
   'destination' in action ? action.destination : undefined;
 
 // The messages a change takes, with the one action the store makes to all of them; undefined when
-// a message cannot take it. Mark as Read changes only unread mail and passes over read mail that
-// could be marked unread.
+// a message cannot take it. Mark as Read passes over mail already read.
 const planned = <
-  Message extends Readonly<{ id: string }>,
-  Action extends Readonly<{ kind: string }>,
+  Message extends Readonly<{ unread: boolean }>,
+  Action extends object,
 >(
-  { messages, offers }: Selected<Message, Action>,
+  rows: ReadonlyArray<Row<Message, Action>>,
   change: SelectionChange,
 ) => {
-  const changed: Array<Readonly<{ message: Message; action: Action }>> = [];
-  for (const message of messages) {
-    const offered = offers(message);
-    const offer = offered.find(({ name }) => name === change);
-    if (offer !== undefined) {
-      changed.push({ message, action: offer.action });
-    } else if (
-      change !== 'read' ||
-      !offered.some(({ name }) => name === 'unread')
-    ) {
-      return undefined;
-    }
-  }
+  const taking =
+    change === 'read' ? rows.filter(({ message }) => message.unread) : rows;
+  const changed = taking.flatMap(({ message, offers }) =>
+    offers
+      .filter(({ name }) => name === change)
+      .slice(0, 1)
+      .map(({ action }) => ({ message, action })),
+  );
   const [first] = changed;
   // One action reaches each of them, so an IMAP move needs one destination for all.
-  return changed.every(
-    ({ action }) => destination(action) === destination(first?.action ?? {}),
-  )
-    ? {
-        messages: changed.map(({ message }) => message),
-        action: first?.action,
-      }
+  return changed.length === taking.length &&
+    changed.every(
+      ({ action }) => destination(action) === destination(first?.action ?? {}),
+    )
+    ? { messages: changed.map(({ message }) => message), action: first?.action }
     : undefined;
 };
 
-// The store's latest notice while it reports `change` made to exactly `ids`, and is not an Undo.
-const current = <Reporting extends Notice>(
-  notice: Reporting | undefined,
+// Whether `notice` reports `change` made to exactly `ids`, and is not an Undo.
+const reports = (
+  notice: Notice | undefined,
   change: SelectionChange,
   ids: readonly string[],
 ) => {
-  const reported = notice?.batch ?? (notice ? [notice.message] : []);
-  return notice?.kind === 'done' &&
+  const reported = notice === undefined ? [] : messagesOf(notice);
+  return (
+    notice?.kind === 'done' &&
     notice.undoing !== true &&
     notice.action.kind === change &&
     reported.length === ids.length &&
     reported.every(({ id }, index) => id === ids[index])
-    ? notice
-    : undefined;
+  );
 };
 
-const part = <
-  Message extends Readonly<{ id: string }>,
-  Action extends Readonly<{ kind: string }>,
->(
-  selected: Selected<Message, Action>,
-  store: Readonly<{
-    organizeAll: (
-      messages: readonly Message[],
-      action: Action,
-    ) => Promise<unknown>;
-    undo: () => Promise<unknown>;
-  }>,
-  reported: SelectedPart['reported'],
-): SelectedPart => ({
-  plan: (change) => {
-    const made = planned(selected, change);
+// A connection's part of a change once asked for.
+type MadePart = Readonly<{
+  ids: readonly string[];
+  settled: Promise<unknown>;
+  reported: () => Reported | undefined;
+  undo: () => Promise<unknown>;
+}>;
+
+// One connection's part of a change: its messages, and, once made, what its store says of the
+// notice this change produced, while that notice is the store's latest.
+const part =
+  <
+    Message extends Readonly<{ id: string; unread: boolean }>,
+    Action extends object,
+    Noticed extends Notice,
+  >(
+    connection: Connection<Message, Action, Noticed>,
+    rows: ReadonlyArray<Row<Message, Action>>,
+  ) =>
+  (change: SelectionChange) => {
+    const made = planned(rows, change);
     if (made === undefined) {
       return undefined;
     }
     const { messages, action } = made;
+    const ids = messages.map(({ id }) => id);
     return {
-      ids: messages.map(({ id }) => id),
-      make: async () => {
-        if (action !== undefined) {
-          await store.organizeAll(messages, action);
-        }
+      ids,
+      make: (): MadePart => {
+        const before = connection.notice();
+        let produced: Noticed | undefined = undefined;
+        // The first notice reporting this change once it was asked for is the one it produced.
+        const watch = () => {
+          const latest = connection.notice();
+          if (
+            produced === undefined &&
+            latest !== before &&
+            reports(latest, change, ids)
+          ) {
+            produced = latest;
+          }
+        };
+        const unsubscribe = connection.subscribe(watch);
+        const settled = (async () => {
+          try {
+            if (action !== undefined) {
+              await connection.organizeAll(messages, action);
+            }
+          } finally {
+            unsubscribe();
+          }
+        })();
+        watch();
+        return {
+          ids,
+          settled,
+          reported: () => {
+            const latest = connection.notice();
+            return latest !== undefined && latest === produced
+              ? connection.reported(latest)
+              : undefined;
+          },
+          undo: connection.undo,
+        };
       },
     };
-  },
-  reported,
+  };
+
+type Part = ReturnType<typeof part>;
+
+const gmailConnection = (
+  store: Readonly<GmailInbox>,
+): Connection<GmailMessage, GmailAction, OrganizeNotice> => ({
+  organizeAll: store.organizeAll,
   undo: store.undo,
+  subscribe: store.subscribe,
+  notice: () => {
+    const state = store.getSnapshot();
+    return state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
+  },
+  // Undo returns the messages only when it can tell where each one was.
+  reported: (notice) => ({
+    undo: (notice.batch ?? [notice.message]).every(
+      (message) => undoOf({ ...notice, message }) !== undefined,
+    ),
+    ready: true,
+  }),
 });
 
-// A Gmail or Microsoft connection's part of a selection.
-export const gmailPart = (
-  store: Readonly<GmailInbox>,
-  selected: Selected<GmailMessage, GmailAction>,
-) =>
-  part(selected, store, (change, ids) => {
-    const state = store.getSnapshot();
-    const notice =
-      state.kind === 'ready' && 'sync' in state
-        ? current(state.notice, change, ids)
-        : undefined;
-    // Undo returns the messages only when it can tell where each one was.
-    return notice === undefined
-      ? undefined
-      : {
-          undo: (notice.batch ?? [notice.message]).every(
-            (message) => undoOf({ ...notice, message }) !== undefined,
-          ),
-          ready: true,
-        };
-  });
-
-// An IMAP connection's part of a selection.
-export const imapPart = (
+const imapConnection = (
   store: Readonly<ImapInbox>,
-  selected: Selected<ImapMessage, ImapAction>,
-) =>
-  part(selected, store, (change, ids) => {
+): Connection<ImapMessage, ImapAction, ImapNotice> => ({
+  organizeAll: store.organizeAll,
+  undo: store.undo,
+  subscribe: store.subscribe,
+  notice: () => {
     const state = store.getSnapshot();
-    const notice =
-      state.kind === 'ready' ? current(state.notice, change, ids) : undefined;
-    // A move under way offers its Undo, which waits until the server says where it went.
-    return notice === undefined || state.kind !== 'ready'
-      ? undefined
-      : {
-          undo:
-            notice.undoable === true &&
-            (state.undo ||
-              ids.some((id) => state.organizing?.includes(id) === true)),
-          ready: state.undo,
-        };
-  });
+    return state.kind === 'ready' ? state.notice : undefined;
+  },
+  // A move under way offers its Undo, which waits until the server says where it went.
+  reported: (notice) => {
+    const state = store.getSnapshot();
+    const ready = state.kind === 'ready' && state.undo;
+    const organizing = state.kind === 'ready' ? (state.organizing ?? []) : [];
+    return {
+      undo:
+        notice.undoable === true &&
+        (ready || messagesOf(notice).some(({ id }) => organizing.includes(id))),
+      ready,
+    };
+  },
+});
+
+// The selected rows of each store, in list order.
+const grouped = <Selected extends Readonly<{ store: object }>>(
+  rows: readonly Selected[],
+) => {
+  const groups = new Map<Selected['store'], Selected[]>();
+  for (const row of rows) {
+    const group = groups.get(row.store) ?? [];
+    group.push(row);
+    groups.set(row.store, group);
+  }
+  return [...groups];
+};
+
+// Each connection's part of the selection.
+const partsOf = (rows: readonly SelectedRow[]): Part[] => [
+  ...grouped(rows.flatMap((row) => (row.imap === true ? [] : [row]))).map(
+    ([store, group]) => part(gmailConnection(store), group),
+  ),
+  ...grouped(rows.flatMap((row) => (row.imap === true ? [row] : []))).map(
+    ([store, group]) => part(imapConnection(store), group),
+  ),
+];
 
 // Each part's plan for `change`, leaving out parts it changes nothing in; undefined unless every
 // part can take it and it changes something.
-const plans = (parts: readonly SelectedPart[], change: SelectionChange) => {
-  const each = parts.map((selected) => ({
-    part: selected,
-    plan: selected.plan(change),
-  }));
-  const made = each.flatMap(({ part: selected, plan }) =>
-    plan === undefined || plan.ids.length === 0
-      ? []
-      : [{ part: selected, ...plan }],
+const plans = (parts: readonly Part[], change: SelectionChange) => {
+  const each = parts.map((selected) => selected(change));
+  const made = each.flatMap((plan) =>
+    plan === undefined || plan.ids.length === 0 ? [] : [plan],
   );
-  return each.some(({ plan }) => plan === undefined) || made.length === 0
-    ? undefined
-    : made;
+  return each.includes(undefined) || made.length === 0 ? undefined : made;
 };
 
 // The changes the selection offers: Archive and Delete when every selected message takes them,
 // Mark as Read when some message is unread, otherwise Mark as Unread.
-export const selectionOffers = (parts: readonly SelectedPart[]) =>
-  selectionChanges.filter((change) => plans(parts, change) !== undefined);
-
-// A change made to a selection, part by part.
-export type SelectionMade = Readonly<{
-  change: SelectionChange;
-  parts: ReadonlyArray<
-    Readonly<{ part: SelectedPart; ids: readonly string[] }>
-  >;
-  // Settles once every connection settled its part, whichever failed.
-  settled: Promise<unknown>;
-}>;
+export const selectionOffers = (rows: readonly SelectedRow[]) => {
+  const parts = partsOf(rows);
+  return selectionChanges.filter(
+    (change) => plans(parts, change) !== undefined,
+  );
+};
 
 // Asks each connection's store once for its part of the change; connections do not wait for each
 // other. Undefined, changing nothing, unless the selection offers the change.
 export const organizeSelection = (
-  parts: readonly SelectedPart[],
+  rows: readonly SelectedRow[],
   change: SelectionChange,
-): SelectionMade | undefined => {
-  const made = plans(parts, change);
+) => {
+  const made = plans(partsOf(rows), change)?.map(({ make }) => make());
   return made === undefined
     ? undefined
     : {
         change,
-        parts: made.map(({ part: selected, ids }) => ({
-          part: selected,
-          ids,
-        })),
-        settled: Promise.allSettled(made.map(({ make }) => make())),
+        parts: made,
+        // Settles once every connection settled its part, whichever failed.
+        settled: Promise.allSettled(made.map(({ settled }) => settled)),
       };
 };
 
-// The selection's one outcome while every connection's latest notice is still its part of the
-// change: how many messages changed, and one Undo when every part offers one. `ready` is false
-// while an IMAP move still has to learn where the server put it.
-export const selectionOutcome = ({ change, parts }: SelectionMade) => {
-  const reported = parts.map(({ part: selected, ids }) =>
-    selected.reported(change, ids),
-  );
-  if (reported.some((report) => report === undefined)) {
+// A change made to a selection, part by part.
+export type SelectionMade = Readonly<{
+  change: SelectionChange;
+  parts: readonly MadePart[];
+  settled: Promise<unknown>;
+}>;
+
+// What each part's store says of its change, while every one's latest notice is its part's.
+const reportedParts = ({ parts }: SelectionMade) => {
+  const reported = parts.map(({ reported: of }) => of());
+  return reported.every((report) => report !== undefined)
+    ? reported
+    : undefined;
+};
+
+// The selection's one outcome while every connection's latest notice is the one its part of the
+// change produced: how many messages changed, and one Undo when every part offers one. `ready` is
+// false while an IMAP move still has to learn where the server put it.
+export const selectionOutcome = (made: SelectionMade) => {
+  const reported = reportedParts(made);
+  if (reported === undefined) {
     return undefined;
   }
+  const { change, parts } = made;
   const count = parts.reduce((sum, { ids }) => sum + ids.length, 0);
-  return reported.every((report) => report?.undo === true)
+  return reported.every(({ undo }) => undo)
     ? {
         change,
         count,
         undo: {
-          ready: reported.every((report) => report?.ready === true),
-          run: () =>
-            Promise.allSettled(
-              parts.map(({ part: selected }) => selected.undo()),
-            ),
+          ready: reported.every(({ ready }) => ready),
+          // Undoes every part, or nothing unless every part can be undone now.
+          run: async () => {
+            const now = reportedParts(made);
+            if (now?.every(({ undo, ready }) => undo && ready) === true) {
+              await Promise.allSettled(parts.map(({ undo }) => undo()));
+            }
+          },
         },
       }
     : { change, count };

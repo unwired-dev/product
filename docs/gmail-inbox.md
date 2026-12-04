@@ -591,13 +591,14 @@ A selection may span Mailbox Connections, as All Inboxes lists them
 **Delete** only when every selected message offers that change at its own connection (Gmail,
 Microsoft or [IMAP](imap-mailboxes.md#organizing)), **Mark as Read** when some selected
 message is unread, changing only the unread ones, and otherwise **Mark as Unread**. Making the
-change asks each connection's store once for its own messages, as above, and the connections do
-not wait for each other: one that cannot make its part leaves the others' made. While every
-connection's latest notice is still its part, the selection reports one outcome, the change and
-how many messages it changed, with one **Undo** when every part offers one; that Undo undoes each
-part, and waits while an IMAP move still has to learn where the server put it. Once a connection
-reports something else, such as a refusal, a later change or its Undo, each connection reports its
-own outcome again.
+change groups the selected messages by connection, in list order, and asks each connection's
+store once for its own, as above; the connections do not wait for each other: one that cannot
+make its part leaves the others' made. While every connection's latest notice is still the one its
+part produced, the selection reports one outcome, the change and how many messages it changed,
+with one **Undo** when every part offers one; that Undo undoes each part, and does nothing while
+an IMAP move still has to learn where the server put it. Once a connection reports something else,
+such as a refusal, a later change or its Undo, each connection reports its own outcome again, even
+when it later repeats the same change.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says

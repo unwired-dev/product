@@ -1,11 +1,10 @@
 import { english } from '@private-email/localization';
 
+import type { SelectedRow } from '../src/bulk-selection.ts';
 import type { ImapInboxState } from '../src/imap-inbox.ts';
 import type { GmailInboxState } from '../src/inbox-store.ts';
 
 import {
-  gmailPart,
-  imapPart,
   organizeSelection,
   selectionOffers,
   selectionOutcome,
@@ -45,8 +44,8 @@ const required = <A>(value: A | undefined, name: string): A => {
 const listed = (store: Store) => ready(store.getSnapshot()).messages;
 const listedImap = (imap: Imap) => readyImap(imap.getSnapshot()).messages;
 
-// Each connection's part of a selection of the messages with `chosen` subjects, as its list shows
-// them; without `chosen`, all of them.
+// The selected rows of the messages with `chosen` subjects, each connection's in its list's order
+// and the connections interleaved, as All Inboxes lists them; without `chosen`, all of them.
 const selection = (
   {
     google,
@@ -54,29 +53,35 @@ const selection = (
     imap,
   }: Readonly<{ google: Store; microsoft: Store; imap: Imap }>,
   chosen?: readonly string[],
-) => {
+): SelectedRow[] => {
   const picked = <Message extends Readonly<{ subject: string }>>(
     messages: readonly Message[],
   ) => messages.filter(({ subject }) => chosen?.includes(subject) ?? true);
-  return [
-    gmailPart(google, {
-      messages: picked(listed(google)),
-      offers: (message) => quickActions(english, message),
-    }),
-    gmailPart(microsoft, {
-      messages: picked(listed(microsoft)),
-      offers: (message) =>
-        quickActions(english, message, {
-          provider: 'microsoft-graph',
-          unavailableActions: ready(microsoft.getSnapshot()).unavailableActions,
-        }),
-    }),
-    imapPart(imap, {
-      messages: picked(listedImap(imap)),
-      offers: (message) =>
-        imapQuickActions(english, message, readyImap(imap.getSnapshot())),
-    }),
+  const lists: SelectedRow[][] = [
+    picked(listed(google)).map((message) => ({
+      store: google,
+      message,
+      offers: quickActions(english, message),
+    })),
+    picked(listed(microsoft)).map((message) => ({
+      store: microsoft,
+      message,
+      offers: quickActions(english, message, {
+        provider: 'microsoft-graph',
+        unavailableActions: ready(microsoft.getSnapshot()).unavailableActions,
+      }),
+    })),
+    picked(listedImap(imap)).map((message) => ({
+      store: imap,
+      message,
+      offers: imapQuickActions(english, message, readyImap(imap.getSnapshot())),
+      imap: true as const,
+    })),
   ];
+  return Array.from(
+    { length: Math.max(...lists.map(({ length }) => length)) },
+    (_, index) => lists.flatMap((list) => list.slice(index, index + 1)),
+  ).flat();
 };
 
 // Three connections, one of each provider, each with an unread and a read message in its Inbox.
@@ -145,6 +150,30 @@ describe('the changes a selection across connections offers', () => {
     expect(organizeSelection(selection(stores), 'archive')).toBeUndefined();
     expect(listed(stores.google)).toHaveLength(2);
     expect(gmail.modifies).toStrictEqual([]);
+  });
+
+  it('offers Mark as Read for unread mail beside read mail that offers neither read state', async () => {
+    expect.hasAssertions();
+    const { gmail, stores } = await connections();
+    // A message cached before labels were kept offers neither Mark as Read nor Mark as Unread.
+    const message = required(
+      listed(stores.google).find(({ subject }) => subject === 'Gmail read'),
+      'the read message',
+    );
+    const rows: SelectedRow[] = [
+      {
+        store: stores.google,
+        message,
+        offers: quickActions(english, message).filter(
+          ({ name }) => name !== 'unread',
+        ),
+      },
+      ...selection(stores, ['IMAP unread']),
+    ];
+    expect(selectionOffers(rows)).toStrictEqual(['read', 'archive', 'trash']);
+    await required(organizeSelection(rows, 'read'), 'a change').settled;
+    expect(gmail.modifies).toStrictEqual([]);
+    expect(listedImap(stores.imap).every(({ unread }) => !unread)).toBe(true);
   });
 });
 
@@ -261,6 +290,47 @@ describe('organizing a selection across connections', () => {
     expect(selectionOutcome(made)).toBeUndefined();
   });
 
+  it('does not report its outcome again when a connection repeats its part', async () => {
+    expect.hasAssertions();
+    const { stores } = await connections();
+    const made = required(
+      organizeSelection(selection(stores, readMail), 'archive'),
+      'a change',
+    );
+    await made.settled;
+    await stores.google.undo();
+    const again = listed(stores.google).find(
+      ({ subject }) => subject === 'Gmail read',
+    );
+    await stores.google.organize(
+      required(again, 'the returned message'),
+      gmailAction.archive,
+    );
+    expect(selectionOutcome(made)).toBeUndefined();
+  });
+
+  it('keeps an Undo taken before a later change from undoing anything', async () => {
+    expect.hasAssertions();
+    const { stores } = await connections();
+    const made = required(
+      organizeSelection(selection(stores, readMail), 'archive'),
+      'a change',
+    );
+    await made.settled;
+    const undo = required(selectionOutcome(made)?.undo, 'an Undo');
+    const [left] = listed(stores.google);
+    await stores.google.organize(
+      required(left, 'the unread message'),
+      gmailAction.trash,
+    );
+    await undo.run();
+    expect([
+      listed(stores.google).length,
+      listed(stores.microsoft).length,
+      listedImap(stores.imap).length,
+    ]).toStrictEqual([0, 1, 1]);
+  });
+
   it('does not hold one connection’s part behind another’s', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 2 });
@@ -280,15 +350,21 @@ describe('organizing a selection across connections', () => {
     const made = required(
       organizeSelection(
         [
-          imapPart(imap, {
-            messages: listedImap(imap),
-            offers: (message) =>
-              imapQuickActions(english, message, readyImap(imap.getSnapshot())),
-          }),
-          gmailPart(google, {
-            messages: listed(google),
-            offers: (message) => quickActions(english, message),
-          }),
+          ...listedImap(imap).map((message) => ({
+            store: imap,
+            message,
+            offers: imapQuickActions(
+              english,
+              message,
+              readyImap(imap.getSnapshot()),
+            ),
+            imap: true as const,
+          })),
+          ...listed(google).map((message) => ({
+            store: google,
+            message,
+            offers: quickActions(english, message),
+          })),
         ],
         'archive',
       ),
@@ -299,7 +375,11 @@ describe('organizing a selection across connections', () => {
     await vi.waitFor(() => {
       expect(gmail.modifies).toHaveLength(2);
     });
-    expect(selectionOutcome(made)?.undo).toMatchObject({ ready: false });
+    const early = required(selectionOutcome(made)?.undo, 'an Undo');
+    expect(early).toMatchObject({ ready: false });
+    // Undo does nothing until every part can be undone.
+    await early.run();
+    expect(listed(google)).toStrictEqual([]);
     answer.resolve(undefined);
     await made.settled;
     expect(server.server.changes).toStrictEqual(['move INBOX 1 Archive']);
