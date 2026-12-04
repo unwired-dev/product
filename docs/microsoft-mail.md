@@ -67,6 +67,11 @@ continuation pauses with its saved progress available for the next retry. Older
 mail downloads separately through the
 [Historical Metadata Backfill](#historical-metadata-backfill).
 
+Listing, delta and search reads ask Graph for `hasAttachments`. A row shows the
+[attachment indicator](gmail-inbox.md#received-attachments) when it is true, without
+another request; Graph reports false for a message with only inline attachments. A row
+saved before the indicator shows none until Graph lists the message again.
+
 Opening a message reads its decoded HTML or text body, reply headers and paginated
 attachment metadata. Only visible, sanitized Content-ID references fetch inline
 image bytes through the usual per-image, aggregate transfer and shared display

@@ -11,6 +11,22 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPhone and iPad `mailto:` links, 2026-12-04
+
+[#3493](https://github.com/unwired-dev/product/issues/3493), a slice of
+[#1944](https://github.com/unwired-dev/product/issues/1944), adds the `testMailLink`
+journey. It ran at `a6bbb6581` on a `registration-declined` Release Simulator build with
+Xcode 27.2 (`27B52`) and macOS 27.2.1, on iPhone 18 Pro and iPad Pro 11-inch (M5) in Dark,
+one device at a time. Both passed on the first attempt (56 s and 64 s), at a 1-minute host
+load of 9–76.
+
+- A `mailto:` link opened while the app runs starts a New Message holding its To, Cc and
+  Subject, and ignores `from`.
+- After **Close** and **Save Draft**, the app quits, and a second link cold-launches it into
+  a New Message holding that link.
+- Not covered natively: choosing Unwired Mail as the default email app, which needs Apple's
+  mail-client entitlement (#1944). Account changes while a link waits are covered by Jest.
+
 ## Mac Gmail Labels with a Gmail test account, 2026-11-27
 
 [#2796](https://github.com/unwired-dev/product/issues/2796), the last slice of
