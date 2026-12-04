@@ -27,7 +27,7 @@ import {
   within,
 } from '@testing-library/react-native';
 import { useState } from 'react';
-import { Dimensions, Modal, Settings, View } from 'react-native';
+import { Dimensions, Modal, Settings, StyleSheet, View } from 'react-native';
 
 import {
   CommandPaletteProvider,
@@ -869,31 +869,87 @@ describe('iPad reader', () => {
   // The sheet itself lies outside its own key, within the window's.
   const composerSheet = () =>
     screen.getByTestId('composer-sheet', { includeHiddenElements: true });
+  // Where the Command input a tap opens the palette beneath sits in the window.
+  const input = { x: 120, y: 48, width: 200 };
+  // Whether the palette's panel lies beneath that input, as a tap on it opens it.
+  const beneathInput = (query: Parameters<typeof fireEvent.press>[0]) => {
+    let node = query.parent;
+    while (
+      node !== null &&
+      StyleSheet.flatten(node.props.style)?.top !== input.y
+    ) {
+      node = node.parent;
+    }
+    return (
+      node !== null && StyleSheet.flatten(node.props.style).left === input.x
+    );
+  };
 
   it.each([
-    { sheet: false, from: 'Subject', field: subject, palettes: 0 },
-    { sheet: true, from: 'Subject', field: subject, palettes: 1 },
+    {
+      sheet: false,
+      from: 'Subject',
+      field: subject,
+      palettes: 0,
+      beneath: true,
+    },
+    {
+      sheet: true,
+      from: 'Subject',
+      field: subject,
+      palettes: 1,
+      beneath: false,
+    },
     // The window's key, taking the keys while nothing has focus, opens the sheet's palette too.
-    { sheet: true, from: 'window', field: composerSheet, palettes: 1 },
+    {
+      sheet: true,
+      from: 'window',
+      field: composerSheet,
+      palettes: 1,
+      beneath: false,
+    },
   ])(
-    'opens the palette from Command-K, the sheet’s while it shows (sheet=$sheet, from=$from)',
-    async ({ sheet, field, palettes }) => {
+    'opens the palette from Command-K as the Command input does, the sheet’s while it shows (sheet=$sheet, from=$from)',
+    async ({ sheet, field, palettes, beneath }) => {
       expect.hasAssertions();
-      await replyFromReader(sheet);
-      await commandK(field());
-      expect(
-        screen.getAllByTestId('command-palette', {
-          includeHiddenElements: true,
-        }),
-      ).toHaveLength(1);
-      expect(palettesInComposer()).toHaveLength(palettes);
-      // Command-K while it is open opens no second palette.
-      await commandK(field());
-      expect(
-        screen.getAllByTestId('command-palette', {
-          includeHiddenElements: true,
-        }),
-      ).toHaveLength(1);
+      const measure = jest
+        .spyOn<
+          {
+            measureInWindow: (
+              measured: (x: number, y: number, width: number) => void,
+            ) => void;
+          },
+          'measureInWindow'
+        >(View.prototype, 'measureInWindow')
+        .mockImplementation((measured) => {
+          measured(input.x, input.y, input.width);
+        });
+      try {
+        await replyFromReader(sheet);
+        await commandK(field());
+        expect(
+          screen.getAllByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).toHaveLength(1);
+        expect(palettesInComposer()).toHaveLength(palettes);
+        const query = screen.getByLabelText('Type a command');
+        expect(beneathInput(query)).toBe(beneath);
+        // Command-K while it is open, from its query, opens no second palette and keeps the query.
+        await fireEvent.changeText(query, 'Arch');
+        await commandK(query);
+        expect(
+          screen.getAllByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).toHaveLength(1);
+        expect(screen.getByLabelText('Type a command')).toHaveProp(
+          'value',
+          'Arch',
+        );
+      } finally {
+        measure.mockRestore();
+      }
     },
   );
 

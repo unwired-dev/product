@@ -1417,7 +1417,7 @@ On iPhone it then drags the Inbox up 200pt and checks that the first row follows
 the finger, scrolls further, and checks that the navigation title and the floating
 bar keep their frames, attaching a screenshot of each state.
 Each Command Palette command is typed and run with Return: Account opens Settings,
-Inbox leaves it, and Search Mail focuses search. It types a query into search,
+Inbox, from the palette Command-K opens over Settings, leaves it, and Search Mail focuses search. It types a query into search,
 then selects, cuts and pastes it back with Command-A, Command-X and Command-V,
 and Return submits it. On iPad each audit permits the Mailboxes sidebar's
 SwiftUI Edit button to fail Dynamic Type

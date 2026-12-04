@@ -4126,7 +4126,8 @@ final class InboxTests: XCTestCase {
     let settings = app.buttons[settingsExit]
     XCTAssertTrue(settings.waitForExistence(timeout: 10))
     try audit(app, "Settings")
-    openPalette(app, header: app.staticTexts["Settings"].firstMatch)
+    // #3484: Command-K opens Settings' own palette, not the Inbox's beneath it.
+    app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
     submit("Inbox", into: query, in: app)
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))

@@ -113,8 +113,9 @@ results never appear in the palette. The vocabulary lives in the
   Account page's title,
   which stay put while the content scrolls) opens the palette; swipes that start in the content scroll
   it as usual. The composer is a system sheet whose downward swipe asks to close it, so it offers no
-  palette, as the app's other sheets do not
-  ([#2610](https://github.com/unwired-dev/product/issues/2610)). There is no visible entry button. Settings pages pushed over the list
+  palette swipe, as the app's other sheets do not
+  ([#2610](https://github.com/unwired-dev/product/issues/2610)); a hardware
+  keyboard's Command-K opens the sheet's palette. There is no visible entry button. Settings pages pushed over the list
   show the system navigation bar's title, which takes no swipe; their Back returns to
   the list's title. A one-time hint at the top of the
   Inbox list, scrolling with the messages so that larger text never leaves them
@@ -155,11 +156,13 @@ results never appear in the palette. The vocabulary lives in the
   sheet sliding away still shows the closed composer, which no longer asks
   about leaving. Elsewhere, tapping the input or
   the header swipe opens the palette. Command-K from a hardware keyboard opens
-  it as the swipe does, attached to the top, with or without a field focused,
-  and while a composer sheet shows, the sheet's palette
+  it as tapping the input does, with or without a field focused: beneath the
+  input shown last, attached to the top from the navigation bar's input or with
+  none, and while a composer sheet shows, the sheet's palette
   ([#3484](https://github.com/unwired-dev/product/issues/3484)). A native key
-  view around each window and each sheet's content takes the key; with no other
-  first responder it takes the keys itself. The ⌘K key caps on the iPad Command
+  view around each window, each sheet's content and each page with a palette of
+  its own, such as Settings, takes the key; the innermost one with no other
+  first responder takes the keys itself. The ⌘K key caps on the iPad Command
   inputs follow in [#2670](https://github.com/unwired-dev/product/issues/2670).
 - On iPhone and iPad the palette is a panel attached to the top of the screen
   with the input focused, the software keyboard shown when needed, and the

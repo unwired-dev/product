@@ -1884,16 +1884,20 @@ static __weak UIResponder *UnwiredFoundResponder;
 - (void)unwiredFindFirstResponder:(id)sender { UnwiredFoundResponder = self; }
 @end
 
-// Whether `window` is the key window and no view in it takes the keys: an action sent to no target
-// reaches the key window's first responder.
-static BOOL UnwiredKeysUntaken(UIWindow *window)
+// Whether `view`'s window is the key window and no view in it takes the keys, other than a `palette`
+// view around `view`: the innermost palette, such as Settings' over the Inbox, takes Command-K. An
+// action sent to no target reaches the key window's first responder.
+static BOOL UnwiredKeysUntaken(UnwiredArrowKeysView *view)
 {
-  if (!window.isKeyWindow) return NO;
+  if (!view.window.isKeyWindow) return NO;
   UnwiredFoundResponder = nil;
   [UIApplication.sharedApplication sendAction:@selector(unwiredFindFirstResponder:) to:nil from:nil forEvent:nil];
   UIResponder *found = UnwiredFoundResponder;
   UnwiredFoundResponder = nil;
-  return !([found isKindOfClass:UIView.class] && ((UIView *)found).window == window);
+  if ([found isKindOfClass:UnwiredArrowKeysView.class] && ((UnwiredArrowKeysView *)found).palette) {
+    return found != view && [view isDescendantOfView:(UIView *)found];
+  }
+  return !([found isKindOfClass:UIView.class] && ((UIView *)found).window == view.window);
 }
 
 @implementation UnwiredArrowKeysView {
@@ -1906,7 +1910,7 @@ static BOOL UnwiredKeysUntaken(UIWindow *window)
 - (void)updateResponder
 {
   // A `palette` view takes the keys only while nothing else does: a field inside still reaches it.
-  BOOL takes = self.handlesReturn || self.back || (self.palette && UnwiredKeysUntaken(self.window));
+  BOOL takes = self.handlesReturn || self.back || (self.palette && UnwiredKeysUntaken(self));
   if (takes && self.window && !self.isFirstResponder) {
     [self becomeFirstResponder];
   } else if ((!self.canBecomeFirstResponder || !self.window) && self.isFirstResponder) {
@@ -1955,6 +1959,8 @@ static BOOL UnwiredKeysUntaken(UIWindow *window)
 {
   [super didMoveToWindow];
   [self updateResponder];
+  // A palette that leaves, such as Settings', hands the keys back to the one around it.
+  if (!self.window && self.palette) [NSNotificationCenter.defaultCenter postNotificationName:UnwiredArrowKeysReleased object:self];
 }
 
 - (void)setHandlesReturn:(BOOL)handlesReturn
