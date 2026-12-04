@@ -1113,14 +1113,16 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     mail.allowSignIn();
     mail.verifications.length = 0;
     // Alex's saved Inbox is still opening when Gmail's time comes.
-    const opened = Promise.withResolvers<void>();
-    mail.beforeOpening(() => opened.promise);
+    const opened = Promise.withResolvers<undefined>();
+    mail.beforeOpening(async () => {
+      await opened.promise;
+    });
     await mail.registration.resume();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mail.verifications).toStrictEqual([other]);
     expect(mail.gmail.alex.requests).toHaveLength(requests);
     await vi.advanceTimersByTimeAsync(20 * 60_000);
-    opened.resolve();
+    opened.resolve(undefined);
     await vi.waitFor(() => {
       expect(
         mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
