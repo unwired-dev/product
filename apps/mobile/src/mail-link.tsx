@@ -20,9 +20,12 @@ import { AccountContext } from './registration-gate.tsx';
 import { registration } from './registration.ts';
 
 // The `mailto:` link the system opened last, kept only in memory until a Draft takes it. It belongs
-// to the Product Account signed in when it arrived, or else the first one signed in afterwards.
+// to the Product Account signed in when it arrived, or else the first one signed in afterwards;
+// signing that account out, or into another, drops it.
 let waiting: { readonly link: string; owner: string | undefined } | undefined =
   undefined;
+// Stops following registration for the waiting link.
+let unwatch: (() => void) | undefined = undefined;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -43,33 +46,41 @@ const signedInAccount = () => {
   return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
 };
 
+// Ends the waiting link and returns it.
+function settle() {
+  const settled = waiting;
+  unwatch?.();
+  unwatch = undefined;
+  waiting = undefined;
+  publish();
+  return settled;
+}
+
+export const isMailLink = (url: string) => /^mailto:/iu.test(url);
+
 // Keeps `url` for a New Message when it is a `mailto:` link; anything else is not for it.
 export function receivedMailLink(url: string) {
-  if (!/^mailto:/iu.test(url)) {
+  if (!isMailLink(url)) {
     return false;
   }
+  settle();
   const received = { link: url, owner: signedInAccount() };
   waiting = received;
-  if (received.owner === undefined) {
-    const stop = registration.subscribe(() => {
-      received.owner ??= signedInAccount();
-      if (received.owner !== undefined || waiting !== received) {
-        stop();
-      }
-    });
-  }
+  unwatch = registration.subscribe(() => {
+    const account = signedInAccount();
+    received.owner ??= account;
+    if (account !== received.owner) {
+      settle();
+    }
+  });
   publish();
   return true;
 }
 
 // The waiting link for `account`; another account's is dropped.
 function takeMailLink(account: string) {
-  const taken = waiting;
-  waiting = undefined;
-  publish();
-  return taken !== undefined && (taken.owner ?? signedInAccount()) === account
-    ? taken.link
-    : undefined;
+  const taken = settle();
+  return taken?.owner === account ? taken.link : undefined;
 }
 
 // Starts a Draft holding a waiting `mailto:` link's fields once a Draft can start, from the Startup

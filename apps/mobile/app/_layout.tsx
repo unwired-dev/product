@@ -68,7 +68,7 @@ import {
 import { ipad } from '../src/inbox-styles.ts';
 import { Inbox } from '../src/inbox.tsx';
 import { ShowOutboxContext } from '../src/invitation.tsx';
-import { OpenedMailLinks } from '../src/mail-link.tsx';
+import { isMailLink, OpenedMailLinks } from '../src/mail-link.tsx';
 import {
   InboxProvider,
   useDrafts,
@@ -869,8 +869,12 @@ export default function RootLayout() {
     }>
   >();
   useEffect(() => {
-    // Router reuses params for identical URLs; a delivered link has no preceding account owner.
-    const subscription = Linking.addEventListener('url', () => {
+    // Router reuses params for identical URLs; a delivered link has no preceding account owner. A
+    // `mailto:` link routes nowhere, so the route keeps its owner.
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      if (isMailLink(url)) {
+        return;
+      }
       restored();
       setRouteAccount(undefined);
     });

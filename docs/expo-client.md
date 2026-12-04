@@ -178,7 +178,8 @@ To, Cc, Bcc, Subject and Body as on the Mac; `from` and other fields are ignored
 nothing is sent. The window then shows that Profile with the Draft open. An open composer
 is left first, as for any other destination, and **Keep Editing** drops the link. The link
 belongs to the Product Account signed in when it arrived, or else to the first one signed in
-afterwards; a Draft never starts for another account. Choosing
+afterwards. Signing that account out, or into another, drops the link, and a `mailto:` link
+never changes which account the current route belongs to. Choosing
 Unwired Mail as the default email app also needs Apple's mail-client entitlement
 ([#1944](https://github.com/unwired-dev/product/issues/1944)).
 

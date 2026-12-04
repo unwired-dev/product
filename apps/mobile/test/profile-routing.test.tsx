@@ -2786,6 +2786,91 @@ describe('the mobile Profile Switcher', () => {
     },
   );
 
+  it('drops the previous Product Account’s switched Profile when a mailto: link arrives signed out', async () => {
+    expect.hasAssertions();
+    const { registration: signedInFirst, work: workId } =
+      await createTwoProfileRegistration();
+    // The same registration, as the gate sees it after signing out and into another account.
+    let shown: ReturnType<typeof signedInFirst.getSnapshot> | undefined =
+      undefined;
+    const listeners = new Set<() => void>();
+    const show = (state: typeof shown) => {
+      shown = state;
+      for (const listener of listeners) {
+        listener();
+      }
+    };
+    const registration = {
+      ...signedInFirst,
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- The gate sees the real registration until the test replaces it.
+      getSnapshot: () => shown ?? signedInFirst.getSnapshot(),
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        const stop = signedInFirst.subscribe(listener);
+        return () => {
+          listeners.delete(listener);
+          stop();
+        };
+      },
+    };
+    const mode = jest.replaceProperty(
+      jest.requireMock<{ previewInbox: boolean }>(
+        '@private-email/mail-core/registration-mode',
+      ),
+      'previewInbox',
+      false,
+    );
+    const store = jest.replaceProperty(
+      jest.requireMock<{ registration: typeof registration }>(
+        '../src/registration.ts',
+      ),
+      'registration',
+      registration,
+    );
+    try {
+      jest
+        .spyOn(Linking, 'addEventListener')
+        .mockImplementation((type, listener) =>
+          DeviceEventEmitter.addListener(type, listener),
+        );
+      savedPreferences(new Map());
+      showMail(defaultProfile);
+      route.setParams({});
+      await render(<RootLayout />);
+      await choose('Profile, Primary Profile', `profile\n${workId}`);
+      await expect(
+        screen.findByLabelText('Profile, Work'),
+      ).resolves.toBeVisible();
+      const first = signedInFirst.getSnapshot();
+      await act(() => {
+        show({ ...first, snapshot: { kind: 'signed-out' } });
+      });
+      // Signed out, a `mailto:` link routes nowhere, so the route still belongs to that account.
+      await act(() => {
+        DeviceEventEmitter.emit('url', { url: 'mailto:maya@example.com' });
+      });
+      await act(() => {
+        show({
+          ...first,
+          // The other account has only the Default Profile.
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'another-product-account',
+            signInProvider: 'google',
+            mailboxes: JSON.stringify([]),
+          },
+        });
+      });
+      await expect(
+        screen.findByLabelText('Profile, Primary Profile'),
+      ).resolves.toBeVisible();
+    } finally {
+      store.restore();
+      mode.restore();
+      jest.restoreAllMocks();
+    }
+  });
+
   it.each([
     { profileId: defaultProfile, heading: 'Garden plan', redelivered: false },
     {
@@ -3446,9 +3531,20 @@ describe('mailto links', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
-  it('drops a link that arrived signed out once another Product Account signed in first', async () => {
+  it.each([
+    {
+      arrival: 'signed out, before another Product Account signs in and out',
+      first: signedOut,
+      before: [connected('another-product-account'), signedOut],
+    },
+    {
+      arrival: 'for this Product Account, which signs out and in again',
+      first: connected(owner),
+      before: [signedOut],
+    },
+  ])('drops a link that arrived $arrival', async ({ first, before }) => {
     expect.hasAssertions();
-    const registration = registrationOf(signedOut);
+    const registration = registrationOf(first);
     const { stored, loaded } = await prepare(registration);
     expect(
       redirectSystemPath({
@@ -3456,10 +3552,9 @@ describe('mailto links', () => {
         initial: true,
       }),
     ).toBe('/');
-    // Another Product Account signs in and out before this one does.
-    registration.change(connected('another-product-account'));
-    registration.change(signedOut);
-    registration.change(connected(owner));
+    for (const state of [...before, connected(owner)]) {
+      registration.change(state);
+    }
     await show();
     await loaded();
     await screen.findByLabelText('Profile, Primary Profile');
