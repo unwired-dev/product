@@ -1439,6 +1439,32 @@ const atLine = (editor: TiptapEditor, at: number) => {
   return { top, bottom, left };
 };
 
+// The caret's line, while its text before the caret ends in an @ query, as a Body Recipient
+// Shortcut query does, or else starts with `/`, as a slash query does, outside tables. Each leaf
+// is one character there, so the match ends just after the `/`, or starts at the @ whose own line
+// it reports, even when its query wraps.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const menuCaret = (editor: TiptapEditor) => {
+  const { from, to, $from } = editor.state.selection;
+  if (from !== to || inTable(editor.state.selection)) {
+    return {};
+  }
+  const before = $from.parent.textBetween(
+    0,
+    $from.parentOffset,
+    undefined,
+    '\uFFFC',
+  );
+  const atQuery = /(?<=^|\s)@\S*$/u.exec(before)?.index;
+  if (atQuery !== undefined) {
+    return { caret: atLine(editor, $from.start() + atQuery) };
+  }
+  const slashLine = /^\s*\//u.exec(before)?.[0].length;
+  return slashLine === undefined
+    ? {}
+    : { caret: caretLine(editor, from, $from.start() + slashLine - 1) };
+};
+
 // The identifiers of the document's Attachments.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
 const attachmentsOf = ({ doc }: EditorState | Transaction): string[] => {
@@ -1478,20 +1504,7 @@ if (draftEditor !== undefined && element !== null) {
       revision += 1;
     }
     const lines = linesOfDocument(editor.state.doc);
-    const { from, to, $from } = editor.state.selection;
-    // The caret's line, while its text before the caret ends in an @ query, as a Body Recipient
-    // Shortcut query does, or else starts with `/`, as a slash query does, outside tables. Each leaf
-    // is one character there, so the match ends just after the `/`, or starts at the @.
-    const before =
-      from === to && !inTable(editor.state.selection)
-        ? $from.parent.textBetween(0, $from.parentOffset, undefined, '\uFFFC')
-        : undefined;
-    const atQuery =
-      before === undefined ? undefined : /(?<=^|\s)@\S*$/u.exec(before)?.index;
-    const slashLine =
-      before === undefined || atQuery !== undefined
-        ? undefined
-        : /^\s*\//u.exec(before)?.[0].length;
+    const { from, to } = editor.state.selection;
     const replaced: unknown = transaction.getMeta('replaced');
     const update: Update = {
       type: 'update',
@@ -1525,13 +1538,7 @@ if (draftEditor !== undefined && element !== null) {
       undo: editor.can().undo(),
       redo: editor.can().redo(),
       indents: indentsAt(editor),
-      // The @'s own line, even when its query wraps.
-      ...(atQuery === undefined
-        ? {}
-        : { caret: atLine(editor, $from.start() + atQuery) }),
-      ...(slashLine === undefined
-        ? {}
-        : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),
+      ...menuCaret(editor),
     };
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native bridge, not a window.
     ReactNativeWebView?.postMessage(JSON.stringify(update));
