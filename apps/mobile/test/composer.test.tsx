@@ -4852,6 +4852,57 @@ describe('composing Drafts', () => {
     },
   );
 
+  // Tab follows Indent: a selection that starts in a quote and runs into a list nests the list's
+  // items and leaves the quote alone.
+  it('indents list items with Tab for a selection from a quote into a list', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const created = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(created);
+    const draft = draftsOf(drafts.getSnapshot()).find(
+      ({ id }) => id === created,
+    );
+    ok(draft);
+    await drafts.update(
+      {
+        ...draft,
+        body: [
+          { kind: 'quote', spans: [{ text: 'Note' }] },
+          { kind: 'bulleted', spans: [{ text: 'Plan' }] },
+          { kind: 'bulleted', spans: [{ text: 'Seats' }] },
+        ],
+      },
+      draft,
+    );
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        initialDraft={created}
+      />,
+    );
+    const body = await screen.findByLabelText('Message body');
+    const markers = () => shownLines().map(({ marker }) => marker);
+    const [quote, plan, seats] = markers();
+    await fireEvent(body, 'selectionChange', {
+      // From inside Note to inside Plan, shown as "Note\n• Plan\n• Seats".
+      nativeEvent: { selection: { start: 1, end: 8 } },
+    });
+    await openFormat();
+    expect(screen.getByRole('button', { name: 'Indent' })).toBeEnabled();
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+    });
+    expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+  });
+
   // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
   it.each([
     ['compact', []],
