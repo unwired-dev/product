@@ -945,6 +945,25 @@ level. The captures "Draft editor page List Indent" and "Draft editor page List 
 third level" are named with the appearance. Several selected items, table cells and the
 Slash Command Menu's Tab are covered by the page tests.
 
+## Mac Archive, Delete and Pin keys journey
+
+The `testArchiveDeleteAndPinKeys` journey uses the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#3444](https://github.com/unwired-dev/product/issues/3444)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testArchiveDeleteAndPinKeys
+```
+
+With Gmail update 001 open, Shift-L turns the reader's Pin into Unpin and back,
+and E archives it: its Archived notice shows and its row leaves the list. Delete
+moves the opened Gmail update 002 to Trash the same way. With Gmail update 003
+open and the search field focused, typing ee and Delete leaves e in the field and
+the message open. Other windows and actions the reader does not offer are covered
+by Jest.
+
 ## Mac All Inboxes and Search shortcuts journey
 
 The `testAllInboxesAndSearchShortcuts` journey uses the same
@@ -996,6 +1015,23 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
+
+## Mac Move to… shortcut journey
+
+The `testMoveShortcut` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3446](https://github.com/unwired-dev/product/issues/3446)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testMoveShortcut
+```
+
+With a message open, V opens the Command Palette at "Choose a folder" with
+keyboard focus; Escape goes back to "Type a command" and a second Escape closes
+it. Then v pressed in the search field types `v` there and opens no folder choice.
 
 ## Mac composer signature journey
 
@@ -1212,6 +1248,15 @@ with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with 
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
 
+`testMailLink` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
+It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`
+while the app runs: the composer opens holding its To, Cc and Subject, and not its `from`.
+After Close saves that Draft, it terminates the app and opens another link, which launches
+the app into its New Message. The captures "Mail link New Message" and "Mail link New Message
+after a cold launch" are kept. Choosing the app in system defaults needs Apple's mail-client
+entitlement and is not covered ([#1944](https://github.com/unwired-dev/product/issues/1944)).
+
 `testEditFavorites` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testEditFavorites`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
 ([#2611](https://github.com/unwired-dev/product/issues/2611)). It connects the synthetic Gmail
@@ -1297,6 +1342,17 @@ synthetic model's review panel. The captures "Draft editor page Slash Command Me
 "Heading 2 from the Draft editor page Slash Command Menu", "… Writing tools filtered" and "Shorten
 Text from the Draft editor page Slash Command Menu" are named with the appearance. Escape, the
 arrows, Tab and Attach File… are covered by Jest and the page tests.
+
+## iPhone text styles journey
+
+`testTextStyles` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testTextStyles`, once with `UNWIRED_APPEARANCE=light` and once with `dark`; iPad
+skips it ([#2783](https://github.com/unwired-dev/product/issues/2783)). It connects the synthetic
+Gmail mailbox and captures the screens #2088's iOS text styles cover: Settings, whose one-line
+**Notifications** row is 52pt; Account & Devices; Notifications, whose Authorization row offers
+the **Allow…** push button, its 44pt target, above the mailbox's switch; and New Message with a recipient and
+a subject typed and the keyboard up, its Subject field a 44pt row. The captures
+"Settings", "Account & Devices", "Notifications" and "New Message" are named with the appearance.
 
 ## iPhone composer sheet journey
 
@@ -1473,8 +1529,10 @@ Each Command Palette command is typed and run with Return: Account opens Setting
 Inbox, from the palette Command-K opens over Settings, leaves it, and Search Mail focuses search. It types a query into search,
 then selects, cuts and pastes it back with Command-A, Command-X and Command-V,
 and Return submits it. On iPad each audit permits the Mailboxes sidebar's
-SwiftUI Edit button to fail Dynamic Type
-([#2769](https://github.com/unwired-dev/product/issues/2769)), and its Mailboxes
+SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
+grows with the text size: after the Mailboxes audit the journey relaunches at the largest
+accessibility size, checks that the button is more than two and a half times as tall and still
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
 audit permits the unlabeled message-list-row view that some runs report
 ([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast

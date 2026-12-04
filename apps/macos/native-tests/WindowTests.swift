@@ -44,6 +44,87 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Subject"].exists)
   }
 
+  // #3444: Edit's hidden Pin (Shift-L), Archive (E) and Delete act on the open message, and E and
+  // Delete still edit a focused text field.
+  func testArchiveDeleteAndPinKeys() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    // Shift-L pins the open message's Thread, and unpins it when pressed again.
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Unpin"].waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived: “Gmail update 001”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    row("Gmail update 002").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertTrue(
+      text("Moved to Trash: “Gmail update 002”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 002").waitForNonExistence(timeout: 10))
+
+    // In the search field, E types and Delete deletes, and the open message stays.
+    row("Gmail update 003").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    let search = window.textFields["Search senders and subjects"]
+    search.click()
+    waitForFocus(search)
+    app.typeText("ee")
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertEqual(search.value as? String, "e")
+    XCTAssertTrue(window.buttons["Pin"].exists)
+    XCTAssertFalse(text("Gmail update 003”", in: window).exists)
+  }
+
+  // #3446: V opens the Command Palette at Move to…'s folder choice for the open message, Escape
+  // goes back to the commands as it does there, and v still types into a focused text field.
+  func testMoveShortcut() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let subject = "Gmail update 001"
+    window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch.click()
+    XCTAssertTrue(window.descendants(matching: .any)["Folders"].waitForExistence(timeout: 30))
+    app.typeKey("v", modifierFlags: [])
+    let choice = window.textFields["Choose a folder"]
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    waitForFocus(choice)
+    app.typeKey(.escape, modifierFlags: [])
+    let commands = window.textFields["Type a command"]
+    XCTAssertTrue(commands.waitForExistence(timeout: 10))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(commands.waitForNonExistence(timeout: 10))
+    // In the search field, v types and opens no folder choice.
+    runCommand("Search Mail", in: app)
+    let search = window.textFields["Search senders and subjects"]
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    search.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).click()
+    waitForFocus(search)
+    app.typeKey("v", modifierFlags: [])
+    waitUntil { search.value as? String == "v" }
+    XCTAssertFalse(choice.exists)
+  }
+
   // #3442: R starts a Reply to the open message, as the reader's Reply button does, and R,
   // Shift-R and F still type into a focused text field, where none responds.
   func testResponseShortcuts() throws {

@@ -201,6 +201,12 @@ const rule = settingsColumns ? ipadListScale : StyleSheet.hairlineWidth;
 // around it keeps the 44pt target without moving the layout.
 const pushButtonHeight = settingsColumns ? 28 * ipadListScale : 36;
 const pushButtonSlop = (44 - pushButtonHeight) / 2;
+// iPhone's row symbols reach the frames' 16pt ink height in their natural proportions, which the
+// frames stretch (DESIGN.md › Known frame differences); Signature's wide ink keeps within its slot.
+const phoneSymbolSize = 15;
+const phoneSymbolSizes: Readonly<Partial<Record<string, number>>> = {
+  signature: 12.5,
+};
 // Stacked push buttons keep their 44pt hit areas apart.
 const pushButtonGap = Math.max(spacing.s, 2 * pushButtonSlop);
 
@@ -614,7 +620,7 @@ function DestinationRow({
         <View style={styles.destinationIcon}>
           <SFSymbol
             name={icon}
-            size={20}
+            size={phoneSymbolSizes[icon] ?? phoneSymbolSize}
             color={colors.accentInk}
           />
         </View>
@@ -1306,7 +1312,7 @@ export function SettingsRow({
             size={
               settingsColumns
                 ? (rowSymbolSizes[icon] ?? 16 * ipadListScale)
-                : 20
+                : (phoneSymbolSizes[icon] ?? phoneSymbolSize)
             }
             scale={settingsColumns ? rowSymbolScales[icon] : undefined}
             color={colors.accentInk}

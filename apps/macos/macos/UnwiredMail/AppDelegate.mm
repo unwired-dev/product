@@ -464,6 +464,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOpenCommandPalette" object:window.identifier];
 }
 
+// Move to… (V) opens the key Inbox window's Command Palette at Move to…'s folder choice; its
+// JavaScript opens it only while the reader offers Move to….
+- (void)chooseMoveDestination:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOpenCommandPalette" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"command": @"move"}];
+}
+
 // Command-N starts a Draft in the key Inbox window, as its New Message button does; its JavaScript
 // listens for the window. Chosen in another window, it first brings an Inbox forward as Show Inbox
 // does, or opens one that starts the Draft itself. An open sheet is answered first.
@@ -522,6 +530,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 // text field or text view keeps Command-Z: the item is unavailable, so the key reaches the field.
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+  // Move to… is offered in an Inbox window with no open sheet, outside typing.
+  if (item.action == @selector(chooseMoveDestination:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil && !UnwiredTypingFocus(window);
+  }
   // Send is offered in an Inbox or New Message window with no open sheet; the window's Draft sends
   // only while its own Send can.
   if (item.action == @selector(sendDraft:)) {
@@ -529,8 +543,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
         window.sheetParent == nil && window.attachedSheet == nil;
   }
-  // Reply, Reply All and Forward are offered in an Inbox window with no open sheet, outside typing.
-  if (item.action == @selector(respond:)) {
+  // Reply, Reply All, Forward, Archive, Delete and Pin are offered in an Inbox window with no open
+  // sheet, outside typing.
+  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:)) {
     NSWindow *window = NSApp.keyWindow;
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil && !UnwiredTypingFocus(window);
@@ -582,6 +597,15 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) archive, delete, or pin or unpin the
+// key Inbox window's open message, as its reader toolbar's buttons do; its JavaScript listens for
+// the window.
+- (void)organizeMessage:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOrganize" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
 }
 
 // Command-1, View's hidden All Inboxes, shows All Inboxes in the key Inbox window, as its sidebar
@@ -810,6 +834,20 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   [edit addItemWithTitle:UnwiredNativeText(@"copy") action:@selector(copy:) keyEquivalent:@"c"];
   [edit addItemWithTitle:UnwiredNativeText(@"paste") action:@selector(paste:) keyEquivalent:@"v"];
   [edit addItemWithTitle:UnwiredNativeText(@"selectAll") action:@selector(selectAll:) keyEquivalent:@"a"];
+  // Archive (E), Delete (Delete) and Pin (Shift-L) are hidden: the approved menu frames draw none,
+  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. They carry no Command, so
+  // they are offered only outside text: see validateMenuItem:.
+  NSString *backspace = [NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter];
+  for (NSArray *organize in @[@[@"archive", @"e", @0], @[@"delete", backspace, @0],
+                              @[@"pin", @"l", @(NSEventModifierFlagShift)]]) {
+    NSMenuItem *item = [edit addItemWithTitle:UnwiredNativeText(organize[0]) action:@selector(organizeMessage:)
+                                keyEquivalent:organize[1]];
+    item.keyEquivalentModifierMask = [organize[2] unsignedIntegerValue];
+    item.target = self;
+    item.representedObject = [organize[0] isEqualToString:@"delete"] ? @"trash" : organize[0];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
+  }
   // Search (Command-F) and View's All Inboxes (Command-1) are hidden: the approved menu frames
   // draw neither, and the Keyboard Shortcuts sheet (a later #849 slice) lists them.
   NSMenuItem *search = [edit addItemWithTitle:UnwiredNativeText(@"search") action:@selector(searchInbox:) keyEquivalent:@"f"];
@@ -830,6 +868,14 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   viewItem.submenu = view;
   NSMenuItem *commands = [view addItemWithTitle:UnwiredNativeText(@"commands") action:@selector(showCommands:) keyEquivalent:@"k"];
   commands.target = self;
+  // Move to… (V) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts sheet
+  // (a later #849 slice) lists it. Without a modifier it is offered only outside typing: see
+  // validateMenuItem:.
+  NSMenuItem *move = [view addItemWithTitle:UnwiredNativeText(@"moveTo") action:@selector(chooseMoveDestination:) keyEquivalent:@"v"];
+  move.keyEquivalentModifierMask = 0;
+  move.target = self;
+  move.hidden = YES;
+  move.allowsKeyEquivalentWhenHidden = YES;
   NSMenuItem *refresh = [view addItemWithTitle:UnwiredNativeText(@"refresh") action:@selector(refresh:) keyEquivalent:@"r"];
   refresh.target = self;
   NSMenuItem *allInboxes = [view addItemWithTitle:UnwiredNativeText(@"allInboxes") action:@selector(showAllInboxes:) keyEquivalent:@"1"];
