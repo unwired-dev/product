@@ -179,12 +179,13 @@ const windowHostWith = (host: TurboModule) => {
 // Only the native menu boundary is substituted, so a menu item's event reaches the window.
 const menuHost = () => {
   const ignore = () => undefined;
-  return windowHostWith({
+  const menu: TurboModule & Readonly<Record<string, typeof ignore>> = {
     addListener: ignore,
     removeListeners: ignore,
     guardClose: ignore,
     setComposerIndents: ignore,
-  });
+  };
+  return windowHostWith(menu);
 };
 
 const press = async (name: string) => {
