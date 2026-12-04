@@ -17,6 +17,7 @@ import {
 import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import {
   createSyntheticVault,
+  mailboxRecord,
   storeDescriptor,
   storeProfile,
   storedProfiles,
@@ -1163,7 +1164,8 @@ describe('mail profiles', () => {
 
   it('gives every Trusted Device the same order when one arranges only the connections it has', async () => {
     expect.hasAssertions();
-    const { flow, google, createKeys, recovered } = trustedDevices();
+    const { flow, google, sync, keys, createKeys, recovered } =
+      trustedDevices();
     const key = await createKeys();
     const addresses = (snapshot: unknown) =>
       mailboxesOf(decode(snapshot)).map(({ address }) => address);
@@ -1191,7 +1193,14 @@ describe('mail profiles', () => {
       a: await add(subset.flow, a),
       c: await add(subset.flow, c),
     };
+    // B's descriptor does not open while it arranges: B still keeps its place.
+    const stored = keys().records.get(
+      mailboxRecord(sync, keys().ring!.id, `gmail:synthetic-${b}`),
+    )!.encryptedPayload.ciphertextBase64;
+    const sealed = sync.sealed.get(stored)!;
+    sync.sealed.delete(stored);
     await subset.flow.arrangeMailboxes(defaultProfile, [local.c, local.a]);
+    sync.sealed.set(stored, sealed);
     expect(addresses(await subset.flow.refreshPrivateSync())).toStrictEqual([
       c,
       a,

@@ -1419,7 +1419,8 @@ export function createMailProfileProgram<E>(
               display.profile === profile &&
               ownerOf(state, record, epoch) === profile &&
               display.ownership === ownershipVersion(state, record, epoch) &&
-              epochs.get(record) === epoch &&
+              // A descriptor this device cannot open keeps its connection's place.
+              (!epochs.has(record) || epochs.get(record) === epoch) &&
               !incarnations.some((own) => own.record === record),
           );
     const entries: ReadonlyArray<
