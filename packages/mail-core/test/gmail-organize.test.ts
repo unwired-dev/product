@@ -2233,3 +2233,152 @@ describe('organizing Gmail mail', () => {
     expect(ready(upgraded.getSnapshot()).pending).toBe(0);
   });
 });
+
+describe('organizing several Gmail messages at once', () => {
+  const ids = (inbox: ReturnType<typeof createInboxStore>) =>
+    ready(inbox.getSnapshot()).messages.map(({ id }) => id);
+
+  it('queues one change per message behind pending ones, in order, with one notice and one Undo', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 4 });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const [first = '', second = '', third = '', kept = ''] = ids(inbox);
+    // Gmail cannot be reached: a pending change waits, and the batch queues behind it.
+    gmail.failModify({ code: 'unavailable' }, { code: 'unavailable' });
+    await inbox.organize(message(inbox, kept), gmailAction.star);
+    const batch = [third, first, second].map((id) => message(inbox, id));
+    const archiving = inbox.organizeAll(batch, gmailAction.archive);
+    expect(ids(inbox)).toStrictEqual([kept]);
+    expect(ready(inbox.getSnapshot()).notice).toStrictEqual({
+      kind: 'done',
+      action: gmailAction.archive,
+      message: batch[0],
+      batch,
+    });
+    await archiving;
+    expect(ready(inbox.getSnapshot()).pending).toBe(4);
+    expect(parseJson(String(gmail.commits.at(-1)))).toMatchObject({
+      pending: [kept, third, first, second].map((id) => ({
+        message: { id },
+      })),
+    });
+    // Gmail receives each message's own change, in order, behind the earlier one.
+    await inbox.load();
+    expect(gmail.modifies.slice(2)).toStrictEqual([
+      { id: kept, add: ['STARRED'], remove: [] },
+      ...[third, first, second].map((id) => ({
+        id,
+        add: [],
+        remove: ['INBOX'],
+      })),
+    ]);
+    expect(ready(inbox.getSnapshot()).pending).toBe(0);
+
+    // One Undo returns every message at once, and offers no Undo of its own.
+    const undoing = inbox.undo();
+    expect(ids(inbox)).toStrictEqual([first, second, third, kept]);
+    expect(ready(inbox.getSnapshot()).notice).toMatchObject({
+      kind: 'done',
+      action: { kind: 'restore' },
+      message: batch[0],
+      batch,
+      undoing: true,
+    });
+    await undoing;
+    for (const id of [first, second, third]) {
+      expect(gmail.labelsOf(id)).toContain('INBOX');
+    }
+    const modifies = gmail.modifies.length;
+    await inbox.undo();
+    expect(gmail.modifies).toHaveLength(modifies);
+  });
+
+  it('keeps each message’s own labels when Undo restores a batch move', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 2 });
+    const travel = gmail.createLabel('Travel');
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const [labeled = '', plain = ''] = ids(inbox);
+    await inbox.organize(message(inbox, labeled), gmailAction.label(travel));
+    await inbox.organizeAll(
+      [message(inbox, labeled), message(inbox, plain)],
+      gmailAction.move(travel),
+    );
+    expect(ids(inbox)).toStrictEqual([]);
+    await inbox.undo();
+    expect(ids(inbox)).toStrictEqual([labeled, plain]);
+    expect(gmail.labelsOf(labeled)).toStrictEqual(
+      expect.arrayContaining(['INBOX', travel]),
+    );
+    expect(gmail.labelsOf(plain)).toContain('INBOX');
+    expect(gmail.labelsOf(plain)).not.toContain(travel);
+  });
+
+  it('moves a batch back to Spam on Undo of Not Spam', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const spam = ['Seed catalogue', 'Garden offer'].map((subject) => {
+      const id = gmail.deliver({ subject });
+      gmail.setLabel(id, 'SPAM', true);
+      gmail.setLabel(id, 'INBOX', false);
+      return id;
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView('SPAM');
+    await inbox.organizeAll(
+      spam.map((id) =>
+        required(viewMessage(ready(inbox.getSnapshot()), id, 'SPAM'), id),
+      ),
+      gmailAction.restore('SPAM'),
+    );
+    for (const id of spam) {
+      expect(gmail.labelsOf(id)).toContain('INBOX');
+    }
+    await inbox.undo();
+    for (const id of spam) {
+      expect(gmail.labelsOf(id)).toContain('SPAM');
+      expect(gmail.labelsOf(id)).not.toContain('INBOX');
+    }
+  });
+
+  it('changes nothing unless every message can be organized', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 2 });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const other = createInboxStore(gmail.native);
+    await other.load();
+    const [own = '', foreign = ''] = ids(inbox);
+    const commits = gmail.commits.length;
+    // The second message is the other store's: this one never saves a change for it.
+    await inbox.organizeAll(
+      [message(inbox, own), message(other, foreign)],
+      gmailAction.archive,
+    );
+    await inbox.organizeAll([], gmailAction.archive);
+    expect(ids(inbox)).toStrictEqual([own, foreign]);
+    expect(ready(inbox.getSnapshot()).notice).toBeUndefined();
+    expect(gmail.commits).toHaveLength(commits);
+    expect(gmail.modifies).toStrictEqual([]);
+  });
+
+  it('reports a batch that could not be saved by its size', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 2 });
+    const { native, becomeCacheOnly } = switchingToCacheOnly(gmail.native);
+    const inbox = createInboxStore(native);
+    await inbox.load();
+    const batch = ids(inbox).map((id) => message(inbox, id));
+    becomeCacheOnly();
+    await inbox.organizeAll(batch, gmailAction.archive);
+    expect(ids(inbox)).toStrictEqual(batch.map(({ id }) => id));
+    expect(unsavedNotice(inbox.getSnapshot())).toMatchObject({
+      count: 2,
+      action: gmailAction.archive,
+    });
+    expect(gmail.modifies).toStrictEqual([]);
+  });
+});

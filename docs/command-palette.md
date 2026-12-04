@@ -33,8 +33,9 @@ results never appear in the palette. The vocabulary lives in the
   which asks first as the toolbar's Discard does. Each is listed while its control
   can act, and none while Save or Send is pending. A New Message window lists only
   its Draft commands, with no Selected Message section; an Inbox window lists them
-  above the open message's commands. The palette shows no keyboard shortcuts
-  beside them until the composer has bindings
+  above the open message's commands. Command-Return runs Send
+  ([#3440](https://github.com/unwired-dev/product/issues/3440)), but the palette
+  shows no keyboard shortcuts beside the commands yet
   ([#849](https://github.com/unwired-dev/product/issues/849)).
 - **App commands:** New Message (while a mailbox can send; on iPhone and iPad,
   search must also be closed) and Search Mail, which opens search and focuses the

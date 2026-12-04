@@ -20,6 +20,8 @@ NSNotificationName const UnwiredSearch = @"UnwiredSearch";
 NSNotificationName const UnwiredNewMessage = @"UnwiredNewMessage";
 // Edit › Undo, Command-Z, tells an Inbox window's JavaScript to undo its last organizing action.
 NSNotificationName const UnwiredUndo = @"UnwiredUndo";
+// Command-Return, File's hidden Send, tells a window's JavaScript to send its open Draft.
+NSNotificationName const UnwiredSendDraft = @"UnwiredSendDraft";
 // Format › Increase Indent and Decrease Indent tell a composer body's JavaScript to nest its
 // selected list items.
 NSNotificationName const UnwiredIndent = @"UnwiredIndent";
@@ -105,6 +107,7 @@ NSString *UnwiredGuardedWindow(void)
 - (void)openBlockDomainInWindow:(NSString *)identifier sender:(NSDictionary *)sender;
 - (void)fitSheet:(NSString *)identifier height:(double)height;
 - (void)closeSheet:(NSString *)identifier;
+- (NSString *)takeMailLink:(NSString *)identifier;
 @end
 
 #if UNWIRED_NATIVE_TESTING
@@ -133,7 +136,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"allInboxes", @"search", @"newMessage", @"undo", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -151,6 +154,8 @@ RCT_EXPORT_MODULE()
       name:UnwiredNewMessage object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(undo:)
       name:UnwiredUndo object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sendDraft:)
+      name:UnwiredSendDraft object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(indent:)
       name:UnwiredIndent object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowShouldClose:)
@@ -201,6 +206,11 @@ RCT_EXPORT_MODULE()
 - (void)undo:(NSNotification *)notification
 {
   [self sendEventWithName:@"undo" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)sendDraft:(NSNotification *)notification
+{
+  [self sendEventWithName:@"sendDraft" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)indent:(NSNotification *)notification
@@ -283,6 +293,12 @@ RCT_EXPORT_METHOD(finishClose:(NSString *)identifier allowed:(BOOL)allowed)
 RCT_EXPORT_METHOD(openComposer:(NSString *)draft profile:(NSString *)profile origin:(NSString *)origin)
 {
   [(id<UnwiredComposerWindows>)NSApp.delegate openComposerForDraft:draft profile:profile origin:origin];
+}
+
+// The `mailto:` link the Inbox window was opened for, once; null afterwards.
+RCT_EXPORT_METHOD(takeMailLink:(NSString *)identifier resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+{
+  resolve([(id<UnwiredComposerWindows>)NSApp.delegate takeMailLink:identifier] ?: (id)kCFNull);
 }
 
 // A New Message window's Draft returns to a new Inbox window of its Mail Profile.

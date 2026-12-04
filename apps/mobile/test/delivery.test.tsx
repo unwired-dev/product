@@ -422,6 +422,25 @@ describe('application-owned Outbox execution', () => {
     );
   });
 
+  it.each(['admit', 'deliver'] as const)(
+    'asks for background time before resuming the Outbox when %s starts a background opportunity',
+    async (opportunity) => {
+      expect.hasAssertions();
+      await journey('background', async (steps) => {
+        await steps.send();
+        const resume = jest.spyOn(steps.host.outbox, 'resume');
+        const started = steps[opportunity]();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(resume).toHaveBeenCalledWith();
+        expect(present(steps.holds.mock.invocationCallOrder[0])).toBeLessThan(
+          present(resume.mock.invocationCallOrder[0]),
+        );
+        steps.end(false);
+        await started;
+      });
+    },
+  );
+
   it('keeps a Send queued when background time expires before its deadline, then sends it once on activation', async () => {
     expect.hasAssertions();
     await journey(
