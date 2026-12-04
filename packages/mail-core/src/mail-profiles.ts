@@ -1422,14 +1422,18 @@ export function createMailProfileProgram<E>(
               epochs.get(record) === epoch &&
               !incarnations.some((own) => own.record === record),
           );
+    const entries: ReadonlyArray<
+      | Readonly<{ id: string; position: number | undefined }>
+      | (typeof elsewhere)[number]
+    > = [
+      ...stored.map((id) => ({ id, position: positions.get(id) })),
+      ...elsewhere,
+    ];
     const shared = Arr.sort(
-      [
-        ...stored.map((id) => ({ id, position: positions.get(id) })),
-        ...elsewhere,
-      ],
+      entries,
       Order.mapInput(
         Order.Number,
-        ({ position }: Readonly<{ position?: number }>) => position ?? Infinity,
+        ({ position }: (typeof entries)[number]) => position ?? Infinity,
       ),
     );
     const places = shared.flatMap((item, index) =>
