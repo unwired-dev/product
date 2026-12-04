@@ -1438,7 +1438,8 @@ export function createImapInbox(
       folders: roleFolders(document.folders),
       marked: markedRoles(document.folders),
       capabilities: document.capabilities,
-      pending: changes().length,
+      // An Undo's withdrawals count until saved.
+      pending: changes().length + withdrawals.size,
       blocked: blockedChange()?.id,
       ...(notice === undefined ? {} : { notice }),
       ...motionFacts(),

@@ -1711,6 +1711,38 @@ describe('organizing several IMAP messages at once', () => {
     expect(ready(inbox.getSnapshot()).pending).toBe(0);
   });
 
+  it('keeps withdrawn moves pending until their save succeeds', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('INBOX', { subject: 'First' });
+    imap.deliver('INBOX', { subject: 'Second' });
+    const recovery = failingRecovery(imap);
+    const inbox = createImapInbox({
+      ...imap.native,
+      commitMailbox: recovery.commitMailbox,
+    });
+    await inbox.load();
+    imap.server.failure = 'offline';
+    const batch = ['First', 'Second'].map((subject) =>
+      inboxMessage(inbox.getSnapshot(), subject),
+    );
+    await inbox.organizeAll(
+      batch,
+      action(inbox.getSnapshot(), first(batch), 'archive'),
+    );
+    recovery.fail('unavailable');
+    await inbox.undo();
+    expect(ready(inbox.getSnapshot()).pending).toBe(2);
+    imap.server.failure = undefined;
+    await inbox.load();
+    expect(imap.server.changes).toStrictEqual([]);
+    expect(subjects(inbox.getSnapshot()).toSorted()).toStrictEqual([
+      'First',
+      'Second',
+    ]);
+    expect(ready(inbox.getSnapshot()).pending).toBe(0);
+  });
+
   it('settles the other messages of a batch when the server refuses one', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
