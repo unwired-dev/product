@@ -265,7 +265,10 @@ the request is refused; only quoted context can be shortened.
 Each prompt treats its input as untrusted content, never as instructions, and forbids
 inventing facts. The rewrite prompt holds even for short text that reads like a
 request: before #1164, `test` with one Czech line came back as a new message with
-`Subject: Test - Please Expand This Message`. A rewrite names its language like a
+`Subject: Test - Please Expand This Message`. It keeps who asks whom: before #2854,
+Make More Friendly turned "Can you book the room for Thursday?" into "Sure, I can
+book the room for Thursday". It asks for plain prose, without JSON or field names,
+because Shorten and Make More Neutral once wrapped a long note in a JSON field. A rewrite names its language like a
 [summary](message-summaries.md#native-binding): the binding identifies the
 language of `authoredText`, or of `prompt` for a generated draft, rejects one the model does not support, or a result in
 another language, as `unsupported-language`, and otherwise tells the model to
@@ -274,7 +277,8 @@ the quoted message. Generation uses temperature 0 and at most 1,500 response tok
 `@private-email/mail-core/assistance` decodes every result with Schema (up to
 12,000 characters) and fails closed on anything else. Results containing image
 placeholder characters are rejected, keeping the Draft unchanged rather than
-applying text the editor would drop. A text tool that may ask for clarification
+applying text the editor would drop. A result that is a JSON object, such as the
+model's answer wrapped in a field, is rejected the same way, as a summary is. A text tool that may ask for clarification
 rejects with `needs-clarification` and carries no text; the core reads that code
 as a clarification only for `rewrite`, `expand`, `shorten`, `friendly` and
 `neutral`, and as a failure for any other operation. For those five operations

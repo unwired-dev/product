@@ -1091,8 +1091,13 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     });
   });
 
-  it.each([imageCharacter, `Generated ${imageCharacter} text`])(
-    'rejects a result containing an image placeholder, which applying would drop: %j',
+  it.each([
+    imageCharacter,
+    `Generated ${imageCharacter} text`,
+    // The on-device model wrapped long Shorten and Rewrite results in a field (#2854).
+    '{\n  "shortened": "Week 1: design review on Monday."\n}',
+  ])(
+    'rejects a result containing an image placeholder or wrapped in JSON, which applying would break: %j',
     async (text) => {
       expect.hasAssertions();
       const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);

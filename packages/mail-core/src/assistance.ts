@@ -82,10 +82,12 @@ const decodeSummary = Schema.decodeUnknownEffect(
 );
 // Rewritten text can be longer than its source, but not without bound: twice the input limit.
 // Applying text drops image placeholders, so a result containing one could delete authored text.
+// A JSON object, such as the model wrapping its answer in a field, would replace the Draft's text.
 const decodeDraftText = Schema.decodeUnknownEffect(
   Schema.String.check(
     Schema.isMaxLength(12_000),
     Schema.makeFilter((text) => !text.includes(imageCharacter)),
+    Schema.makeFilter((text) => Option.isNone(jsonObject(text))),
   ),
 );
 const decodeOutcome = Schema.decodeUnknownOption(

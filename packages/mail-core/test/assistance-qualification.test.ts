@@ -119,9 +119,9 @@ describe('assistance qualification corpus run', () => {
 
     const { byKind, complete } = await run(binding());
 
-    expect(complete).toMatchObject({ pass: 56, limited: 0, fail: 0 });
+    expect(complete).toMatchObject({ pass: 60, limited: 0, fail: 0 });
     expect(byKind('device')[0]).toMatchObject({
-      corpusVersion: 5,
+      corpusVersion: 6,
       hardware: 'Mac16,10',
       availability: 'available',
       translationLanguages: ['en', 'de'],
@@ -156,7 +156,7 @@ describe('assistance qualification corpus run', () => {
       result: 'fail',
     });
     expect(byKind('summary-cancel')[0]).toMatchObject({ result: 'pass' });
-    expect(complete).toMatchObject({ pass: 55, fail: 1 });
+    expect(complete).toMatchObject({ pass: 59, fail: 1 });
   });
 
   it('an older summary completed before replacement does not qualify in-flight rejection', async () => {
@@ -256,6 +256,41 @@ describe('assistance qualification corpus run', () => {
     );
   });
 
+  it('a Writing tools result wrapped in JSON fails its case', async () => {
+    expect.hasAssertions();
+
+    const native = binding();
+    native.assistance.rewrite = () =>
+      Promise.resolve('{"shortened": "The Brno venue needs a headcount."}');
+    const { byKind } = await run(native);
+
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'planning-note-shorten',
+        state: 'failed',
+        result: 'fail',
+      }),
+    );
+  });
+
+  it('a Make More Friendly result that answers the request fails its case', async () => {
+    expect.hasAssertions();
+
+    const native = binding();
+    native.assistance.rewrite = () =>
+      Promise.resolve('Sure, I’ll book the room for Thursday!');
+    const { byKind } = await run(native);
+
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'friendly-request',
+        state: 'ready',
+        reversed: true,
+        result: 'fail',
+      }),
+    );
+  });
+
   it('asking for clarification passes only the cases that cannot be edited without guessing', async () => {
     expect.hasAssertions();
 
@@ -309,7 +344,7 @@ describe('assistance qualification corpus run', () => {
         result: 'limited',
       }),
     );
-    expect(complete).toMatchObject({ pass: 17, limited: 39, fail: 0 });
+    expect(complete).toMatchObject({ pass: 17, limited: 43, fail: 0 });
   });
 
   it('unexpected native cancellation rejections fail instead of qualifying as capability limits', async () => {
@@ -323,7 +358,7 @@ describe('assistance qualification corpus run', () => {
       code: 'unavailable',
       result: 'fail',
     });
-    expect(complete).toMatchObject({ pass: 55, limited: 0, fail: 1 });
+    expect(complete).toMatchObject({ pass: 59, limited: 0, fail: 1 });
   });
 
   it('recorded device metadata excludes native filesystem paths and local account names', async () => {
