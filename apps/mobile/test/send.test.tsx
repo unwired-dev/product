@@ -35,6 +35,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
 import { Composer } from '../src/composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
+import { ShowOutboxContext } from '../src/invitation.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
@@ -116,54 +117,57 @@ function App({
   const [composing, setComposing] = useState<string>();
   const [view, setView] = useState<MailboxView>({});
   const [outboxShown, setOutboxShown] = useState<object>();
+  const showOutbox = () => {
+    setView({ outbox: true });
+    setOutboxShown({});
+  };
   return (
-    <CommandPaletteProvider>
-      <AccountContext
-        value={{
-          mailboxes: listed,
-          openAccount: () => undefined,
-          authorizeMailbox: () => Promise.resolve(),
-          refreshInbox: (load) => load(),
-          account: 'synthetic-product-account',
-          profiles: [],
-          createProfile: () => Promise.resolve(undefined),
-          chooseFolders: () => Promise.resolve(true),
-        }}>
-        <InboxProvider
-          drafts={sender.drafts}
-          mailboxes={sender.mailboxes}
-          sendReminders={sender.reminders}
-          outbox={sender.outbox}>
-          <Mailboxes
-            view={view}
-            onView={setView}
-            onOutbox={() => {
-              setView({ outbox: true });
-              setOutboxShown({});
-            }}
-            onProfile={() => undefined}
-          />
-          <Inbox
-            composing={composing}
-            onCompose={setComposing}
-            onSelect={() => undefined}
-            selected={undefined}
-            view={view}
-            onView={setView}
-            outboxShown={outboxShown}
-          />
-          {composing === undefined ? null : (
-            <Composer
-              id={composing}
-              onClose={() => {
-                setComposing(undefined);
-              }}
-              onRebind={setComposing}
+    <ShowOutboxContext value={showOutbox}>
+      <CommandPaletteProvider>
+        <AccountContext
+          value={{
+            mailboxes: listed,
+            openAccount: () => undefined,
+            authorizeMailbox: () => Promise.resolve(),
+            refreshInbox: (load) => load(),
+            account: 'synthetic-product-account',
+            profiles: [],
+            createProfile: () => Promise.resolve(undefined),
+            chooseFolders: () => Promise.resolve(true),
+          }}>
+          <InboxProvider
+            drafts={sender.drafts}
+            mailboxes={sender.mailboxes}
+            sendReminders={sender.reminders}
+            outbox={sender.outbox}>
+            <Mailboxes
+              view={view}
+              onView={setView}
+              onOutbox={showOutbox}
+              onProfile={() => undefined}
             />
-          )}
-        </InboxProvider>
-      </AccountContext>
-    </CommandPaletteProvider>
+            <Inbox
+              composing={composing}
+              onCompose={setComposing}
+              onSelect={() => undefined}
+              selected={undefined}
+              view={view}
+              onView={setView}
+              outboxShown={outboxShown}
+            />
+            {composing === undefined ? null : (
+              <Composer
+                id={composing}
+                onClose={() => {
+                  setComposing(undefined);
+                }}
+                onRebind={setComposing}
+              />
+            )}
+          </InboxProvider>
+        </AccountContext>
+      </CommandPaletteProvider>
+    </ShowOutboxContext>
   );
 }
 
@@ -1288,6 +1292,61 @@ describe('sending a Draft', () => {
       expect(queued.mock.calls).toStrictEqual([
         ['Lisbon is in Sent.', { queue: true }],
       ]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('says in a toast when a send is refused or its outcome becomes unknown, and View in Outbox shows it', async () => {
+    expect.hasAssertions();
+    const sender = device();
+    try {
+      await act(async () => {
+        await sender.mailboxes.load();
+      });
+      const { rerender } = await render(<App sender={sender} />);
+      sender.gmail.failSend(
+        { status: 400, body: '{}' },
+        { status: 503, body: '{}' },
+      );
+      await compose('Refused');
+      await press('Send');
+      await later(sender, 10_000);
+      expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
+      expect(screen.queryByText('Sending status unknown')).toBeNull();
+
+      // A list opened since shows nothing for a send that already needed attention.
+      await rerender(
+        <App
+          key="reopened"
+          sender={sender}
+        />,
+      );
+      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
+
+      // A newer change shows its own toast.
+      await compose('Unknown');
+      await press('Send');
+      await later(sender, 10_000);
+      expect(screen.getByText('Sending status unknown')).toBeOnTheScreen();
+      expect(screen.queryByText('Message wasn’t sent')).toBeNull();
+
+      // View in Outbox ends a search, which would list mail instead, and the toast leaves.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'Unknown',
+      );
+      await press('View in Outbox');
+      expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
+      expect(
+        screen.getByLabelText(
+          'Unknown. To sam@example.invalid. Delivery unknown. Check Sent in Gmail before sending it again.',
+        ),
+      ).toBeOnTheScreen();
+      await waitFor(() => {
+        expect(screen.queryByText('Sending status unknown')).toBeNull();
+      });
+      expect(sender.gmail.sends).toHaveLength(0);
     } finally {
       sender.outbox.dispose();
     }
