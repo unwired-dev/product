@@ -104,8 +104,24 @@ async function openReader(
   await act(() => {
     fireEvent(scroll, 'layout', { nativeEvent: { layout: { height: 600 } } });
   });
-  return { gmail, app, scroll };
+  return { gmail, inbox, app, scroll };
 }
+
+// A width change reaches the view that holds the message's WebView.
+const resize = async (
+  webview: ReturnType<typeof screen.getByTestId>,
+  width: number,
+) => {
+  const frame = webview.parent;
+  if (frame?.props.onLayout === undefined) {
+    throw new Error('Expected the WebView inside a measured view');
+  }
+  await act(() => {
+    fireEvent(frame, 'layout', {
+      nativeEvent: { layout: { width, height: 400 } },
+    });
+  });
+};
 
 const finishMeasurement = (queued: Array<(...values: number[]) => void>) => {
   const callback = queued.shift();
@@ -276,6 +292,104 @@ describe('remote message content in the reader', () => {
         first: [source],
         scrolled: [source, later],
       });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('withdraws queued images when a width change replaces the document', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const always = settingsWith('{"policy":"always","overrides":{}}');
+    await always.load();
+    const sources = Array.from(
+      { length: 7 },
+      (_, index) => `https://images.example/photo-${index}.png`,
+    );
+    const { gmail, inbox, app } = await openReader(
+      always,
+      sources.map((url) => `<img src="${url}" alt="Photo">`).join(''),
+    );
+    const loads = jest.spyOn(inbox, 'loadRemoteImages');
+    try {
+      gmail.pauseRemote();
+      const webview = await screen.findByTestId('message-webview');
+      await resize(webview, 320);
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', {
+          nativeEvent: {
+            contentSize: { width: 320, height: 4000 },
+            remoteImages: sources.map((_, index) => ({
+              index,
+              top: 0,
+              bottom: 100,
+            })),
+          },
+        });
+      });
+      // Six fetches run per message; the seventh waits its turn.
+      expect(gmail.remoteFetches).toHaveLength(6);
+      await resize(webview, 400);
+      await act(async () => {
+        gmail.resumeRemote();
+        // Each request settles once its sources, the queued one included, have ended.
+        await Promise.all(loads.mock.results.map(({ value }) => value));
+      });
+      expect(gmail.remoteFetches).toStrictEqual(sources.slice(0, 6));
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('ignores a late scroll from the view a width change replaced', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const settings = settingsWith('{"policy":"always","overrides":{}}');
+    await settings.load();
+    const later = 'https://images.example/later.png';
+    const { gmail, app, scroll } = await openReader(
+      settings,
+      `<p>Weekly news</p><img src="${source}" alt="Photo"><img src="${later}" alt="Later">`,
+    );
+    gmail.serveRemote(later, { data: photo });
+    // A document taller than the 20,000-point view; the later image is past its cap.
+    const size = {
+      nativeEvent: {
+        contentSize: { width: 320, height: 30_000 },
+        remoteImages: [
+          { index: 0, top: 0, bottom: 100 },
+          { index: 1, top: 25_000, bottom: 25_100 },
+        ],
+      },
+    };
+    try {
+      const retired = await screen.findByTestId('message-webview');
+      await resize(retired, 320);
+      await act(() => {
+        fireEvent(retired, 'contentSizeChange', size);
+      });
+      // Native events already queued for the retired view still reach its handler.
+      const { onScroll: lateScroll } = retired.props;
+      await resize(retired, 400);
+      const replacement = screen.getByTestId('message-webview');
+      expect(replacement).not.toBe(retired);
+      await act(() => {
+        fireEvent(replacement, 'contentSizeChange', size);
+      });
+      // The retired view's scroll to its end arrives late, and the reader then scrolls to where
+      // that view's lower part would be.
+      await act(() => {
+        lateScroll({ nativeEvent: { contentOffset: { x: 0, y: 10_000 } } });
+      });
+      await act(() => {
+        fireEvent.scroll(scroll, {
+          nativeEvent: {
+            contentOffset: { y: 14_600 },
+            layoutMeasurement: { height: 600 },
+          },
+        });
+      });
+      expect(gmail.remoteFetches).toStrictEqual([source]);
     } finally {
       await app.unmount();
     }

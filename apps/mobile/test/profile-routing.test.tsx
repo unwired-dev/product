@@ -62,8 +62,10 @@ import type ThreadRoute from '../app/thread/[id].tsx';
 import type { useCommandRegistry as UseCommandRegistry } from '../src/command-palette.tsx';
 import type { MailboxList } from '../src/private-storage.ts';
 
+import { redirectSystemPath } from '../app/+native-intent.tsx';
 import RootLayout from '../app/_layout.tsx';
 import { InboxPreferencesContext } from '../src/list-density.tsx';
+import { profileChoices } from '../src/profile-choices.ts';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { inboxPreferences } from '../src/registration.ts';
 import { windowPlaces } from '../src/scene-place.ts';
@@ -81,6 +83,10 @@ jest.mock('react-native-reanimated', () => {
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Replace only the singleton with a real store over synthetic native storage.
 jest.mock('../src/registration.ts', () => ({
   ...jest.requireActual('../src/registration.ts'),
+}));
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- Expo's native record of the last opened link.
+jest.mock('expo-linking', () => ({
+  ...jest.requireActual('expo-linking'),
 }));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's native storage boundary.
@@ -213,6 +219,16 @@ jest.mock('expo-router', () => {
     router: {
       setParams: (next: typeof params) => setParams({ ...params, ...next }),
       replace: ({
+        pathname: nextPath,
+        params: next,
+      }: {
+        readonly pathname: string;
+        readonly params?: typeof params;
+      }) => {
+        pathname = nextPath;
+        setParams(next ?? {});
+      },
+      navigate: ({
         pathname: nextPath,
         params: next,
       }: {
@@ -1583,6 +1599,20 @@ describe('profile-scoped mobile routes', () => {
   });
 });
 
+// The nearest native palette key around `element`, which a hardware keyboard's Command-K reaches
+// through the responder chain from it.
+const paletteKeyAround = (element: Parameters<typeof fireEvent.press>[0]) => {
+  let key = element.parent;
+  while (
+    key !== null &&
+    !(key.type === 'UnwiredArrowKeys' && key.props.palette === true)
+  ) {
+    key = key.parent;
+  }
+  ok(key !== null);
+  return key;
+};
+
 describe('the mobile Profile Switcher', () => {
   const work = { id: 'work', name: 'Work' };
   const garden = {
@@ -1667,6 +1697,56 @@ describe('the mobile Profile Switcher', () => {
       await expect(
         screen.findByLabelText('Profile, Work'),
       ).resolves.toBeVisible();
+    } finally {
+      store.restore();
+      mode.restore();
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('hands Command-K from the covered Inbox to Settings’ palette (#3484)', async () => {
+    expect.hasAssertions();
+    const { registration } = await createTwoProfileRegistration();
+    const mode = jest.replaceProperty(
+      jest.requireMock<{ previewInbox: boolean }>(
+        '@private-email/mail-core/registration-mode',
+      ),
+      'previewInbox',
+      false,
+    );
+    const store = jest.replaceProperty(
+      jest.requireMock<{ registration: typeof registration }>(
+        '../src/registration.ts',
+      ),
+      'registration',
+      registration,
+    );
+    try {
+      savedPreferences(new Map());
+      showMail(defaultProfile);
+      route.setParams({});
+      await render(<RootLayout />);
+      const switcher = await screen.findByLabelText('Profile, Primary Profile');
+      await fireEvent.press(
+        await screen.findByRole('button', { name: 'Account' }),
+      );
+      await screen.findByRole('button', { name: 'Appearance' });
+      // A hardware keyboard's Command-K, which the Inbox's palette key takes while a view in the
+      // covered Inbox has focus.
+      await act(() => {
+        paletteKeyAround(switcher).props.onPalette();
+      });
+      // Settings' palette opened: its Inbox leaves Settings.
+      await fireEvent.press(
+        within(
+          screen.getByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).getByRole('button', { name: 'Inbox', includeHiddenElements: true }),
+      );
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
+      });
     } finally {
       store.restore();
       mode.restore();
@@ -2710,6 +2790,91 @@ describe('the mobile Profile Switcher', () => {
     },
   );
 
+  it('drops the previous Product Account’s switched Profile when a mailto: link arrives signed out', async () => {
+    expect.hasAssertions();
+    const { registration: signedInFirst, work: workId } =
+      await createTwoProfileRegistration();
+    // The same registration, as the gate sees it after signing out and into another account.
+    let shown: ReturnType<typeof signedInFirst.getSnapshot> | undefined =
+      undefined;
+    const listeners = new Set<() => void>();
+    const show = (state: typeof shown) => {
+      shown = state;
+      for (const listener of listeners) {
+        listener();
+      }
+    };
+    const registration = {
+      ...signedInFirst,
+      // oxlint-disable-next-line vitest/no-conditional-in-test -- The gate sees the real registration until the test replaces it.
+      getSnapshot: () => shown ?? signedInFirst.getSnapshot(),
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        const stop = signedInFirst.subscribe(listener);
+        return () => {
+          listeners.delete(listener);
+          stop();
+        };
+      },
+    };
+    const mode = jest.replaceProperty(
+      jest.requireMock<{ previewInbox: boolean }>(
+        '@private-email/mail-core/registration-mode',
+      ),
+      'previewInbox',
+      false,
+    );
+    const store = jest.replaceProperty(
+      jest.requireMock<{ registration: typeof registration }>(
+        '../src/registration.ts',
+      ),
+      'registration',
+      registration,
+    );
+    try {
+      jest
+        .spyOn(Linking, 'addEventListener')
+        .mockImplementation((type, listener) =>
+          DeviceEventEmitter.addListener(type, listener),
+        );
+      savedPreferences(new Map());
+      showMail(defaultProfile);
+      route.setParams({});
+      await render(<RootLayout />);
+      await choose('Profile, Primary Profile', `profile\n${workId}`);
+      await expect(
+        screen.findByLabelText('Profile, Work'),
+      ).resolves.toBeVisible();
+      const first = signedInFirst.getSnapshot();
+      await act(() => {
+        show({ ...first, snapshot: { kind: 'signed-out' } });
+      });
+      // Signed out, a `mailto:` link routes nowhere, so the route still belongs to that account.
+      await act(() => {
+        DeviceEventEmitter.emit('url', { url: 'mailto:maya@example.com' });
+      });
+      await act(() => {
+        show({
+          ...first,
+          // The other account has only the Default Profile.
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'another-product-account',
+            signInProvider: 'google',
+            mailboxes: JSON.stringify([]),
+          },
+        });
+      });
+      await expect(
+        screen.findByLabelText('Profile, Primary Profile'),
+      ).resolves.toBeVisible();
+    } finally {
+      store.restore();
+      mode.restore();
+      jest.restoreAllMocks();
+    }
+  });
+
   it.each([
     { profileId: defaultProfile, heading: 'Garden plan', redelivered: false },
     {
@@ -3140,5 +3305,300 @@ describe('composer recovery after relaunch', () => {
       await cleanup();
       jest.restoreAllMocks();
     }
+  });
+});
+
+describe('mailto links', () => {
+  const owner = 'synthetic-product-account';
+  const home = {
+    id: 'home',
+    address: 'sam@example.invalid',
+    state: 'connected',
+    profile: defaultProfile,
+    provider: 'gmail',
+  } as const;
+  const garden = {
+    id: syntheticMailboxes['alex@example.invalid'],
+    address: 'alex@example.invalid',
+    state: 'connected',
+    profile: 'work',
+    provider: 'gmail',
+  } as const;
+  const river = {
+    id: syntheticMailboxes['other@example.invalid'],
+    address: 'other@example.invalid',
+    state: 'connected',
+    profile: 'work',
+    provider: 'gmail',
+    sendingDefault: true,
+  } as const;
+  const connected = (productAccountId: string) =>
+    ({
+      snapshot: {
+        kind: 'connected',
+        productAccountId,
+        signInProvider: 'google',
+        mailboxes: JSON.stringify([home, garden, river]),
+      },
+      busy: false,
+      failed: false,
+    }) as const;
+  const signedOut = {
+    snapshot: { kind: 'signed-out' },
+    busy: false,
+    failed: false,
+  } as const;
+  // A registration store whose state the test changes.
+  const registrationOf = (
+    initial: ReturnType<typeof connected> | typeof signedOut,
+  ) => {
+    let state = initial;
+    const listeners = new Set<() => void>();
+    return {
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      getSnapshot: () => state,
+      change: (next: typeof state) => {
+        state = next;
+        for (const listener of listeners) {
+          listener();
+        }
+      },
+    };
+  };
+  const signedIn = (productAccountId: string) =>
+    registrationOf(connected(productAccountId));
+
+  const registrationModule = () =>
+    jest.requireMock<{
+      registration: ReturnType<typeof signedIn>;
+      drafts: ReturnType<typeof createDrafts>;
+    }>('../src/registration.ts');
+  // Expo's native record of the last link the app opened, which a Router reads as it starts.
+  const expoLinking = (opened: string) => {
+    const linking = jest.requireMock<{
+      getLinkingURL: () => string | null;
+      clearInitialURL: () => void;
+    }>('expo-linking');
+    let last: string | null = opened;
+    jest.spyOn(linking, 'getLinkingURL').mockImplementation(() => last);
+    jest.spyOn(linking, 'clearInitialURL').mockImplementation(() => {
+      last = null;
+    });
+    return linking;
+  };
+  // Work is the Startup Profile, and the window last showed the Primary Profile. Drafts load once
+  // `loading` resolves.
+  const prepare = async (registration: ReturnType<typeof registrationOf>) => {
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    const saved = new Map([
+      ['window-profile', defaultProfile],
+      [`startup-profile:${owner}`, 'work'],
+    ]);
+    jest
+      .spyOn(nativeRegistration, 'preference')
+      .mockImplementation((key) =>
+        Promise.resolve({ value: saved.get(key) ?? null }),
+      );
+    jest.replaceProperty(registrationModule(), 'registration', registration);
+    const storage = createSyntheticDrafts(() => owner);
+    const loading = Promise.withResolvers<undefined>();
+    const drafts = createDrafts(
+      {
+        ...storage.native,
+        openDrafts: async () => {
+          await loading.promise;
+          return storage.native.openDrafts();
+        },
+      },
+      signedIn(owner),
+    );
+    jest.replaceProperty(registrationModule(), 'drafts', drafts);
+    await act(async () => {
+      await profileChoices.load(owner);
+    });
+    showMail('work');
+    route.setParams({});
+    const stored = () => {
+      const state = drafts.getSnapshot();
+      ok(state.kind === 'ready');
+      return state.drafts;
+    };
+    const loaded = () =>
+      act(async () => {
+        loading.resolve(undefined);
+        await drafts.load();
+      });
+    return { drafts, stored, loaded };
+  };
+  const show = () =>
+    render(
+      <AccountContext
+        value={{
+          mailboxes: [home, garden, river],
+          openAccount: () => undefined,
+          authorizeMailbox: () => Promise.resolve(),
+          refreshInbox: (load) => load(),
+          account: owner,
+          profiles: [{ id: 'work', name: 'Work' }],
+          createProfile: () => Promise.resolve(undefined),
+          chooseFolders: () => Promise.resolve(true),
+        }}>
+        <RootLayout />
+      </AccountContext>,
+    );
+  // oxlint-disable-next-line vitest/no-hooks -- Each test replaces the host's stores anew.
+  afterEach(async () => {
+    await cleanup();
+    jest.restoreAllMocks();
+    // The shared store keeps the last choices it read; read the device's again.
+    await act(async () => {
+      await profileChoices.load(owner);
+    });
+  });
+
+  /* oxlint-disable vitest/max-expects -- One window takes a cold link, a warm one and a foreign one in turn. */
+  it('starts a Draft in the Startup Profile holding the link, after Drafts load and an open composer saves', async () => {
+    expect.hasAssertions();
+    const { drafts, stored, loaded } = await prepare(signedIn(owner));
+    // A cold launch's link routes to the Inbox and waits in memory, and Expo no longer holds it for
+    // a Router that starts again.
+    const cold =
+      'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.com';
+    const linking = expoLinking(cold);
+    expect(redirectSystemPath({ path: cold, initial: true })).toBe('/');
+    expect(linking.getLinkingURL()).toBeNull();
+    await show();
+    await screen.findByLabelText('Profile, Primary Profile');
+    expect(route.params()).toStrictEqual({});
+    await loaded();
+    // The Startup Profile's Default Sending Identity sends it, and the window shows that Profile.
+    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
+      'value',
+      'Garden plan',
+    );
+    expect(screen.getByLabelText('Profile, Work')).toBeVisible();
+    const [first] = stored();
+    ok(first !== undefined);
+    expect(route.params()).toStrictEqual({
+      draft: first.id,
+      profileId: 'work',
+    });
+    expect(first).toMatchObject({
+      from: river.address,
+      to: [{ address: 'maya@example.com' }],
+      cc: [{ address: 'ana@example.com' }],
+      bcc: [],
+      subject: 'Garden plan',
+      body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
+    });
+    // A link while the app runs leaves the open composer as any destination does: Keep Editing
+    // keeps it and drops the link, Save Draft saves it and opens the link's Draft.
+    await fireEvent.changeText(
+      screen.getByLabelText('Subject'),
+      'Garden plan, edited',
+    );
+    const warm = (path: string) =>
+      act(() => {
+        expect(redirectSystemPath({ path, initial: false })).toBeNull();
+      });
+    await warm('mailto:sam@example.com?subject=Dropped%20plan');
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Keep Editing' }),
+    );
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Garden plan, edited',
+    );
+    expect(stored()).toHaveLength(1);
+    await warm('MAILTO:sam@example.com?subject=River%20plan');
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Save Draft' }),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('Subject')).toHaveProp(
+        'value',
+        'River plan',
+      );
+    });
+    const second = stored().find(({ id }) => id !== first.id);
+    ok(second !== undefined);
+    expect(route.params()).toStrictEqual({
+      draft: second.id,
+      profileId: 'work',
+    });
+    expect(draftOf(drafts.getSnapshot(), first.id)?.subject).toBe(
+      'Garden plan, edited',
+    );
+    // A link that arrived for another Product Account is dropped.
+    jest.replaceProperty(
+      registrationModule(),
+      'registration',
+      signedIn('another-product-account'),
+    );
+    await warm('mailto:ana@example.com?subject=Other%20plan');
+    expect(stored()).toHaveLength(2);
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'River plan');
+  });
+  /* oxlint-enable vitest/max-expects */
+
+  it.each([
+    {
+      arrival: 'signed out, before another Product Account signs in and out',
+      first: signedOut,
+      before: [connected('another-product-account'), signedOut],
+    },
+    {
+      arrival: 'for this Product Account, which signs out and in again',
+      first: connected(owner),
+      before: [signedOut],
+    },
+  ])('drops a link that arrived $arrival', async ({ first, before }) => {
+    expect.hasAssertions();
+    const registration = registrationOf(first);
+    const { stored, loaded } = await prepare(registration);
+    expect(
+      redirectSystemPath({
+        path: 'mailto:maya@example.com?subject=Garden%20plan',
+        initial: true,
+      }),
+    ).toBe('/');
+    for (const state of [...before, connected(owner)]) {
+      registration.change(state);
+    }
+    await show();
+    await loaded();
+    await screen.findByLabelText('Profile, Primary Profile');
+    expect(stored()).toHaveLength(0);
+    expect(route.params()).toStrictEqual({});
+  });
+
+  it('starts a Draft for the first Product Account signed in after a link arrived signed out', async () => {
+    expect.hasAssertions();
+    const registration = registrationOf(signedOut);
+    const { stored, loaded } = await prepare(registration);
+    expect(
+      redirectSystemPath({
+        path: 'mailto:maya@example.com?subject=Garden%20plan',
+        initial: true,
+      }),
+    ).toBe('/');
+    registration.change(connected(owner));
+    await show();
+    await loaded();
+    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
+      'value',
+      'Garden plan',
+    );
+    expect(stored()).toMatchObject([
+      { from: river.address, subject: 'Garden plan' },
+    ]);
+    expect(route.params()).toMatchObject({ profileId: 'work' });
   });
 });

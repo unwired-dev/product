@@ -54,7 +54,11 @@ import {
 } from './design.tsx';
 import { DraftComposer } from './evaluation-composer.tsx';
 import { FolderChoiceSheet } from './folder-choice.tsx';
-import { BarOffsetContext, createBarOffset } from './inbox-bar.tsx';
+import {
+  BarOffsetContext,
+  createBarOffset,
+  MailLinkContext,
+} from './inbox-bar.tsx';
 import { listWidth } from './inbox-styles.ts';
 import { Inbox } from './inbox.tsx';
 import { OpenMessageContext, ShowOutboxContext } from './invitation.tsx';
@@ -160,6 +164,9 @@ type WindowProps = Readonly<{
   place?: string;
   // Opened by File › New Message, so it starts a Draft once it can.
   newMessage?: boolean;
+  // Opened for a `mailto:` link, which AppKit keeps for it, so it starts a Draft holding the
+  // link's fields once it can.
+  mailLink?: boolean;
   // Opened for a New Message window's Draft, which its composer opens.
   draft?: string;
 }>;
@@ -831,36 +838,84 @@ function WindowContents({
   );
 }
 
+const accountOwner = () => {
+  const { snapshot } = registration.getSnapshot();
+  return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
+};
+
 export function InboxWindow({
   windowId,
   profile,
   place,
   newMessage,
+  mailLink,
   draft,
 }: WindowProps) {
   const [choice, setChoice] = useState<ProfileChoice>();
   const savedChoices = useMemo(() => createWindowProfileChoices(), []);
   const { launch, launched } = useLaunch(draft, profile);
   const { restoring, restored } = usePlaceRestore();
+  // Above the gate, so contents remounted after a lock or a Profile switch never take it again.
+  // The link belongs to the Startup Profile of the first Product Account signed in when it arrived
+  // or afterwards, as by cold-launch restoration: that account's signing out, or choosing another
+  // Profile in the window, drops it rather than giving it to another.
+  const waitingLink = useRef<{ owner: string | undefined } | undefined>(
+    mailLink === true ? { owner: accountOwner() } : undefined,
+  );
+  // Taking the link also removes AppKit's copy, so a dropped link is gone from memory too.
+  const [linkWaiting, setLinkWaiting] = useState(mailLink === true);
+  const takeLink = useCallback(async () => {
+    const waiting = waitingLink.current;
+    waitingLink.current = undefined;
+    setLinkWaiting(false);
+    return waiting === undefined
+      ? undefined
+      : ((await windowHost()?.takeMailLink(`inbox-window-${windowId}`)) ??
+          undefined);
+  }, [windowId]);
+  useEffect(
+    () =>
+      registration.subscribe(() => {
+        const waiting = waitingLink.current;
+        const current = accountOwner();
+        if (waiting?.owner === undefined) {
+          waitingLink.current = waiting && { owner: current };
+        } else if (current !== waiting.owner) {
+          void takeLink();
+        }
+      }),
+    [takeLink],
+  );
+  const choose = useCallback(
+    (next: ProfileChoice) => {
+      void takeLink();
+      setChoice(next);
+    },
+    [takeLink],
+  );
   // The window's Command Palette stays above the gate, so the account page keeps it.
   return (
     <CommandPaletteProvider
       windowId={windowId}
-      pending={newMessage === true ? 'newMessage' : undefined}>
-      <RegistrationGate>
-        <ProfileWindow
-          windowId={windowId}
-          profile={profile}
-          place={place}
-          restoring={restoring}
-          onRestored={restored}
-          launch={launch}
-          onLaunched={launched}
-          choice={choice}
-          savedChoices={savedChoices}
-          onChoose={setChoice}
-        />
-      </RegistrationGate>
+      pending={
+        newMessage === true || mailLink === true ? 'newMessage' : undefined
+      }>
+      <MailLinkContext value={{ take: takeLink, waiting: linkWaiting }}>
+        <RegistrationGate>
+          <ProfileWindow
+            windowId={windowId}
+            profile={profile}
+            place={place}
+            restoring={restoring}
+            onRestored={restored}
+            launch={launch}
+            onLaunched={launched}
+            choice={choice}
+            savedChoices={savedChoices}
+            onChoose={choose}
+          />
+        </RegistrationGate>
+      </MailLinkContext>
     </CommandPaletteProvider>
   );
 }

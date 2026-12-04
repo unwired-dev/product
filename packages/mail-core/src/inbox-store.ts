@@ -83,6 +83,7 @@ import {
   labelsOf,
   offeredViews,
   relabel,
+  undoOf,
 } from './gmail-actions.ts';
 import { createHistoryReveals } from './gmail-history-reveals.ts';
 import {
@@ -238,6 +239,9 @@ export type OrganizeNotice = Readonly<
   {
     action: GmailAction;
     message: GmailMessage;
+    // Every message of a change made to several at once, in the order given; `message` is the
+    // first.
+    batch?: readonly GmailMessage[];
     // The change is itself an Undo, which offers none.
     undoing?: true;
   } & ({ kind: 'done' | 'rejected' } | { kind: 'unsaved'; count: number })
@@ -248,6 +252,13 @@ type Sync = 'syncing' | 'current' | 'authentication' | 'retry';
 // Gmail's usage limit paused synchronization: until the ISO instant Gmail named, or, when it named
 // none, for a wait that grows with each limit in a row. `times` counts today's limits.
 export type GmailLimit = Readonly<{ until?: string; times: number }>;
+
+// A time Gmail named, as epoch milliseconds, and the usage limits met on `day` until it.
+export type GmailPause = Readonly<{
+  until: number;
+  day: string;
+  times: number;
+}>;
 
 // A Gmail view other than the Inbox: its newest messages with requested changes applied. A view
 // whose last read failed keeps its saved messages.
@@ -1270,6 +1281,7 @@ export function createInboxStore(
     connection = '',
     provider = 'gmail',
     verify = (load) => load(),
+    keptPause,
   }: Readonly<{
     // Called after native code purged this device because another device removed it; the account
     // page, not the Inbox, explains what happened.
@@ -1286,6 +1298,10 @@ export function createInboxStore(
     // Runs `load` once registration verifies this connection again, as a pull does, so a resume
     // after a usage limit also reaches a connection whose verification met the limit.
     verify?: (load: () => Promise<void>) => Promise<void>;
+    // The time Gmail named for this connection while an earlier Inbox of it was open; until then
+    // this Inbox shows its saved mail and asks Gmail nothing, and then it verifies again, at once
+    // when the time already passed.
+    keptPause?: GmailPause | undefined;
   }> = {},
 ) {
   // Set when the open Inbox closes, until the next synchronization starts; synchronizations run one
@@ -3694,6 +3710,35 @@ export function createInboxStore(
     Effect.catchTag('SyncFailure', recover),
   );
 
+  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
+  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
+  // connections share one open. A running operation is not awaited: a synchronization shows the
+  // saved listing itself before it asks the provider, and after any other, such as Retry of a
+  // blocked change, the listing shows once it ends.
+  const savedFrom = (opening: () => Promise<unknown>) =>
+    Effect.suspend(() =>
+      forgotten || state.kind !== 'loading'
+        ? Effect.void
+        : Effect.gen(function* () {
+            const cache = yield* storage(opening);
+            if (!forgotten) {
+              opened = {
+                address: cache.address,
+                generation: cache.generation,
+              };
+            }
+            const document = Option.getOrUndefined(yield* documentOf(cache));
+            yield* ready(
+              cache,
+              document,
+              // A time Gmail named keeps its pause, also once it passes while the cache opens, so
+              // the attempt at that time still synchronizes.
+              cache.availability === 'retry' || pause?.named === true
+                ? 'retry'
+                : 'syncing',
+            );
+          }).pipe(Effect.catchTag('SyncFailure', recover)),
+    );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
   const loadWhen = (admit?: () => boolean) => {
@@ -3712,10 +3757,11 @@ export function createInboxStore(
           if (requestedFor !== ownership || admit?.() === false) {
             return Effect.void;
           }
-          // Before Gmail's named time, changes made meanwhile are saved and wait for it.
+          // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
+          // that shows nothing yet shows its saved mail.
           if (held()) {
             return queued.length === 0
-              ? Effect.void
+              ? savedFrom(native.openMailbox)
               : persistence.withPermit(save);
           }
           forgotten = false;
@@ -3789,31 +3835,6 @@ export function createInboxStore(
     );
   }
 
-  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
-  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
-  // connections share one open. A running operation is not awaited: a synchronization shows the
-  // saved listing itself before it asks the provider, and after any other, such as Retry of a
-  // blocked change, the listing shows once it ends.
-  const savedFrom = (opening: () => Promise<unknown>) =>
-    Effect.suspend(() =>
-      forgotten || state.kind !== 'loading'
-        ? Effect.void
-        : Effect.gen(function* () {
-            const cache = yield* storage(opening);
-            if (!forgotten) {
-              opened = {
-                address: cache.address,
-                generation: cache.generation,
-              };
-            }
-            const document = Option.getOrUndefined(yield* documentOf(cache));
-            yield* ready(
-              cache,
-              document,
-              cache.availability === 'retry' ? 'retry' : 'syncing',
-            );
-          }).pipe(Effect.catchTag('SyncFailure', recover)),
-    );
   const showSaved = (read: () => Promise<unknown> = native.openMailbox) =>
     runLogged(
       semaphore
@@ -4116,53 +4137,61 @@ export function createInboxStore(
       sameMailbox(source.scope, shown.scope)
     );
   };
-  // Shows the change at once, saves it with the cache and sends it to Gmail in order. Without a
-  // verified open mailbox nothing could be saved, so nothing changes. A quiet change, as opening
-  // marks mail read, keeps the latest notice and its Undo.
+  // Shows the changes at once, saves them with the cache and sends them to Gmail in order, each its
+  // own pending action. Unless every one could be saved for a message of the verified open mailbox,
+  // nothing changes. A quiet change, as opening marks mail read, keeps the latest notice and its
+  // Undo; several changes made at once share one notice.
   const organize = (
-    message: GmailMessage,
-    action: GmailAction,
+    changes: ReadonlyArray<
+      Readonly<{ message: GmailMessage; action: GmailAction }>
+    >,
     {
       label,
       quiet = false,
       undoing,
     }: Readonly<{ label?: GmailLabel; quiet?: boolean; undoing?: true }> = {},
   ) => {
+    const [first] = changes;
     if (
+      first === undefined ||
       forgotten ||
       shown === undefined ||
       !shown.organize ||
-      !offered(message, action)
+      !changes.every(
+        ({ message, action }) =>
+          offered(message, action) && ownsMessage(message),
+      )
     ) {
       return Promise.resolve();
     }
-    if (!ownsMessage(message)) {
-      return Promise.resolve();
-    }
     const requestedFor = ownership;
-    const request = {
-      scope: shown.scope,
+    const { scope } = shown;
+    const requests = changes.map(({ message, action }) => ({
+      scope,
       pending: { action, message, ...(quiet ? { quiet: true as const } : {}) },
       ...(label === undefined ? {} : { label }),
-    };
-    queued.push(request);
+    }));
+    queued.push(...requests);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
       notice = {
         kind: 'done',
-        action,
-        message,
+        action: first.action,
+        message: first.message,
+        ...(changes.length > 1
+          ? { batch: changes.map(({ message }) => message) }
+          : {}),
         ...(undoing === undefined ? {} : { undoing }),
       };
     }
     publish(render());
-    // Resolves false when the change rolled back unsaved.
+    // Resolves false when a change rolled back unsaved.
     return runLogged(persistence.withPermit(save)).then(async (saved) => {
       // During a usage limit's pause the saved change waits for the next synchronization.
       if (saved && requestedFor === ownership && pause === undefined) {
         await load();
       }
-      return !rolledBack.has(request);
+      return !requests.some((request) => rolledBack.has(request));
     });
   };
 
@@ -4208,7 +4237,7 @@ export function createInboxStore(
     ) {
       return false;
     }
-    await organize(message, gmailAction.label(created.value.id), {
+    await organize([{ message, action: gmailAction.label(created.value.id) }], {
       label: created.value,
     });
     return true;
@@ -4264,6 +4293,13 @@ export function createInboxStore(
     return result;
   };
 
+  if (keptPause !== undefined) {
+    limits = { day: keptPause.day, times: keptPause.times, streak: 1 };
+    pause = { until: keptPause.until, named: true };
+    sync = 'retry';
+    resumeAfter(keptPause.until - Date.now());
+  }
+
   return {
     getSnapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -4278,6 +4314,11 @@ export function createInboxStore(
     load,
     // Gmail named a time still to come: until then nothing may ask Gmail about this mailbox.
     paused: held,
+    // That time and today's usage limits, which a later Inbox of this connection keeps.
+    pause: (): GmailPause | undefined =>
+      held() && pause !== undefined
+        ? { until: pause.until, day: limits.day, times: limits.times }
+        : undefined,
     // Synchronizes again after a registration change when a foreground restore invalidated the
     // latest synchronization, once per invalidation.
     resume: () => {
@@ -4330,7 +4371,32 @@ export function createInboxStore(
       action: GmailAction,
       options?: Readonly<{ quiet?: boolean; undoing?: true }>,
     ) => {
-      await organize(message, action, options);
+      await organize([{ message, action }], options);
+    },
+    // Makes one change to several messages at once, in the given order, with one notice and one
+    // Undo. Unless the change can be made to every one, none is made.
+    organizeAll: async (
+      messages: readonly GmailMessage[],
+      action: GmailAction,
+    ) => {
+      await organize(messages.map((message) => ({ message, action })));
+    },
+    // Reverses the latest notice's change, for each of its messages, as one change that offers no
+    // Undo of its own.
+    undo: async () => {
+      const done = notice;
+      if (done === undefined) {
+        return;
+      }
+      const changes = [];
+      for (const message of done.batch ?? [done.message]) {
+        const action = undoOf({ ...done, message });
+        if (action === undefined) {
+          return;
+        }
+        changes.push({ message, action });
+      }
+      await organize(changes, { undoing: true });
     },
     // Marks a message the person opened as read, as Mark as Read does, without announcing it.
     // Another reader of the same message may have asked already, so it checks the changes the
@@ -4352,7 +4418,7 @@ export function createInboxStore(
           ),
         )
         .includes('UNREAD')
-        ? organize(message, gmailAction.read, { quiet: true })
+        ? organize([{ message, action: gmailAction.read }], { quiet: true })
         : Promise.resolve(),
     createLabel,
     // The body of a listed message, once readMessage has asked for it.

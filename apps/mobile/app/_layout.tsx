@@ -47,6 +47,7 @@ import type { MailboxView } from '../src/sidebar.tsx';
 
 import { restoreAppearance } from '../src/appearance-settings.tsx';
 import {
+  CommandKeyScope,
   CommandPaletteProvider,
   useCommandRegistry,
   useCommandPalette,
@@ -67,6 +68,7 @@ import {
 import { ipad } from '../src/inbox-styles.ts';
 import { Inbox } from '../src/inbox.tsx';
 import { ShowOutboxContext } from '../src/invitation.tsx';
+import { isMailLink, OpenedMailLinks } from '../src/mail-link.tsx';
 import {
   InboxProvider,
   useDrafts,
@@ -867,8 +869,12 @@ export default function RootLayout() {
     }>
   >();
   useEffect(() => {
-    // Router reuses params for identical URLs; a delivered link has no preceding account owner.
-    const subscription = Linking.addEventListener('url', () => {
+    // Router reuses params for identical URLs; a delivered link has no preceding account owner. A
+    // `mailto:` link routes nowhere, so the route keeps its owner.
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      if (isMailLink(url)) {
+        return;
+      }
       restored();
       setRouteAccount(undefined);
     });
@@ -881,35 +887,39 @@ export default function RootLayout() {
   return (
     // Frame-by-frame keyboard tracking for the Inbox's keyboard avoidance.
     <KeyboardProvider>
-      <RegistrationGate>
-        <InboxProvider>
-          <CommandPaletteProvider>
-            <OpenedNotifications onTarget={restored} />
-            {/* A message or Thread link from before Profiles names none and opens in the Default
+      {/* The window's palettes share Command-K, which Settings' takes over the Inbox's. */}
+      <CommandKeyScope>
+        <RegistrationGate>
+          <InboxProvider>
+            <CommandPaletteProvider>
+              <OpenedNotifications onTarget={restored} />
+              <OpenedMailLinks onTarget={restored} />
+              {/* A message or Thread link from before Profiles names none and opens in the Default
                 Profile, which owns every mailbox it can name. */}
-            <WindowProfileScope
-              savedChoices={savedChoices}
-              routeAccount={
-                routeAccount?.params === params
-                  ? routeAccount.account
-                  : undefined
-              }
-              onRouteAccount={(account) => {
-                setRouteAccount({ params, account });
-              }}
-              link={link}>
-              <RestoringMailShell
-                restoring={restoring}
-                stillRestoring={stillRestoring}
-                linked={link !== undefined}
-                // A launch that opens a Draft, such as its link, keeps it over the saved message.
-                drafting={draft !== undefined}
-                onRestored={restored}
-              />
-            </WindowProfileScope>
-          </CommandPaletteProvider>
-        </InboxProvider>
-      </RegistrationGate>
+              <WindowProfileScope
+                savedChoices={savedChoices}
+                routeAccount={
+                  routeAccount?.params === params
+                    ? routeAccount.account
+                    : undefined
+                }
+                onRouteAccount={(account) => {
+                  setRouteAccount({ params, account });
+                }}
+                link={link}>
+                <RestoringMailShell
+                  restoring={restoring}
+                  stillRestoring={stillRestoring}
+                  linked={link !== undefined}
+                  // A launch that opens a Draft, such as its link, keeps it over the saved message.
+                  drafting={draft !== undefined}
+                  onRestored={restored}
+                />
+              </WindowProfileScope>
+            </CommandPaletteProvider>
+          </InboxProvider>
+        </RegistrationGate>
+      </CommandKeyScope>
     </KeyboardProvider>
   );
 }

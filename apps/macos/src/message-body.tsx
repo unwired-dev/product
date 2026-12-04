@@ -1,8 +1,12 @@
 import type { Translate } from '@private-email/localization';
 import type { MenuSection } from '@private-email/mail-core/context-menu';
-import type { ImapInbox } from '@private-email/mail-core/imap-inbox';
+import type {
+  ImapBodyState,
+  ImapInbox,
+} from '@private-email/mail-core/imap-inbox';
 import type {
   GmailInbox,
+  MessageBodyState,
   ReceivedAttachment,
   SavedCopy,
 } from '@private-email/mail-core/inbox-store';
@@ -573,6 +577,7 @@ function RichDocument({
     }
   });
   const near = useRef<() => void>(undefined);
+  // fallow-ignore-start code-duplication -- iPhone and iPad keep the same view-replacement guards: the apps share no UI package.
   // An outgoing document, such as one replaced by a Fit Wide Messages change, withdraws its images.
   const withdraw = useRef(onNear);
   useEffect(() => {
@@ -594,7 +599,12 @@ function RichDocument({
     }
     let active = true;
     let measurement = 0;
+    // The view this render shows, even when the effect runs after a resize replaced it.
+    const shown = layout;
     const request = () => {
+      if (live.current !== shown) {
+        return;
+      }
       measurement += 1;
       const revision = measurement;
       const { offset, height: visible } = viewport.get();
@@ -603,7 +613,7 @@ function RichDocument({
         return;
       }
       container.current?.measureLayout(content, (_left, top) => {
-        if (!active || revision !== measurement) {
+        if (!active || revision !== measurement || live.current !== shown) {
           return;
         }
         // A document taller than its view scrolls inside it; only images inside the view count.
@@ -631,7 +641,7 @@ function RichDocument({
       near.current = undefined;
       unsubscribe();
     };
-  }, [viewport, height, positions, rich, onNear]);
+  }, [viewport, height, positions, rich, onNear, layout]);
   // Wider content, such as unwrappable text, scrolls sideways inside the view.
   const wide = width !== undefined && contentWidth > width;
   const choose = ({ url, navigationType }: ShouldStartLoadRequest) => {
@@ -652,9 +662,11 @@ function RichDocument({
       onLayout={({ nativeEvent }: LayoutChangeEvent) => {
         const next = Math.round(nativeEvent.layout.width);
         if (width !== undefined && width !== next) {
-          inner.current = 0;
-          setHeight(undefined);
+          // The replacement view reports its images afresh; the old ones are withdrawn.
           live.current += 1;
+          inner.current = 0;
+          onNear([]);
+          setHeight(undefined);
           setLayout(live.current);
         }
         setWidth(next);
@@ -665,6 +677,7 @@ function RichDocument({
       {
         <WebView
           key={layout}
+          // fallow-ignore-end code-duplication
           accessibilityLabel={t('messageBody.message')}
           allowsInlineMediaPlayback={false}
           allowsLinkPreview={false}
@@ -725,9 +738,12 @@ function RichDocument({
           }}
           onError={onFailure}
           onShouldStartLoadWithRequest={choose}
+          // fallow-ignore-start code-duplication -- iPhone and iPad keep the same view-replacement guards: the apps share no UI package.
           onScroll={({ nativeEvent }) => {
-            inner.current = nativeEvent.contentOffset.y;
-            near.current?.();
+            if (layout === live.current) {
+              inner.current = nativeEvent.contentOffset.y;
+              near.current?.();
+            }
           }}
           // Every URL reaches `choose`; the wrapper would otherwise open unlisted origins itself.
           originWhitelist={['*']}
@@ -751,6 +767,7 @@ function RichDocument({
             },
             height === undefined ? styles.hidden : undefined,
           ]}
+          // fallow-ignore-end code-duplication
         />
       }
     </View>
@@ -1282,6 +1299,41 @@ export function ReceivedAttachments({
 // The opened Gmail or IMAP message's body, from this device or downloaded on demand. Remote
 // Message Content follows the connection's policy, attachments download on request, and links
 // open only after the person confirms the destination shown here.
+// A body that cannot be shown: the reason's sentence, and Try Again unless the message is gone.
+export function BodyUnavailable({
+  reason,
+  provider,
+  onTryAgain,
+}: {
+  readonly reason: Extract<
+    MessageBodyState | ImapBodyState,
+    { kind: 'unavailable' }
+  >['reason'];
+  readonly provider: string | undefined;
+  readonly onTryAgain: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  // A download that could not happen says "this Mac", as the frame does.
+  const sentence =
+    reason === 'download' || reason === 'imap-download'
+      ? t(`messageBody.${reason}`, { provider, context: 'mac' })
+      : t(`messageBody.${reason}`, { provider });
+  return (
+    <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
+      <AnnouncedAlert style={[styles.secondary, { color: colors.textPrimary }]}>
+        {sentence}
+      </AnnouncedAlert>
+      {reason === 'missing' || reason === 'imap-missing' ? null : (
+        <Button
+          label={t('common.retry')}
+          onPress={onTryAgain}
+        />
+      )}
+    </View>
+  );
+}
+
 export function MessageBody({
   inbox,
   id,
@@ -1381,29 +1433,19 @@ export function MessageBody({
     );
   }
 
+  // fallow-ignore-start code-duplication -- Mobile keeps its own copy: the apps share no UI package.
   if (body.kind === 'unavailable') {
-    // A download that could not happen says "this Mac", as the frame does.
-    const reason =
-      body.reason === 'download' || body.reason === 'imap-download'
-        ? t(`messageBody.${body.reason}`, { provider, context: 'mac' })
-        : t(`messageBody.${body.reason}`, { provider });
     return (
-      <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
-        <AnnouncedAlert
-          style={[styles.secondary, { color: colors.textPrimary }]}>
-          {reason}
-        </AnnouncedAlert>
-        {body.reason === 'missing' || body.reason === 'imap-missing' ? null : (
-          <Button
-            label={t('common.retry')}
-            onPress={() => {
-              void inbox.readMessage(id);
-            }}
-          />
-        )}
-      </View>
+      <BodyUnavailable
+        reason={body.reason}
+        provider={provider}
+        onTryAgain={() => {
+          void inbox.readMessage(id);
+        }}
+      />
     );
   }
+  // fallow-ignore-end code-duplication
 
   // Native input can be queued before the owner changes and delivered afterward, so a stale
   // choice shows nothing.

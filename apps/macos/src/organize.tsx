@@ -422,6 +422,14 @@ function Toolbar({
       onPress={onPress}
     />
   );
+  // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) press the matching button, while
+  // the toolbar offers it; Pin also unpins.
+  useMenuCommand('organize', (action) => {
+    const found = [...actions, ...(pin === undefined ? [] : [pin])].find(
+      ({ name }) => name === action || (action === 'pin' && name === 'unpin'),
+    );
+    found?.onPress();
+  });
   const placing = actions.filter(
     ({ name }) => name === 'archive' || name === 'trash',
   );

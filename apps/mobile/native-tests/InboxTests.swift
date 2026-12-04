@@ -2112,12 +2112,39 @@ final class InboxTests: XCTestCase {
       app.buttons["Use Recovery Key Instead"].tap()
     }
     XCTAssertTrue(app.staticTexts["Use your Recovery Key"].waitForExistence(timeout: 5))
+    let entry = app.textFields["Recovery Key"]
     if UIDevice.current.userInterfaceIdiom == .pad {
-      app.staticTexts["Use your Recovery Key"].firstMatch.swipeUp()
-      attachScreen("Recovery Key step", of: app, to: self)
+      // Focusing the field scrolls it and Unlock above the software keyboard, with or without a
+      // rejected key's alert between them (#2743).
+      let unlock = app.buttons["Unlock with Recovery Key"]
+      let aboveKeyboard = { (name: String) in
+        self.focus(entry) { self.hasFocus(entry) }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let clear = NSPredicate { _, _ in unlock.frame.maxY <= self.keyboardTop(app) }
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 5)
+        XCTAssertLessThanOrEqual(entry.frame.maxY, self.keyboardTop(app))
+        XCTAssertLessThanOrEqual(unlock.frame.maxY, self.keyboardTop(app))
+        XCTAssertTrue(unlock.isHittable)
+        attachScreen(name, of: app, to: self)
+      }
+      aboveKeyboard("Recovery Key step above the keyboard")
+      // A key with one changed character unlocks nothing.
+      type("100G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFG", into: entry)
+      entry.typeText("\n")
+      unlock.tap()
+      XCTAssertTrue(
+        text("does not unlock this Unwired account", in: app).waitForExistence(timeout: 15))
+      aboveKeyboard("Rejected Recovery Key above the keyboard")
+      // The tap can leave the cursor inside the rejected key.
+      app.typeKey("a", modifierFlags: .command)
+      entry.typeText(XCUIKeyboardKey.delete.rawValue)
+      waitUntil {
+        let value = entry.value as? String ?? ""
+        return value.isEmpty || value == entry.placeholderValue
+      }
     }
     // The synthetic account's written Recovery Key, typed as the person would.
-    let entry = app.textFields["Recovery Key"]
     enter("000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFG", into: entry, in: app)
     app.buttons["Unlock with Recovery Key"].tap()
     XCTAssertTrue(app.staticTexts["Sync is on"].waitForExistence(timeout: 15))
@@ -4112,6 +4139,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["All Inboxes"].waitForExistence(timeout: 10))
     try audit(app, "Mailboxes")
+    if !phone { verifyMailboxesEditLargestText(app) }
     app.buttons["All Inboxes"].tap()
     let inbox = app.staticTexts[phone ? "Inbox" : "All Inboxes"].firstMatch
     XCTAssertTrue(inbox.waitForExistence(timeout: 10))
@@ -4126,7 +4154,8 @@ final class InboxTests: XCTestCase {
     let settings = app.buttons[settingsExit]
     XCTAssertTrue(settings.waitForExistence(timeout: 10))
     try audit(app, "Settings")
-    openPalette(app, header: app.staticTexts["Settings"].firstMatch)
+    // #3484: Command-K opens Settings' own palette, not the Inbox's beneath it.
+    app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
     submit("Inbox", into: query, in: app)
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
@@ -4160,8 +4189,8 @@ final class InboxTests: XCTestCase {
     // #3149: Move to… opens the folder picker, whose Back to commands, a system button, returns to
     // the commands; Cancel, on iPad the esc key cap (#3198), closes the palette. #3209: the command
     // rows are system buttons too: a scroll of the list that starts on one runs nothing, and a tap
-    // on Move to… opens the picker.
-    openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
+    // on Move to… opens the picker. #3484: Command-K opens the palette with no field focused.
+    app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
     let palette = app.descendants(matching: .any).matching(identifier: "command-palette").firstMatch
     let move = palette.buttons["Move to…"]
@@ -4201,6 +4230,12 @@ final class InboxTests: XCTestCase {
       app.buttons["Collapse"].tap()
       XCTAssertTrue(app.buttons["Expand"].waitForExistence(timeout: 10))
     }
+    focus(subject) { self.hasFocus(subject) }
+    // #3484: Command-K opens the palette from the focused Subject too, iPhone's over its sheet.
+    app.typeKey("k", modifierFlags: .command)
+    waitForFocus(query)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     focus(subject) { self.hasFocus(subject) }
     app.typeKey(.rightArrow, modifierFlags: .command)
     press(" by keyboard", in: app)
@@ -4252,6 +4287,30 @@ final class InboxTests: XCTestCase {
     ]
     try verifySettingsLargestText(app)
     try verifyComposerLargestText(app, draft: draft, pad: pad)
+  }
+
+  // #2769: the iPad Mailboxes sidebar's SwiftUI Edit button grows with the text size, though the
+  // Dynamic Type audit reports it, so the journey measures it at the largest size instead. Mailboxes
+  // is showing; it shows again, at the system's text size, when this returns.
+  private func verifyMailboxesEditLargestText(_ app: XCUIApplication) {
+    let edit = app.buttons["mailboxes-edit"]
+    let height = edit.frame.height
+    XCTAssertGreaterThan(height, 0)
+    let arguments = app.launchArguments
+    func relaunch() {
+      app.terminate()
+      app.launch()
+      showSidebar(app)
+      XCTAssertTrue(edit.waitForExistence(timeout: 20))
+    }
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    relaunch()
+    XCTAssertGreaterThan(edit.frame.height, height * 2.5)
+    XCTAssertTrue(edit.isHittable)
+    app.launchArguments = arguments
+    relaunch()
   }
 
   // #2230: at the largest accessibility text size the reopened Draft's composer, whose body holds a
@@ -4603,11 +4662,12 @@ final class InboxTests: XCTestCase {
         "Composer fields at the largest text size",
       ].contains(screen):
       return "React Native multiline text input (#2231)"
-    // The iPad Mailboxes sidebar's SwiftUI Edit button (#2769).
+    // The iPad Mailboxes sidebar's SwiftUI Edit button, which grows with the text size all the
+    // same: verifyMailboxesEditLargestText measures it (#2769).
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
-      return "Mailboxes Edit button (#2769)"
+      return "Mailboxes Edit button, which grows with the text size (#2769)"
     // Some iPad runs report an unlabeled view the size of a message list row, 77.5pt tall, beside
     // the Mailboxes sidebar (#2843).
     case .sufficientElementDescription
@@ -5385,6 +5445,103 @@ final class InboxTests: XCTestCase {
     revealSwitcher(app, app.buttons["All Inboxes"])
     XCTAssertTrue(app.buttons["Outbox"].waitForNonExistence(timeout: 30))
     attachScreen("After Send Now", of: app, to: self)
+  }
+
+  // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
+  // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
+  // runner's appearance, for comparison with the Light and Dark frames.
+  func testTextStyles() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The text styles are iPhone's")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    openAccount(app)
+    // A one-line Settings Row is 52pt.
+    let notifications = app.buttons["Notifications"]
+    XCTAssertTrue(notifications.waitForExistence(timeout: 15))
+    XCTAssertEqual(settledFrame(of: notifications).height, 52, accuracy: 1)
+    attachScreen("Settings", of: app, to: self)
+    openSettings("Account & Devices", in: app)
+    XCTAssertTrue(app.navigationBars["Account & Devices"].waitForExistence(timeout: 15))
+    // The page's own content stops moving once the push has finished.
+    let signOut = app.buttons["Sign Out of This Device"]
+    XCTAssertTrue(signOut.waitForExistence(timeout: 15))
+    _ = settledFrame(of: signOut)
+    attachScreen("Account & Devices", of: app, to: self)
+    // Notifications not yet asked for: Authorization's Allow… and the mailbox's switch. The 36pt
+    // push button's frame includes its clear slop, the 44pt target.
+    openSettings("Notifications", in: app)
+    let allow = app.buttons["Allow…"]
+    XCTAssertTrue(allow.waitForExistence(timeout: 15))
+    XCTAssertEqual(settledFrame(of: allow).height, 44, accuracy: 1)
+    XCTAssertTrue(app.switches.firstMatch.exists)
+    attachScreen("Notifications", of: app, to: self)
+    app.navigationBars.buttons["BackButton"].tap()
+    app.buttons[settingsExit].tap()
+    // New Message with a recipient and a subject, the keyboard up, as the frames draw it.
+    let newMessage = app.buttons["New Message"].firstMatch
+    XCTAssertTrue(newMessage.waitForExistence(timeout: 15))
+    newMessage.tap()
+    let to = app.textFields["To"]
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(to) { self.hasFocus(to) }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    type("maya@example.invalid", into: to)
+    let subject = app.textFields["Subject"]
+    focus(subject) { self.hasFocus(subject) }
+    type("Venue for the offsite", into: subject)
+    // Compose Fields are 44pt rows: the field beneath its 1pt rule.
+    XCTAssertEqual(settledFrame(of: subject).height, 43, accuracy: 1)
+    attachScreen("New Message", of: app, to: self)
+  }
+
+  // #3493: a mailto: link, while the app runs and when it launches the app, opens a New Message
+  // holding the link's recipients, subject and body; the link's from is ignored.
+  func testMailLink() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let labelled = { (value: String) in
+      app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", value))
+        .firstMatch
+    }
+    let subject = app.textFields["Subject"]
+    app.open(
+      URL(
+        string:
+          "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.invalid"
+      )!)
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertEqual(subject.value as? String, "Garden plan")
+    XCTAssertTrue(labelled("maya@example.invalid").exists)
+    XCTAssertTrue(labelled("ana@example.invalid").exists)
+    XCTAssertFalse(labelled("boss@example.invalid").exists)
+    attachScreen("Mail link New Message", of: app, to: self)
+    // Close keeps the link's Draft, so the next launch offers no recovery.
+    app.buttons["Close"].tap()
+    let save = app.buttons["Save Draft"]
+    if save.waitForExistence(timeout: 5) { save.tap() }
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 15))
+    app.terminate()
+    app.open(URL(string: "mailto:sam@example.invalid?subject=River%20plan")!)
+    XCTAssertTrue(subject.waitForExistence(timeout: 60))
+    XCTAssertEqual(subject.value as? String, "River plan")
+    XCTAssertTrue(labelled("sam@example.invalid").exists)
+    attachScreen("Mail link New Message after a cold launch", of: app, to: self)
   }
 
   // #2611: Edit hides a Favorites row and reorders two, hides and shows the Gmail mailbox, drags its

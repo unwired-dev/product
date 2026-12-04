@@ -17,6 +17,7 @@ import {
   CommandPaletteProvider,
   useCommandPalette,
 } from '../src/command-palette.tsx';
+import { errorReporting } from '../src/host.ts';
 import { createWindowBar, WindowBarContext } from '../src/inbox-bar.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageDetail, ThreadView } from '../src/message-detail.tsx';
@@ -115,6 +116,27 @@ function longThread() {
     });
   };
   return { gmail, ids, started, answer };
+}
+
+// Makes the store's body read for one message throw, as a body that fails while it is drawn
+// does, until healed.
+function failBody(store: ReturnType<typeof createInboxStore>, failing: string) {
+  const fault = new TypeError('Cannot read properties of undefined');
+  const { messageBody } = store;
+  const read = jest
+    .spyOn(store, 'messageBody')
+    .mockImplementation((id, reader) => {
+      if (id === failing) {
+        throw fault;
+      }
+      return messageBody(id, reader);
+    });
+  return {
+    fault,
+    heal: () => {
+      read.mockRestore();
+    },
+  };
 }
 
 // A Thread message's section, found by its sender header: the nearest ancestor that reports
@@ -649,6 +671,54 @@ describe('thread view', () => {
     await expect(
       screen.findByText('Message unavailable'),
     ).resolves.toBeVisible();
+  });
+
+  it('shows Try Again in place of a body that fails to render, reports it, and renders it again', async () => {
+    expect.hasAssertions();
+    const { native, middle } = threadMailbox();
+    const store = createInboxStore(native);
+    const { fault, heal } = failBody(store, middle);
+    const capture = jest
+      .spyOn(errorReporting, 'capture')
+      .mockReturnValue(undefined);
+    // React logs the caught failure.
+    const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(store, alex)}>
+          <ThreadView
+            id={middle}
+            mailbox={alex}
+          />
+        </InboxProvider>,
+      );
+      await act(store.load);
+      await layOut(['Sam Lee', 'Alex Rivera', 'Maya Chen']);
+
+      // Only the failing message's body is replaced; its header and the Thread's other messages stay.
+      await expect(
+        within(messageBy('Alex Rivera')).findByText(
+          'This message didn’t open. Your saved mail has been kept. Choose Try Again to open it again.',
+        ),
+      ).resolves.toBeVisible();
+      expect(capture).toHaveBeenCalledWith(fault);
+      await expect(screen.findByText('See you then.')).resolves.toBeVisible();
+
+      heal();
+      await act(async () => {
+        await fireEvent.press(
+          within(messageBy('Alex Rivera')).getByRole('button', {
+            name: 'Try Again',
+          }),
+        );
+      });
+      const document = await screen.findByTestId('message-webview');
+      expect(document.props.source.html).toContain('Tuesday works for me.');
+      expect(screen.queryByText(/This message didn’t open/u)).toBeNull();
+    } finally {
+      capture.mockRestore();
+      logged.mockRestore();
+    }
   });
 
   it('keeps Back, the cached unread count and the truncated subject on a landscape iPhone', async () => {

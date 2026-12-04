@@ -428,8 +428,9 @@ const selectTableBefore = ({ state, view }: TiptapEditor) => {
   return true;
 };
 
-// Whether the host's Slash Command Menu shows.
-let menuOpen = false;
+// Whether the host's Slash Command Menu or Recipient Suggestions show, or, 'escape', only Recipient
+// Suggestions' No Matches, which takes Escape alone.
+let menuOpen: boolean | 'escape' = false;
 
 // The block kinds of every selected textblock.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
@@ -514,7 +515,7 @@ const tabInList = (editor: TiptapEditor, direction: 'indent' | 'outdent') => {
   if (
     kind === undefined ||
     !isListKind(kind) ||
-    menuOpen ||
+    menuOpen === true ||
     !editsAsText(editor.state.selection)
   ) {
     return false;
@@ -804,6 +805,17 @@ const flatDelete = (tr: Transaction, from: number, to: number) => {
   const shift = before.reduce((size, { node }) => size + node.nodeSize, 0);
   tr.setSelection(TextSelection.create(tr.doc, start - shift));
   tr.setMeta('preventClearDocument', true);
+};
+
+// The selection from offset `start` to `end` of the host's text of `doc`. A body that is only a
+// table has no line of its own, so the caret goes to its first cell, or a kept table is selected.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's node is a class; this only reads it.
+const textAt = (doc: ProseMirrorNode, start: number, end: number) => {
+  const lines = linesOfDocument(doc);
+  return TextSelection.between(
+    doc.resolve(editorPosition(lines, start)),
+    doc.resolve(editorPosition(lines, end)),
+  );
 };
 
 // Whether `selection` is a table or cells, or has an end in a cell.
@@ -1256,6 +1268,7 @@ const DraftBehavior = Extension.create<unknown, { typing: boolean }>({
                 }
                 event.preventDefault();
                 const { doc } = view.state;
+                clearTimeout(completion);
                 completion = setTimeout(() => {
                   // Only into the body and caret it was offered for, before the host freezes it;
                   // it replaces the word as other replacements do, keeping its link and format.
@@ -1380,8 +1393,9 @@ const DraftBehavior = Extension.create<unknown, { typing: boolean }>({
   addStorage: () => ({ typing: false }),
 });
 
-// While the host's Slash Command Menu shows, Return, Tab, Up Arrow, Down Arrow and Escape reach the
-// host, which chooses, moves or closes, instead of editing, ahead of every other key handler.
+// While the host's Slash Command Menu or Recipient Suggestions show, Return, Tab, Up Arrow, Down
+// Arrow and Escape reach the host, which chooses, moves or closes, instead of editing, ahead of every
+// other key handler; while No Matches shows, only Escape.
 // Leaving the body closes the menu as Escape does, even one the host opened as the body left.
 const postKey = (key: string) => {
   globalThis.ReactNativeWebView?.postMessage(
@@ -1389,10 +1403,12 @@ const postKey = (key: string) => {
   );
 };
 const menuKey = (key: string) => {
-  if (menuOpen) {
+  const handed =
+    menuOpen === true || (menuOpen === 'escape' && key === 'Escape');
+  if (handed) {
     postKey(key);
   }
-  return menuOpen;
+  return handed;
 };
 const SlashMenuKeys = Extension.create({
   name: 'slashMenuKeys',
@@ -1416,11 +1432,51 @@ const caretLine = (editor: TiptapEditor, at: number, slash: number) => {
   return { top, bottom, left: editor.view.coordsAtPos(slash, 1).left };
 };
 
+// The line of the character after `at`, such as an @, and its left edge.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const atLine = (editor: TiptapEditor, at: number) => {
+  const { top, bottom, left } = editor.view.coordsAtPos(at, 1);
+  return { top, bottom, left };
+};
+
+// The caret's line, while its text before the caret ends in an @ query, as a Body Recipient
+// Shortcut query does, or else starts with `/`, as a slash query does, outside tables. Each leaf
+// is one character there, so the match ends just after the `/`, or starts at the @ whose own line
+// it reports, even when its query wraps.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
+const menuCaret = (editor: TiptapEditor) => {
+  const { from, to, $from } = editor.state.selection;
+  if (from !== to || inTable(editor.state.selection)) {
+    return {};
+  }
+  const before = $from.parent.textBetween(
+    0,
+    $from.parentOffset,
+    undefined,
+    '\uFFFC',
+  );
+  const atQuery = /(?<=^|\s)@\S*$/u.exec(before)?.index;
+  if (atQuery !== undefined) {
+    return { caret: atLine(editor, $from.start() + atQuery) };
+  }
+  const slashLine = /^\s*\//u.exec(before)?.[0].length;
+  return slashLine === undefined
+    ? {}
+    : { caret: caretLine(editor, from, $from.start() + slashLine - 1) };
+};
+
 // The identifiers of the document's Attachments.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
 const attachmentsOf = ({ doc }: EditorState | Transaction): string[] => {
   const ids: unknown = doc.attrs.attachments;
   return Array.isArray(ids) ? ids.map(String) : [];
+};
+
+// The revisions the host's replacements in effect were computed from.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's state and transaction are classes; this only reads them.
+const replacementsOf = ({ doc }: EditorState | Transaction): number[] => {
+  const revisions: unknown = doc.attrs.replacements;
+  return Array.isArray(revisions) ? revisions.map(Number) : [];
 };
 
 const { draftEditor, ReactNativeWebView } = globalThis;
@@ -1441,35 +1497,28 @@ if (draftEditor !== undefined && element !== null) {
     editor: TiptapEditor,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is a class; this only reads it.
     transaction: Transaction,
-    frozen = false,
+    // The host froze the page, with the request it numbered, if any.
+    frozen?: Readonly<{ request: number | undefined }>,
   ) => {
     if (transaction.docChanged) {
       revision += 1;
     }
     const lines = linesOfDocument(editor.state.doc);
-    const { from, to, $from } = editor.state.selection;
-    // The caret's line, while its text before the caret starts with `/`, as a slash query does,
-    // outside tables.
-    // Each leaf is one character there, so the match ends just after the `/`.
-    const slashLine =
-      from === to && !inTable(editor.state.selection)
-        ? /^\s*\//u.exec(
-            $from.parent.textBetween(
-              0,
-              $from.parentOffset,
-              undefined,
-              '\uFFFC',
-            ),
-          )?.[0].length
-        : undefined;
+    const { from, to } = editor.state.selection;
     const replaced: unknown = transaction.getMeta('replaced');
     const update: Update = {
       type: 'update',
       revision,
-      ...(frozen ? { frozen: true as const } : {}),
-      ...(isHistoryTransaction(transaction) ? { restored: true as const } : {}),
+      ...(frozen === undefined ? {} : { frozen: true as const }),
+      ...(frozen?.request === undefined ? {} : { request: frozen.request }),
+      ...(isHistoryTransaction(transaction)
+        ? {
+            restored: true as const,
+            replacements: replacementsOf(editor.state),
+          }
+        : {}),
       ...(typeof replaced === 'number' ? { replaced } : {}),
-      ...(transaction.docChanged || frozen
+      ...(transaction.docChanged || frozen !== undefined
         ? {
             document: fromEditor(editor.getJSON(), assets),
             attachments: attachmentsOf(editor.state).flatMap((id) => {
@@ -1489,9 +1538,7 @@ if (draftEditor !== undefined && element !== null) {
       undo: editor.can().undo(),
       redo: editor.can().redo(),
       indents: indentsAt(editor),
-      ...(slashLine === undefined
-        ? {}
-        : { caret: caretLine(editor, from, $from.start() + slashLine - 1) }),
+      ...menuCaret(editor),
     };
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native bridge, not a window.
     ReactNativeWebView?.postMessage(JSON.stringify(update));
@@ -1499,10 +1546,12 @@ if (draftEditor !== undefined && element !== null) {
   const editor = new Editor({
     element,
     extensions: [
-      // The Draft's Attachments, so one edit and one Undo step can change them with the body.
+      // The Draft's Attachments, so one edit and one Undo step can change them with the body, and
+      // the host's replacements in effect, so its Undo and Redo show which one they reverted.
       Document.extend({
         addAttributes: () => ({
           attachments: { default: [], rendered: false },
+          replacements: { default: [], rendered: false },
         }),
       }),
       // A pasted heading or code inside a quote or list item keeps its text as that line.
@@ -1587,15 +1636,9 @@ if (draftEditor !== undefined && element !== null) {
         ProseMirrorNode.fromJSON(state.schema, toEditor(body)).content,
       )
       .setMeta('replaced', base);
-    const lines = linesOfDocument(tr.doc);
+    tr.setDocAttribute('replacements', [...replacementsOf(tr), base]);
     view.dispatch(
-      tr.setSelection(
-        TextSelection.create(
-          tr.doc,
-          editorPosition(lines, selection.start),
-          editorPosition(lines, selection.end),
-        ),
-      ),
+      tr.setSelection(textAt(tr.doc, selection.start, selection.end)),
     );
   };
   // Removes every use of asset `id`: its Inline Images, from the last, and its Attachment.
@@ -1656,21 +1699,20 @@ if (draftEditor !== undefined && element !== null) {
   // Images go inline at the selection and the rest become Attachments, as one edit. While the
   // selection has a table or is in one, every file becomes an Attachment.
   const add = (command: Extract<Command, { type: 'add' }>) => {
-    if (command.at !== undefined) {
-      if (command.at.revision !== revision) {
-        return;
-      }
-      editor.commands.setTextSelection(
-        editorPosition(linesOfDocument(editor.state.doc), command.at.offset),
-      );
+    const { at } = command;
+    if (at !== undefined && at.revision !== revision) {
+      return;
     }
-    const inTables = selectsTable(editor.state.tr);
+    const { tr } = editor.state;
+    if (at !== undefined) {
+      tr.setSelection(textAt(tr.doc, at.offset, at.offset));
+    }
+    const inTables = selectsTable(tr);
     const images = inTables ? [] : command.images;
     const attachments = inTables
       ? [...command.images, ...command.attachments]
       : command.attachments;
     learn([...attachments, ...images]);
-    const { tr } = editor.state;
     if (images.length > 0) {
       deleteSelected(tr);
       tr.replaceSelection(
@@ -1732,7 +1774,7 @@ if (draftEditor !== undefined && element !== null) {
       editor.setEditable(command.editable);
       if (!command.editable) {
         editor.commands.blur();
-        post(editor, editor.state.tr, true);
+        post(editor, editor.state.tr, { request: command.request });
       }
     } else if (command.type === 'mark') {
       editor.commands.toggleMark(tiptapMarks[command.mark]);
@@ -1752,9 +1794,10 @@ if (draftEditor !== undefined && element !== null) {
       replace(command);
     }
   };
-  // The Slash Command Menu follows its line as the page scrolls or resizes, which can rewrap it.
+  // The Slash Command Menu and Recipient Suggestions follow their line as the page scrolls or
+  // resizes, which can rewrap it.
   const follow = () => {
-    if (menuOpen) {
+    if (menuOpen !== false) {
       post(editor, editor.state.tr);
     }
   };
