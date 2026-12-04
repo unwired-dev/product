@@ -70,6 +70,7 @@ import {
   useProviderName,
 } from './mailbox.tsx';
 import { useMarkRead } from './mark-read.tsx';
+import { usePrintMenu } from './message-print.tsx';
 import { useZoomMenu } from './message-zoom.tsx';
 import { NewLabel } from './new-label.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
@@ -405,9 +406,14 @@ function Toolbar({
   readonly ref?: Ref<View>;
 }) {
   const { t } = useLocalization();
-  // Message Zoom… follows More's other items, after a separator.
+  // Print… leads More in its own section; Message Zoom… follows More's other items, after a
+  // separator.
+  const print = usePrintMenu();
   const zoom = useZoomMenu();
-  const sections = [{ items: more }, { items: zoom.items }];
+  // An empty group would leave a second separator.
+  const sections = [print, more, zoom.items]
+    .filter((items) => items.length > 0)
+    .map((items) => ({ items }));
   const button = ({ name, label, onPress }: Named) => (
     <ToolbarButton
       key={name}
@@ -459,7 +465,7 @@ function Toolbar({
       <GlassGroup style={styles.group}>
         {pin === undefined ? null : button(pin)}
         {rest.map(button)}
-        {more.length + zoom.items.length === 0 ? null : (
+        {sections.length === 0 ? null : (
           <PopUp
             accessibilityLabel={t('message.more')}
             icon="ellipsis"

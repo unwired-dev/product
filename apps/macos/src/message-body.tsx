@@ -68,6 +68,7 @@ import { InvitationCard } from './invitation.tsx';
 import { useLocalization } from './localization.ts';
 import { useProviderName } from './mailbox.tsx';
 import { styles } from './message-body-styles.ts';
+import { useOffersPrint } from './message-print.tsx';
 import { AssistanceContext, MessageSummary } from './message-summary.tsx';
 import { useShownZoom, useShowsFormatted } from './message-zoom.tsx';
 import { fittedDocument, useFitWideMessages } from './reading.ts';
@@ -1380,6 +1381,16 @@ export function MessageBody({
       showing.current = undefined;
     };
   }, [inbox, id]);
+  const printAnchor = useRef<View>(null);
+  useOffersPrint({
+    body,
+    subject,
+    message,
+    anchor: printAnchor,
+    showing,
+    inbox,
+    id,
+  });
   useEffect(() => {
     const release = inbox.retainMessage(id, reader);
     void inbox.readMessage(id);
@@ -1446,7 +1457,10 @@ export function MessageBody({
     );
   }
   return (
-    <View style={styles.body}>
+    <View
+      ref={printAnchor}
+      collapsable={false}
+      style={styles.body}>
       <AssistanceRow>
         <MessageSummary
           source={inbox}

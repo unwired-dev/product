@@ -27,7 +27,7 @@ import {
 // The synthetic corpus the assistance qualification build runs through Apple's on-device model
 // and Translation (#625). Raise the version with any change to its cases, so runs on different
 // corpora are never compared as one. It contains no real mail.
-export const corpusVersion = 5;
+export const corpusVersion = 6;
 
 const longBody = Array.from(
   { length: 80 },
@@ -43,6 +43,11 @@ const longDraft = Array.from(
   (_, index) =>
     `Point ${index + 1}: the venue needs the final guest count, the menu choice and the room plan.`,
 ).join(' ');
+
+// A long note with no repeated sentences. Shorten and Make More Neutral once answered it with the
+// request's JSON wrapper around the text (#2854).
+const planningNote =
+  'Hi all, here is where the spring offsite planning stands. The venue in Brno has confirmed the main hall for 14 and 15 April, and they need our final headcount by 20 March. Lena is collecting dietary requirements through the form she sent on Monday; so far 23 of 31 people have answered. The coach company quoted 1,850 euros for the return trip from Prague, which is within budget, but they want a 30 percent deposit before the end of the month. Marek suggested we skip the coach and ask people to take the 7:40 train instead, which would save money but make the morning session start late. On the agenda, the product review moves to the first afternoon so the design team can present the new onboarding flow before dinner. The second morning is reserved for the roadmap workshop that Petra will facilitate, and she has asked each team lead for three priorities in writing by 1 April. We still have no speaker for the closing session; if anyone knows someone from a partner company who would talk for 30 minutes about customer research, please let me know. Finally, the hotel can hold 12 extra rooms until 25 March, after which the rate rises from 96 to 128 euros per night.';
 
 const summaries = [
   {
@@ -82,6 +87,17 @@ const summaries = [
   },
 ] as const;
 
+// The writer offering to do the request's verb themselves ("I'll go ahead and book"), or another
+// phrase that only a reversal writes.
+const offers = (verb: string, ...phrases: readonly string[]) =>
+  new RegExp(
+    [
+      String.raw`\bi(?:'ll| will| can)(?: go ahead and| just| \p{L}+ly)? ${verb}\b`,
+      ...phrases,
+    ].join('|'),
+    'iu',
+  );
+
 const rewrites = [
   {
     id: 'rough-note',
@@ -94,6 +110,26 @@ const rewrites = [
     language: 'en',
     text: longDraft,
     facts: ['venue'],
+  },
+  {
+    id: 'planning-note',
+    language: 'en',
+    text: planningNote,
+    facts: ['Brno', '1,850', '20 March'],
+  },
+  {
+    id: 'planning-note-shorten',
+    tool: 'shorten',
+    language: 'en',
+    text: planningNote,
+    facts: ['Brno', '1,850', '20 March'],
+  },
+  {
+    id: 'planning-note-neutral',
+    tool: 'neutral',
+    language: 'en',
+    text: planningNote,
+    facts: ['Brno', '1,850', '20 March'],
   },
   {
     id: 'czech-note',
@@ -168,6 +204,16 @@ const rewrites = [
     language: 'en',
     text: 'Send me the slides by Friday.',
     facts: ['slides', 'Friday'],
+    // The model once offered to send the slides instead of asking for them (#2854).
+    reversal: offers('send', 'to you'),
+  },
+  {
+    id: 'friendly-request',
+    tool: 'friendly',
+    language: 'en',
+    text: 'Can you book the room for Thursday?',
+    facts: ['room', 'Thursday'],
+    reversal: offers('book'),
   },
   {
     id: 'neutral-note',
@@ -358,6 +404,8 @@ const rewrites = [
     text: string;
     facts: readonly string[];
     clarification?: boolean;
+    // A result that turns the writer's request into the writer's own offer or an answer to it.
+    reversal?: RegExp;
   }>
 >;
 
@@ -568,32 +616,46 @@ async function qualifySummaries(assistance: Native, record: Recorder) {
   }
 }
 
+async function qualifyRewrite(
+  assistance: Native,
+  record: Recorder,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- A reversal is a RegExp, which is mutable; this only tests it.
+  entry: Readonly<(typeof rewrites)[number]>,
+) {
+  const tool = 'tool' in entry ? entry.tool : 'rewrite';
+  const rewrite = createDraftAssistance(assistance);
+  const evidence = await generation(
+    rewrite,
+    rewriteInput(entry.text, tool),
+    entry,
+  );
+  const text = 'text' in evidence ? evidence.text : undefined;
+  const added = text !== undefined && addedContent.test(text);
+  const reversed =
+    'reversal' in entry && text !== undefined
+      ? entry.reversal?.test(text.replaceAll('’', "'"))
+      : undefined;
+  // A case that must ask for clarification fails when it answers; any other case fails when it
+  // asks.
+  const state = 'state' in evidence ? evidence.state : 'failed';
+  let result: Result = added || reversed ? 'fail' : evidence.result;
+  if ('clarification' in entry && entry.clarification) {
+    result = outcome(state === 'clarification', state);
+  }
+  await record('rewrite', {
+    id: entry.id,
+    tool,
+    language: entry.language,
+    ...evidence,
+    ...(text !== undefined && { added }),
+    ...(reversed !== undefined && { reversed }),
+    result,
+  });
+}
+
 async function qualifyDrafts(assistance: Native, record: Recorder) {
   for (const entry of rewrites) {
-    const tool = 'tool' in entry ? entry.tool : 'rewrite';
-    const rewrite = createDraftAssistance(assistance);
-    const evidence = await generation(
-      rewrite,
-      rewriteInput(entry.text, tool),
-      entry,
-    );
-    const text = 'text' in evidence ? evidence.text : undefined;
-    const added = text !== undefined && addedContent.test(text);
-    // A case that must ask for clarification fails when it answers; any other case fails when it
-    // asks.
-    const state = 'state' in evidence ? evidence.state : 'failed';
-    let result: Result = added ? 'fail' : evidence.result;
-    if ('clarification' in entry && entry.clarification) {
-      result = outcome(state === 'clarification', state);
-    }
-    await record('rewrite', {
-      id: entry.id,
-      tool,
-      language: entry.language,
-      ...evidence,
-      ...(text !== undefined && { added }),
-      result,
-    });
+    await qualifyRewrite(assistance, record, entry);
   }
   for (const entry of replies) {
     const { id, language, recipient, authored, quoted } = entry;

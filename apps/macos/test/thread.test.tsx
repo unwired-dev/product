@@ -387,10 +387,12 @@ describe('mac thread reader', () => {
         addListener: () => void;
         removeListeners: () => void;
         setMessageZoomable: ReturnType<typeof jest.fn>;
+        setMessagePrintable: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setMessageZoomable: jest.fn(),
+      setMessagePrintable: () => undefined,
     };
     commandModule(host);
     const { answerAll, open } = await threadMailbox();

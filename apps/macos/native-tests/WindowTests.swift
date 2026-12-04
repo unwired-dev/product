@@ -5403,6 +5403,102 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
   }
 
+  // #3449: More › Print… and File › Print… (Command-P) open the system print panel as a sheet on the
+  // Inbox window for the open message; File's item is dimmed until a message's body has loaded.
+  func testMessagePrint() throws {
+    try messagePrint(appearance: "Light")
+  }
+
+  func testMessagePrintDark() throws {
+    try messagePrint(appearance: "Dark")
+  }
+
+  private func messagePrint(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ shot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: shot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    func fileItem() -> XCUIElement {
+      let file = app.menuBars.menuBarItems["File"]
+      file.click()
+      let item = file.menuItems["Print…"]
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      return item
+    }
+    let first = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 002"))
+      .firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 60))
+    // The frames' 1280×800 window.
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+    // Nothing is open yet, so File › Print… is dimmed.
+    XCTAssertFalse(fileItem().isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    first.click()
+    XCTAssertTrue(window.webViews.firstMatch.waitForExistence(timeout: 15))
+    let more = window.menuButtons["More"]
+    XCTAssertTrue(more.waitForExistence(timeout: 15))
+    more.click()
+    // File's Print… shares the title.
+    let print = more.menuItems["Print…"]
+    XCTAssertTrue(print.waitForExistence(timeout: 10))
+    XCTAssertTrue(print.isEnabled)
+    attach(XCUIScreen.main.screenshot(), "More with Print…")
+    print.click()
+    let panel = window.sheets.firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 20))
+    // The panel looks for printers, so the system asks for the local network; decline this run's
+    // prompt, which outlives the app.
+    let prompt = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter").dialogs
+      .containing(
+        NSPredicate(
+          format: "label CONTAINS %@ OR value CONTAINS %@",
+          "“Mock” to find devices on local networks", "“Mock” to find devices on local networks")
+      ).firstMatch
+    if prompt.waitForExistence(timeout: 10) {
+      prompt.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "Don")).firstMatch.click()
+      XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+    }
+    // The preview shows the page: the reader's header above the formatted body.
+    sleep(2)
+    attach(window.screenshot(), "Print panel from More")
+    // While the panel is open, File › Print… is dimmed, so a second Print… starts nothing.
+    XCTAssertFalse(fileItem().isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    panel.buttons["Cancel"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+    // Command-P prints the open message too.
+    XCTAssertTrue(fileItem().isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey("p", modifierFlags: .command)
+    XCTAssertTrue(panel.waitForExistence(timeout: 20))
+    sleep(2)
+    attach(window.screenshot(), "Print panel from Command-P")
+    panel.buttons["Cancel"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+  }
+
   // #2359: with the German test catalog, the Inbox with a Thread open, the Command Palette, a New
   // Message window and Settings › Notifications lay out as #2096's frames draw them.
   func testGermanStrings() throws {

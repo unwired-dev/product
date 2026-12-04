@@ -1682,8 +1682,7 @@ attachment descriptors.
 A Message Row draws `paperclip` in secondary text colour before its time when the
 message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
 row's label. [Microsoft rows](microsoft-mail.md#reading-the-inbox) take this from
-Graph. IMAP summaries come later
-([#2646](https://github.com/unwired-dev/product/issues/2646)), so IMAP rows show none.
+Graph, and [IMAP rows](imap-mailboxes.md) from the same `Content-Type` rule as Gmail's.
 
 Gmail's metadata reads name no parts, so a Gmail row takes the sign from the message's
 top-level `Content-Type` header instead, which listing, history, search and Thread

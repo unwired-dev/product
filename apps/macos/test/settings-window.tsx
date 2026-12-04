@@ -94,6 +94,8 @@ const host = {
   showComposerSelection: () => undefined,
   setComposerIndents: () => undefined,
   setMessageZoomable: () => undefined,
+  setMessagePrintable: () => undefined,
+  printMessage: async () => null,
   openFolderChoice: (window: string, connection: string, profile: string) => {
     if (sheet === undefined) {
       sheet = { window: `${window}-folder-choice`, connection, profile };

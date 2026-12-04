@@ -6,6 +6,7 @@ import * as Struct from 'effect/Struct';
 import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
 import { newMailSince, SynchronizationTime } from './mailbox-message.ts';
+import { mixedContent } from './message-body.ts';
 
 // ponytail: the newest messages kept per folder, as for Gmail's Inbox; older ones stay on the
 // server until Historical Metadata Backfill.
@@ -74,6 +75,9 @@ const ImapMessageSchema = Schema.Struct({
   // The Thread it belongs to, as an RFC Message-ID (`threadOf`); absent where its envelope names
   // none and from rows saved before it was kept, which stay Threads of their own.
   thread: Schema.optionalKey(MessageIdSchema),
+  // Its top-level Content-Type is `multipart/mixed` (`mixedContent`), the sign the Inbox shows as an
+  // attachment; absent otherwise and from rows saved before it was kept.
+  attachment: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ImapMessage = typeof ImapMessageSchema.Type;
 
@@ -317,6 +321,8 @@ const EnvelopeSchema = Schema.Struct({
   messageId: Schema.optionalKey(Schema.String),
   inReplyTo: Schema.optionalKey(Schema.String),
   firstReference: Schema.optionalKey(Schema.String),
+  // Its top-level Content-Type fields; absent where it names none or the read left them out.
+  contentTypes: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Envelope = typeof EnvelopeSchema.Type;
 // A searched folder's newest matches under its UIDVALIDITY, and how many matched in all.
@@ -477,6 +483,14 @@ export const listedMessage = (
   receivedAt: new Date(message.received).toISOString(),
   ...flagsOf(message.flags),
   ...threadOf(message),
+  ...(mixedContent({
+    headers: (message.contentTypes ?? []).map((value) => ({
+      name: 'Content-Type',
+      value,
+    })),
+  })
+    ? { attachment: true as const }
+    : {}),
   ...(message.recipients === undefined
     ? {}
     : {

@@ -2684,10 +2684,12 @@ describe('mac windows over a connected Gmail mailbox', () => {
         addListener: () => void;
         removeListeners: () => void;
         setWindowProfile: () => void;
+        setMessagePrintable: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
     };
     const module = commandModule(host);
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -3960,9 +3962,10 @@ describe('mac windows over a connected Gmail mailbox', () => {
       const more = await window.findByRole('button', { name: 'More' });
       expect(window.queryByRole('button', { name: 'Labels' })).toBeNull();
       await fireEvent.press(more);
-      // Mark as Read and Move to are the toolbar's own buttons, so More holds Move to Spam, Labels
-      // and Message Zoom…, which a plain-text message dims.
+      // Mark as Read and Move to are the toolbar's own buttons, so More holds Print…, Move to Spam,
+      // Labels and Message Zoom…, which a plain-text message dims.
       expect(menuItems()).toMatchObject([
+        { title: 'Print…' },
         { title: 'Move to Spam' },
         {
           title: 'Labels',
@@ -4013,12 +4016,14 @@ describe('mac windows over a connected Gmail mailbox', () => {
         addListener: () => void;
         removeListeners: () => void;
         setWindowProfile: () => void;
+        setMessagePrintable: () => void;
         saveFocus: () => void;
         restoreFocus: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
       saveFocus: () => undefined,
       restoreFocus: () => undefined,
     };
@@ -4092,11 +4097,13 @@ describe('mac windows over a connected Gmail mailbox', () => {
         removeListeners: () => void;
         setWindowProfile: () => void;
         setMessageZoomable: ReturnType<typeof jest.fn>;
+        setMessagePrintable: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
       setMessageZoomable: jest.fn(),
+      setMessagePrintable: () => undefined,
     };
     const commands = commandModule(host);
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -4224,6 +4231,157 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await expect(zoomed()).resolves.toBe(1.75);
       await app.unmount();
       expect(host.setMessageZoomable).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        false,
+      );
+    } finally {
+      await app.unmount();
+      commands.mockRestore();
+    }
+  });
+
+  it('prints the open message from More and File › Print… in its own window only', async () => {
+    expect.hasAssertions();
+    const setMessagePrintable = jest.fn<undefined, [string, boolean]>();
+    const printMessage = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockResolvedValue(null);
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessageZoomable: () => void;
+        setMessagePrintable: typeof setMessagePrintable;
+        printMessage: typeof printMessage;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessageZoomable: () => undefined,
+      setMessagePrintable,
+      printMessage,
+    };
+    const commands = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan <B> & more',
+      content: { text: 'Saturday at <ten>.' },
+    });
+    gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const { registration } = await connectedRegistration();
+    const list = createMailboxes(
+      syntheticConnections({ [alex]: { native: gmail.native } }),
+      registration,
+    );
+    showMailboxes(list);
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const printed = () => ({
+      window: printMessage.mock.lastCall?.[0],
+      html: String(printMessage.mock.lastCall?.[1]),
+      title: printMessage.mock.lastCall?.[2],
+    });
+    const choose = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('print', { window });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', {
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
+        }),
+      );
+      await app.findByTestId('message-webview');
+      // File offers Print… once the body has loaded.
+      expect(setMessagePrintable).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        true,
+      );
+      // More's first group is Print….
+      await fireEvent.press(
+        await window.findByRole('button', { name: 'More' }),
+      );
+      expect(menuItems()[0]).toMatchObject({
+        title: 'Print…',
+        symbol: 'printer',
+        disabled: false,
+      });
+      await chooseMenuItem('Print…');
+      await waitFor(() => {
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(printMessage).toHaveBeenCalledTimes(1);
+      });
+      // The page carries the reader's header above the sanitized body; the remote image the reader
+      // has not loaded stays a placeholder, so nothing is fetched.
+      const formatted = printed();
+      expect(formatted.window).toBe('inbox-window-first');
+      expect(formatted.title).toBe('Invoice 2026-114');
+      expect(formatted.html).toContain('>Invoice 2026-114</h1>');
+      expect(formatted.html).toContain('<strong>Mara Novak</strong>');
+      expect(formatted.html).toContain('mara@example.invalid');
+      expect(formatted.html).toContain('48 000 CZK');
+      expect(formatted.html).toContain('class="blocked-image" data-remote="0"');
+      expect(formatted.html).not.toContain('https://images.example.invalid');
+      expect(formatted.html).toContain("default-src 'none'");
+      expect(formatted.html.indexOf('</header>')).toBeLessThan(
+        formatted.html.indexOf('48 000 CZK'),
+      );
+
+      // Another window's Print… prints nothing here; this window's prints the open message.
+      await choose('inbox-window-other');
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(printMessage).toHaveBeenCalledTimes(1);
+      await fireEvent.press(
+        await window.findByRole('button', { name: /Oliver Park/u }),
+      );
+      await waitFor(() => {
+        expect(
+          window.getByRole('header', { name: 'Plan <B> & more' }),
+        ).toBeVisible();
+      });
+      await choose('inbox-window-first');
+      await waitFor(() => {
+        expect(printMessage).toHaveBeenCalledTimes(2);
+      });
+      // Plain text is escaped into a page that loads nothing.
+      const plain = printed();
+      expect(plain.title).toBe('Plan <B> & more');
+      expect(plain.html).toContain('>Plan &lt;B&gt; &amp; more</h1>');
+      expect(plain.html).toContain('<p>Saturday at &lt;ten&gt;.</p>');
+      expect(plain.html).toContain(
+        `content="default-src 'none'; style-src 'unsafe-inline'"`,
+      );
+
+      // A page the Mac cannot prepare is explained.
+      printMessage.mockRejectedValueOnce(new Error('Synthetic'));
+      await choose('inbox-window-first');
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This message couldn’t be printed',
+          detail: 'The print panel didn’t open. Try again.',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      await app.unmount();
+      expect(setMessagePrintable).toHaveBeenLastCalledWith(
         'inbox-window-first',
         false,
       );

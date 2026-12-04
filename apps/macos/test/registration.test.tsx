@@ -1571,9 +1571,10 @@ describe('product registration', () => {
       expect(imap.server.changes).toStrictEqual([`read INBOX ${invoice}`]);
     });
     // IMAP folders have no labels, and the toolbar's own buttons mark read state and move, so More
-    // holds only Message Zoom….
+    // holds only Print… and Message Zoom….
     await fireEvent.press(screen.getByRole('button', { name: 'More' }));
     expect(menuItems().map(({ title }) => title)).toStrictEqual([
+      'Print…',
       'Message Zoom…',
     ]);
     await dismissMenu();
@@ -3871,9 +3872,10 @@ describe('product registration', () => {
     await expect(
       screen.findByRole('header', { name: 'Studio archive' }),
     ).resolves.toBeVisible();
-    // Its More menu offers only Message Zoom…, dimmed for plain text.
+    // Its More menu offers only Print… and Message Zoom…, dimmed for plain text.
     await press('More');
     expect(menuItems()).toMatchObject([
+      { title: 'Print…', disabled: false },
       { title: 'Message Zoom…', disabled: true },
     ]);
     await dismissMenu();
