@@ -46,9 +46,9 @@ const hold = async (granted = active()): Promise<void> => {
     return;
   }
   held = true;
-  // A failed request counts as spent time, so the Outbox still pauses outside the foreground.
-  const released = await Promise.resolve()
-    .then(() => native().holdDelivery())
+  // Ask before the caller resumes the Outbox. A failed request counts as spent time, so the
+  // Outbox still pauses outside the foreground.
+  const released = await (async () => native().holdDelivery())()
     .then(deliveryTimeReleased)
     .catch(() => false);
   held = false;
