@@ -84,6 +84,10 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('../src/registration.ts', () => ({
   ...jest.requireActual('../src/registration.ts'),
 }));
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- Expo's native record of the last opened link.
+jest.mock('expo-linking', () => ({
+  ...jest.requireActual('expo-linking'),
+}));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's native storage boundary.
 jest.mock('../src/private-storage.ts', () => ({ mailboxes: undefined }));
@@ -3374,6 +3378,19 @@ describe('mailto links', () => {
       registration: ReturnType<typeof signedIn>;
       drafts: ReturnType<typeof createDrafts>;
     }>('../src/registration.ts');
+  // Expo's native record of the last link the app opened, which a new window's Router reads.
+  const expoLinking = (opened: string) => {
+    const linking = jest.requireMock<{
+      getLinkingURL: () => string | null;
+      clearInitialURL: () => void;
+    }>('expo-linking');
+    let last: string | null = opened;
+    jest.spyOn(linking, 'getLinkingURL').mockImplementation(() => last);
+    jest.spyOn(linking, 'clearInitialURL').mockImplementation(() => {
+      last = null;
+    });
+    return linking;
+  };
   // Work is the Startup Profile, and the window last showed the Primary Profile. Drafts load once
   // `loading` resolves.
   const prepare = async (registration: ReturnType<typeof registrationOf>) => {
@@ -3450,13 +3467,13 @@ describe('mailto links', () => {
   it('starts a Draft in the Startup Profile holding the link, after Drafts load and an open composer saves', async () => {
     expect.hasAssertions();
     const { drafts, stored, loaded } = await prepare(signedIn(owner));
-    // A cold launch's link routes to the Inbox and waits in memory.
-    expect(
-      redirectSystemPath({
-        path: 'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.com',
-        initial: true,
-      }),
-    ).toBe('/');
+    // A cold launch's link routes to the Inbox and waits in memory. A window opened later starts
+    // without it, since Expo no longer holds it for that window's Router.
+    const cold =
+      'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.com';
+    const linking = expoLinking(cold);
+    expect(redirectSystemPath({ path: cold, initial: true })).toBe('/');
+    expect(linking.getLinkingURL()).toBeNull();
     await show();
     await screen.findByLabelText('Profile, Primary Profile');
     expect(route.params()).toStrictEqual({});
@@ -3560,5 +3577,28 @@ describe('mailto links', () => {
     await screen.findByLabelText('Profile, Primary Profile');
     expect(stored()).toHaveLength(0);
     expect(route.params()).toStrictEqual({});
+  });
+
+  it('starts a Draft for the first Product Account signed in after a link arrived signed out', async () => {
+    expect.hasAssertions();
+    const registration = registrationOf(signedOut);
+    const { stored, loaded } = await prepare(registration);
+    expect(
+      redirectSystemPath({
+        path: 'mailto:maya@example.com?subject=Garden%20plan',
+        initial: true,
+      }),
+    ).toBe('/');
+    registration.change(connected(owner));
+    await show();
+    await loaded();
+    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
+      'value',
+      'Garden plan',
+    );
+    expect(stored()).toMatchObject([
+      { from: river.address, subject: 'Garden plan' },
+    ]);
+    expect(route.params()).toMatchObject({ profileId: 'work' });
   });
 });

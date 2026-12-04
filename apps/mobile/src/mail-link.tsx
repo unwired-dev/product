@@ -4,6 +4,7 @@ import {
   withMailLink,
 } from '@private-email/mail-core/drafts';
 import { windowProfile } from '@private-email/mail-core/profile-windows';
+import { clearInitialURL, getLinkingURL } from 'expo-linking';
 import { router } from 'expo-router';
 import {
   use,
@@ -62,6 +63,10 @@ export const isMailLink = (url: string) => /^mailto:/iu.test(url);
 export function receivedMailLink(url: string) {
   if (!isMailLink(url)) {
     return false;
+  }
+  // Expo keeps the last link for the Router of a window opened later; this one is held here.
+  if (getLinkingURL() === url) {
+    clearInitialURL();
   }
   settle();
   const received = { link: url, owner: signedInAccount() };
