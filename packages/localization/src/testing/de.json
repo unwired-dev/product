@@ -95,6 +95,8 @@
     "commands": "Befehle …",
     "moveTo": "Bewegen nach …",
     "refresh": "Aktualisieren",
+    "nextMessage": "Nächste E-Mail",
+    "previousMessage": "Vorherige E-Mail",
     "allInboxes": "Alle Posteingänge",
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",

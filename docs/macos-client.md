@@ -205,6 +205,8 @@ Inbox window does.
 | Command-1                              | Show All Inboxes in the Inbox                       |
 | Command-Return                         | Send the window's open Draft                        |
 | R, Shift-R, F                          | Reply, Reply All or Forward to the open message     |
+| View > Next Message, J                 | Open the message below the selected one             |
+| View > Previous Message, K             | Open the message above the selected one             |
 | V                                      | Choose a folder to move the open message to         |
 
 When the system keeps windows at quit (System Settings, Desktop & Dock, with
@@ -289,6 +291,14 @@ reader offers none ([#3442](https://github.com/unwired-dev/product/issues/3442))
 Their File menu items are hidden, as the approved menu frames draw none. They are
 unavailable outside Inbox windows, while a sheet is open and while a text field,
 text view or web view has focus, so the keys still type there.
+View › Next Message (J) and Previous Message (K) open the message row below or
+above the key Inbox window's selected one, as clicking that row does, and scroll
+it into view; Drafts and Outbox rows are skipped, and with no selection Next
+Message opens the first message. They carry no modifier, so they are available
+only in an Inbox window with no open sheet and no focused text field, text view
+or web view (a formatted message body or the Draft editor page), which keep J
+and K for typing
+([#3436](https://github.com/unwired-dev/product/issues/3436)).
 V opens the key Inbox window's Command Palette at its Move to… folder choice
 for the open message, exactly as the palette's Move to… command does, and does
 nothing while the reader offers no Move to…
