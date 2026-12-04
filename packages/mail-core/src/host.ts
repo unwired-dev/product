@@ -715,7 +715,18 @@ export function createHost(
   let followingReminders = false;
   let followingOutbox = false;
   return {
-    registration,
+    // Removing connections everywhere, alone or with their Profile, forgets their sections.
+    registration: {
+      ...registration,
+      removeMailbox: (connection: string) =>
+        inboxPreferences.forgetRemoved([connection], () =>
+          registration.removeMailbox(connection),
+        ),
+      removeProfile: (profile: string, confirmed: readonly string[] = []) =>
+        inboxPreferences.forgetRemoved(confirmed, () =>
+          registration.removeProfile(profile, confirmed),
+        ),
+    },
     gmailMailboxes,
     drafts,
     mailTemplates,

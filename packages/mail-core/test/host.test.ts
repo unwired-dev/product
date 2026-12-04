@@ -2482,6 +2482,57 @@ describe('the host assembly', () => {
     expect(notified).toHaveLength(1);
   });
 
+  it('shows a connection removed everywhere, alone or with its Profile, once added again, with its folders in the server order', async () => {
+    expect.hasAssertions();
+    const { host } = syntheticHost(undefined, true);
+    await host.registration.register('google');
+    await host.registration.addMailbox();
+    const connection = required(
+      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
+    ).id;
+    const section = () =>
+      host.inboxPreferences.sections(defaultProfile)?.[connection];
+    const hide = async (profile: string) => {
+      await host.inboxPreferences.showSection(profile, connection, false);
+      await host.inboxPreferences.changeFolders(profile, connection, () => [
+        { name: 'Receipts', shown: false },
+      ]);
+    };
+    await hide(defaultProfile);
+    const hidden = section();
+    await host.registration.removeMailbox(connection);
+    await host.registration.addMailbox();
+    const forgotten = async () => {
+      await vi.waitFor(() => {
+        expect(section()).toStrictEqual({ shown: true, folders: [] });
+      });
+    };
+    await forgotten();
+
+    // Hidden again, then hidden in Work after a move there, it is removed with Work.
+    await hide(defaultProfile);
+    await host.registration.createProfile('Work');
+    const work = required(
+      profilesOf(host.registration.getSnapshot().snapshot).find(
+        ({ name }) => name === 'Work',
+      ),
+    ).id;
+    await host.registration.moveMailbox(connection, work);
+    await hide(work);
+    await host.registration.removeProfile(work, [connection]);
+    await host.registration.addMailbox();
+    await forgotten();
+    expect({
+      hidden,
+      ids: mailboxesOf(host.registration.getSnapshot().snapshot).map(
+        ({ id, profile }) => ({ id, profile }),
+      ),
+    }).toStrictEqual({
+      hidden: { shown: false, folders: [{ name: 'Receipts', shown: false }] },
+      ids: [{ id: connection, profile: defaultProfile }],
+    });
+  });
+
   it('keeps a background freshness opportunity alive until notification posting settles', async () => {
     expect.hasAssertions();
     const { host, gmail, notified, settingsGate } = syntheticHost(

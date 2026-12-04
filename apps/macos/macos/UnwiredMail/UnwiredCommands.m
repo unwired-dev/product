@@ -5,7 +5,8 @@
 #import <React/RCTSurfacePresenterStub.h>
 #endif
 
-// The Commands… menu item, Command-K, tells the key window's JavaScript to open its Command Palette.
+// The Commands… menu item, Command-K, tells the key window's JavaScript to open its Command Palette;
+// View's hidden Move to…, V, opens it at Move to…'s folder choice.
 NSNotificationName const UnwiredOpenCommandPalette = @"UnwiredOpenCommandPalette";
 // View › Refresh, Command-R, tells the key window's JavaScript to synchronize its Inbox.
 NSNotificationName const UnwiredRefresh = @"UnwiredRefresh";
@@ -175,7 +176,10 @@ RCT_EXPORT_MODULE()
 
 - (void)openCommandPalette:(NSNotification *)notification
 {
-  [self sendEventWithName:@"openCommandPalette" body:@{@"window": notification.object ?: @""}];
+  NSMutableDictionary *body = [NSMutableDictionary dictionaryWithObject:notification.object ?: @"" forKey:@"window"];
+  // View's hidden Move to… (V) names the command whose choices the palette opens at.
+  body[@"command"] = notification.userInfo[@"command"];
+  [self sendEventWithName:@"openCommandPalette" body:body];
 }
 
 - (void)refresh:(NSNotification *)notification

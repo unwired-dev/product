@@ -4139,6 +4139,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["All Inboxes"].waitForExistence(timeout: 10))
     try audit(app, "Mailboxes")
+    if !phone { verifyMailboxesEditLargestText(app) }
     app.buttons["All Inboxes"].tap()
     let inbox = app.staticTexts[phone ? "Inbox" : "All Inboxes"].firstMatch
     XCTAssertTrue(inbox.waitForExistence(timeout: 10))
@@ -4286,6 +4287,30 @@ final class InboxTests: XCTestCase {
     ]
     try verifySettingsLargestText(app)
     try verifyComposerLargestText(app, draft: draft, pad: pad)
+  }
+
+  // #2769: the iPad Mailboxes sidebar's SwiftUI Edit button grows with the text size, though the
+  // Dynamic Type audit reports it, so the journey measures it at the largest size instead. Mailboxes
+  // is showing; it shows again, at the system's text size, when this returns.
+  private func verifyMailboxesEditLargestText(_ app: XCUIApplication) {
+    let edit = app.buttons["mailboxes-edit"]
+    let height = edit.frame.height
+    XCTAssertGreaterThan(height, 0)
+    let arguments = app.launchArguments
+    func relaunch() {
+      app.terminate()
+      app.launch()
+      showSidebar(app)
+      XCTAssertTrue(edit.waitForExistence(timeout: 20))
+    }
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    relaunch()
+    XCTAssertGreaterThan(edit.frame.height, height * 2.5)
+    XCTAssertTrue(edit.isHittable)
+    app.launchArguments = arguments
+    relaunch()
   }
 
   // #2230: at the largest accessibility text size the reopened Draft's composer, whose body holds a
@@ -4637,11 +4662,12 @@ final class InboxTests: XCTestCase {
         "Composer fields at the largest text size",
       ].contains(screen):
       return "React Native multiline text input (#2231)"
-    // The iPad Mailboxes sidebar's SwiftUI Edit button (#2769).
+    // The iPad Mailboxes sidebar's SwiftUI Edit button, which grows with the text size all the
+    // same: verifyMailboxesEditLargestText measures it (#2769).
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
-      return "Mailboxes Edit button (#2769)"
+      return "Mailboxes Edit button, which grows with the text size (#2769)"
     // Some iPad runs report an unlabeled view the size of a message list row, 77.5pt tall, beside
     // the Mailboxes sidebar (#2843).
     case .sufficientElementDescription
@@ -5419,6 +5445,48 @@ final class InboxTests: XCTestCase {
     revealSwitcher(app, app.buttons["All Inboxes"])
     XCTAssertTrue(app.buttons["Outbox"].waitForNonExistence(timeout: 30))
     attachScreen("After Send Now", of: app, to: self)
+  }
+
+  // #3493: a mailto: link, while the app runs and when it launches the app, opens a New Message
+  // holding the link's recipients, subject and body; the link's from is ignored.
+  func testMailLink() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let labelled = { (value: String) in
+      app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", value))
+        .firstMatch
+    }
+    let subject = app.textFields["Subject"]
+    app.open(
+      URL(
+        string:
+          "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon&from=boss@example.invalid"
+      )!)
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertEqual(subject.value as? String, "Garden plan")
+    XCTAssertTrue(labelled("maya@example.invalid").exists)
+    XCTAssertTrue(labelled("ana@example.invalid").exists)
+    XCTAssertFalse(labelled("boss@example.invalid").exists)
+    attachScreen("Mail link New Message", of: app, to: self)
+    // Close keeps the link's Draft, so the next launch offers no recovery.
+    app.buttons["Close"].tap()
+    let save = app.buttons["Save Draft"]
+    if save.waitForExistence(timeout: 5) { save.tap() }
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 15))
+    app.terminate()
+    app.open(URL(string: "mailto:sam@example.invalid?subject=River%20plan")!)
+    XCTAssertTrue(subject.waitForExistence(timeout: 60))
+    XCTAssertEqual(subject.value as? String, "River plan")
+    XCTAssertTrue(labelled("sam@example.invalid").exists)
+    attachScreen("Mail link New Message after a cold launch", of: app, to: self)
   }
 
   // #2611: Edit hides a Favorites row and reorders two, hides and shows the Gmail mailbox, drags its
