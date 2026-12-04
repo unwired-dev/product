@@ -1176,15 +1176,20 @@ describe('mail profiles', () => {
         (mailbox) => mailbox.address === address,
       )!.id;
     };
-    const [a, b, c] = ['a', 'b', 'c'].map((name) => `${name}@example.invalid`);
-    const all = { a: await add(flow, a!), b: await add(flow, b!) };
-    const ids = { ...all, c: await add(flow, c!) };
+    const a = 'a@example.invalid';
+    const b = 'b@example.invalid';
+    const c = 'c@example.invalid';
+    const ids = {
+      a: await add(flow, a),
+      b: await add(flow, b),
+      c: await add(flow, c),
+    };
     await flow.arrangeMailboxes(defaultProfile, [ids.a, ids.b, ids.c]);
     // The other device has only A and C, and moves C above A.
     const subset = await recovered(key);
     const local = {
-      a: await add(subset.flow, a!),
-      c: await add(subset.flow, c!),
+      a: await add(subset.flow, a),
+      c: await add(subset.flow, c),
     };
     await subset.flow.arrangeMailboxes(defaultProfile, [local.c, local.a]);
     expect(addresses(await subset.flow.refreshPrivateSync())).toStrictEqual([
