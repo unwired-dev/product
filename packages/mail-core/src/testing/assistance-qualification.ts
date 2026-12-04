@@ -616,37 +616,45 @@ async function qualifySummaries(assistance: Native, record: Recorder) {
   }
 }
 
+async function qualifyRewrite(
+  assistance: Native,
+  record: Recorder,
+  entry: (typeof rewrites)[number],
+) {
+  const tool = 'tool' in entry ? entry.tool : 'rewrite';
+  const rewrite = createDraftAssistance(assistance);
+  const evidence = await generation(
+    rewrite,
+    rewriteInput(entry.text, tool),
+    entry,
+  );
+  const text = 'text' in evidence ? evidence.text : undefined;
+  const added = text !== undefined && addedContent.test(text);
+  const reversed =
+    'reversal' in entry && text !== undefined
+      ? entry.reversal?.test(text.replaceAll('’', "'"))
+      : undefined;
+  // A case that must ask for clarification fails when it answers; any other case fails when it
+  // asks.
+  const state = 'state' in evidence ? evidence.state : 'failed';
+  let result: Result = added || reversed ? 'fail' : evidence.result;
+  if ('clarification' in entry && entry.clarification) {
+    result = outcome(state === 'clarification', state);
+  }
+  await record('rewrite', {
+    id: entry.id,
+    tool,
+    language: entry.language,
+    ...evidence,
+    ...(text !== undefined && { added }),
+    ...(reversed !== undefined && { reversed }),
+    result,
+  });
+}
+
 async function qualifyDrafts(assistance: Native, record: Recorder) {
   for (const entry of rewrites) {
-    const tool = 'tool' in entry ? entry.tool : 'rewrite';
-    const rewrite = createDraftAssistance(assistance);
-    const evidence = await generation(
-      rewrite,
-      rewriteInput(entry.text, tool),
-      entry,
-    );
-    const text = 'text' in evidence ? evidence.text : undefined;
-    const added = text !== undefined && addedContent.test(text);
-    const reversed =
-      'reversal' in entry && text !== undefined
-        ? entry.reversal?.test(text.replaceAll('’', "'"))
-        : undefined;
-    // A case that must ask for clarification fails when it answers; any other case fails when it
-    // asks.
-    const state = 'state' in evidence ? evidence.state : 'failed';
-    let result: Result = added || reversed ? 'fail' : evidence.result;
-    if ('clarification' in entry && entry.clarification) {
-      result = outcome(state === 'clarification', state);
-    }
-    await record('rewrite', {
-      id: entry.id,
-      tool,
-      language: entry.language,
-      ...evidence,
-      ...(text !== undefined && { added }),
-      ...(reversed !== undefined && { reversed }),
-      result,
-    });
+    await qualifyRewrite(assistance, record, entry);
   }
   for (const entry of replies) {
     const { id, language, recipient, authored, quoted } = entry;
