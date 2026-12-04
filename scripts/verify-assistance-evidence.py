@@ -56,12 +56,13 @@ def described(row):
             and checked(row))
 
 
-# A ready answer records its language check, and a ready rewrite its added-content check;
-# none may pass when its check failed, including a rewrite that reversed its request.
+# A ready answer records its language check, a ready rewrite its added-content check and a
+# ready Make More Friendly request its reversal check; none may pass when its check failed.
 def checked(row):
     if row.get('state') != 'ready' or row.get('kind') not in ('summary', 'rewrite', 'reply'):
         return True
-    keys = ['languageKept'] + (['added'] if row['kind'] == 'rewrite' else [])
+    keys = (['languageKept'] + (['added'] if row['kind'] == 'rewrite' else [])
+            + (['reversed'] if row.get('id') in ('friendly-note', 'friendly-request') else []))
     return (all(isinstance(row.get(key), bool) for key in keys)
             and (row.get('result') != 'pass'
                  or (row['languageKept'] and not row.get('added', False)

@@ -201,6 +201,9 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
         id,
         ...answer,
         added: false,
+        ...(['friendly-note', 'friendly-request'].includes(id) && {
+          reversed: false,
+        }),
         facts: [],
       })),
       ...['confirm-meeting', 'long-quoted-message', 'answer-in-german'].map(
@@ -319,17 +322,18 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
         1,
         malformed,
       ],
-      [
+      // A Make More Friendly request must carry its reversal check and cannot pass it reversed.
+      ...[{ reversed: true }, { reversed: undefined }].map((change) => [
         [
           device,
-          ...cases.slice(0, 5),
-          { ...cases[5], reversed: true },
-          ...cases.slice(6),
+          ...cases.map((row) =>
+            row.id === 'friendly-request' ? { ...row, ...change } : row,
+          ),
           complete,
         ],
         1,
         malformed,
-      ],
+      ]),
     ]) {
       const evidence = path.join(directory, 'evidence.jsonl');
       writeFileSync(

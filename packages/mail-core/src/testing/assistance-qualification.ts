@@ -194,7 +194,7 @@ const rewrites = [
     text: 'Send me the slides by Friday.',
     facts: ['slides', 'Friday'],
     // The model once offered to send the slides instead of asking for them (#2854).
-    reversals: ["i'll", 'i will', 'to you'],
+    reversals: ["i'll", 'i will', 'i can', 'to you'],
   },
   {
     id: 'friendly-request',

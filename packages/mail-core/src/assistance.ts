@@ -73,21 +73,26 @@ const decodeAvailability = Schema.decodeUnknownEffect(
 const jsonObject = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
-const decodeSummary = Schema.decodeUnknownEffect(
-  Schema.String.check(
-    Schema.isMaxLength(4000),
-    // A serialized object, such as the model echoing its JSON request, is never readable prose.
-    Schema.makeFilter((text) => Option.isNone(jsonObject(text))),
+// A serialized object, bare or in a Markdown code fence, such as the model echoing its JSON
+// request or wrapping its answer in a field, is never readable prose.
+const notJsonObject = Schema.makeFilter((text: string) =>
+  Option.isNone(
+    jsonObject(
+      text.replace(/^\s*```[a-z]*\s*\n([\s\S]*?)\n?\s*```\s*$/u, '$1'),
+    ),
   ),
+);
+const decodeSummary = Schema.decodeUnknownEffect(
+  Schema.String.check(Schema.isMaxLength(4000), notJsonObject),
 );
 // Rewritten text can be longer than its source, but not without bound: twice the input limit.
 // Applying text drops image placeholders, so a result containing one could delete authored text.
-// A JSON object, such as the model wrapping its answer in a field, would replace the Draft's text.
+// A JSON object would replace the Draft's text with braces and field names.
 const decodeDraftText = Schema.decodeUnknownEffect(
   Schema.String.check(
     Schema.isMaxLength(12_000),
     Schema.makeFilter((text) => !text.includes(imageCharacter)),
-    Schema.makeFilter((text) => Option.isNone(jsonObject(text))),
+    notJsonObject,
   ),
 );
 const decodeOutcome = Schema.decodeUnknownOption(

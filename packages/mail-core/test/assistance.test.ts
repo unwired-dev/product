@@ -255,6 +255,12 @@ describe('on-device message summaries', () => {
       },
     ],
     [
+      'a summary wrapped in a fenced JSON object',
+      (answer: PromiseWithResolvers<unknown>) => {
+        answer.resolve('```json\n{ "summary": "Lunch at noon?" }\n```');
+      },
+    ],
+    [
       'an oversized summary',
       (answer: PromiseWithResolvers<unknown>) => {
         answer.resolve('Lunch at noon? '.repeat(300));
@@ -1096,6 +1102,7 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     `Generated ${imageCharacter} text`,
     // The on-device model wrapped long Shorten and Rewrite results in a field (#2854).
     '{\n  "shortened": "Week 1: design review on Monday."\n}',
+    '```json\n{"shortened": "Week 1: design review on Monday."}\n```',
   ])(
     'rejects a result containing an image placeholder or wrapped in JSON, which applying would break: %j',
     async (text) => {

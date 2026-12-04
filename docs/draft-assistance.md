@@ -277,7 +277,7 @@ the quoted message. Generation uses temperature 0 and at most 1,500 response tok
 `@private-email/mail-core/assistance` decodes every result with Schema (up to
 12,000 characters) and fails closed on anything else. Results containing image
 placeholder characters are rejected, keeping the Draft unchanged rather than
-applying text the editor would drop. A result that is a JSON object, such as the
+applying text the editor would drop. A result that is a JSON object, bare or in a Markdown code fence, such as the
 model's answer wrapped in a field, is rejected the same way, as a summary is. A text tool that may ask for clarification
 rejects with `needs-clarification` and carries no text; the core reads that code
 as a clarification only for `rewrite`, `expand`, `shorten`, `friendly` and
