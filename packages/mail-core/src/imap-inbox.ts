@@ -1053,8 +1053,9 @@ export function createImapInbox(
   const speculative = new Map<string, Deferred.Deferred<undefined>>();
   // Changes made in this process and not yet saved with the cache; saving moves them to its queue.
   let queued: readonly ImapPending[] = [];
-  // Undo can withdraw an intent while its first cache commit is still in flight.
-  const withdrawals = new Set<string>();
+  // Changes Undo withdrew, which the next save removes before anything else is sent; also an
+  // intent whose first cache commit is still in flight.
+  let withdrawals: ReadonlySet<string> = new Set();
   let shownStatus: Sync = 'current';
   let authenticationRejected = false;
   // Whether a restore invalidated the shown Inbox's generation since it last opened.
@@ -1096,16 +1097,28 @@ export function createImapInbox(
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
-  // Saved and queued changes, the same array while neither changes.
+  // Saved and queued changes not withdrawn, the same array while none of them changes.
   let changeList: Readonly<{
     durable: readonly ImapPending[] | undefined;
     queued: readonly ImapPending[];
+    withdrawn: ReadonlySet<string>;
     all: readonly ImapPending[];
-  }> = { durable: undefined, queued, all: [] };
+  }> = { durable: undefined, queued, withdrawn: withdrawals, all: [] };
   const changes = () => {
     const durable = document?.pending;
-    if (changeList.durable !== durable || changeList.queued !== queued) {
-      changeList = { durable, queued, all: [...(durable ?? []), ...queued] };
+    if (
+      changeList.durable !== durable ||
+      changeList.queued !== queued ||
+      changeList.withdrawn !== withdrawals
+    ) {
+      changeList = {
+        durable,
+        queued,
+        withdrawn: withdrawals,
+        all: [...(durable ?? []), ...queued].filter(
+          ({ id }) => !withdrawals.has(id),
+        ),
+      };
     }
     return changeList.all;
   };
@@ -2226,9 +2239,10 @@ export function createImapInbox(
         return;
       }
       const taken = queued;
-      const withdrawn = new Set(withdrawals);
+      const withdrawn = withdrawals;
+      // A change already dispatched is never withdrawn.
       const durable = (document.pending ?? []).filter(
-        ({ id }) => !withdrawn.has(id),
+        ({ id, attempts }) => !withdrawn.has(id) || attempts > 0,
       );
       // A commit whose reply was lost already saved some of them.
       const known = new Set(durable.map(({ id }) => id));
@@ -2237,9 +2251,9 @@ export function createImapInbox(
         pending: [...durable, ...taken.filter(({ id }) => !known.has(id))],
       });
       queued = queued.filter((change) => !taken.includes(change));
-      for (const id of withdrawn) {
-        withdrawals.delete(id);
-      }
+      withdrawals = new Set(
+        [...withdrawals].filter((id) => !withdrawn.has(id)),
+      );
     }
   });
 
@@ -2488,61 +2502,13 @@ export function createImapInbox(
     }
   };
 
-  // Withdraws the noticed moves the server has not received yet. The notice keeps any other move,
-  // and ends once none is left.
-  const withdraw = async (ids: readonly string[], same: () => boolean) => {
-    const withdrawn = (gone: readonly string[]) => {
-      for (const id of gone) {
-        restoring.delete(id);
-      }
-      if (same()) {
-        const left = noticed?.filter(({ id }) => !gone.includes(id)) ?? [];
-        if (left.length === 0) {
-          notice = undefined;
-          noticed = undefined;
-        } else {
-          noticed = left;
-        }
-      }
-      render();
-    };
-    const held = ids.filter((target) => queued.some(({ id }) => id === target));
-    if (held.length > 0) {
-      for (const id of held) {
-        withdrawals.add(id);
-      }
-      queued = queued.filter(({ id }) => !held.includes(id));
-      withdrawn(held);
-      await drainNow();
-    }
-    const saved = ids.filter((id) => !held.includes(id));
-    if (saved.length === 0) {
-      return;
-    }
-    await runLogged(
-      foreground.withPermit(
-        Effect.gen(function* () {
-          const gone = saved.filter(unsent);
-          if (document !== undefined && gone.length > 0) {
-            yield* commit({
-              ...document,
-              pending: (document.pending ?? []).filter(
-                ({ id }) => !gone.includes(id),
-              ),
-            });
-            withdrawn(gone);
-          }
-        }).pipe(Effect.catch(loadFailed)),
-      ),
-    );
-  };
-
-  // Withdraws the noticed moves the server has not received yet, then moves every other message
-  // back from where the server put it, as one change.
-  const undo = async () => {
+  // Withdraws the noticed moves the server has not received yet and moves every other message back
+  // from where the server put it, as one change. Both are saved together before anything else is
+  // sent, so a failed save sends neither.
+  const undo = () => {
     const target = noticed;
     if (target === undefined || !undoable()) {
-      return;
+      return Promise.resolve();
     }
     // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is restored
     // as any move.
@@ -2550,25 +2516,31 @@ export function createImapInbox(
       notice?.action.kind === 'restore'
         ? ('spam' as const)
         : ('restore' as const);
-    // The notice is known by its first change; announced answers replace its entries.
-    const same = () => noticed?.[0]?.id === target[0]?.id;
-    await withdraw(
-      target.flatMap(({ id, restore }) => (restore === undefined ? [id] : [])),
-      same,
+    const unsentIds = target.flatMap(({ id, restore }) =>
+      restore === undefined ? [id] : [],
     );
-    const back = same()
-      ? (noticed ?? []).flatMap(({ original, restore }) =>
-          restore === undefined
-            ? []
-            : [
-                {
-                  message: restore,
-                  action: { kind, destination: original.folder },
-                },
-              ],
-        )
-      : [];
-    await organize(back, { undoing: true });
+    withdrawals = new Set([...withdrawals, ...unsentIds]);
+    queued = queued.filter(({ id }) => !unsentIds.includes(id));
+    for (const id of unsentIds) {
+      restoring.delete(id);
+    }
+    notice = undefined;
+    noticed = undefined;
+    const back = target.flatMap(({ original, restore }) =>
+      restore === undefined
+        ? []
+        : [
+            {
+              message: restore,
+              action: { kind, destination: original.folder },
+            },
+          ],
+    );
+    if (back.length > 0) {
+      return organize(back, { undoing: true });
+    }
+    render();
+    return drainNow();
   };
 
   // Saves `response` in place of any record of the same invitation revision, or removes that
@@ -4171,7 +4143,7 @@ export function createImapInbox(
       found.clear();
       selectionReference = undefined;
       queued = [];
-      withdrawals.clear();
+      withdrawals = new Set();
       notice = undefined;
       noticed = undefined;
       originalIds = new Map();
