@@ -78,6 +78,8 @@ async function twoMailboxes(messages = 0, connectOther = true) {
   const verifications: string[] = [];
   // Runs as each later verification starts.
   let duringVerification: (() => void) | undefined = undefined;
+  // Runs once before Alex's next saved Inbox opens.
+  let beforeOpen: (() => Promise<void>) | undefined = undefined;
   // Each push routing, which renews every verified connection's Gmail watch.
   let routings = 0;
   const vault: NativeRegistrationVault = {
@@ -118,6 +120,9 @@ async function twoMailboxes(messages = 0, connectOther = true) {
         ...gmail.alex.native,
         // Native code opens a connection this process has not verified from its cache only.
         openMailbox: async () => {
+          const hook = beforeOpen;
+          beforeOpen = undefined;
+          await hook?.();
           const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
             await synthetic.vault.registration(),
           );
@@ -191,6 +196,9 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     },
     whileVerifying: (hook: () => void) => {
       duringVerification = hook;
+    },
+    beforeOpening: (hook: () => Promise<void>) => {
+      beforeOpen = hook;
     },
     // Another window of this process adds a mailbox, outside this store.
     addElsewhere: () =>
@@ -1104,10 +1112,21 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     const requests = mail.gmail.alex.requests.length;
     mail.allowSignIn();
     mail.verifications.length = 0;
+    // Alex's saved Inbox is still opening when Gmail's time comes.
+    const opened = Promise.withResolvers<void>();
+    mail.beforeOpening(() => opened.promise);
     await mail.registration.resume();
     await vi.advanceTimersByTimeAsync(1000);
     expect(mail.verifications).toStrictEqual([other]);
     expect(mail.gmail.alex.requests).toHaveLength(requests);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    opened.resolve();
+    await vi.waitFor(() => {
+      expect(
+        mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
+      ).toMatchObject({ sync: 'current' });
+    });
+    expect(mail.verifications).toStrictEqual([other, alex]);
     vi.useRealTimers();
   });
 

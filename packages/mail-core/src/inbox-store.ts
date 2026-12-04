@@ -3723,7 +3723,11 @@ export function createInboxStore(
             yield* ready(
               cache,
               document,
-              cache.availability === 'retry' || held() ? 'retry' : 'syncing',
+              // A time Gmail named keeps its pause, also once it passes while the cache opens, so
+              // the attempt at that time still synchronizes.
+              cache.availability === 'retry' || pause?.named === true
+                ? 'retry'
+                : 'syncing',
             );
           }).pipe(Effect.catchTag('SyncFailure', recover)),
     );
