@@ -60,7 +60,8 @@ type MenuEvent =
   | 'allInboxes'
   | 'search'
   | 'sendDraft'
-  | 'respond';
+  | 'respond'
+  | 'organize';
 
 const PaletteContext = createContext<
   Readonly<{
@@ -363,7 +364,8 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
 // While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R),
 // File › New Message (Command-N), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
 // Search (Command-F), one of View's zoom items or File's hidden Reply, Reply All and Forward, which
-// name their `direction`: the zoom or response kind.
+// name their `direction`: the zoom or response kind, or Edit's hidden Archive (E), Delete (Delete)
+// and Pin (Shift-L), which name their action as `direction`.
 export function useMenuCommand(
   event: MenuEvent,
   run: (direction: string | undefined) => void,

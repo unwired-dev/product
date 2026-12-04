@@ -2677,6 +2677,140 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('archives, deletes and pins only the open message of the window Edit’s hidden Archive, Delete and Pin are chosen in', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const now = Date.now();
+    gmail.deliver({
+      subject: 'Lunch on Friday',
+      at: now - 1000,
+      unread: false,
+    });
+    gmail.deliver({
+      subject: 'Dinner on Saturday',
+      at: now - 2000,
+      unread: false,
+    });
+    gmail.deliver({
+      subject: 'Breakfast on Sunday',
+      at: now - 3000,
+      unread: false,
+    });
+    const receipt = gmail.deliver({ subject: 'Old receipt', unread: false });
+    gmail.archive(receipt);
+    gmail.label(receipt, 'TRASH');
+    const { registration } = await connectedRegistration();
+    const { pins } = pinStorage(registration);
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <PinsContext value={pins}>
+        <RegistrationGate
+          store={started(registration)}
+          preview={false}>
+          <Windows
+            first
+            second
+          />
+        </RegistrationGate>
+      </PinsContext>,
+    );
+    const choose = async (window: string, action: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('organize', { window, direction: action });
+        await Promise.resolve();
+      });
+    };
+    const modified = () =>
+      gmail.modifies.map(({ add, remove }) => [add, remove]);
+    try {
+      const first = within(await app.findByTestId('inbox-window-first'));
+      // A window with no open message offers none of them.
+      await first.findByRole('button', { name: /Lunch on Friday/u });
+      for (const action of ['archive', 'trash', 'pin']) {
+        await choose('inbox-window-first', action);
+      }
+      // The Gmail changes and Pins after each step.
+      const steps = [modified()];
+      await fireEvent.press(
+        first.getByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await first.findByRole('button', { name: 'Archive' });
+      // The second window's Trash reader offers neither Archive nor Delete, and leaves the first
+      // window's open message alone.
+      const second = within(app.getByTestId('inbox-window-second'));
+      await fireEvent.press(
+        await second.findByRole('button', {
+          name: /^Trash\. In (?!All Mailboxes)/u,
+        }),
+      );
+      await fireEvent.press(
+        await second.findByRole('button', { name: /Old receipt/u }),
+      );
+      await second.findByRole('button', { name: 'Move to Inbox' });
+      for (const action of ['archive', 'trash']) {
+        await choose('inbox-window-second', action);
+      }
+      await choose('inbox-window-other', 'archive');
+      steps.push(modified());
+      await choose('inbox-window-first', 'archive');
+      await first.findByLabelText('Archived: “Lunch on Friday”.');
+      steps.push(modified());
+      await fireEvent.press(
+        first.getByRole('button', { name: /Dinner on Saturday/u }),
+      );
+      await first.findByRole('button', { name: 'Delete' });
+      await choose('inbox-window-first', 'trash');
+      await first.findByText('No Thread Selected');
+      steps.push(modified());
+      // Pin pins the open message's Thread, and pins it no more when chosen again.
+      const breakfast = /Breakfast on Sunday/u;
+      await fireEvent.press(first.getByRole('button', { name: breakfast }));
+      await first.findByRole('button', { name: 'Pin' });
+      await choose('inbox-window-first', 'pin');
+      await first.findByRole('button', { name: 'Unpin' });
+      const pinned = await pins.pins([alex]);
+      await choose('inbox-window-first', 'pin');
+      await first.findByRole('button', { name: 'Pin' });
+      expect({
+        steps,
+        pinned,
+        unpinned: await pins.pins([alex]),
+      }).toStrictEqual({
+        steps: [
+          [],
+          [],
+          [[[], ['INBOX']]],
+          [
+            [[], ['INBOX']],
+            [['TRASH'], ['INBOX']],
+          ],
+        ],
+        pinned: [expect.objectContaining({ connection: alex })],
+        unpinned: [],
+      });
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
   it('undoes only the latest of two mailboxes’ organizing actions when Edit › Undo is chosen after navigation', async () => {
     expect.hasAssertions();
     const host: TurboModule &
