@@ -28,6 +28,7 @@ import {
   composerStyles,
   fieldSlop,
   layoutStyles,
+  padTemplateSections,
   Recipients,
   WritingTools,
 } from './composer.tsx';
@@ -86,11 +87,12 @@ type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
 type Templates = ReturnType<typeof useTemplateItems>;
 
-// The current composer's template rows, unavailable while the page's selection is in a table.
+// The current composer's template rows, unavailable while the page's selection is in a table;
+// Try Again stays available.
 const templateItems = (templates: Templates, page: PageState) =>
   templates.templates.map((item) => ({
     ...item,
-    disabled: page.table === true,
+    disabled: page.table === true && item.key.startsWith('template-'),
   }));
 
 // The current composer's Writing tools, on the selection the page reports; unavailable while it is
@@ -225,7 +227,10 @@ export function PhoneControls({
                   title: t('drafts.assets.insertTemplate'),
                   symbol: 'doc.on.doc',
                   sections: [
-                    { items: templateItems(templates, page) },
+                    {
+                      title: templates.unavailable,
+                      items: templateItems(templates, page),
+                    },
                     { items: [templates.save] },
                   ],
                 },
@@ -299,6 +304,11 @@ export function PadFormatBar({
       },
     },
   ];
+  const templateSections = padTemplateSections(
+    templates.heading,
+    templateItems(templates, page),
+    templates.save,
+  );
   const assets = assetPickers.map(([label, from, inline, icon]) => ({
     key: label,
     title: t(label),
@@ -307,21 +317,6 @@ export function PadFormatBar({
       onAdd(from, inline);
     },
   }));
-  const templateSections = [
-    {
-      items: [
-        {
-          key: 'heading',
-          title: t('drafts.templates.insert'),
-          symbol: '',
-          disabled: true,
-          run: () => undefined,
-        },
-        ...templateItems(templates, page),
-      ],
-    },
-    { items: [templates.save] },
-  ];
   return (
     <FormatBar
       active={page.marks}

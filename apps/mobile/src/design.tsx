@@ -504,6 +504,7 @@ const NativeContextMenu = requireNativeComponent<
     readonly sections: ReadonlyArray<
       Readonly<{
         palette?: boolean | undefined;
+        title?: string | undefined;
         items: readonly NativeMenuItem[];
       }>
     >;
@@ -664,6 +665,7 @@ const NativeMenuButton = requireNativeComponent<
     readonly sections: ReadonlyArray<
       Readonly<{
         palette?: boolean | undefined;
+        title?: string | undefined;
         items: readonly NativeMenuItem[];
       }>
     >;
