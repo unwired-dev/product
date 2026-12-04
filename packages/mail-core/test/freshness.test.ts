@@ -1100,7 +1100,7 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     mail.refuseSignIn();
     await mail.registration.addMailbox('gmail', true);
     expect(mailboxes.getSnapshot()).toStrictEqual([]);
-    expect(await mail.access()).toMatchObject({ [alex]: 'verified' });
+    await expect(mail.access()).resolves.toMatchObject({ [alex]: 'verified' });
     const requests = mail.gmail.alex.requests.length;
     mail.allowSignIn();
     mail.verifications.length = 0;
