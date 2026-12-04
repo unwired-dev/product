@@ -173,6 +173,8 @@ evidence.
 In `registration-performance`, the synthetic Gmail and Microsoft mailboxes each
 also list 125 older Inbox Threads of one message, Gmail update 001 to 125 and
 Outlook update 001 to 125, each with its own body. Every other Gmail body is HTML.
+Its Gmail mail server search answers after 30 seconds, so the German strings
+journeys capture Searching.
 The Mac [performance journey](native-journeys.md#mac-performance-journey)
 connects both mailboxes and times its interactions over them; the Mac
 [keyboard and accessibility journey](native-journeys.md#mac-keyboard-and-accessibility-journey)

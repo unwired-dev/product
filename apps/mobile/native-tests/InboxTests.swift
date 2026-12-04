@@ -4786,7 +4786,44 @@ final class InboxTests: XCTestCase {
       app.terminate()
       app.launchArguments = ["-interfaceLanguage", "de"]
       app.launch()
-      XCTAssertTrue(jordan.waitForExistence(timeout: 60))
+      // #3509: on iPhone a relaunch reopens the Thread the window showed (#3406); Back returns
+      // to the Inbox.
+      let reply = app.buttons["Antworten"]
+      waitUntil({ jordan.exists || reply.exists }, timeout: 60)
+      if !jordan.exists {
+        app.buttons["BackButton"].firstMatch.tap()
+      }
+      XCTAssertTrue(jordan.waitForExistence(timeout: 30))
+    }
+    // #2784: Search's No Results and Searching, as #2090's frames draw them, clear of the field
+    // and the keyboard. The Mock Mail Session holds the mail server search, so Searching stays.
+    func search() {
+      let field = app.searchFields.firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 15))
+      field.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      type("zzqx", into: field)
+      let keyboard = app.keyboards.firstMatch
+      let noResults = app.staticTexts["Keine Ergebnisse"].firstMatch
+      let servers = app.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
+      let detail = text(
+        pad
+          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
+          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
+      assertLaidOut([noResults, detail, servers, field])
+      for element in [noResults, detail, servers, field] {
+        XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
+      }
+      // In landscape, an app screenshot draws the portrait buffer; the screen's is upright.
+      let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+      attachScreen("Search No Results", of: screen, to: self)
+      servers.tap()
+      // Searching is one progress element that reads its text.
+      let searching = header("wird durchsucht …", in: app)
+      XCTAssertTrue(searching.waitForExistence(timeout: 15))
+      assertLaidOut([searching, field])
+      XCTAssertLessThanOrEqual(searching.frame.maxY, keyboard.frame.minY + 1)
+      attachScreen("Search Searching", of: screen, to: self)
     }
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.
@@ -4829,6 +4866,7 @@ final class InboxTests: XCTestCase {
       shot.name = "Thread (\(environment["UNWIRED_APPEARANCE", default: ""]))"
       shot.lifetime = .keepAlways
       add(shot)
+      search()
       return
     }
 
@@ -4884,6 +4922,9 @@ final class InboxTests: XCTestCase {
       app.buttons["E-Mail-Accounts"], app.buttons["Datenschutz & Daten"],
     ])
     attachScreen("Settings", of: app, to: self)
+
+    launchInGerman()
+    search()
   }
 
   // #2441: New Label… after a Gmail reader's labels opens Labels, the iPhone sheet or the iPad
