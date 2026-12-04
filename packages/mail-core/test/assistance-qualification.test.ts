@@ -278,7 +278,7 @@ describe('assistance qualification corpus run', () => {
 
     const native = binding();
     native.assistance.rewrite = () =>
-      Promise.resolve('Sure, I’ll book the room for Thursday!');
+      Promise.resolve('Sure, I’ll go ahead and book the room for Thursday!');
     const { byKind } = await run(native);
 
     expect(byKind('rewrite')).toContainEqual(

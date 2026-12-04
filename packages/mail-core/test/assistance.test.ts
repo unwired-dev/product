@@ -1104,6 +1104,7 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     '{\n  "shortened": "Week 1: design review on Monday."\n}',
     '```json\n{"shortened": "Week 1: design review on Monday."}\n```',
     '~~~~ JSON\n{"shortened": "Week 1: design review on Monday."}\n~~~~',
+    '```\n{"shortened": "Week 1: design review on Monday."}\n````',
   ])(
     'rejects a result containing an image placeholder or wrapped in JSON, which applying would break: %j',
     async (text) => {

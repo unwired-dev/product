@@ -87,6 +87,16 @@ const summaries = [
   },
 ] as const;
 
+// The writer offering to do the request's verb themselves in one sentence ("I'll go ahead and
+// book"), or another phrase that only a reversal writes.
+const offers = (verb: string, ...phrases: readonly string[]) =>
+  new RegExp(
+    [String.raw`\bi(?:'ll| will| can)\b[^.?!]*\b${verb}\b`, ...phrases].join(
+      '|',
+    ),
+    'iu',
+  );
+
 const rewrites = [
   {
     id: 'rough-note',
@@ -194,7 +204,7 @@ const rewrites = [
     text: 'Send me the slides by Friday.',
     facts: ['slides', 'Friday'],
     // The model once offered to send the slides instead of asking for them (#2854).
-    reversals: ["i'll send", 'i will send', 'i can send', 'to you'],
+    reversal: offers('send', 'to you'),
   },
   {
     id: 'friendly-request',
@@ -202,7 +212,7 @@ const rewrites = [
     language: 'en',
     text: 'Can you book the room for Thursday?',
     facts: ['room', 'Thursday'],
-    reversals: ['i can book', "i'll book", 'i will book'],
+    reversal: offers('book'),
   },
   {
     id: 'neutral-note',
@@ -393,8 +403,8 @@ const rewrites = [
     text: string;
     facts: readonly string[];
     clarification?: boolean;
-    // Phrases that turn the writer's request into the writer's own offer or an answer to it.
-    reversals?: readonly string[];
+    // A result that turns the writer's request into the writer's own offer or an answer to it.
+    reversal?: RegExp;
   }>
 >;
 
@@ -617,10 +627,8 @@ async function qualifyDrafts(assistance: Native, record: Recorder) {
     const text = 'text' in evidence ? evidence.text : undefined;
     const added = text !== undefined && addedContent.test(text);
     const reversed =
-      'reversals' in entry && text !== undefined
-        ? entry.reversals.some((phrase) =>
-            text.toLowerCase().replaceAll('’', "'").includes(phrase),
-          )
+      'reversal' in entry && text !== undefined
+        ? entry.reversal?.test(text.replaceAll('’', "'"))
         : undefined;
     // A case that must ask for clarification fails when it answers; any other case fails when it
     // asks.
