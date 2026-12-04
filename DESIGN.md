@@ -786,6 +786,13 @@ These frame sizes differ from the device on purpose. Here the system wins:
   #46312D in Dark), as the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps it ([#3278](https://github.com/unwired-dev/product/issues/3278)).
+- **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
+  iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
+  and 240pt on iPhone, a scaled drawing; the Mac caption still reads
+  640 × 427. The body draws a display size at its width in CSS pixels, at most
+  the body's width, as the sent HTML gives it, so the editor shows what the
+  recipient sees (owner decision, 2026-12-04,
+  [#3469](https://github.com/unwired-dev/product/issues/3469)).
 - **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
