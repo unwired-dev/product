@@ -501,6 +501,7 @@ type OpenMailbox = Readonly<{
   profile: string;
   owner: string;
   folders: MailboxConnection['folders'];
+  state: MailboxConnection['state'];
 }>;
 
 // The connections whose Inbox can open, each owned by its Product Account, connection and address.
@@ -508,7 +509,7 @@ const openMailboxes = (account: RegistrationSnapshot): readonly OpenMailbox[] =>
   canOpenInbox(account) && account.kind !== 'signed-out'
     ? mailboxesOf(account)
         .filter(({ state }) => state !== 'authorization')
-        .map(({ id, provider, address, profile, epoch, folders }) => ({
+        .map(({ id, provider, address, profile, epoch, folders, state }) => ({
           account: account.productAccountId,
           epoch: epoch ?? 'legacy',
           id,
@@ -516,6 +517,7 @@ const openMailboxes = (account: RegistrationSnapshot): readonly OpenMailbox[] =>
           address,
           profile,
           folders,
+          state,
           owner: [
             account.productAccountId,
             id,
@@ -689,22 +691,32 @@ export function createMailboxes(
     }
     return changed;
   };
+  // Gmail's time for a connection reopened with the same owner. Verification skipped one it
+  // paused, which then opens from its cache: its Inbox verifies at that time, or at once if it
+  // passed meanwhile.
+  const keptPauseOf = ({ id, owner, state }: OpenMailbox) => {
+    const kept = keptPauses.get(id);
+    keptPauses.delete(id);
+    return kept?.owner === owner && state === 'cached'
+      ? { keptPause: kept }
+      : {};
+  };
   const openNew = (
     open: readonly OpenMailbox[],
     mailboxLoading: 'automatic' | 'explicit',
   ) => {
     const added = open.filter(({ id }) => !inboxes.has(id));
-    for (const {
-      id,
-      provider,
-      address,
-      owner,
-      account: productAccount,
-      epoch,
-      folders,
-    } of added) {
-      const kept = keptPauses.get(id);
-      keptPauses.delete(id);
+    for (const mailbox of added) {
+      const {
+        id,
+        provider,
+        address,
+        owner,
+        account: productAccount,
+        epoch,
+        folders,
+      } = mailbox;
+      const kept = keptPauseOf(mailbox);
       // Notifications follow the connection while it keeps this owner and its switch is on.
       const eligible = () => {
         const { snapshot: account } = registration.getSnapshot();
@@ -839,7 +851,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 provider,
-                ...(kept?.owner === owner ? { keptPause: kept } : {}),
+                ...kept,
                 ...(refreshInbox === undefined
                   ? {}
                   : {

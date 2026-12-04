@@ -1291,7 +1291,8 @@ export function createInboxStore(
     // after a usage limit also reaches a connection whose verification met the limit.
     verify?: (load: () => Promise<void>) => Promise<void>;
     // The time Gmail named for this connection while an earlier Inbox of it was open; until then
-    // this Inbox shows its saved mail and asks Gmail nothing.
+    // this Inbox shows its saved mail and asks Gmail nothing, and then it verifies again, at once
+    // when the time already passed.
     keptPause?: GmailPause | undefined;
   }> = {},
 ) {
@@ -4272,7 +4273,7 @@ export function createInboxStore(
     return result;
   };
 
-  if (keptPause !== undefined && keptPause.until > Date.now()) {
+  if (keptPause !== undefined) {
     limits = {
       day: new Date().toDateString(),
       times: keptPause.times,

@@ -1820,7 +1820,8 @@ mailbox this process has not verified opens its saved Inbox from its cache; the
 automatic attempt at that time verifies it again. Gmail's time also outlasts the
 Inbox closing, as when the Product Sign-In cannot be confirmed: a **Try Again**
 that succeeds before it verifies the other connections only, and the connection's
-Inbox reopens from its cache, still paused until that time
+Inbox reopens from its cache, still paused until that time, or verifies at once if
+the time passed meanwhile
 ([#2748](https://github.com/unwired-dev/product/issues/2748)). The time stays only
 with that connection as added: removing it, or authorization it needs again, ends
 the pause. While any Gmail mailbox
@@ -1839,8 +1840,8 @@ synchronizes too. If that verification meets the limit again, the pause ends and
 saved Inbox stays open until a later verification: an activation, a pull, **Try
 Again** or the app's periodic check. The
 Inbox counts the day's limits for the status text. A completed synchronization ends
-the wait sequence; a refused grant, closing the Inbox or removing the mailbox ends
-the pause.
+the wait sequence; a refused grant or removing the mailbox ends the pause, and
+closing the Inbox ends a wait without a time Gmail named.
 
 Locked or unreadable storage hides the cached mail, as the
 [preview Inbox](private-inbox-storage.md#failure-behavior) does, and offers
