@@ -980,6 +980,23 @@ Command-Return leaves the Draft open; the File menu shows no Send item. Once
 `jordan@example.invalid` is added, Command-Return with Subject focused closes the
 composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
 
+## Mac response shortcuts journey
+
+The `testResponseShortcuts` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3442](https://github.com/unwired-dev/product/issues/3442)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testResponseShortcuts
+```
+
+With a message open, R opens a Reply whose Subject starts with "Re: ". Then
+R, Shift-R and F pressed one by one in the search field type `rRf` there and
+start no other response.
+
 ## Mac Next Message journey
 
 The `testNextAndPreviousMessage` journey uses the same `registration-performance`

@@ -18,6 +18,9 @@ NSNotificationName const UnwiredMoveSelection = @"UnwiredMoveSelection";
 NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
 // Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
 NSNotificationName const UnwiredSearch = @"UnwiredSearch";
+// File's hidden Reply (R), Reply All (Shift-R) and Forward (F) tell an Inbox window's JavaScript to
+// respond to its open message.
+NSNotificationName const UnwiredRespond = @"UnwiredRespond";
 // File › New Message, Command-N, tells an Inbox window's JavaScript to start a Draft.
 NSNotificationName const UnwiredNewMessage = @"UnwiredNewMessage";
 // Edit › Undo, Command-Z, tells an Inbox window's JavaScript to undo its last organizing action.
@@ -138,7 +141,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -154,6 +157,8 @@ RCT_EXPORT_MODULE()
       name:UnwiredAllInboxes object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(search:)
       name:UnwiredSearch object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(respond:)
+      name:UnwiredRespond object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(newMessage:)
       name:UnwiredNewMessage object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(undo:)
@@ -203,6 +208,12 @@ RCT_EXPORT_MODULE()
 - (void)search:(NSNotification *)notification
 {
   [self sendEventWithName:@"search" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)respond:(NSNotification *)notification
+{
+  [self sendEventWithName:@"respond" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
 }
 
 - (void)newMessage:(NSNotification *)notification

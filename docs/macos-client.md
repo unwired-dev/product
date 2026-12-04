@@ -201,6 +201,7 @@ Inbox window does.
 | Command-F                              | Focus the Inbox's search field                      |
 | Command-1                              | Show All Inboxes in the Inbox                       |
 | Command-Return                         | Send the window's open Draft                        |
+| R, Shift-R, F                          | Reply, Reply All or Forward to the open message     |
 | View > Next Message, J                 | Open the message below the selected one             |
 | View > Previous Message, K             | Open the message above the selected one             |
 
@@ -271,6 +272,12 @@ any of the composer's fields and is unavailable while a sheet is open on the
 window. Its File menu item is hidden, as the approved menu frames draw none; the
 Keyboard Shortcuts sheet will list it
 ([#3440](https://github.com/unwired-dev/product/issues/3440)).
+R, Shift-R and F start a Reply, Reply All or Forward to the key Inbox window's
+open message exactly as its reader toolbar buttons do, and do nothing while the
+reader offers none ([#3442](https://github.com/unwired-dev/product/issues/3442)).
+Their File menu items are hidden, as the approved menu frames draw none. They are
+unavailable outside Inbox windows, while a sheet is open and while a text field,
+text view or web view has focus, so the keys still type there.
 View › Next Message (J) and Previous Message (K) open the message row below or
 above the key Inbox window's selected one, as clicking that row does, and scroll
 it into view; Drafts and Outbox rows are skipped, and with no selection Next

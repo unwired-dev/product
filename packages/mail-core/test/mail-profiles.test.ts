@@ -3,6 +3,8 @@ import type { NativeRegistrationVault } from '@private-email/mail-core/registrat
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 
+import type { RegistrationFlow } from './registration-flow-fixture.ts';
+
 import { readingProfile } from '../src/mailboxes.ts';
 import {
   createRegistration,
@@ -15,10 +17,15 @@ import {
 import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import {
   createSyntheticVault,
+  mailboxRecord,
   storeDescriptor,
   storeProfile,
   storedProfiles,
 } from '../src/testing/registration-vault.ts';
+import {
+  productSubject as trustedSubject,
+  setup as trustedDevices,
+} from './device-trust-fixture.ts';
 import { account, setup } from './product-sync-fixture.ts';
 import { createRegistrationFlow } from './registration-flow-fixture.ts';
 
@@ -1153,6 +1160,62 @@ describe('mail profiles', () => {
     expect(JSON.stringify([...records().values()])).not.toMatch(
       /teal|pink|indigo/u,
     );
+  });
+
+  it('gives every Trusted Device the same order when one arranges only the connections it has', async () => {
+    expect.hasAssertions();
+    const { flow, google, sync, keys, createKeys, recovered } =
+      trustedDevices();
+    const key = await createKeys();
+    const addresses = (snapshot: unknown) =>
+      mailboxesOf(decode(snapshot)).map(({ address }) => address);
+    const add = async (target: RegistrationFlow, address: string) => {
+      google.subject = `synthetic-${address}`;
+      google.addresses[google.subject] = address;
+      const snapshot = await target.addMailbox('gmail', false);
+      google.subject = trustedSubject;
+      return mailboxesOf(decode(snapshot)).find(
+        (mailbox) => mailbox.address === address,
+      )!.id;
+    };
+    const a = 'a@example.invalid';
+    const b = 'b@example.invalid';
+    const c = 'c@example.invalid';
+    const ids = {
+      a: await add(flow, a),
+      b: await add(flow, b),
+      c: await add(flow, c),
+    };
+    await flow.arrangeMailboxes(defaultProfile, [ids.a, ids.b, ids.c]);
+    // The other device has only A and C, and moves C above A.
+    const subset = await recovered(key);
+    const local = {
+      a: await add(subset.flow, a),
+      c: await add(subset.flow, c),
+    };
+    // B's descriptor does not open while it arranges: B still keeps its place.
+    const stored = keys().records.get(
+      mailboxRecord(sync, keys().ring!.id, `gmail:synthetic-${b}`),
+    )!.encryptedPayload.ciphertextBase64;
+    const sealed = sync.sealed.get(stored)!;
+    sync.sealed.delete(stored);
+    await subset.flow.arrangeMailboxes(defaultProfile, [local.c, local.a]);
+    sync.sealed.set(stored, sealed);
+    expect(addresses(await subset.flow.refreshPrivateSync())).toStrictEqual([
+      c,
+      a,
+    ]);
+    // B keeps its place between them on the device that has all three, wherever it was added.
+    expect(addresses(await flow.refreshPrivateSync())).toStrictEqual([c, b, a]);
+    const later = await recovered(key);
+    for (const address of [b, c, a]) {
+      await add(later.flow, address);
+    }
+    expect(addresses(await later.flow.refreshPrivateSync())).toStrictEqual([
+      c,
+      b,
+      a,
+    ]);
   });
 
   it('reports a refused arrangement on its Profile and a refused Color on its connection', async () => {

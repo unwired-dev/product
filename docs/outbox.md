@@ -189,8 +189,11 @@ it.
   further send reaching an open toast's outcome leaves it in place, so keyboard
   focus on View in Outbox stays. A toast stays while a message is being
   written, and leaves on View in Outbox, once the Outbox is listed, or once
-  every send it told of moves on. iPhone and iPad toasts and the system
-  notification are not built yet.
+  every send it told of moves on. On iPhone and iPad the message list shows the
+  same toasts above its search bar, by the same rules, while no message is
+  being written; View in Outbox lists the Profile's Outbox, ending a search
+  ([#3472](https://github.com/unwired-dev/product/issues/3472)). The system
+  notification is not built yet.
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show
   it. It hears them whichever list the window shows. In the composer, a refused Send, a Draft that could not be saved on Close or Discard, and the

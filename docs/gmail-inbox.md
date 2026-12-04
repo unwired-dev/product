@@ -1249,6 +1249,9 @@ sources, including plain HTTP and internationalized host names, stay placeholder
   visible range or one viewport above or below it. Queued work rechecks current
   eligibility before starting. A document taller than the 20,000-point view scrolls inside it, and only
   images inside the view count, and scrolling inside it brings later images near.
+  A width change or a Fit Wide Messages change replaces the view and withdraws
+  its images; the replacement brings its own near, and the old view's late
+  scrolls are ignored.
 - **Requests** run six at a time per message and twelve across the account. Native
   code owns the isolated HTTPS fetch outside WebKit, with no cookies, credentials,
   referrer, user agent or shared session. Any literal or resolved answer that is
