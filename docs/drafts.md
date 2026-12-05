@@ -173,7 +173,7 @@ transport and known native exit gaps.
   field is left, it says instead that the text is not a complete address, and a
   Draft with no recipient says **Add a recipient to send.** under To; Send stays
   unavailable until then, and VoiceOver reads the reason with Send ([#2350](https://github.com/unwired-dev/product/issues/2350),
-  [#2396](https://github.com/unwired-dev/product/issues/2396)). A docked iPad reply says it on one line above its From and Send
+  [#2396](https://github.com/unwired-dev/product/issues/2396)). A docked iPad reply says it on one line above its Send
   instead. On iPhone and iPad, a sending mailbox that needs sign-in again shows
   the Authorization Needed banner under From with **Sign In…** (at the
   accessibility text sizes it scrolls with the Draft, and a docked reply's From

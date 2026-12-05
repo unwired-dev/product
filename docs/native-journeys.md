@@ -1606,7 +1606,8 @@ signature field, to fail Dynamic Type once it holds text, plain or formatted,
 although a text size change made in Settings reaches it
 ([#2231](https://github.com/unwired-dev/product/issues/2231)). Before iPad
 expands it, the docked reply shows From on a row of its own, wider than it is
-tall and within the screen, with the body and Subject still in the reply
+tall and within the screen, with the body in reach and Subject and To
+scrolling into reach
 ([#2882](https://github.com/unwired-dev/product/issues/2882)); the journey
 keeps a screenshot of it.
 

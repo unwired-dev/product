@@ -4338,18 +4338,29 @@ final class InboxTests: XCTestCase {
       }
     }
     // #2882: the docked reply's From takes a row of its own, its address not broken into a column
-    // of letters running off the screen, and the body and Subject stay in the reply.
+    // of letters running off the screen, and the body, Subject and To scroll into reach in the reply.
     reopen {
       let from = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
         .firstMatch
       XCTAssertTrue(from.waitForExistence(timeout: 10))
       XCTAssertGreaterThan(from.frame.width, from.frame.height)
       XCTAssertLessThanOrEqual(from.frame.maxY, app.frame.maxY)
-      XCTAssertTrue(
-        app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
-          .firstMatch.exists)
-      XCTAssertTrue(app.textFields["Subject"].exists)
+      let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+        .firstMatch
+      XCTAssertTrue(body.isHittable)
       attachScreen("Docked reply at the largest text size", of: app, to: self)
+      let subject = app.textFields["Subject"]
+      let to = app.textFields["To"]
+      // Fixed where the body first shows, so the drag stays in the reply as the body scrolls away.
+      let start = app.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: body.frame.midX, dy: body.frame.midY))
+      for _ in 0..<6 where !(subject.isHittable && to.isHittable) {
+        start.press(
+          forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)),
+          withVelocity: .slow, thenHoldForDuration: 0.3)
+      }
+      XCTAssertTrue(subject.isHittable)
+      XCTAssertTrue(to.isHittable)
     }
     try audit(app, "Composer at the largest text size", for: [.textClipped, .dynamicType])
     // The fields beneath the body scroll into view, with Cc/Bcc beside the recipients.
