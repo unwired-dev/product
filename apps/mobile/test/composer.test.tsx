@@ -548,15 +548,18 @@ function documentStorage() {
     revision: 0,
     document: null as string | null,
     refusing: false,
+    unreadable: false,
   };
   return {
     state,
     open: () =>
-      Promise.resolve({
-        owner: 'synthetic-product-account',
-        revision: state.revision,
-        document: state.document,
-      }),
+      state.unreadable
+        ? Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }))
+        : Promise.resolve({
+            owner: 'synthetic-product-account',
+            revision: state.revision,
+            document: state.document,
+          }),
     commit: (owner: string, expectedRevision: number, document: string) => {
       if (state.refusing || expectedRevision !== state.revision) {
         return Promise.reject(
@@ -647,7 +650,7 @@ async function composeWithTemplates(
     });
   };
   await reopen();
-  return { ...templates, reminders, drafts, id, reopen };
+  return { ...templates, registration, reminders, drafts, id, reopen };
 }
 
 // Close asks about a changed Draft; Save Draft stores it and closes.
@@ -4921,10 +4924,10 @@ describe('composing Drafts', () => {
     expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
   });
 
-  // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
+  // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
   it.each([
     ['compact', []],
-    ['regular', [['Insert Template', undefined, true]]],
+    ['regular', [['Insert Template']]],
   ] as const)(
     'inserts a template of the Draft’s Profile at the caret as one Undo step on %s',
     async (size, heading) => {
@@ -4991,6 +4994,85 @@ describe('composing Drafts', () => {
       await press('Undo');
       expect(shownSpans()).toStrictEqual([{ text: 'Hi Tomáš, ' }]);
       expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    },
+  );
+
+  // iPhone's submenu keeps an empty group for no templates, which the system menu does not draw.
+  it.each([
+    ['compact', [], [[]]],
+    ['regular', [['Insert Template']], []],
+  ] as const)(
+    'says when the Draft’s Profile’s templates cannot be read and reads them on Try Again on %s',
+    async (size, heading, empty) => {
+      expect.hasAssertions();
+      const templates = await composeWithTemplates(size, (draft) => draft, {
+        seed: async (store) => {
+          await store.save(defaultProfile, {
+            id: 'lease',
+            name: 'Lease confirmation',
+            subject: '',
+            body: [{ kind: 'paragraph', spans: [{ text: 'Thursday works' }] }],
+          });
+        },
+      });
+      const save = [['New Template from This Message…', undefined, undefined]];
+      const unavailable = [
+        [['Templates unavailable'], ['Try Again', undefined, undefined]],
+        save,
+      ];
+      const listed = [
+        [
+          ...heading,
+          ['Lease confirmation', 'No subject · body only', undefined],
+        ],
+        save,
+      ];
+      const settled = async (profile = defaultProfile) => {
+        await act(async () => {
+          await templates.store.templates(profile);
+        });
+      };
+      const moveTo = async (profile: string) => {
+        await act(async () => {
+          templates.registration.change({
+            ...connected(['alex@example.invalid']),
+            mailboxes: JSON.stringify([
+              {
+                id: alex,
+                address: 'alex@example.invalid',
+                state: 'connected',
+                profile,
+              },
+            ]),
+          });
+        });
+        await settled(profile);
+      };
+      // A Profile whose read fails is never shown as empty, and one read before keeps its list.
+      templates.state.unreadable = true;
+      await moveTo('work');
+      expect(templateGroups()).toStrictEqual(unavailable);
+      await moveTo(defaultProfile);
+      expect(templateGroups()).toStrictEqual(listed);
+      // A composer whose first read fails offers Try Again until a read succeeds.
+      await templates.reopen();
+      expect(templateGroups()).toStrictEqual(unavailable);
+      await chooseTemplateItem('Try Again');
+      await settled();
+      expect(templateGroups()).toStrictEqual(unavailable);
+      templates.state.unreadable = false;
+      await chooseTemplateItem('Try Again');
+      await settled();
+      expect(templateGroups()).toStrictEqual(listed);
+      // A Profile without templates read on Try Again keeps iPad's Insert Template, with New
+      // Template from This Message… under it.
+      templates.state.unreadable = true;
+      await moveTo('work');
+      expect(templateGroups()).toStrictEqual(unavailable);
+      templates.state.unreadable = false;
+      await chooseTemplateItem('Try Again');
+      await settled('work');
+      expect(templateGroups()).toStrictEqual([...empty, [...heading, ...save]]);
     },
   );
 

@@ -92,12 +92,14 @@ const choose = async (
   });
 };
 // Mail Templates stored on this device for the synthetic account.
-function templateStore() {
+function templateStore(readable = () => true) {
   const state = { revision: 0, document: null as string | null };
   return createMailTemplates(
     {
       openMailTemplates: () =>
-        Promise.resolve({ owner: 'synthetic-product-account', ...state }),
+        readable()
+          ? Promise.resolve({ owner: 'synthetic-product-account', ...state })
+          : Promise.reject(new Error('locked')),
       commitMailTemplates: (owner, expectedRevision, document) => {
         Object.assign(state, { revision: expectedRevision + 1, document });
         return Promise.resolve({ owner, revision: state.revision });
@@ -1264,10 +1266,10 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
+  // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
   it.each([
     ['compact', []],
-    ['regular', [['Insert Template', undefined, true]]],
+    ['regular', [['Insert Template']]],
   ] as const)(
     'inserts a template of the Draft’s Profile after the page’s selection as one page edit on %s',
     async (size, heading) => {
@@ -1406,6 +1408,59 @@ describe('the Tiptap evaluation composer', () => {
         'No subject · body only',
         true,
       ]);
+    },
+  );
+
+  const save = [['New Template from This Message…', undefined, undefined]];
+
+  // A Profile without templates keeps Insert Template, with New Template from This Message… under it.
+  it.each([
+    [
+      'a template',
+      [lease],
+      [
+        [
+          ['Insert Template'],
+          ['Lease confirmation', 'Subject: Lease signing on Thursday', true],
+        ],
+        save,
+      ],
+    ],
+    ['no templates', [], [[['Insert Template'], ...save]]],
+  ] as const)(
+    'offers Try Again for templates it cannot read, even while the selection is in a table, then lists %s',
+    async (_, stored, listed) => {
+      expect.hasAssertions();
+      let readable = true;
+      const templates = templateStore(() => readable);
+      for (const template of stored) {
+        await templates.save(defaultProfile, template);
+      }
+      readable = false;
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      await render(
+        <ComposerLayoutContext
+          value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            mailTemplates={templates}
+          />
+        </ComposerLayoutContext>,
+      );
+      await press('New Message');
+      const { report } = simulatedPage();
+      await report({ table: true });
+      await waitFor(() => {
+        expect(templateGroups()).toStrictEqual([
+          [['Templates unavailable'], ['Try Again', undefined, false]],
+          save,
+        ]);
+      });
+      readable = true;
+      await chooseTemplateItem('Try Again');
+      await waitFor(() => {
+        expect(templateGroups()).toStrictEqual(listed);
+      });
     },
   );
 
