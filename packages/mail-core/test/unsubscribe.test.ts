@@ -684,8 +684,9 @@ describe("a list's messages in the Inbox", () => {
     );
     const racingInbox = createImapInbox(racing.native);
     await racingInbox.load();
-    racing.expunge('INBOX', uids[0] ?? 0);
-    racing.expunge('INBOX', uids[1] ?? 0);
+    for (const uid of uids.slice(0, 2)) {
+      racing.expunge('INBOX', uid);
+    }
     racing.deliver('INBOX', { subject: 'Hello', received: now - day });
     const examineRacing = racing.native.imapExamine;
     vi.spyOn(racing.native, 'imapExamine').mockImplementationOnce(
@@ -705,9 +706,13 @@ describe("a list's messages in the Inbox", () => {
     const envelopes = unread.native.imapEnvelopes;
     vi.spyOn(unread.native, 'imapEnvelopes').mockImplementation(
       async (...request) => {
-        const reply = (await envelopes(...request)) as {
-          messages: ReadonlyArray<Record<string, unknown>>;
-        };
+        const reply = Schema.decodeUnknownSync(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+          }),
+        )(await envelopes(...request));
         return {
           messages: reply.messages.map(
             ({ listIds: _listIds, ...message }) => message,
@@ -773,10 +778,8 @@ describe("a list's messages in the Inbox", () => {
     const inbox = createImapInbox(imap.native);
     await inbox.load();
     const state = inbox.getSnapshot();
-    const message =
-      state.kind === 'ready'
-        ? state.messages.find(({ subject }) => subject === 'Deals')
-        : undefined;
+    assert.ok(state.kind === 'ready');
+    const message = state.messages.find(({ subject }) => subject === 'Deals');
     assert.ok(message);
     await inbox.organize(message, { kind: 'archive', destination: 'Archive' });
     expect(inbox.listCount('a.example', now)).toBe(1);
@@ -808,30 +811,17 @@ describe("a list's messages in the Inbox", () => {
     });
     await inbox.openFolder('Archive');
     const archived = inbox.folder('Archive');
-    const filed =
-      archived.kind === 'ready'
-        ? archived.messages.find(({ subject }) => subject === 'Deals')
-        : undefined;
+    assert.ok(archived.kind === 'ready');
+    const filed = archived.messages.find(({ subject }) => subject === 'Deals');
     assert.ok(filed);
-    const reading = Promise.withResolvers<undefined>();
-    const read = Promise.withResolvers<undefined>();
-    vi.spyOn(imap.native, 'imapExamine').mockImplementation(
-      async (...request) => {
-        if (request[1].folder === 'INBOX') {
-          reading.resolve(undefined);
-          await read.promise;
-        }
-        return examine(...request);
-      },
+    // Every count the Inbox shows meanwhile, from the saved move to the Inbox read.
+    const counts = new Set<number | undefined>();
+    const unsubscribe = inbox.subscribe(() =>
+      counts.add(inbox.listCount('a.example', now)),
     );
-    const moving = inbox.organize(filed, {
-      kind: 'move',
-      destination: 'INBOX',
-    });
-    await reading.promise;
-    expect(inbox.listCount('a.example', now)).toBeUndefined();
-    read.resolve(undefined);
-    await moving;
+    await inbox.organize(filed, { kind: 'move', destination: 'INBOX' });
+    unsubscribe();
+    expect(counts).toStrictEqual(new Set([undefined, 4]));
     expect(inbox.listCount('a.example', now)).toBe(4);
   });
 

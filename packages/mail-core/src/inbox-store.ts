@@ -650,8 +650,8 @@ const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 // reaches, is older than the period or, where `whole`, it holds the whole Inbox, and it knows the
 // list of every message in it.
 export const listCount = (
-  listed: readonly Readonly<{ receivedAt: string }>[],
-  messages: readonly Readonly<{ receivedAt: string; list?: string }>[],
+  listed: ReadonlyArray<Readonly<{ receivedAt: string }>>,
+  messages: ReadonlyArray<Readonly<{ receivedAt: string; list?: string }>>,
   {
     identity,
     now,

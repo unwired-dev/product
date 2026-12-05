@@ -2426,6 +2426,10 @@ export function createImapInbox(
       });
       return {};
     }
+    const delivered = deliveredTo(head, answer);
+    if (delivered !== undefined) {
+      movedInto.add(delivered);
+    }
     yield* commitSettled(head, answer);
     if (!applied(answer)) {
       restoring.delete(head.id);
@@ -2440,7 +2444,7 @@ export function createImapInbox(
     settleViews(head, answer);
     announce(head, answer);
     render();
-    return { delivered: deliveredTo(head, answer) };
+    return { delivered };
   });
 
   // Sends the oldest saved change and keeps its answer. Resolves the folder a move delivered to,
@@ -2488,7 +2492,6 @@ export function createImapInbox(
     ) {
       if (sent.delivered !== undefined) {
         received.add(sent.delivered);
-        movedInto.add(sent.delivered);
       }
     }
     // A completed Undo whose destination read failed still needs that read on the next drain.
