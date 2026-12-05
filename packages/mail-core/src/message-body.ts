@@ -20,13 +20,17 @@ export type { BodyLink, InlineImage } from './html-sanitizer.ts';
 export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';
 export { unescapeHtml } from './readable-text.ts';
-export type { MessagePresentation } from './message-presentation.ts';
+export type {
+  MessagePresentation,
+  PrintedMessage,
+} from './message-presentation.ts';
 export {
   contentIdsOf,
   decodeMessageContentSize,
   decodeMessageFitShift,
   decodeRemoteImagePositions,
   presentation,
+  printedMessageDocument,
 } from './message-presentation.ts';
 
 // Safari's page zoom levels, in percent, which Message Zoom offers.

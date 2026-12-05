@@ -58,6 +58,7 @@ assert.deepEqual(
     'expo-manifests',
     'expo-modules-core',
     'expo-modules-jsi',
+    'expo-print',
     'expo-router',
     'expo-status-bar',
     'expo-task-manager',
