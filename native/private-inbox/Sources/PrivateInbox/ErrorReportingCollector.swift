@@ -129,7 +129,8 @@ private final class ReportingBlockedProtocol: URLProtocol, @unchecked Sendable {
       nativeQualified: bundle.object(forInfoDictionaryKey: "UnwiredNativeErrorReportingQualified")
         as? Bool == true,
       metadata: ReportingMetadata(
-        appNamespace: identifier, platform: platform,
+        // The public namespace is fixed; mock sessions and other bundles keep their own storage.
+        appNamespace: "dev.unwired.mail", platform: platform,
         appVersion: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
           ?? "0",
         build: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0",
