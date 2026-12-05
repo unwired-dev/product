@@ -1,13 +1,11 @@
 import type { NativePins, NativePinSync } from '@private-email/mail-core/pins';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
+import type { SyntheticProductSync } from '@private-email/mail-core/testing/drafts';
 
 import { createPins, pinnedThread } from '@private-email/mail-core/pins';
+import { createSyntheticProductSync } from '@private-email/mail-core/testing/drafts';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
-
-import type { SyntheticProductSync } from '../src/testing/drafts.ts';
-
-import { createSyntheticProductSync } from '../src/testing/drafts.ts';
 
 const november8 = Date.UTC(2026, 10, 8);
 
