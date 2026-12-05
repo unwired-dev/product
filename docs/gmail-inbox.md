@@ -648,7 +648,8 @@ selected, pins each selected message's Thread not yet pinned, once per Thread; i
 when every selected Thread is pinned, and then unpins them all. Pins are product state, so no
 provider is asked and no toast or Undo follows: once this device's storage keeps the change,
 selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
-and one alert explains the refusal, counting the Threads when others changed.
+and one alert explains the refusal, counting the refused Threads when the change covered more than
+one.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds

@@ -517,6 +517,9 @@ export function useInboxSelection({
   );
   const { made, reported, setMade } = useSelectionMade(mailboxes);
   const pinMessages = usePinMessages(pinAnchor);
+  // Whether the Pin or Unpin being written unpins; until it settles the pane keeps its label and
+  // another press does nothing.
+  const [pinning, setPinning] = useState<boolean>();
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
     return item === undefined ? [] : [item];
@@ -550,6 +553,10 @@ export function useInboxSelection({
   // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
   // offer Pin.
   const pin = async () => {
+    if (pinning !== undefined) {
+      return;
+    }
+    setPinning(allPinned);
     const request = selection.request();
     const refused = await pinMessages(
       chosen
@@ -558,7 +565,9 @@ export function useInboxSelection({
         )
         .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
       allPinned,
-    );
+    ).finally(() => {
+      setPinning(undefined);
+    });
     selection.narrow(
       request,
       refused.map(({ connection, message }) => keyOf(connection, message.id)),
@@ -612,7 +621,7 @@ export function useInboxSelection({
           offers={
             offerable.length === chosen.length ? selectionOffers(offerable) : []
           }
-          pinned={allPinned}
+          pinned={pinning ?? allPinned}
           onChange={change}
           onPin={() => {
             void pin();

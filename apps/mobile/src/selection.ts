@@ -255,6 +255,9 @@ export function useInboxSelection<Item extends Listed>({
   const selection = useListSelection([...byKey.keys()], scope);
   const { made, setMade, reported } = useMade();
   const pinMessages = usePinMessages();
+  // Whether the Pin or Unpin being written unpins; until it settles the pane keeps its label and
+  // another press does nothing.
+  const [pinning, setPinning] = useState<boolean>();
   useEndOnOpen(opened, selection);
   // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
   if (selection.selecting && !toolbar && !beside) {
@@ -290,7 +293,12 @@ export function useInboxSelection<Item extends Listed>({
   // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
   // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
   // offer Pin.
+  const unpins = pinning ?? allPinned;
   const pin = async () => {
+    if (pinning !== undefined) {
+      return;
+    }
+    setPinning(allPinned);
     const request = selection.request();
     const refused = await pinMessages(
       chosen
@@ -299,7 +307,9 @@ export function useInboxSelection<Item extends Listed>({
         )
         .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
       allPinned,
-    );
+    ).finally(() => {
+      setPinning(undefined);
+    });
     selection.narrow(
       request,
       refused.map(({ connection, message }) =>
@@ -375,9 +385,9 @@ export function useInboxSelection<Item extends Listed>({
         senders: [...new Set(chosen.map(({ message }) => message.sender))],
         items,
         pin: {
-          id: allPinned ? 'unpin' : 'pin',
-          symbol: allPinned ? ('pin.slash' as const) : ('pin' as const),
-          label: t(allPinned ? 'contextMenu.unpin' : 'contextMenu.pin'),
+          id: unpins ? 'unpin' : 'pin',
+          symbol: unpins ? ('pin.slash' as const) : ('pin' as const),
+          label: t(unpins ? 'contextMenu.unpin' : 'contextMenu.pin'),
           enabled: chosen.length > 0,
         },
         onItem: run,
