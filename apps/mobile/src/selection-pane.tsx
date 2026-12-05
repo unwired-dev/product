@@ -132,6 +132,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [mark, ...organize] = items;
+  const markInk = mark?.enabled ? colors.textPrimary : colors.textDisabled;
   return (
     <SafeAreaView
       edges={{ top: true }}
@@ -168,19 +169,23 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
                   accessibilityLabel(mark.label),
                   accessibilityIdentifier(`selection-${mark.id}`),
                   buttonStyle('plain'),
-                  background(colors.fillQuiet, markShape),
                   disabled(!mark.enabled),
                 ]}
                 onPress={() => {
                   onItem(mark.id);
                 }}>
-                {/* At least the frames' 130 × 32pt, growing with a longer label or a larger text size. */}
+                {/* At least the frames' 130 × 32pt fill, growing with a longer label or a larger text size, inside a 44pt touch target. */}
                 <HStack
                   spacing={8 * s}
                   modifiers={[
                     padding({ horizontal: 14 * s }),
                     frame({ minWidth: 130 * s, minHeight: 32 * s }),
-                    contentShape(markShape),
+                    background(
+                      mark.enabled ? colors.fillQuiet : colors.fillDisabled,
+                      markShape,
+                    ),
+                    frame({ minHeight: 44 }),
+                    contentShape(shapes.rectangle()),
                   ]}>
                   <Image
                     // The frames' Mark as Read shows an open envelope.
@@ -188,12 +193,12 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
                       mark.id === 'read' ? 'envelope.open' : 'envelope.badge'
                     }
                     size={10}
-                    color={colors.textPrimary}
+                    color={markInk}
                   />
                   <SwiftUIText
                     modifiers={[
                       font({ textStyle: 'subheadline' }),
-                      foregroundStyle(colors.textPrimary),
+                      foregroundStyle(markInk),
                     ]}>
                     {mark.label}
                   </SwiftUIText>
@@ -232,7 +237,9 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
                   <Image
                     systemName={item.symbol}
                     size={scaledToolbar.symbol}
-                    color={colors.textPrimary}
+                    color={
+                      item.enabled ? colors.textPrimary : colors.textDisabled
+                    }
                     modifiers={[
                       // 44pt square, the touch target, around the frame's 32 × 28pt button.
                       frame({ width: 44, height: 44 }),
