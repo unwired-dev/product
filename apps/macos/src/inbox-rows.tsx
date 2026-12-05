@@ -40,7 +40,7 @@ const sidebarInsets: Readonly<Record<string, number>> = { 1: -2, 3: 2 };
 const sidebarInset = () =>
   sidebarInsets[String(Settings.get('NSTableViewDefaultSizeMode'))] ?? 0;
 
-// fallow-ignore-next-line complexity -- Selecting adds a row's checked state; the Mac window suite covers each branch.
+// fallow-ignore-next-line complexity -- The row draws its own checked state while the list selects; the Mac window suite selects, checks and unchecks rows.
 export function MessageRow({
   message,
   mailbox,
@@ -208,6 +208,9 @@ export function MessageRow({
                 ]}
               />
             ) : null}
+            {
+              // fallow-ignore-end code-duplication
+            }
             {selected || checked === true || beforeDivider ? null : (
               <View
                 testID="row-separator"
@@ -217,9 +220,6 @@ export function MessageRow({
                 ]}
               />
             )}
-            {
-              // fallow-ignore-end code-duplication
-            }
           </>
         )}
       </Pressable>
