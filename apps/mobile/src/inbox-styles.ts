@@ -22,6 +22,8 @@ const listTop = ipad ? 0 : 12 + spacing.s;
 
 // The bar's title keeps clear of its 44pt Back, and of the same width at the trailing edge.
 export const barInset = spacing.l + 44 + spacing.m;
+// The same with More (…) beside Back, as the Inbox's bar shows it.
+export const barMenuInset = barInset + 44 + spacing.m;
 
 // iPad keeps the scaled Mac list recipe in both orientations; iPhone uses its touch layout.
 export const styles = StyleSheet.create({
@@ -37,6 +39,7 @@ export const styles = StyleSheet.create({
   },
   headingText: { flex: 1, alignItems: ipad ? 'flex-start' : 'center' },
   barTitle: { position: 'absolute', alignItems: 'center' },
+  barCount: { paddingBottom: spacing.s },
   // iPad's command input takes its own row above the heading, across the list column as the
   // frames place it, so the heading's top padding is the gap beneath it.
   commandRow: {
@@ -99,6 +102,13 @@ export const styles = StyleSheet.create({
     borderRadius: radius.row * scale,
     borderCurve: 'continuous',
   },
+  // While selecting on iPhone, the selection circle leads the row, before the unread dot and text,
+  // as the Select Messages frames draw them.
+  // A selected row's quiet fill takes their 14pt corners.
+  rowSelecting: { paddingLeft: 50, borderRadius: 14 },
+  // A selected row's 1pt edge takes a point of its bottom inset.
+  rowChecked: { borderBottomWidth: 1, paddingBottom: 11 },
+  selectionCircle: { position: 'absolute', left: 16, top: 14 },
   // The iPhone row's lifted preview: the card's 16pt insets on both sides.
   rowPreview: { paddingLeft: spacing.l, paddingRight: spacing.l },
   separator: {
@@ -129,6 +139,7 @@ export const styles = StyleSheet.create({
     height: ipad ? 8 * scale : 9,
     borderRadius: ipad ? 4 * scale : 4.5,
   },
+  unreadSelecting: { left: 38 },
   preview: { ...body },
   divider: {
     flexDirection: 'row',
