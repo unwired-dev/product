@@ -16,7 +16,8 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
       sent: 1_759_900_000_000, size: 120,
       sender: "Synthetic Sender", address: "sender@example.invalid", subject: "Synthetic",
       recipients: ["alex@example.invalid"], messageId: "<reply@example.invalid>",
-      firstReference: "<root@example.invalid>", contentTypes: ["multipart/mixed; boundary=b"])
+      firstReference: "<root@example.invalid>", contentTypes: ["multipart/mixed; boundary=b"],
+      listIds: [])
   ]
 
   func requests() -> [(String, String)] {
@@ -317,6 +318,7 @@ extension PrivateInboxTests {
     #expect(envelope?["firstReference"] as? String == "<root@example.invalid>")
     #expect(envelope?.keys.contains("inReplyTo") == false)
     #expect(envelope?["contentTypes"] as? [String] == ["multipart/mixed; boundary=b"])
+    #expect(envelope?["listIds"] as? [String] == [])
     let flags = try await store.imapFlags(
       connection: id, address: "alex@example.invalid", generation: generation, session: session,
       uids: [11])
@@ -809,14 +811,20 @@ extension PrivateInboxTests {
         try await reading.envelopes(.uids([12])).map(\.contentTypes) == [
           ["text/plain; charset=utf-8"]
         ])
+      // Its List-Id fields, unfolded, from the same read, which mail-core reads its list from.
+      #expect(newest.map(\.listIds) == [[]])
+      #expect(
+        try await reading.envelopes(.uids([12])).map(\.listIds) == [
+          ["Weekly news <news.example.invalid>"]
+        ])
       // A References field past the MIME header budget, or past the session's literal limit, drops
       // the read and its connection; the folder is examined again and the envelope read without
       // its fields, so the message still arrives.
       for uid: UInt32 in [15, 16] {
         #expect(
           try await reading.envelopes(.uids([uid])).map {
-            [$0.messageId, $0.firstReference, $0.contentTypes.first]
-          } == [["<controlled@example.invalid>", nil, nil]])
+            [$0.messageId, $0.firstReference, $0.contentTypes.first, $0.listIds?.first]
+          } == [["<controlled@example.invalid>", nil, nil, nil]])
       }
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])
       // A large folder whose UIDNEXT has not moved is read by its known flags alone.

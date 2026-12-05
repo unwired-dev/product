@@ -68,22 +68,27 @@ days.", as the owner decided on 1 December 2026 in #2978. It counts on this
 device from the Inbox listing, never asking the provider, and says nothing
 about whether a message was opened.
 
-Gmail's Inbox listing requests `List-Id` beside its other metadata headers and
-keeps each listed message's Mailing List Identity (`list` in its listing row,
-`''` for none), read as above; the header itself is not kept.
+Gmail's Inbox listing requests `List-Id` beside its other metadata headers, and
+an IMAP envelope read fetches it beside References and Content-Type; each keeps
+the listed message's Mailing List Identity (`list` in its listing row, `''` for
+none), read as above; the header itself is not kept.
 `listCount(identity, now)` on the Inbox store counts the Inbox's messages with
 that identity received in the 30 days before `now`, so two lists sharing an
 address are counted apart. It answers only while the listing covers the whole
-period: the Gmail listing completed (its checkpoint is current), it reaches back
-past the period or holds the whole Inbox (fewer than its 200 newest messages),
-and every message in the period was listed with its `List-Id`. It also answers
-nothing unless the Inbox's synchronization is current: while one runs, or after
-one failed, such as offline or until Gmail is signed in again, newer mail may be
-missing. Otherwise, as while a refill runs, for rows saved before `List-Id` was kept and for Microsoft Graph and IMAP
-mail, whose listings don't keep `List-Id` yet, it answers nothing and the
-banner leaves the line out. An offer without a Mailing List Identity has no
-count either. The line shows while the offer stands; a request's state, or why
-the connection cannot send, takes its place.
+period and every message in it was listed with its `List-Id`. A Gmail listing
+covers it once completed (its checkpoint is current), reaching back past the
+period or holding the whole Inbox (fewer than its 200 newest messages). An IMAP
+Inbox cache covers it only by reaching back past the period: a message leaving
+the Inbox lists no older one in its place, so a cache of fewer than its newest
+messages may still miss some. It also answers nothing unless the Inbox's
+synchronization is current: while one runs, or after one failed, such as
+offline or until the account is signed in again, newer mail may be missing.
+Otherwise, as while a Gmail refill runs, for rows saved before `List-Id` was
+kept, for IMAP envelopes read without their header fields (past the MIME header
+budget) and for Microsoft Graph mail, whose listing doesn't keep `List-Id` yet,
+it answers nothing and the banner leaves the line out. An offer without a
+Mailing List Identity has no count either. The line shows while the offer
+stands; a request's state, or why the connection cannot send, takes its place.
 
 ## Sending the one-click request
 

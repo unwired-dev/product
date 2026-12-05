@@ -113,6 +113,7 @@ import {
   createBodyLoads,
   downloadFailure,
   foregroundPermit,
+  listCount,
   reportArrivals,
   sendRejection,
 } from './inbox-store.ts';
@@ -4102,6 +4103,18 @@ export function createImapInbox(
         ? body
         : undefined;
     },
+    // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
+    // days before `now`, in milliseconds since the epoch; undefined unless the Inbox cache reaches
+    // back past that period and the last synchronization completed. A cache of fewer than its newest
+    // messages may still miss older ones, since a message leaving the Inbox lists none in its place.
+    listCount: (identity: string, now: number) =>
+      state.kind === 'ready' && state.status === 'current'
+        ? listCount(cacheOf(inboxFolder)?.messages ?? [], state.messages, {
+            identity,
+            now,
+            whole: false,
+          })
+        : undefined,
     savedBodies,
     // The latest saved Sent message to exactly this address, without asking the server; undefined
     // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.

@@ -645,20 +645,21 @@ const graphRefills = (
 const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 
 // How many of the Inbox's `messages` the list with Mailing List Identity `identity` sent in the
-// 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
-// that whole period: a current Gmail listing that reaches back past it or holds the whole Inbox,
-// and knows the list of every message in it.
-const listCount = (
-  document: MailboxDocument | undefined,
-  messages: readonly GmailMessage[],
-  { identity, now }: Readonly<{ identity: string; now: number }>,
+// 30 days before `now`, in milliseconds since the epoch; undefined unless `listed`, the Inbox
+// listing they come from, covers that whole period: it reaches back past it or, where `whole`, holds
+// the whole Inbox, and it knows the list of every message in it.
+export const listCount = (
+  listed: readonly Readonly<{ receivedAt: string }>[],
+  messages: readonly Readonly<{ receivedAt: string; list?: string }>[],
+  {
+    identity,
+    now,
+    whole,
+  }: Readonly<{ identity: string; now: number; whole: boolean }>,
 ) => {
   const since = now - listCountPeriod;
-  const listed = document?.messages ?? [];
   const covered =
-    document?.checkpoint.kind === 'current' &&
-    (listed.length < cacheLimit ||
-      listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
+    whole || listed.some(({ receivedAt }) => Date.parse(receivedAt) < since);
   const recent = messages.filter(({ receivedAt }) => {
     const at = Date.parse(receivedAt);
     return at >= since && at <= now;
@@ -4727,8 +4728,15 @@ export function createInboxStore(
     // days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
     // that period and is current: a synchronization under way or failed may have missed newer mail.
     listCount: (identity: string, now: number) =>
-      state.kind === 'ready' && state.sync === 'current'
-        ? listCount(shown?.document, state.messages, { identity, now })
+      state.kind === 'ready' &&
+      state.sync === 'current' &&
+      shown?.document?.checkpoint.kind === 'current'
+        ? listCount(shown.document.messages, state.messages, {
+            identity,
+            now,
+            // Fewer than its newest messages: the Gmail listing holds the whole Inbox.
+            whole: shown.document.messages.length < cacheLimit,
+          })
         : undefined,
     // An opened message's body and headers, which Reply, Reply All and Forward start from;
     // undefined until both are read.
