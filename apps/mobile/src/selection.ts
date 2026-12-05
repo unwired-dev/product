@@ -213,6 +213,10 @@ export function useInboxSelection<Item extends Listed>({
   const selection = useListSelection([...byKey.keys()], scope);
   const { made, setMade, reported } = useMade();
   useEndOnOpen(opened, selection);
+  // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
+  if (selection.selecting && !toolbar && !beside) {
+    selection.end();
+  }
   const chosen = [...byKey.values()].filter((item) =>
     selection.chosen.has(keyOf(item)),
   );

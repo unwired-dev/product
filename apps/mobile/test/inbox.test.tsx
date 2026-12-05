@@ -1034,33 +1034,46 @@ async function renderConnected(
         preview={false}>
         <InboxProvider mailboxes={mailboxes}>
           <CommandPaletteProvider>
-            <Mailboxes
-              view={view}
-              onView={setView}
-              onProfile={() => undefined}
-            />
-            <Inbox
-              onClose={() => {
-                setSelected(undefined);
-              }}
-              onSelect={setSelected}
-              onView={setView}
-              selected={selected}
-              view={view}
-              covered={covered}
-              {...(toolbar ? { bar: true, onCompose: () => undefined } : {})}
-            />
-            <MessageDetail
-              id={selected?.id}
-              mailbox={selected?.mailbox}
-              folder={selected?.folder}
-              onClose={() => {
-                setSelected(undefined);
-              }}
-            />
-            {/* The reading column's selection, which the app shows over the reader. */}
+            <View testID="list-column">
+              <Mailboxes
+                view={view}
+                onView={setView}
+                onProfile={() => undefined}
+              />
+              <Inbox
+                onClose={() => {
+                  setSelected(undefined);
+                }}
+                onSelect={setSelected}
+                onView={setView}
+                selected={selected}
+                view={view}
+                covered={covered}
+                {...(toolbar ? { bar: true, onCompose: () => undefined } : {})}
+              />
+            </View>
+            {/* The reading column, where the app shows the list's selection over the reader. */}
+            <View>
+              <MessageDetail
+                id={selected?.id}
+                mailbox={selected?.mailbox}
+                folder={selected?.folder}
+                onClose={() => {
+                  setSelected(undefined);
+                }}
+              />
+              {windowBar === undefined ? null : (
+                <SelectionPaneHost windowBar={windowBar} />
+              )}
+            </View>
+            {/* As in the app, the window's bar stands within the Inbox's providers. */}
             {windowBar === undefined ? null : (
-              <SelectionPaneHost windowBar={windowBar} />
+              <WindowBarHost
+                windowBar={windowBar}
+                readerWidth={500}
+                bottom={20}
+                keyboardLift={0}
+              />
             )}
           </CommandPaletteProvider>
         </InboxProvider>
@@ -1080,17 +1093,7 @@ async function renderConnected(
   }
   await render(
     <WindowBarContext value={windowBar}>
-      <View testID="list-column">
-        <Connected />
-      </View>
-      {windowBar === undefined ? null : (
-        <WindowBarHost
-          windowBar={windowBar}
-          readerWidth={500}
-          bottom={20}
-          keyboardLift={0}
-        />
-      )}
+      <Connected />
     </WindowBarContext>,
   );
   return {

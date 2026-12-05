@@ -52,10 +52,11 @@ const styles = StyleSheet.create({
   },
   title: { ...typography.ipadList.title2, textAlign: 'center' },
   senders: { ...typography.ipadList.body, textAlign: 'center' },
+  // At least the frames' 130 × 32pt, growing with a longer label or a larger text size.
   action: {
     marginTop: spacing.m * s,
-    width: 130 * s,
-    height: 32 * s,
+    minWidth: 130 * s,
+    minHeight: 32 * s,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6 * s,
@@ -63,7 +64,7 @@ const styles = StyleSheet.create({
     borderRadius: spacing.s * s,
     borderCurve: 'continuous',
   },
-  label: { ...typography.ipadList.body, flexShrink: 1 },
+  label: { ...typography.ipadList.body },
   hint: { ...typography.ipadList.subheadline, textAlign: 'center' },
   // Where the reader's toolbar stands, at the pane's trailing edge.
   toolbar: {
@@ -101,7 +102,15 @@ export function SelectionPaneHost({
 }: {
   readonly windowBar: ReturnType<typeof createWindowBar>;
 }) {
-  return useSyncExternalStore(windowBar.subscribe, windowBar.selection);
+  const pane = useSyncExternalStore(windowBar.subscribe, windowBar.selection);
+  // VoiceOver reads the pane alone, not the reader it covers.
+  return pane === null ? null : (
+    <View
+      accessibilityViewIsModal
+      style={StyleSheet.absoluteFill}>
+      {pane}
+    </View>
+  );
 }
 
 // The Bulk Selection frames' reading pane: the stack, how many messages and from whom, Mark as Read
@@ -114,10 +123,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
     <SafeAreaView
       edges={{ top: true }}
       testID="selection-pane"
-      style={[
-        StyleSheet.absoluteFill,
-        { backgroundColor: colors.surfaceContent },
-      ]}>
+      style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
       <View style={styles.fill}>
         <View style={styles.content}>
           <View style={[styles.stack, { backgroundColor: colors.fillQuiet }]}>
@@ -144,7 +150,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
               accessibilityRole="button"
               accessibilityState={{ disabled: !mark.enabled }}
               disabled={!mark.enabled}
-              hitSlop={(44 - styles.action.height) / 2}
+              hitSlop={(44 - styles.action.minHeight) / 2}
               onPress={() => {
                 onItem(mark.id);
               }}

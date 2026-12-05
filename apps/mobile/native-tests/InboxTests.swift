@@ -5570,7 +5570,6 @@ final class InboxTests: XCTestCase {
       XCUIDevice.shared.orientation = .portrait
       if app.state != .notRunning { app.terminate() }
     }
-    XCUIDevice.shared.orientation = .landscapeLeft
     app.launch()
     XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
     connectGmail(app)
@@ -5578,10 +5577,13 @@ final class InboxTests: XCTestCase {
     let ada = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Notes from Tuesday"))
       .firstMatch
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen = XCUIScreen.main
     let select = app.buttons["select-messages"]
     XCTAssertTrue(select.waitForExistence(timeout: 15))
     XCTAssertEqual(select.label, "Select")
-    attachScreen("iPad Inbox with Select", of: app, to: self)
+    attachScreen("iPad Inbox with Select", of: screen, to: self)
     select.tap()
     XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["select-all"].exists)
@@ -5594,12 +5596,12 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("2 of ", in: app).exists)
     XCTAssertTrue(rowan.isSelected)
     XCTAssertTrue(archive.isEnabled)
-    attachScreen("iPad Bulk Selection", of: app, to: self)
+    attachScreen("iPad Bulk Selection", of: screen, to: self)
     archive.tap()
     XCTAssertTrue(text("Archived 2 Messages", in: app).waitForExistence(timeout: 15))
     XCTAssertTrue(rowan.waitForNonExistence(timeout: 15))
     XCTAssertTrue(select.waitForExistence(timeout: 10))
-    attachScreen("iPad Bulk Undo", of: app, to: self)
+    attachScreen("iPad Bulk Undo", of: screen, to: self)
     app.buttons["Undo"].firstMatch.tap()
     XCTAssertTrue(rowan.waitForExistence(timeout: 15))
     XCTAssertTrue(ada.exists)
