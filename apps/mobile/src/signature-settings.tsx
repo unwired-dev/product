@@ -69,6 +69,13 @@ const sends = ({ provider, smtp }: MailboxConnection) =>
 const stored = (signature: SemanticDocument | undefined) =>
   JSON.stringify(signature ?? null);
 
+// Signatures saved but not yet stored, by Product Account and identity, with their unfinished
+// saves: an editor opened again, or left without an edit, shows the newest one.
+const pending = new Map<
+  string,
+  { saves: number; document: SemanticDocument }
+>();
+
 // One identity's signature editor: leaving it, or a format or link change, stores the signature
 // through Product Sync, and empty text clears it. A refused edit shows the stored signature again.
 // The body stays editable while registration work runs: a non-editable field gives up focus, so
@@ -85,7 +92,19 @@ function SignatureEditor({
   const { busy } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const linkEditor = useLinkEditor();
   const { setShown: showLinkEditor } = linkEditor;
-  const [document, setDocument] = useState(signature ?? emptyDocument);
+  // The Product Account the editor opened under: a replacement account can hold the same
+  // mailbox under the same connection, and must not receive this editor's signature.
+  const ownerOf = () => {
+    const { snapshot } = store.getSnapshot();
+    return snapshot.kind === 'signed-out'
+      ? undefined
+      : snapshot.productAccountId;
+  };
+  const owner = useRef(ownerOf());
+  const [document, setDocument] = useState(
+    () =>
+      pending.get(`${ownerOf()}/${id}`)?.document ?? signature ?? emptyDocument,
+  );
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [placed, setPlaced] = useState<typeof selection>();
   // Marks toggled at the caret for the next typed text.
@@ -94,8 +113,6 @@ function SignatureEditor({
   const documentNow = useRef(document);
   const selectionNow = useRef(selection);
   const focused = useRef(false);
-  // Saves this editor has made that have not finished.
-  const saving = useRef(0);
   const show = (next: SemanticDocument) => {
     documentNow.current = next;
     setDocument(next);
@@ -106,23 +123,14 @@ function SignatureEditor({
     const next = signature ?? emptyDocument;
     if (
       !focused.current &&
-      saving.current === 0 &&
+      !pending.has(`${owner.current}/${id}`) &&
       stored(next) !== stored(documentNow.current)
     ) {
       documentNow.current = next;
       setDocument(next);
       showLinkEditor(false);
     }
-  }, [signature, showLinkEditor]);
-  // The Product Account the editor opened under: a replacement account can hold the same
-  // mailbox under the same connection, and must not receive this editor's signature.
-  const ownerOf = () => {
-    const { snapshot } = store.getSnapshot();
-    return snapshot.kind === 'signed-out'
-      ? undefined
-      : snapshot.productAccountId;
-  };
-  const owner = useRef(ownerOf());
+  }, [id, signature, showLinkEditor]);
   const storedNow = () =>
     mailboxesOf(store.getSnapshot().snapshot).find(
       (mailbox) => mailbox.id === id,
@@ -130,10 +138,14 @@ function SignatureEditor({
   // The document when editing began, or the last one stored or shown as stored. Leaving without
   // an edit stores nothing, so a signature another device stored meanwhile is kept and shows here.
   const editing = useRef(document);
-  // Shows the stored signature in place of different text. A Link Editor open on the replaced
-  // text would apply to other characters, so it closes, as when another device stores one.
+  // Shows the stored signature, or the newest one still being saved, in place of different text. A
+  // Link Editor open on the replaced text would apply to other characters, so it closes, as when
+  // another device stores one.
   const restore = () => {
-    const next = storedNow() ?? emptyDocument;
+    const next =
+      pending.get(`${owner.current}/${id}`)?.document ??
+      storedNow() ??
+      emptyDocument;
     editing.current = next;
     if (stored(next) !== stored(documentNow.current)) {
       show(next);
@@ -146,9 +158,16 @@ function SignatureEditor({
     if (ownerOf() !== owner.current) {
       return;
     }
-    saving.current += 1;
+    const key = `${owner.current}/${id}`;
+    const saving = pending.get(key) ?? { saves: 0, document: next };
+    saving.saves += 1;
+    saving.document = next;
+    pending.set(key, saving);
     await store.chooseSignature(id, chosen);
-    saving.current -= 1;
+    saving.saves -= 1;
+    if (saving.saves === 0) {
+      pending.delete(key);
+    }
     // A refused save, or one that stored nothing, as when authentication is cancelled. Text typed
     // since the save stays, and leaving stores it.
     if (

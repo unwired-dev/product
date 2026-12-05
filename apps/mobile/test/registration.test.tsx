@@ -4959,12 +4959,11 @@ describe('product registration', () => {
     await enter('Pat Example');
     const later = Promise.withResolvers<undefined>();
     const choose = store.chooseSignature.bind(store);
-    jest
-      .spyOn(store, 'chooseSignature')
-      .mockImplementationOnce(async (...save) => {
-        await later.promise;
-        return choose(...save);
-      });
+    // Later saves reach the store in order once released.
+    jest.spyOn(store, 'chooseSignature').mockImplementation(async (...save) => {
+      await later.promise;
+      return choose(...save);
+    });
     await enter('Pat Example Ltd');
     await act(async () => {
       earlier.resolve(undefined);
@@ -4973,11 +4972,21 @@ describe('product registration', () => {
       expect(row()).toHaveAccessibilityValue({ text: 'Pat Example' });
     });
     expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    // Leaving without an edit, or opening the editor again, keeps showing that text.
+    await fireEvent(editor(), 'focus');
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await fireEvent.press(row('other@example.invalid'));
+    await fireEvent.press(row());
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await enter('Pat Example Ltd USA');
     await act(async () => {
       later.resolve(undefined);
     });
     await waitFor(() => {
-      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd' });
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd USA' });
     });
   });
 
