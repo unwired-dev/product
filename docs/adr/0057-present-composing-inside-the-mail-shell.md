@@ -22,7 +22,7 @@ still takes the composer over the whole window, and the Mac's bottom overlay at
 describes this placement, which the iPad app has.
 
 Following that decision, #3540 moved the card to 30 points below the status bar
-and 36 points above the bottom edge or keyboard, where the approved #2071
+and 36 points above the bottom edge or docked keyboard, where the approved #2071
 frames draw it.
 
 ## Compact sheet amendment, 2026-11-13
