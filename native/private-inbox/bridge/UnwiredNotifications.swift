@@ -91,7 +91,8 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
     if response.notification.request.identifier.hasPrefix("send-reminder.") {
       guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
       #if os(macOS)
-        await NotificationTaps.shared.whenUnhidden { NotificationTaps.shared.show() }
+        // The Inbox comes forward before the Draft opens over it.
+        await NotificationTaps.shared.showUnhidden()
       #endif
       guard let account = info["account"] as? String, !account.isEmpty,
         let draft = info["draft"] as? String, !draft.isEmpty
@@ -250,6 +251,15 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
       guard NSApp.isHidden else { return then() }
       unhiding.append(then)
       NSApp.unhideWithoutActivation()
+    }
+
+    func showUnhidden() async {
+      await withCheckedContinuation { shown in
+        whenUnhidden {
+          self.show()
+          shown.resume()
+        }
+      }
     }
 
     // Brings the key window's reader, or another one, forward, or opens an Inbox window when none is
