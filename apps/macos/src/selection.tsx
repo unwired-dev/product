@@ -517,9 +517,10 @@ export function useInboxSelection({
   );
   const { made, reported, setMade } = useSelectionMade(mailboxes);
   const pinMessages = usePinMessages(pinAnchor);
-  // Whether the Pin or Unpin being written unpins; until it settles the pane keeps its label and
-  // another press does nothing.
-  const [pinning, setPinning] = useState<boolean>();
+  // The Pin or Unpin being written, and whether it unpins; until it settles the pane keeps its label
+  // and another press does nothing, while its selection stands.
+  const [pinning, setPinning] =
+    useState<Readonly<{ request: object; unpins: boolean }>>();
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
     return item === undefined ? [] : [item];
@@ -552,12 +553,14 @@ export function useInboxSelection({
   // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
   // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
   // offer Pin.
+  const pending =
+    pinning?.request === selection.state?.request ? pinning : undefined;
   const pin = async () => {
-    if (pinning !== undefined) {
+    if (pending !== undefined) {
       return;
     }
-    setPinning(allPinned);
     const request = selection.request();
+    setPinning({ request, unpins: allPinned });
     const refused = await pinMessages(
       chosen
         .filter(
@@ -566,7 +569,9 @@ export function useInboxSelection({
         .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
       allPinned,
     ).finally(() => {
-      setPinning(undefined);
+      setPinning((current) =>
+        current?.request === request ? undefined : current,
+      );
     });
     selection.narrow(
       request,
@@ -621,7 +626,7 @@ export function useInboxSelection({
           offers={
             offerable.length === chosen.length ? selectionOffers(offerable) : []
           }
-          pinned={pinning ?? allPinned}
+          pinned={pending?.unpins ?? allPinned}
           onChange={change}
           onPin={() => {
             void pin();

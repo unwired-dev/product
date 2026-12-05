@@ -76,6 +76,8 @@ function useListSelection(keys: readonly string[], scope: string) {
         return { scope, chosen: next };
       });
     },
+    // The latest Pin or Unpin of the selection, while the person has not changed it since.
+    requested: state?.request,
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
     request: () => {
       const request = {};
@@ -255,9 +257,10 @@ export function useInboxSelection<Item extends Listed>({
   const selection = useListSelection([...byKey.keys()], scope);
   const { made, setMade, reported } = useMade();
   const pinMessages = usePinMessages();
-  // Whether the Pin or Unpin being written unpins; until it settles the pane keeps its label and
-  // another press does nothing.
-  const [pinning, setPinning] = useState<boolean>();
+  // The Pin or Unpin being written, and whether it unpins; until it settles the pane keeps its label
+  // and another press does nothing, while its selection stands.
+  const [pinning, setPinning] =
+    useState<Readonly<{ request: object; unpins: boolean }>>();
   useEndOnOpen(opened, selection);
   // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
   if (selection.selecting && !toolbar && !beside) {
@@ -293,13 +296,15 @@ export function useInboxSelection<Item extends Listed>({
   // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
   // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
   // offer Pin.
-  const unpins = pinning ?? allPinned;
+  const pending =
+    pinning?.request === selection.requested ? pinning : undefined;
+  const unpins = pending?.unpins ?? allPinned;
   const pin = async () => {
-    if (pinning !== undefined) {
+    if (pending !== undefined) {
       return;
     }
-    setPinning(allPinned);
     const request = selection.request();
+    setPinning({ request, unpins: allPinned });
     const refused = await pinMessages(
       chosen
         .filter(
@@ -308,7 +313,9 @@ export function useInboxSelection<Item extends Listed>({
         .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
       allPinned,
     ).finally(() => {
-      setPinning(undefined);
+      setPinning((current) =>
+        current?.request === request ? undefined : current,
+      );
     });
     selection.narrow(
       request,
