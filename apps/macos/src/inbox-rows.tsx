@@ -258,7 +258,8 @@ function SelectingRow({
         }}>
         <SFSymbol
           name={checked ? 'checkmark.circle.fill' : 'circle'}
-          size={18}
+          size={15}
+          style={styles.selectCircle}
           color={checked ? colors.accentFill : colors.textSecondary}
         />
       </Pressable>

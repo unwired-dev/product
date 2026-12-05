@@ -55,6 +55,8 @@ export const styles = StyleSheet.create({
   // as the Bulk Selection frame draws it; date dividers keep the rows' leading edge.
   selecting: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   selectingRow: { flex: 1 },
+  // The frame's 15pt circle in its 18pt slot.
+  selectCircle: { width: 18, height: 18 },
   selectingDivider: { paddingLeft: 24 },
   separator: {
     position: 'absolute',

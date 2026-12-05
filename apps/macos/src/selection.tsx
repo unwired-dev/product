@@ -123,7 +123,9 @@ function SelectButton({
       style={[
         styles.selectButton,
         {
-          backgroundColor: done ? colors.accentFill : 'transparent',
+          // Glass casts the small shadow GlassGroup gives toolbar glass.
+          backgroundColor: done ? colors.accentFill : colors.surfaceContent,
+          boxShadow: done ? undefined : colors.smallGlassShadow,
           borderColor: ring.border,
         },
       ]}>
