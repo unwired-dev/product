@@ -4354,13 +4354,18 @@ final class InboxTests: XCTestCase {
       // Fixed where the body first shows, so the drag stays in the reply as the body scrolls away.
       let start = app.coordinate(withNormalizedOffset: .zero)
         .withOffset(CGVector(dx: body.frame.midX, dy: body.frame.midY))
-      for _ in 0..<6 where !(subject.isHittable && to.isHittable) {
+      // At this size the reply cannot show both at once: each comes into reach as the fields pass.
+      var subjectReached = subject.isHittable
+      var toReached = to.isHittable
+      for _ in 0..<6 where !(subjectReached && toReached) {
         start.press(
           forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -200)),
           withVelocity: .slow, thenHoldForDuration: 0.3)
+        subjectReached = subjectReached || subject.isHittable
+        toReached = toReached || to.isHittable
       }
-      XCTAssertTrue(subject.isHittable)
-      XCTAssertTrue(to.isHittable)
+      XCTAssertTrue(subjectReached)
+      XCTAssertTrue(toReached)
     }
     try audit(app, "Composer at the largest text size", for: [.textClipped, .dynamicType])
     // The fields beneath the body scroll into view, with Cc/Bcc beside the recipients.
