@@ -3553,6 +3553,8 @@ describe('composing Drafts', () => {
       await press('Quote, >');
       expect(lines()).toStrictEqual(['Hi', '']);
       expect(menu()).toBeNull();
+      // Clearing the body would keep the Quote it ends at the start of, so join it into Hi first.
+      await type('Hi');
       await type('');
       await type('-');
       await type('- ');
