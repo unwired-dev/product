@@ -708,6 +708,106 @@ const followMoves = (receipts: readonly ImapRelocation[]) => {
   return [...ordered];
 };
 
+// The moves one connection's Inboxes in this process share, so a later move another Inbox made
+// is handed to `relocated` only after the earlier move of its message. `relocated` is called once
+// the server moved message `from`, Undo's moves included, with the ID it has now, or undefined
+// when the server did not say its new UID; it resolves whether it kept that. One it did not keep
+// is called again, in order, after an Inbox next opens, also after relaunch.
+export const createImapReceipts = (
+  relocated?: (from: string, to: string | undefined) => Promise<boolean>,
+) => {
+  // Applied moves `relocated` has not kept yet, oldest first.
+  let held: readonly ImapRelocation[] = [];
+  // Moves still waiting for the server's answer, which may come before the held ones.
+  let answering = 0;
+  // Set once the moves' owner left, after which none is kept.
+  let retired = false;
+  let handing = false;
+  // A request that arrived while handing, which runs once it ends.
+  let requested = false;
+  // A rejection keeps the move for the next handing.
+  const kept = async (
+    keeps: NonNullable<typeof relocated>,
+    { from, to }: ImapRelocation,
+  ) => {
+    try {
+      return await keeps(from, to);
+    } catch {
+      return false;
+    }
+  };
+  // Hands each held move to `relocated` in order, until one it does not keep or while a move
+  // waits for its answer. The last Inbox's leaving empties `held`.
+  const handHeld = async (
+    keeps: NonNullable<typeof relocated>,
+  ): Promise<void> => {
+    const [head] = held;
+    if (head !== undefined && answering === 0 && (await kept(keeps, head))) {
+      held = held.filter(({ from }) => from !== head.from);
+      return handHeld(keeps);
+    }
+  };
+  const hand = async () => {
+    if (relocated === undefined) {
+      return;
+    }
+    if (handing) {
+      requested = true;
+      return;
+    }
+    handing = true;
+    try {
+      do {
+        requested = false;
+        await handHeld(relocated);
+      } while (requested);
+    } finally {
+      handing = false;
+    }
+  };
+  return {
+    follows: relocated !== undefined,
+    // Saved with each commit, so a move answered while storage is locked still counts.
+    held: () => held,
+    // A move the server applied, after the move that brought its message there, also one answered
+    // after its Inbox closed.
+    add: (relocation: ImapRelocation) => {
+      if (!retired) {
+        held = followMoves([...held, relocation]);
+      }
+    },
+    // Keeps the moves an opened cache saved, in their order, then the others; returns those
+    // others, which the cache does not hold yet.
+    restore: (saved: readonly ImapRelocation[]) => {
+      const known = new Set(saved.map(({ from }) => from));
+      const unsaved = held.filter(({ from }) => !known.has(from));
+      held = followMoves([...saved, ...unsaved]);
+      return unsaved;
+    },
+    hand: () => {
+      void hand();
+    },
+    // Runs a move, handing nothing until its answer says where it left its message.
+    answer: <A, E, R>(move: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          answering += 1;
+        }),
+        () => move,
+        () =>
+          Effect.sync(() => {
+            answering -= 1;
+            void hand();
+          }),
+      ),
+    retire: () => {
+      retired = true;
+      held = [];
+    },
+  } as const;
+};
+type ImapReceipts = ReturnType<typeof createImapReceipts>;
+
 // The ID a move the server mapped to a new UID gave the message, Undo's included.
 const movedId = ({ action }: ImapPending, answer: Answer) =>
   answer.outcome === 'moved' &&
@@ -909,6 +1009,7 @@ export function createImapInbox(
     connection = '',
     chosen: initiallyChosen,
     relocated,
+    receipts: given,
   }: Readonly<{
     // Called after native code purged this device because another device removed it.
     removed?: (() => void) | undefined;
@@ -924,14 +1025,16 @@ export function createImapInbox(
     connection?: string;
     // The Spam and Trash folders the person chose for this connection.
     chosen?: ChosenFolders | undefined;
-    // Called once the server moved message `from`, Undo's moves included, with the ID it has now,
-    // or undefined when the server did not say its new UID; resolves whether it kept that. One it
-    // did not keep is called again, in order, after the Inbox next opens, also after relaunch.
+    // See createImapReceipts; an Inbox given `receipts` follows moves with theirs.
     relocated?:
       | ((from: string, to: string | undefined) => Promise<boolean>)
       | undefined;
+    // Shared by the connection's Inboxes in this process, which retires them once its owner
+    // leaves; otherwise the Inbox's own, retired when it is forgotten.
+    receipts?: ImapReceipts;
   }> = {},
 ) {
+  const receipts = given ?? createImapReceipts(relocated);
   const semaphore = Semaphore.makeUnsafe(1);
   const foreground = foregroundPermit(semaphore);
   const speculativeLane = Semaphore.makeUnsafe(1);
@@ -992,37 +1095,6 @@ export function createImapInbox(
   let document: ImapDocument | undefined = undefined;
   let forgotten = false;
   let lifetime = 0;
-  // Applied moves `relocated` has not kept yet, oldest first. Each commit saves them, and they
-  // outlive closed access, so a move answered while storage is locked still counts.
-  let relocations: readonly ImapRelocation[] = [];
-  let relocating = false;
-  // A request that arrived while `relocated` was still answering, which runs once it has.
-  let requested = false;
-  // Hands each relocation to `relocated` in order, until one it does not keep.
-  const handRelocations = async () => {
-    if (relocated === undefined) {
-      return;
-    }
-    if (relocating) {
-      requested = true;
-      return;
-    }
-    relocating = true;
-    try {
-      do {
-        requested = false;
-        let [head] = relocations;
-        // Forgetting the Inbox empties `relocations`.
-        while (head !== undefined && (await relocated(head.from, head.to))) {
-          const kept = head;
-          relocations = relocations.filter(({ from }) => from !== kept.from);
-          [head] = relocations;
-        }
-      } while (requested);
-    } finally {
-      relocating = false;
-    }
-  };
   const closedFolder = { kind: 'failed' } as const;
   // Folder snapshots read before any view is recorded stay the same object across reads, as
   // React's external stores require; a cached listing keeps its view while its messages do.
@@ -1532,7 +1604,9 @@ export function createImapInbox(
     }
     const { relocations: _saved, ...rest } = next;
     const text = yield* encodeDocument(
-      relocations.length === 0 ? rest : { ...rest, relocations },
+      receipts.held().length === 0
+        ? rest
+        : { ...rest, relocations: receipts.held() },
     ).pipe(Effect.mapError(malformed));
     const reply = yield* decodeCommit(
       yield* call(() =>
@@ -1556,10 +1630,7 @@ export function createImapInbox(
       if (forgotten) {
         return;
       }
-      const saved = stored.relocations ?? [];
-      const known = new Set(saved.map(({ from }) => from));
-      const unsaved = relocations.filter(({ from }) => !known.has(from));
-      relocations = followMoves([...saved, ...unsaved]);
+      const unsaved = receipts.restore(stored.relocations ?? []);
       if (unsaved.length > 0) {
         // Another window's commit reopens the cache to save them again; another failure leaves
         // them to the next commit.
@@ -1570,7 +1641,7 @@ export function createImapInbox(
           ),
         );
       }
-      void handRelocations();
+      receipts.hand();
     });
   }
 
@@ -2280,13 +2351,13 @@ export function createImapInbox(
 
   // Tells `relocated` where a move the server applied left its message.
   const reportMoved = (change: ImapPending, answer: Answer) => {
-    if (relocated !== undefined && deliveredTo(change, answer) !== undefined) {
+    if (receipts.follows && deliveredTo(change, answer) !== undefined) {
       const to = movedId(change, answer);
-      relocations = [
-        ...relocations,
-        { from: change.message.id, ...(to === undefined ? {} : { to }) },
-      ];
-      void handRelocations();
+      receipts.add({
+        from: change.message.id,
+        ...(to === undefined ? {} : { to }),
+      });
+      receipts.hand();
     }
   };
 
@@ -2320,12 +2391,7 @@ export function createImapInbox(
     rest: readonly ImapPending[],
     answer: Answer,
   ) {
-    if (forgotten) {
-      return undefined;
-    }
-    // The server moved the message even when access closed meanwhile or saving that fails.
-    reportMoved(head, answer);
-    if (document === undefined) {
+    if (forgotten || document === undefined) {
       return undefined;
     }
     if (answer.outcome === 'copied') {
@@ -2373,12 +2439,22 @@ export function createImapInbox(
       return undefined;
     }
     const remapped = roleChanged(head, roleFolders(document?.folders ?? []));
-    const answer = remapped
-      ? ({
-          outcome: 'refused',
-          failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
-        } as const)
-      : yield* send(scope, head, rest);
+    const answered = Effect.gen(function* () {
+      const answer = remapped
+        ? ({
+            outcome: 'refused',
+            failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
+          } as const)
+        : yield* send(scope, head, rest);
+      // The server moved the message even when the Inbox closed meanwhile or saving that fails.
+      reportMoved(head, answer);
+      return answer;
+    });
+    // No Inbox of the connection hands a receipt until this move's answer says where it left its
+    // message.
+    const answer = yield* moves(head.action)
+      ? receipts.answer(answered)
+      : answered;
     return yield* acceptAnswer(head, rest, answer);
   });
 
@@ -4127,6 +4203,9 @@ export function createImapInbox(
     },
     // Forgets the mail held in memory when the connection or its account leaves the Inbox.
     forget: () => {
+      if (given === undefined) {
+        receipts.retire();
+      }
       forgotten = true;
       attachments.discard();
       remoteContent.releaseAll();
@@ -4149,7 +4228,6 @@ export function createImapInbox(
       noticed = undefined;
       originalIds = new Map();
       restoring.clear();
-      relocations = [];
       shared.images.delete(imageOwner);
       shared.waiting.delete(imageOwner);
       state = { kind: 'loading' };
