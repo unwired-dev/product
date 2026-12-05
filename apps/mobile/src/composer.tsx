@@ -457,7 +457,6 @@ const styles = StyleSheet.create({
     ...textStyles.body,
     minHeight: 160,
     paddingHorizontal: inset,
-    paddingTop: spacing.m,
     paddingBottom: spacing.m,
   },
   // The #850 frames draw the signature right after the body's last line, so the body keeps no
