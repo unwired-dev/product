@@ -272,6 +272,48 @@ describe('opening a tapped New Mail Notification', () => {
       expect.any(String),
     );
   });
+
+  it('opens a tapped Outbox notification’s Profile while its Product Account still has it', async () => {
+    expect.hasAssertions();
+    const { native, send } = tapQueue();
+    let snapshot = connected([{ id: 'work' }]);
+    const leave = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    const outboxes: unknown[] = [];
+    const delivered = Promise.withResolvers<() => boolean>();
+    const stop = followOpenedNotifications(native, 'window', {
+      snapshot: () => snapshot,
+      leave,
+      open: () => {
+        throw new Error('An Outbox tap opens no message');
+      },
+      openOutbox: (profile, current) => {
+        outboxes.push(profile);
+        delivered.resolve(current);
+      },
+    });
+    const tap = {
+      account: 'account',
+      action: 'open-outbox',
+      profile: defaultProfile,
+    };
+    // Another Product Account's tap and an unknown Profile's open nothing, and a composer that
+    // stays keeps the window as it is.
+    send({ ...tap, account: 'other' });
+    send({ ...tap, profile: 'gone' });
+    send(tap);
+    send(tap);
+    const current = await delivered.promise;
+    stop();
+
+    expect(outboxes).toStrictEqual([defaultProfile]);
+    expect(leave).toHaveBeenCalledTimes(2);
+    expect(current()).toBe(true);
+    snapshot = connected([{ id: 'work' }], 'other');
+    expect(current()).toBe(false);
+  });
 });
 
 const unused = () => Promise.reject(new Error('Not used here'));

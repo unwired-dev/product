@@ -204,8 +204,13 @@ it.
   Settings and the Command Palette, leaves an open composer and opens the
   sending Mail Profile's Outbox, switching the window to that Profile; once
   another Product Account signs in or the Profile is gone it opens nothing
-  ([#3502](https://github.com/unwired-dev/product/issues/3502)). The Mac
-  notification is not built yet.
+  ([#3502](https://github.com/unwired-dev/product/issues/3502)). The Mac posts
+  the same notification while it is not the active application, and one
+  arriving once it is active again stays silent. Clicking it brings an Inbox
+  window forward, or opens one, which lets an open composer leave and then
+  shows the sending Mail Profile's Outbox, switching that window to the Profile;
+  for another Product Account or a Profile that is gone it opens nothing
+  ([#3550](https://github.com/unwired-dev/product/issues/3550)).
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show
   it. It hears them whichever list the window shows. In the composer, a refused Send, a Draft that could not be saved on Close or Discard, and the

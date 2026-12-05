@@ -20,7 +20,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { useCommandRegistry } from './command-palette.tsx';
 import { ContextMenu, SFSymbol } from './design.tsx';
-import { ipad, styles } from './inbox-styles.ts';
+import { ipad, selectionGutter, styles } from './inbox-styles.ts';
 import { useListDensity } from './list-density.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { useProfile } from './mailbox.tsx';
@@ -78,6 +78,7 @@ export function MessageRow({
   query,
   reader,
   checked,
+  joined,
 }: {
   readonly message: Message | GmailMessage | ImapMessage;
   // Shown when the Inbox holds more than one mailbox.
@@ -99,13 +100,17 @@ export function MessageRow({
   // The reader's command target while this message is open in it; only then does the row follow
   // the commands the reader offers.
   readonly reader?: CommandTarget | undefined;
-  // While messages are selected on iPhone, whether this one is: the row shows its selection circle,
-  // a tap selects or deselects it, and a selected row takes the quiet fill (#3528).
+  // While messages are selected, whether this one is: the row shows its selection circle, a tap
+  // selects or deselects it, and a selected row takes the quiet fill on iPhone and the pressed fill
+  // on iPad (#3528, #3547).
   readonly checked?: boolean | undefined;
+  // Whether the row below, under the same date, is selected too: iPad draws the seam between
+  // selected rows.
+  readonly joined?: boolean | undefined;
 }) {
   const selecting = checked !== undefined;
   const unread = [styles.unread, selecting && styles.unreadSelecting];
-  const separated = !(selected || checked === true || beforeDivider);
+  const edge = edgeStyle(selected || checked === true || beforeDivider, joined);
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
@@ -159,6 +164,7 @@ export function MessageRow({
         onAccessibilityAction={({ nativeEvent }) => {
           actions.find(({ name }) => name === nativeEvent.actionName)?.run();
         }}
+        hitSlop={selectingSlop(selecting)}
         onPress={onSelect}
         style={({ pressed }) => [
           styles.row,
@@ -251,23 +257,22 @@ export function MessageRow({
                 style={[
                   unread,
                   {
-                    backgroundColor: pressed
-                      ? colors.accentInk
-                      : colors.accentUnread,
+                    // A selected iPad row has the pressed fill, so its dot takes the pressed ink.
+                    backgroundColor:
+                      pressed || (ipad && checked === true)
+                        ? colors.accentInk
+                        : colors.accentUnread,
                   },
                   selected && { backgroundColor: colors.accentOnFill },
                 ]}
               />
             ) : null}
-            {separated ? (
+            {edge === undefined ? null : (
               <View
                 testID="row-separator"
-                style={[
-                  styles.separator,
-                  { backgroundColor: colors.separator },
-                ]}
+                style={[edge, { backgroundColor: colors.separator }]}
               />
-            ) : null}
+            )}
           </>
         )}
       </Pressable>
@@ -275,8 +280,22 @@ export function MessageRow({
   );
 }
 
-// While selecting, the row leaves room for its circle, and a selected row takes the quiet fill with
-// its edge against it, in place of the separator beneath, as the Select Messages frames draw it.
+// iPad's selection circle stands in the gutter before the row, and a tap there selects it.
+function selectingSlop(selecting: boolean) {
+  return ipad && selecting ? { left: selectionGutter } : undefined;
+}
+
+// The inset separator beneath a row, unless hidden. On iPad, a selected row joined to the selected
+// row below draws the seam instead, as one strip over its fill, even where the separator is hidden.
+function edgeStyle(hideInsetSeparator: boolean, joined: boolean | undefined) {
+  if (ipad && joined === true) {
+    return styles.seam;
+  }
+  return hideInsetSeparator ? undefined : styles.separator;
+}
+
+// While selecting, the row leaves room for its circle, and a selected row takes its fill, with
+// iPhone's edge in place of the separator beneath.
 function selectingStyle(
   checked: boolean | undefined,
   colors: ReturnType<typeof usePalette>,
@@ -289,7 +308,8 @@ function selectingStyle(
     checked && [
       styles.rowChecked,
       {
-        backgroundColor: colors.fillQuiet,
+        // iPad's Bulk Selection frames fill a selected row as a pressed one.
+        backgroundColor: ipad ? colors.accentSelectionSubtle : colors.fillQuiet,
         borderBottomColor: colors.separator,
       },
     ],
@@ -327,9 +347,12 @@ function useMessageTime(receivedAt: string, now: number) {
 export function DateDivider({
   receivedAt,
   now,
+  selecting,
 }: {
   readonly receivedAt: string;
   readonly now: number;
+  // While selecting, iPad's rule stands clear of the circles' gutter, as the rows do.
+  readonly selecting?: boolean | undefined;
 }) {
   const { t } = useLocalization();
   const formats = useMessageDateFormats();
@@ -342,7 +365,7 @@ export function DateDivider({
       accessible
       accessibilityRole="header"
       accessibilityLabel={label}
-      style={styles.divider}>
+      style={[styles.divider, selecting === true && styles.dividerSelecting]}>
       <View
         style={[styles.dividerLine, { backgroundColor: colors.separator }]}
       />

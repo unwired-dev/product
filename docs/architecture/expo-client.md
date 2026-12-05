@@ -113,6 +113,16 @@ sets `paddingBottom` to zero for disabled padding behavior, without remounting t
 editor or changing the other behaviors. Native iPad transition qualification of
 this patch remains deferred.
 
+The library's iOS observer reports keyboard progress as the keyboard's position
+divided by its height. A keyboard reported with no height, or a height near zero,
+made that progress infinite, NaN or huge, and the padding behavior multiplies it
+by the keyboard's height above the view: during software keyboard transitions the
+expanded iPad composer's padding grew to about 10¹² pt and its body left the
+layout (#2885). The pinned patch reports no progress for a keyboard without height
+and limits progress to 0–1. The iPad `testExpandedComposerKeyboard` journey covers
+it. Version 1.22.8 fixes only the zero-height `keyboardWillShow` event, so remove
+this part of the patch only when an upgrade also bounds the other progress events.
+
 ## Native E2E in CI
 
 The original 15-minute limit interrupted a hosted run after iPhone passed but
