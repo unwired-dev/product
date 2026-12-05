@@ -1247,12 +1247,14 @@ describe('the Tiptap evaluation composer', () => {
       await report({ selection: { start: 0, end: 0 } });
       expect(menu()).toBeNull();
 
-      // A hardware keyboard's Down then Return chooses: the query becomes the greeting, an empty
-      // paragraph and the caret, as one replacement of the reported revision, and the person joins
-      // To once the page reports that edit.
+      // A hardware keyboard's Down and Up move the highlight, and Return chooses: the query becomes
+      // the greeting, an empty paragraph and the caret, as one replacement of the reported
+      // revision, and the person joins To once the page reports that edit.
       await clear();
       await typeEach('', '@an');
       await key('ArrowDown');
+      await key('ArrowDown');
+      await key('ArrowUp');
       expect(row('Ana Kovač, ana@example.invalid')).toHaveProp(
         'accessibilityState',
         expect.objectContaining({ selected: true }),
@@ -1335,10 +1337,11 @@ describe('the Tiptap evaluation composer', () => {
       expect(anders()).toBeNull();
       expect(to()).toBeOnTheScreen();
 
-      // Choosing a person already on the Draft keeps their role and adds nobody.
+      // Tab chooses too; choosing a person already on the Draft keeps their role and adds nobody.
       await typeEach('', 'Hi @an');
       const present = revision();
-      await press('Ana Kovač, ana@example.invalid, in To');
+      await key('ArrowDown');
+      await key('Tab');
       await report({
         document: [paragraph('Hi Ana')],
         selection: { start: 6, end: 6 },
@@ -1359,6 +1362,88 @@ describe('the Tiptap evaluation composer', () => {
       appleContacts.granted = false;
       appleContacts.contacts = [];
     }
+  });
+
+  it('inserts no template while a recipient choice waits, and a template’s @ opens no suggestions', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    const templates = templateStore();
+    await templates.save(defaultProfile, {
+      id: 'at',
+      name: 'At',
+      subject: 'Hello',
+      body: [{ kind: 'paragraph', spans: [{ text: '@' }] }],
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        gmail={gmail}
+        mailTemplates={templates}
+      />,
+    );
+    await press('New Message');
+    const { report, revision } = simulatedPage();
+    const paragraph = (text: string) => ({
+      kind: 'paragraph' as const,
+      spans: [{ text }].filter((span) => span.text !== ''),
+    });
+    const caret = { top: 30, bottom: 52, left: 20 };
+    const typed = async (text: string) => {
+      await report({
+        document: [paragraph(text)],
+        selection: { start: text.length, end: text.length },
+        caret,
+      });
+    };
+    const menu = () => screen.queryByLabelText('Recipient suggestions');
+    await typed('');
+    await waitFor(() => {
+      expect(templateGroups()?.[0]?.at(-1)).toStrictEqual([
+        'At',
+        'Subject: Hello',
+        false,
+      ]);
+    });
+
+    // A template chosen while a recipient choice waits for the page's report is not sent, so that
+    // report fills no Subject.
+    await typed('@');
+    await typed('@a');
+    await press('Ana Kovač, ana@example.invalid');
+    const chosen = revision();
+    const pending = lastCommand();
+    await chooseTemplateItem('At');
+    expect(lastCommand()).toBe(pending);
+    await report({
+      document: [paragraph('Hi Ana,'), paragraph(''), paragraph('')],
+      selection: { start: 9, end: 9 },
+      replaced: chosen,
+    });
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+
+    // A template's @ is not typed, so its insertion opens no Recipient Suggestions.
+    await typed('');
+    const inserted = revision();
+    await chooseTemplateItem('At');
+    expect(lastCommand()).toBe(
+      commandScript({
+        type: 'replace',
+        revision: inserted,
+        document: [paragraph('@')],
+        selection: { start: 1, end: 1 },
+      }),
+    );
+    await report({
+      document: [paragraph('@')],
+      selection: { start: 1, end: 1 },
+      caret,
+      replaced: inserted,
+    });
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Hello');
+    expect(menu()).toBeNull();
   });
 
   it.each([

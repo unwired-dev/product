@@ -248,6 +248,7 @@ function usePageMenus(
     paused,
     pausedNow: busy,
   });
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats these menus.
   const ready = page !== undefined;
   // No Matches takes Escape alone, so Return and Tab still edit.
   let handed: boolean | 'escape' =
@@ -309,6 +310,7 @@ function usePageMenus(
       recipients.typed(next.body, next.selection, inserted);
     },
   };
+  // fallow-ignore-end code-duplication
 }
 
 // Where the page's text starts on iPad.
@@ -720,6 +722,7 @@ function EvaluationEditor({
     forget();
     setStopped(true);
   };
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this replacement guard.
   // Whether a replacement waits for the page's next body report, which names only its base
   // revision.
   const replacing = useRef(false);
@@ -729,6 +732,7 @@ function EvaluationEditor({
       view.current?.injectJavaScript(commandScript(command));
     }
   }, []);
+  // fallow-ignore-end code-duplication
   // An edit in this editor only; the store learns of it on Save Draft or Send. The body a frozen
   // report carries, even one that arrives late, leaves a failed finish's notice in place.
   // fallow-ignore-next-line complexity -- The lifecycle and composer suites cover each branch.
@@ -946,6 +950,7 @@ function EvaluationEditor({
     connection: draft.connection,
     getDraft,
     onInsert: (template) => {
+      // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this insertion.
       const reported = pageNow.current;
       if (
         !mounted.current ||
@@ -953,8 +958,8 @@ function EvaluationEditor({
         reported === undefined ||
         reported.table === true ||
         reported.revision !== bodyRevision.current ||
-        // Another insertion waits for the page's report, which names only its base revision.
-        templateSubject.current !== undefined
+        // The page's report could not tell this insertion from another replacement.
+        replacing.current
       ) {
         return;
       }
@@ -980,6 +985,7 @@ function EvaluationEditor({
         }),
         selection: applied.edit.selection ?? reported.selection,
       });
+      // fallow-ignore-end code-duplication
     },
   });
   const afterTemplate = (replaced: number | undefined) => {
@@ -1077,6 +1083,7 @@ function EvaluationEditor({
       slashMenu.move(key, textOf(authored.current.body), reported.selection);
     }
   };
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats these recipient choices.
   // A choice of Recipient Suggestions whose replacement waits for the page's report, and the
   // revision it was made from.
   const recipientNext =
@@ -1188,21 +1195,23 @@ function EvaluationEditor({
       }
     }
   };
-  // The menus read the page's edit report as typing; a recipient choice is not, even when it
-  // inserts a / or @.
+  // The menus read the page's edit report as typing; a template's insertion or a recipient
+  // choice is not, even when it inserts a / or @.
   const reportedEdit = (
     replaced: number | undefined,
     ...[previous, next]: Parameters<typeof menus.reported>
   ) => {
     if (
       replaced !== undefined &&
-      recipientNext.current?.revision === replaced
+      (templateSubject.current?.revision === replaced ||
+        recipientNext.current?.revision === replaced)
     ) {
       menus.close();
     } else {
       menus.reported(previous, next);
     }
   };
+  // fallow-ignore-end code-duplication
   // A hardware keyboard's Up and Down move the highlight; Return and Tab choose it.
   const recipientKey = (key: PageKey) => {
     const reported = pageNow.current;
