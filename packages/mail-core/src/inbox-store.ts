@@ -655,9 +655,10 @@ const listCount = (
     document?.checkpoint.kind === 'current' &&
     (listed.length < cacheLimit ||
       listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
-  const recent = messages.filter(
-    ({ receivedAt }) => Date.parse(receivedAt) >= since,
-  );
+  const recent = messages.filter(({ receivedAt }) => {
+    const at = Date.parse(receivedAt);
+    return at >= since && at <= now;
+  });
   return covered && recent.every(({ list }) => list !== undefined)
     ? recent.filter(({ list }) => list === identity).length
     : undefined;

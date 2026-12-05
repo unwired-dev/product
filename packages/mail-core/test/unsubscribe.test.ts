@@ -507,6 +507,12 @@ describe("a list's messages in the Inbox", () => {
       at: now - 31 * day,
       headers: listId('deals.shop.example'),
     });
+    // A receipt dated after `now` is outside the period too.
+    gmail.deliver({
+      from,
+      at: now + day,
+      headers: listId('deals.shop.example'),
+    });
     // Another list from the same address is counted apart.
     gmail.deliver({
       from,
