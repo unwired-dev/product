@@ -573,4 +573,18 @@ describe("a list's messages in the Inbox", () => {
     await graphInbox.load();
     expect(graphInbox.listCount('a.example', now)).toBeUndefined();
   });
+
+  it('counts nothing after a failed Inbox synchronization', async () => {
+    expect.hasAssertions();
+    const failing = createSyntheticGmail();
+    failing.deliver({ at: now - day, headers: listId('a.example') });
+    const failingInbox = createInboxStore(failing.native);
+    await failingInbox.load();
+    expect(failingInbox.listCount('a.example', now)).toBe(1);
+    failing.deliver({ at: now - day, headers: listId('a.example') });
+    // A failed synchronization may have missed newer mail from the list.
+    failing.fail({ status: 500 });
+    await failingInbox.load();
+    expect(failingInbox.listCount('a.example', now)).toBeUndefined();
+  });
 });

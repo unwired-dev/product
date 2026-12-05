@@ -76,9 +76,9 @@ that identity received in the 30 days before `now`, so two lists sharing an
 address are counted apart. It answers only while the listing covers the whole
 period: the Gmail listing completed (its checkpoint is current), it reaches back
 past the period or holds the whole Inbox (fewer than its 200 newest messages),
-and every message in the period was listed with its `List-Id`. Like the Inbox it
-sits in, it counts the messages this device last listed, so it stays while the
-device is offline or a later synchronization fails. Otherwise, as while a listing or a refill
+and every message in the period was listed with its `List-Id`. It also answers
+nothing while the Inbox's last synchronization failed, such as offline or until
+Gmail is signed in again, since newer mail may be missing. Otherwise, as while a listing or a refill
 runs, for rows saved before `List-Id` was kept and for Microsoft Graph and IMAP
 mail, whose listings don't keep `List-Id` yet, it answers nothing and the
 banner leaves the line out. An offer without a Mailing List Identity has no

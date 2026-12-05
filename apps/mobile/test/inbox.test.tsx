@@ -3321,6 +3321,40 @@ describe('connected Gmail Inbox', () => {
     ).resolves.toBeVisible();
   });
 
+  it('leaves the count out of the Unsubscribe banner for an offer without a Mailing List Identity', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Alza.cz <news@alza.example>',
+      subject: 'Black Friday',
+      at: Date.now() - 86_400_000,
+      headers: {
+        'List-Unsubscribe': '<https://alza.example/u/42>',
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      content: { text: 'This week only.' },
+    });
+    await renderConnected(gmail.native, 'gmail', {
+      unsubscribe: {
+        sentRequest: () => Promise.resolve(undefined),
+        request: () => Promise.resolve('sent'),
+        record: () => Promise.resolve(true),
+      },
+    });
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', {
+          name: 'Unread. Alza.cz. Black Friday. Attachment',
+        }),
+      );
+    });
+    await screen.findByText('This week only.');
+    await expect(
+      screen.findByRole('button', { name: 'Unsubscribe…' }),
+    ).resolves.toBeVisible();
+    expect(screen.queryByText(/in the last 30 days/u)).toBeNull();
+  });
+
   it('shows a list the Profile asked to leave as sent on that date, even after a failed request', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
