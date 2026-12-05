@@ -654,14 +654,23 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('deals.shop.example', now)).toBe(2);
     expect(inbox.listCount('news.shop.example', now)).toBe(1);
     expect(inbox.listCount('other.example', now)).toBe(0);
+
+    // A cache holding the whole Inbox covers the 30 days without older mail.
+    const recent = createSyntheticImap();
+    deliverList(recent, 'deals.shop.example', now - day);
+    const recentInbox = createImapInbox(recent.native);
+    await recentInbox.load();
+    expect(recentInbox.listCount('deals.shop.example', now)).toBe(1);
   });
 
   it('counts nothing when the IMAP cache does not cover the 30 days', async () => {
     expect.hasAssertions();
-    // Only recent mail: a message leaving the Inbox lists no older one in its place, so the cache
-    // can't show it holds the whole Inbox.
+    // Only recent mail, its newest window of a larger Inbox.
     const recent = createSyntheticImap();
-    deliverList(recent, 'a.example', now - day);
+    recent.deliver('INBOX', { subject: 'Old' });
+    for (let index = 0; index < 200; index += 1) {
+      deliverList(recent, 'a.example', now - day);
+    }
     const recentInbox = createImapInbox(recent.native);
     await recentInbox.load();
     expect(recentInbox.listCount('a.example', now)).toBeUndefined();

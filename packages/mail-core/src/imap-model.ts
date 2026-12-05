@@ -132,6 +132,9 @@ const FolderCacheSchema = Schema.Struct({
   uidValidity: Validity,
   uidNext: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   messages: Schema.Array(ImapMessageSchema),
+  // Set where the read that produced the cache listed every message the folder held; absent
+  // otherwise and from caches saved before it was kept. Messages leaving the folder since keep it.
+  whole: Schema.optionalKey(Schema.Literal(true)),
   // When this device began the read that produced the cache, as an ISO instant; absent from caches
   // saved before it was kept.
   synchronizedAt: Schema.optionalKey(SynchronizationTime),
@@ -368,6 +371,8 @@ export type FolderRead = Readonly<{
   uidValidity: number;
   uidNext: number;
   reset: boolean;
+  // How many messages the folder held when the read examined it.
+  total: number;
   messages: readonly Envelope[];
   flags: ReadonlyArray<typeof FlagsSchema.Type>;
   earlier?: readonly ImapMessage[];
@@ -553,6 +558,7 @@ export function applyFolderRead(
     uidValidity: read.uidValidity,
     uidNext: read.uidNext,
     messages: newestFirst(merged),
+    ...(merged.length >= read.total ? { whole: true as const } : {}),
   };
 }
 

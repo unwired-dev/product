@@ -1865,6 +1865,7 @@ export function createImapInbox(
         uidValidity: selection.uidValidity,
         uidNext: Math.max(selection.uidNext, uidAfter(messages)),
         reset: true,
+        total: selection.messages,
         messages,
         flags: [],
       } satisfies FolderRead;
@@ -1909,6 +1910,7 @@ export function createImapInbox(
       uidValidity: selection.uidValidity,
       uidNext: Math.max(next, cached.uidNext, uidAfter(messages)),
       reset: false,
+      total: selection.messages,
       messages,
       flags,
       earlier,
@@ -4105,14 +4107,13 @@ export function createImapInbox(
     },
     // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
     // days before `now`, in milliseconds since the epoch; undefined unless the Inbox cache reaches
-    // back past that period and the last synchronization completed. A cache of fewer than its newest
-    // messages may still miss older ones, since a message leaving the Inbox lists none in its place.
+    // back past that period or holds the whole Inbox, and the last synchronization completed.
     listCount: (identity: string, now: number) =>
       state.kind === 'ready' && state.status === 'current'
         ? listCount(cacheOf(inboxFolder)?.messages ?? [], state.messages, {
             identity,
             now,
-            whole: false,
+            whole: cacheOf(inboxFolder)?.whole === true,
           })
         : undefined,
     savedBodies,
