@@ -559,7 +559,7 @@ export function EditorHeader({
           style={[
             s.header,
             styles.headerRow,
-            regular ? styles.header : null,
+            regular ? [styles.header, s.cardHeader] : null,
             sheet ? s.sheetHeader : null,
           ]}>
           <View

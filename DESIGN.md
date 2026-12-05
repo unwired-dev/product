@@ -803,6 +803,12 @@ These frame sizes differ from the device on purpose. Here the system wins:
   the body's width, as the sent HTML gives it, so the editor shows what the
   recipient sees (owner decision, 2026-12-04,
   [#3469](https://github.com/unwired-dev/product/issues/3469)).
+- **iPhone Draft body's first line:** the #2071 frames bottom-align the body's
+  text in a fixed box, so its first line moves as lines are added: a bare `@`
+  sits at y275, a greeting at y231. An editor's text cannot move up as it grows;
+  the page starts its first line at the box's 12pt top padding below From, and
+  later lines follow at the frames' spacing
+  ([#3540](https://github.com/unwired-dev/product/issues/3540)).
 - **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30

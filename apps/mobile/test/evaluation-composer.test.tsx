@@ -1155,9 +1155,12 @@ describe('the Tiptap evaluation composer', () => {
       injectedScripts.filter((script) => script.includes(regular)),
     ).toHaveLength(0);
     await report({});
+    // An open menu follows its rewrapped line.
     expect(
       injectedScripts.filter((script) => script.includes(regular)),
-    ).toHaveLength(1);
+    ).toStrictEqual([
+      expect.stringContaining("window.dispatchEvent(new Event('resize'))"),
+    ]);
   });
 
   it.each([

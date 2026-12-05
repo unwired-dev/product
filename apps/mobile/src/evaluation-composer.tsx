@@ -999,12 +999,15 @@ function EvaluationEditor({
     () =>
       `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(layout.size)} true;`,
   );
-  // A resize between the iPad and iPhone layouts restyles the page's body once it is ready.
+  // A resize between the iPad and iPhone layouts restyles the page's body once it is ready, and
+  // has an open menu follow its rewrapped line.
   const styled = useRef(layout.size);
   useEffect(() => {
     if (ready && styled.current !== layout.size) {
       styled.current = layout.size;
-      view.current?.injectJavaScript(`${pageStyle(layout.size)} true;`);
+      view.current?.injectJavaScript(
+        `${pageStyle(layout.size)} window.dispatchEvent(new Event('resize')); true;`,
+      );
     }
   }, [ready, layout.size]);
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
