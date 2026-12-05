@@ -806,8 +806,13 @@ export const layoutStyles = {
     },
     token: { paddingVertical: fieldSlop.regular },
     tokenButton: { marginVertical: -fieldSlop.regular },
-    tokenFill: {},
-    tokenText: {},
+    // The frames' 23.6pt token: the list's body type, 2.3pt and 9.2pt in, 6.9pt corners.
+    tokenFill: {
+      paddingVertical: 2 * ipadListScale,
+      paddingHorizontal: spacing.s * ipadListScale,
+      borderRadius: radius.control * ipadListScale,
+    },
+    tokenText: typography.ipadList.body,
     // Cc/Bcc's 44pt target overhangs the 41.4pt row rather than growing it.
     trailing: { height: padFieldHeight, justifyContent: 'center' },
     assetChip: {},
@@ -1653,14 +1658,6 @@ export function Recipients({
                           ]}>
                           {recipient.name ?? recipient.address}
                         </Text>
-                        {/* iPhone's tokens are their name alone, as its frames draw them. */}
-                        {size === 'compact' ? null : (
-                          <SFSymbol
-                            name="xmark"
-                            size={10}
-                            color={colors.textSecondary}
-                          />
-                        )}
                       </View>
                     </View>
                   </RNHostView>

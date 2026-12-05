@@ -172,12 +172,14 @@ const styles = StyleSheet.create({
   padControls: { zIndex: 1 },
 });
 
-// On iPhone the body text starts 20pt in and just below From, with body's 22pt lines at 17pt
-// in the primary text colour, as the sheet's frames draw it.
-const phoneInsets =
-  Platform.OS !== 'ios' || Platform.isPad
-    ? ''
-    : `document.documentElement.style.cssText = '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})';`;
+// The body as the sheet's frames draw it. On iPhone the text starts 20pt in and just below From,
+// in body's 22pt lines at 17pt; on iPad 36.8pt in and 23pt below the format bar, in 25pt lines, as
+// the current composer's body. Both draw in the primary text colour, with no space between
+// paragraphs beyond their lines, and the caret in the accent fill.
+const pageStyle =
+  Platform.OS === 'ios'
+    ? `document.documentElement.style.cssText = '${Platform.isPad ? '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17)' : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17)'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
+    : '';
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];
 
@@ -994,7 +996,7 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${phoneInsets} true;`,
+      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle} true;`,
   );
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {

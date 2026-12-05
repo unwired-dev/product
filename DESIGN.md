@@ -615,6 +615,8 @@ form accessories, keyboards, status bar).
   value and recipient tokens Body 17/22 (a token is its name alone); the From
   Pop-up is 34pt of Subheadline 15/20; an Attachment Chip's name is Subheadline
   Emphasized and its size Footnote; the On device marker is Caption 1 Emphasized.
+  On iPad a recipient token is its name alone too, 23.6pt tall in the list's
+  Body 15/18 with 6.9pt corners.
   A suggested subject carries the On device marker until explicit
   Use Subject acceptance makes it ordinary Draft content. A subject the person
   types is ordinary Draft content.

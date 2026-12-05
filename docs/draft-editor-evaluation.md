@@ -47,6 +47,15 @@ correspondence stays as the Draft has it; no edit in the page changes it, and
 regular composer adopts the same design in
 [#991](https://github.com/unwired-dev/product/issues/991).
 
+On iPhone and iPad the page's body is drawn as the current composer's: on iPhone
+20pt in and just below **From**, in Body's 22pt lines at 17pt; on iPad 36.8pt in
+and 23pt below the format bar, in 25pt lines. Its text takes `text/primary`, its
+caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
+an empty line and the caret sit on three consecutive lines, as the
+[#2071 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2216-14274)
+draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). The Mac
+page keeps its own body styling.
+
 On iPad, **From** sits beside **Send**. They wrap together below the title,
 command input and expand control when the reading pane is narrow.
 
