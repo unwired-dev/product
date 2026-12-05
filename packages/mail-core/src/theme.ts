@@ -144,6 +144,8 @@ export const palette = {
     scrimMac: 'rgba(0, 0, 0, 0.18)',
     // Menus, popovers and sheets, which float above the content.
     menuShadow: '0px 8px 24px rgba(0, 0, 0, 0.16)',
+    // The iPad New Message card, which the #2071 frames draw as a 1.15× Mac Sheet.
+    cardShadow: '0px 25.3px 80.5px rgba(0, 0, 0, 0.22)',
     // The Mac toast's glass keeps the material's own shadow, as the frames draw it.
     toastShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
   },
@@ -220,6 +222,7 @@ export const palette = {
     scrimTouch: 'rgba(0, 0, 0, 0.4)',
     scrimMac: 'rgba(0, 0, 0, 0.4)',
     menuShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
+    cardShadow: '0px 25.3px 80.5px rgba(0, 0, 0, 0.22)',
     toastShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
   },
 };

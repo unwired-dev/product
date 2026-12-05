@@ -16,7 +16,7 @@ import type {
   GeneratePromptState,
   LinkEditorState,
 } from './composer-controls.tsx';
-import type { useTemplateItems } from './composer.tsx';
+import type { Presentation, useTemplateItems } from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { CommandInput, InSheet, usePaletteHeader } from './command-palette.tsx';
@@ -523,6 +523,7 @@ export function EditorHeader({
   sender,
   send,
   expanded = false,
+  presentation,
   onExpand,
   onClose,
 }: {
@@ -536,6 +537,8 @@ export function EditorHeader({
   // The Send control.
   readonly send: ReactNode;
   readonly expanded?: boolean | undefined;
+  // An iPad reply docked beneath its message keeps a tighter header than the New Message card's.
+  readonly presentation: Presentation;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
 }) {
@@ -559,7 +562,11 @@ export function EditorHeader({
           style={[
             s.header,
             styles.headerRow,
-            regular ? styles.header : null,
+            {
+              compact: null,
+              card: [styles.header, s.cardHeader],
+              docked: styles.header,
+            }[presentation],
             sheet ? s.sheetHeader : null,
           ]}>
           <View

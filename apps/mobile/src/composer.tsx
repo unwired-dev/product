@@ -295,7 +295,7 @@ const pillReserve = 44 + 2 * spacing.xs + 2 * spacing.s;
 const inset = 20;
 const fieldInset = 16;
 const fieldLabelWidth = 80;
-const padInset = 32 * ipadListScale;
+export const padInset = 32 * ipadListScale;
 export const padFieldInset = spacing.xxl * ipadListScale;
 const padBodyMenuWidth = 320 * ipadListScale;
 const padLabelWidth = 64 * ipadListScale;
@@ -806,8 +806,16 @@ export const layoutStyles = {
     },
     token: { paddingVertical: fieldSlop.regular },
     tokenButton: { marginVertical: -fieldSlop.regular },
-    tokenFill: {},
-    tokenText: {},
+    // The frames' 23.6pt token: the list's body type, 2.3pt and 9.2pt in, 6.9pt corners. A short
+    // name's token still makes a 44pt wide target.
+    tokenFill: {
+      minWidth: 44,
+      justifyContent: 'center',
+      paddingVertical: 2 * ipadListScale,
+      paddingHorizontal: spacing.s * ipadListScale,
+      borderRadius: radius.control * ipadListScale,
+    },
+    tokenText: typography.ipadList.body,
     // Cc/Bcc's 44pt target overhangs the 41.4pt row rather than growing it.
     trailing: { height: padFieldHeight, justifyContent: 'center' },
     assetChip: {},
@@ -1653,14 +1661,6 @@ export function Recipients({
                           ]}>
                           {recipient.name ?? recipient.address}
                         </Text>
-                        {/* iPhone's tokens are their name alone, as its frames draw them. */}
-                        {size === 'compact' ? null : (
-                          <SFSymbol
-                            name="xmark"
-                            size={10}
-                            color={colors.textSecondary}
-                          />
-                        )}
                       </View>
                     </View>
                   </RNHostView>
@@ -3304,7 +3304,7 @@ function useOpenPresenters({
 
 // iPhone's window-filling composer, the iPad New Message card, or an iPad reply docked beneath
 // the message it answers.
-type Presentation = 'compact' | 'card' | 'docked';
+export type Presentation = 'compact' | 'card' | 'docked';
 
 // Each presentation's header and title additions.
 const headerStyles = {
@@ -3345,7 +3345,10 @@ const sheetStyles = (sheet: boolean) =>
       }
     : { header: null, title: null, fromRow: null };
 
-const presentationOf = (regular: boolean, draft: Draft): Presentation => {
+export const presentationOf = (
+  regular: boolean,
+  draft: Draft,
+): Presentation => {
   if (!regular) {
     return 'compact';
   }

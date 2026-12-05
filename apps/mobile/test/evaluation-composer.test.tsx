@@ -193,7 +193,7 @@ describe('the Tiptap evaluation composer', () => {
       }),
     ]).toStrictEqual([false]);
     expect(page.props.injectedJavaScriptBeforeContentLoaded).toBe(
-      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))\'; true;',
+      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px)); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85)); --draft-caret: light-dark(#3A3D44, #6A6E78)\'; true;',
     );
 
     // Edits stay in the editor: nothing is saved, and no saving status is shown.
@@ -1133,6 +1133,41 @@ describe('the Tiptap evaluation composer', () => {
         },
       }),
     );
+  });
+
+  it('restyles the body when the composer resizes between layouts', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const ui = (size: 'compact' | 'regular') => (
+      <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
+        <App drafts={drafts} />
+      </ComposerLayoutContext>
+    );
+    await render(ui('compact'));
+    await press('New Message');
+    const page = await screen.findByTestId('message-webview');
+    expect(page.props.injectedJavaScriptBeforeContentLoaded).toContain(
+      '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17);',
+    );
+    const { report } = simulatedPage();
+    const regular =
+      "cssText = '--draft-inset-top: 24px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);";
+    // A resize while the page loads waits for its ready report.
+    await act(async () => {
+      await screen.rerender(ui('regular'));
+    });
+    expect(
+      injectedScripts.filter((script) => script.includes(regular)),
+    ).toHaveLength(0);
+    await report({});
+    // An open menu follows its rewrapped line.
+    expect(
+      injectedScripts.filter((script) => script.includes(regular)),
+    ).toStrictEqual([
+      expect.stringContaining("window.dispatchEvent(new Event('resize'))"),
+    ]);
   });
 
   it('opens Recipient Suggestions for @ from the page’s report and adds the chosen person with one page edit', async () => {
