@@ -615,9 +615,14 @@ RCT_EXPORT_METHOD(exportMessagePDF:(NSString *)identifier html:(NSString *)html 
   }
   NSSavePanel *panel = [NSSavePanel savePanel];
   panel.allowedContentTypes = @[UTTypePDF];
-  // A file name cannot hold a slash or a colon.
+  // A file name cannot hold a slash or a colon, and a subject such as "Contract.docx" keeps its own
+  // ending before the PDF's.
   NSCharacterSet *separators = [NSCharacterSet characterSetWithCharactersInString:@"/:"];
-  panel.nameFieldStringValue = [[title componentsSeparatedByCharactersInSet:separators] componentsJoinedByString:@"-"];
+  NSString *name = [[title componentsSeparatedByCharactersInSet:separators] componentsJoinedByString:@"-"];
+  if (name.length > 0 && [name.pathExtension caseInsensitiveCompare:@"pdf"] != NSOrderedSame) {
+    name = [name stringByAppendingString:@".pdf"];
+  }
+  panel.nameFieldStringValue = name;
   [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
     if (response != NSModalResponseOK || panel.URL == nil) {
       resolve(nil);

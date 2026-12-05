@@ -5582,7 +5582,13 @@ final class WindowTests: XCTestCase {
     let pdf = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(saved().first)))
     XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
     let text = pdf.string ?? ""
-    XCTAssertTrue(text.contains("Gmail update 002"), text)
+    for line in ["Gmail update 002", "Sender 002", "sender002@example.invalid",
+                 "Nothing here came from a real mailbox."] {
+      XCTAssertTrue(text.contains(line), "\(line) missing from: \(text)")
+    }
+    XCTAssertLessThan(
+      text.range(of: "sender002@example.invalid")!.lowerBound,
+      text.range(of: "Nothing here came from a real mailbox.")!.lowerBound)
     let page = try XCTUnwrap(pdf.page(at: 0))
     let image = page.thumbnail(of: page.bounds(for: .mediaBox).size, for: .mediaBox)
     let attachment = XCTAttachment(image: image)
