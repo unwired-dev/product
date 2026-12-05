@@ -1160,6 +1160,8 @@ export function createImapInbox(
   let sending: string | undefined = undefined;
   let notice: ImapNotice | undefined = undefined;
   let originalIds: ReadonlyMap<string, string> = new Map();
+  // Folders a move delivered a message to, until they are read again.
+  const movedInto = new Set<string>();
   // Undo changes, until the folder they move a message back to is read again.
   const restoring = new Map<
     string,
@@ -1866,6 +1868,7 @@ export function createImapInbox(
         uidNext: Math.max(selection.uidNext, uidAfter(messages)),
         reset: true,
         total: selection.messages,
+        examinedNext: selection.uidNext,
         messages,
         flags: [],
       } satisfies FolderRead;
@@ -1911,6 +1914,7 @@ export function createImapInbox(
       uidNext: Math.max(next, cached.uidNext, uidAfter(messages)),
       reset: false,
       total: selection.messages,
+      examinedNext: selection.uidNext,
       messages,
       flags,
       earlier,
@@ -2061,6 +2065,7 @@ export function createImapInbox(
       settled.delete(name);
     }
     retireRestorations(name);
+    movedInto.delete(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.
       render();
@@ -2483,6 +2488,7 @@ export function createImapInbox(
     ) {
       if (sent.delivered !== undefined) {
         received.add(sent.delivered);
+        movedInto.add(sent.delivered);
       }
     }
     // A completed Undo whose destination read failed still needs that read on the next drain.
@@ -4120,9 +4126,7 @@ export function createImapInbox(
         !changes().some(
           ({ action }) => moves(action) && action.destination === inboxFolder,
         ) &&
-        ![...restoring.values()].some(
-          ({ destination }) => destination === inboxFolder,
-        )
+        !movedInto.has(inboxFolder)
         ? listCount(
             cache.messages.filter(({ uid }) => uid === lowest),
             state.messages,

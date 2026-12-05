@@ -676,6 +676,28 @@ describe("a list's messages in the Inbox", () => {
     await recentInbox.load();
     expect(recentInbox.listCount('a.example', now)).toBeUndefined();
 
+    // Mail arriving after the examination doesn't stand in for older mail the cache lacks.
+    const racing = createSyntheticImap();
+    deliverList(racing, 'a.example', now - 2 * day);
+    const uids = Array.from({ length: 200 }, () =>
+      racing.deliver('INBOX', { subject: 'Hello', received: now - day }),
+    );
+    const racingInbox = createImapInbox(racing.native);
+    await racingInbox.load();
+    racing.expunge('INBOX', uids[0] ?? 0);
+    racing.expunge('INBOX', uids[1] ?? 0);
+    racing.deliver('INBOX', { subject: 'Hello', received: now - day });
+    const examineRacing = racing.native.imapExamine;
+    vi.spyOn(racing.native, 'imapExamine').mockImplementationOnce(
+      async (...request) => {
+        const selection = await examineRacing(...request);
+        racing.deliver('INBOX', { subject: 'Hello', received: now - day });
+        return selection;
+      },
+    );
+    await racingInbox.load();
+    expect(racingInbox.listCount('a.example', now)).toBeUndefined();
+
     // A read that left out the header fields doesn't know the list.
     const unread = createSyntheticImap();
     unread.deliver('INBOX', { subject: 'Old' });
@@ -776,6 +798,41 @@ describe("a list's messages in the Inbox", () => {
     answer.resolve(undefined);
     await undoing;
     expect(inbox.listCount('a.example', now)).toBe(2);
+
+    // So does Move to Inbox, once the server has moved it.
+    deliverList(imap, 'a.example', now - day);
+    imap.deliver('Archive', {
+      subject: 'Deals',
+      raw: listRaw('a.example'),
+      received: now - day,
+    });
+    await inbox.openFolder('Archive');
+    const archived = inbox.folder('Archive');
+    const filed =
+      archived.kind === 'ready'
+        ? archived.messages.find(({ subject }) => subject === 'Deals')
+        : undefined;
+    assert.ok(filed);
+    const reading = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'imapExamine').mockImplementation(
+      async (...request) => {
+        if (request[1].folder === 'INBOX') {
+          reading.resolve(undefined);
+          await read.promise;
+        }
+        return examine(...request);
+      },
+    );
+    const moving = inbox.organize(filed, {
+      kind: 'move',
+      destination: 'INBOX',
+    });
+    await reading.promise;
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+    read.resolve(undefined);
+    await moving;
+    expect(inbox.listCount('a.example', now)).toBe(4);
   });
 
   it('counts nothing after a failed IMAP synchronization', async () => {

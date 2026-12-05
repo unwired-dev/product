@@ -1648,6 +1648,7 @@ describe('connecting IMAP mailboxes', () => {
       uidNext: Math.max(0, ...uids) + 1,
       reset: false,
       total: uids.length,
+      examinedNext: Math.max(0, ...uids) + 1,
       messages: uids.map((uid) => ({
         uid,
         flags: [],

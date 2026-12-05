@@ -82,7 +82,9 @@ Inbox cache, which keeps the newest UIDs, covers it when its lowest-UID message
 is older than the period (a message moved in keeps its date under a new UID) or
 when it holds the whole Inbox: its last read listed as many messages as the
 Inbox held. Its size alone doesn't show that, since a message leaving the Inbox
-lists no older one in its place. It also answers nothing unless the Inbox's
+lists no older one in its place. Where that lowest-UID message was itself moved in
+with an older date, recent mail below it may go uncounted; the cache cannot tell
+when a message entered the Inbox. It also answers nothing unless the Inbox's
 synchronization is current: while one runs, or after one failed, such as
 offline or until the account is signed in again, newer mail may be missing; nor
 for IMAP from a move into the Inbox, such as Undo of Archive, until the Inbox is

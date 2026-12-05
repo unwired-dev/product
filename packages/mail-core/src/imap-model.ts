@@ -371,8 +371,9 @@ export type FolderRead = Readonly<{
   uidValidity: number;
   uidNext: number;
   reset: boolean;
-  // How many messages the folder held when the read examined it.
+  // How many messages the folder held when the read examined it, and its UIDNEXT then.
   total: number;
+  examinedNext: number;
   messages: readonly Envelope[];
   flags: ReadonlyArray<typeof FlagsSchema.Type>;
   earlier?: readonly ImapMessage[];
@@ -558,7 +559,10 @@ export function applyFolderRead(
     uidValidity: read.uidValidity,
     uidNext: read.uidNext,
     messages: newestFirst(merged),
-    ...(merged.length >= read.total ? { whole: true as const } : {}),
+    // Mail that arrived after the examination does not stand in for mail it counted.
+    ...(merged.filter(({ uid }) => uid < read.examinedNext).length >= read.total
+      ? { whole: true as const }
+      : {}),
   };
 }
 
