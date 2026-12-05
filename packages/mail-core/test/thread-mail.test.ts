@@ -31,6 +31,13 @@ const createInbox = (
 };
 const historyOf = (state: GmailInboxState) =>
   state.kind === 'ready' ? state.history : undefined;
+// The IDs a shown view lists.
+const viewOf = (state: GmailInboxState, label: string) =>
+  state.kind === 'ready'
+    ? state.views
+        ?.find((view) => view.label === label)
+        ?.messages.map(({ id }) => id)
+    : undefined;
 const synchronized = async (inbox: Inbox) => {
   await inbox.load();
   await vi.waitFor(
@@ -126,6 +133,29 @@ describe('the saved Gmail mail of some Threads', () => {
   });
 });
 
+// Graph answers the first request for `path` after `refuse()` with a 503.
+const refusingOnce = (
+  graph: ReturnType<typeof createSyntheticGraph>,
+  path: string,
+) => {
+  let armed = false;
+  return {
+    refuse: () => {
+      armed = true;
+    },
+    native: {
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        const refused = armed && url.includes(path);
+        armed &&= !refused;
+        return refused
+          ? Promise.resolve({ status: 503, body: '{}' })
+          : graph.native.graphRequest(url, owner);
+      },
+    } satisfies Parameters<typeof createInboxStore>[0],
+  };
+};
+
 describe('the saved Microsoft mail of some Threads', () => {
   it('lists a conversation across folders, without drafts or other conversations', async () => {
     expect.hasAssertions();
@@ -192,43 +222,28 @@ describe('the saved Microsoft mail of some Threads', () => {
       folder: 'archive',
     });
     // Archive's next delta read fails once; its history's own read after it does not.
-    let refusing = false;
+    const archive = refusingOnce(
+      graph,
+      "mailfolders('archive')/messages/delta",
+    );
     const inbox = await synchronized(
-      createInbox(
-        {
-          ...graph.native,
-          graphRequest: (url, owner) => {
-            if (
-              refusing &&
-              url.includes("mailfolders('archive')/messages/delta")
-            ) {
-              refusing = false;
-              return Promise.resolve({ status: 503, body: '{}' });
-            }
-            return graph.native.graphRequest(url, owner);
-          },
-        },
-        'microsoft-graph',
-      ),
+      createInbox(archive.native, 'microsoft-graph'),
     );
     await inbox.openView('ARCHIVE');
     graph.move(deleted, 'deleteditems');
     graph.move(moved, 'inbox');
-    refusing = true;
+    archive.refuse();
     await inbox.load();
     await vi.waitFor(async () => {
       expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
         moved,
       ]);
     });
-    const state = inbox.getSnapshot();
     // The view still shows both until its next read.
-    expect(
-      state.kind === 'ready' &&
-        state.views
-          ?.find(({ label }) => label === 'ARCHIVE')
-          ?.messages.map(({ id }) => id),
-    ).toStrictEqual([moved, deleted]);
+    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toStrictEqual([
+      moved,
+      deleted,
+    ]);
   });
 });
 
