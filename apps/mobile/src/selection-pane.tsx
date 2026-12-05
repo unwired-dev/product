@@ -57,6 +57,7 @@ const s = ipadListScale;
 const markShape = shapes.roundedRectangle({ cornerRadius: spacing.s * s });
 const markHeight = 32 * s;
 const markOverhang = (44 - markHeight) / 2;
+const markDrop = 5.5;
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   // The frames centre the pane's content above a 46pt bottom inset.
@@ -79,11 +80,12 @@ const styles = StyleSheet.create({
   title: { ...typography.ipadList.title2, textAlign: 'center' },
   senders: { ...typography.ipadList.body, textAlign: 'center' },
   // The pane's width, so a long label or a large text size wraps inside it. The 44pt touch target
-  // overhangs the frames' 32pt fill, so the margins take the overhang back to keep the frames' layout.
+  // overhangs the frames' 32pt fill, so the margins take the overhang back to keep the frames' layout,
+  // where the fill sits 27pt below the senders and 15pt above the hint.
   action: {
     alignSelf: 'stretch',
-    marginTop: spacing.m * s - markOverhang,
-    marginBottom: -markOverhang,
+    marginTop: spacing.m * s - markOverhang + markDrop,
+    marginBottom: -markOverhang - markDrop,
   },
   hint: { ...typography.ipadList.subheadline, textAlign: 'center' },
   // Where the reader's toolbar stands, at the pane's trailing edge.
