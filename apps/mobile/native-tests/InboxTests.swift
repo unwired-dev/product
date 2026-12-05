@@ -5364,6 +5364,53 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Rowan Hale. Garden plans for spring"].exists)
   }
 
+  // #3535: iPad's More leads with Print…, which opens the system print panel with the open
+  // message; closing the panel without printing says nothing.
+  func testMessagePrint() throws {
+    continueAfterFailure = false
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPhone's frames have no Print…")
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    // Landscape, as the approved P1 frame draws the menu.
+    rotate(app, to: .landscapeLeft)
+    rowan.tap()
+    XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
+    // Print… waits for the body.
+    XCTAssertTrue(
+      app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "seed order"))
+        .firstMatch.waitForExistence(timeout: 15))
+    app.buttons["More"].tap()
+    let print = app.buttons["Print…"]
+    XCTAssertTrue(print.waitForExistence(timeout: 10))
+    XCTAssertTrue(print.isEnabled)
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    attachScreen("More menu with Print", of: XCUIScreen.main, to: self)
+    print.tap()
+    // The system print panel, in the app's own process, offers its Print button.
+    let panel = app.buttons.matching(NSPredicate(format: "label == %@", "Print")).firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 30))
+    _ = settledFrame(of: panel)
+    attachScreen("Print panel", of: XCUIScreen.main, to: self)
+    let cancel = app.buttons["Cancel"]
+    if cancel.exists {
+      cancel.tap()
+    } else {
+      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+    }
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["This message couldn’t be printed"].waitForExistence(timeout: 3))
+  }
+
   // #2907: each presenter stays shown, its controls in reach, while the device turns to Landscape
   // and back, the link confirmation too (#2909); iPad's More menu closes as the system closes
   // menus at a turn. CI covers the iPad Filters popover and `testComposerSheet` the iPhone composer.
