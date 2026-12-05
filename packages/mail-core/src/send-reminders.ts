@@ -74,6 +74,9 @@ const StoredDocumentSchema = Schema.Struct({
   // Each record whose current reminder this device set, so its notification is this device's to
   // post; one another device's record set is none. Reminders stored before notify nowhere.
   notifies: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  // Each Draft whose reminder this device removed, kept while this device removed the Draft: a
+  // reminder for it that arrives since is another device's, as one set after Undo Send.
+  forgotten: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 type Reminders = typeof StoredDocumentSchema.Type;
 const DocumentSchema = Schema.fromJsonString(StoredDocumentSchema);
@@ -467,7 +470,11 @@ export function createSendReminders(
   };
 
   // `document` without record `id`'s reminder, as `changing` removes one.
-  const without = (document: Reminders, id: string): Reminders => {
+  const without = (
+    document: Reminders,
+    { profile, draft }: Pick<SendReminder, 'profile' | 'draft'>,
+  ): Reminders => {
+    const id = recordId({ profile, draft });
     const reminders = document.reminders.filter(
       (each) => recordId(each) !== id,
     );
@@ -481,6 +488,10 @@ export function createSendReminders(
           { id, token: writeId() },
         ],
         notifies,
+        forgotten: [
+          ...(document.forgotten ?? []).filter((each) => each !== draft),
+          draft,
+        ],
       };
     }
     return reminders.length === document.reminders.length
@@ -522,9 +533,12 @@ export function createSendReminders(
                   (each) => each.id !== id,
                 ),
                 notifies: [...notifies, id],
+                forgotten: (document.forgotten ?? []).filter(
+                  (each) => each !== draft,
+                ),
               };
         }
-        return without(document, id);
+        return without(document, { profile, draft });
       }).pipe(
         Effect.map((next) => next !== undefined),
         Effect.catchTag('DraftStorageFailure', (error) =>
@@ -559,21 +573,26 @@ export function createSendReminders(
           return document;
         }
         const notifies = new Set(document.notifies);
+        const forgotten = (document.forgotten ?? []).filter(
+          (draft) => drafts.removed(draft) === true,
+        );
         const next = document.reminders
           .filter((reminder) => {
             const here = drafts.removed(reminder.draft);
             return (
               !listed.drafts.some(({ id }) => id === reminder.draft) &&
               (sync === undefined ||
-                here === true ||
+                (here === true && !forgotten.includes(reminder.draft)) ||
                 (here === undefined && notifies.has(recordId(reminder))))
             );
           })
           .reduce(
-            (each, reminder) => without(each, recordId(reminder)),
-            document,
+            (each, reminder) => without(each, reminder),
+            forgotten.length === (document.forgotten ?? []).length
+              ? document
+              : { ...document, forgotten },
           );
-        removed = next !== document;
+        removed = next.reminders.length !== document.reminders.length;
         return next;
       }).pipe(
         Effect.catchTag('DraftStorageFailure', (error) =>

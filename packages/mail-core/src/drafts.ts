@@ -2243,8 +2243,9 @@ export function createDrafts(
       // The record after one this device removed but had not published is its removal, as when the
       // push's reply was lost: it keeps the evidence `removed` reads.
       const listed = new Set(state.drafts.map(({ id }) => id));
+      const priors = new Map(synced.map((entry) => [entry.id, entry]));
       const latest = pulledLatest.map((entry) => {
-        const prior = synced.find(({ id }) => id === entry.id);
+        const prior = priors.get(entry.id);
         return entry.draft === null &&
           prior !== undefined &&
           prior.draft !== null &&
