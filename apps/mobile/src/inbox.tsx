@@ -128,6 +128,7 @@ import { usePinAction, usePinned } from './pins.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { useSelectionPane } from './selection-pane.tsx';
 import { useInboxSelection } from './selection.ts';
+import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import {
   SyncStatusCapsule,
   useToolbarPause,
@@ -1477,7 +1478,12 @@ export function Inbox({
     scope: JSON.stringify([profile, scope, folder, view, searching]),
     searching,
     toolbar,
-    ...besideReader(inWindow, composing, selected),
+    ...besideReader({
+      inWindow,
+      composing,
+      sidebar: use(SidebarToggleContext),
+      selected,
+    }),
     onClose,
     rowOf: selectedRowOf,
   });
@@ -1894,15 +1900,23 @@ function TopMatchDivider({
 }
 
 // Whether the list sits beside iPad's reader, and the message open there, which selecting yields to.
-// A docked Draft hides the window's bar, which holds the selection's toast and Undo, so it ends
-// selecting and withholds Select.
-function besideReader(
-  inWindow: boolean,
-  composing: string | undefined,
-  selected: Readonly<{ mailbox: string; id: string }> | undefined,
-) {
+// A docked Draft hides the window's bar, which holds the selection's toast and Undo, and Mailboxes
+// in the list's place at the accessibility text sizes hides the list: either ends selecting and
+// withholds Select.
+function besideReader({
+  inWindow,
+  composing,
+  sidebar,
+  selected,
+}: Readonly<{
+  inWindow: boolean;
+  composing: string | undefined;
+  sidebar: Readonly<{ shown: boolean; showList?: () => void }> | undefined;
+  selected: Readonly<{ mailbox: string; id: string }> | undefined;
+}>) {
+  const mailboxesInList = sidebar?.showList !== undefined && sidebar.shown;
   return {
-    beside: ipad && inWindow && composing === undefined,
+    beside: ipad && inWindow && composing === undefined && !mailboxesInList,
     opened: selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   };
 }
