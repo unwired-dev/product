@@ -5314,6 +5314,10 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
     rowan.tap()
     XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
+    // Print… waits for the body.
+    XCTAssertTrue(
+      app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "seed order"))
+        .firstMatch.waitForExistence(timeout: 15))
     app.buttons["More"].tap()
     let print = app.buttons["Print…"]
     XCTAssertTrue(print.waitForExistence(timeout: 10))

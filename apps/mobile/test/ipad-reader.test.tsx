@@ -462,8 +462,22 @@ describe('iPad reader', () => {
       });
     };
     const printed = () => String(printPanel.pages.at(-1));
+    // Gmail answers the body only once the test has seen Print… dimmed.
+    const request = gmail.native.gmailRequest;
+    const body = Promise.withResolvers<undefined>();
+    gmail.native.gmailRequest = async (...args) => {
+      await body.promise;
+      return request(...args);
+    };
     try {
       await render(reader(formatted));
+      const dimmed = printItem().disabled;
+      await choosePrint();
+      const pagesWhileLoading = printPanel.pages.length;
+      await act(async () => {
+        body.resolve(undefined);
+        await Promise.resolve();
+      });
       await screen.findByTestId('message-webview');
       const item = printItem();
       // The panel stays open until the person prints or closes it; a second Print… starts nothing.
@@ -515,6 +529,8 @@ describe('iPad reader', () => {
         "default-src 'none'",
       ];
       expect({
+        dimmed,
+        pagesWhileLoading,
         item: {
           title: item.title,
           symbol: item.symbol,
@@ -526,6 +542,8 @@ describe('iPad reader', () => {
         alertsAfterClose,
         plain: text(printed(), ['<p>Saturday at &lt;ten&gt;.</p>']),
       }).toStrictEqual({
+        dimmed: true,
+        pagesWhileLoading: 0,
         item: { title: 'Print…', symbol: 'printer', disabled: false },
         calls: 1,
         page: header,
@@ -534,6 +552,8 @@ describe('iPad reader', () => {
         plain: ['<p>Saturday at &lt;ten&gt;.</p>'],
       });
     } finally {
+      body.resolve(undefined);
+      gmail.native.gmailRequest = request;
       alert.mockRestore();
       printPanel.answer = () => Promise.resolve();
     }

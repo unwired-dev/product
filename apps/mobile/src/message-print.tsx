@@ -98,7 +98,8 @@ export function MessagePrintScope({
 }
 
 // Offers the reader's open message for printing once its body has loaded; `current` says whether
-// the reader still shows that body, so a Print… queued before it changed prints nothing.
+// the reader still shows that body, so a Print… queued before it changed, or before the reader
+// fell back to another presentation, prints nothing.
 export function useOffersPrint(
   body:
     | (Readonly<{ kind: string }> &
@@ -108,15 +109,20 @@ export function useOffersPrint(
 ) {
   const setShown = use(OneMessagePrint)?.setShown;
   const presentation = body?.kind === 'ready' ? body.presentation : undefined;
-  const latest = useRef(current);
+  const latest = useRef({ presentation, current });
   useLayoutEffect(() => {
-    latest.current = current;
+    latest.current = { presentation, current };
   });
   useEffect(() => {
     if (setShown === undefined || presentation === undefined) {
       return undefined;
     }
-    setShown({ presentation, current: () => latest.current() });
+    setShown({
+      presentation,
+      current: () =>
+        latest.current.presentation === presentation &&
+        latest.current.current(),
+    });
     return () => {
       setShown(undefined);
     };
