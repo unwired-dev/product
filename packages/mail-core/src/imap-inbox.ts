@@ -4107,15 +4107,29 @@ export function createImapInbox(
     },
     // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
     // days before `now`, in milliseconds since the epoch; undefined unless the Inbox cache reaches
-    // back past that period or holds the whole Inbox, and the last synchronization completed.
-    listCount: (identity: string, now: number) =>
-      state.kind === 'ready' && state.status === 'current'
-        ? listCount(cacheOf(inboxFolder)?.messages ?? [], state.messages, {
-            identity,
-            now,
-            whole: cacheOf(inboxFolder)?.whole === true,
-          })
-        : undefined,
+    // back past that period or holds the whole Inbox, and the last synchronization completed. The
+    // cache keeps the newest UIDs, so its lowest UID shows how far back it reaches: a message moved
+    // in keeps its older date under a new UID. A move into the Inbox leaves the count unknown until
+    // the Inbox is read again.
+    listCount: (identity: string, now: number) => {
+      const cache = cacheOf(inboxFolder);
+      const lowest = Math.min(...(cache?.messages ?? []).map(({ uid }) => uid));
+      return state.kind === 'ready' &&
+        state.status === 'current' &&
+        cache !== undefined &&
+        !changes().some(
+          ({ action }) => moves(action) && action.destination === inboxFolder,
+        ) &&
+        ![...restoring.values()].some(
+          ({ destination }) => destination === inboxFolder,
+        )
+        ? listCount(
+            cache.messages.filter(({ uid }) => uid === lowest),
+            state.messages,
+            { identity, now, whole: cache.whole === true },
+          )
+        : undefined;
+    },
     savedBodies,
     // The latest saved Sent message to exactly this address, without asking the server; undefined
     // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.

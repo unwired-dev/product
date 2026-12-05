@@ -78,12 +78,15 @@ address are counted apart. It answers only while the listing covers the whole
 period and every message in it was listed with its `List-Id`. A Gmail listing
 covers it once completed (its checkpoint is current), reaching back past the
 period or holding the whole Inbox (fewer than its 200 newest messages). An IMAP
-Inbox cache covers it by reaching back past the period or by holding the whole
-Inbox: its last read listed as many messages as the Inbox held. Its size alone
-doesn't show that, since a message leaving the Inbox lists no older one in its
-place. It also answers nothing unless the Inbox's
+Inbox cache, which keeps the newest UIDs, covers it when its lowest-UID message
+is older than the period (a message moved in keeps its date under a new UID) or
+when it holds the whole Inbox: its last read listed as many messages as the
+Inbox held. Its size alone doesn't show that, since a message leaving the Inbox
+lists no older one in its place. It also answers nothing unless the Inbox's
 synchronization is current: while one runs, or after one failed, such as
-offline or until the account is signed in again, newer mail may be missing.
+offline or until the account is signed in again, newer mail may be missing; nor
+for IMAP from a move into the Inbox, such as Undo of Archive, until the Inbox is
+read again.
 Otherwise, as while a Gmail refill runs, for rows saved before `List-Id` was
 kept, for IMAP envelopes read without their header fields (past the MIME header
 budget) and for Microsoft Graph mail, whose listing doesn't keep `List-Id` yet,

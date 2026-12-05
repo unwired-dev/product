@@ -665,12 +665,13 @@ describe("a list's messages in the Inbox", () => {
 
   it('counts nothing when the IMAP cache does not cover the 30 days', async () => {
     expect.hasAssertions();
-    // Only recent mail, its newest window of a larger Inbox.
+    // Only recent mail and an old message moved in under the newest UID: the newest window of a
+    // larger Inbox, whose older UIDs may hold recent mail.
     const recent = createSyntheticImap();
-    recent.deliver('INBOX', { subject: 'Old' });
     for (let index = 0; index < 200; index += 1) {
       deliverList(recent, 'a.example', now - day);
     }
+    recent.deliver('INBOX', { subject: 'Old' });
     const recentInbox = createImapInbox(recent.native);
     await recentInbox.load();
     expect(recentInbox.listCount('a.example', now)).toBeUndefined();
@@ -738,6 +739,43 @@ describe("a list's messages in the Inbox", () => {
     const upgraded = createImapInbox(imap.native);
     await upgraded.load();
     expect(upgraded.listCount('a.example', now)).toBeUndefined();
+  });
+
+  it('counts nothing while a message moves back to the IMAP Inbox', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'a.example', now - day);
+    deliverList(imap, 'a.example', now - 2 * day);
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const state = inbox.getSnapshot();
+    const message =
+      state.kind === 'ready'
+        ? state.messages.find(({ subject }) => subject === 'Deals')
+        : undefined;
+    assert.ok(message);
+    await inbox.organize(message, { kind: 'archive', destination: 'Archive' });
+    expect(inbox.listCount('a.example', now)).toBe(1);
+
+    // Undo moves it back; the Inbox counts it once read again.
+    const examine = imap.native.imapExamine;
+    const examining = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
+      async (...request) => {
+        examining.resolve(undefined);
+        await answer.promise;
+        return examine(...request);
+      },
+    );
+    const undoing = inbox.undo();
+    await examining.promise;
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+    answer.resolve(undefined);
+    await undoing;
+    expect(inbox.listCount('a.example', now)).toBe(2);
   });
 
   it('counts nothing after a failed IMAP synchronization', async () => {

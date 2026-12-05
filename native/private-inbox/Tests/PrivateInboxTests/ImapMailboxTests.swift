@@ -821,10 +821,12 @@ extension PrivateInboxTests {
       // the read and its connection; the folder is examined again and the envelope read without
       // its fields, so the message still arrives.
       for uid: UInt32 in [15, 16] {
+        let fallback = try await reading.envelopes(.uids([uid]))
         #expect(
-          try await reading.envelopes(.uids([uid])).map {
-            [$0.messageId, $0.firstReference, $0.contentTypes.first, $0.listIds?.first]
-          } == [["<controlled@example.invalid>", nil, nil, nil]])
+          fallback.map { [$0.messageId, $0.firstReference, $0.contentTypes.first] } == [
+            ["<controlled@example.invalid>", nil, nil]
+          ])
+        #expect(fallback.map { $0.listIds == nil } == [true])
       }
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])
       // A large folder whose UIDNEXT has not moved is read by its known flags alone.

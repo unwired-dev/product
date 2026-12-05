@@ -645,9 +645,10 @@ const graphRefills = (
 const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 
 // How many of the Inbox's `messages` the list with Mailing List Identity `identity` sent in the
-// 30 days before `now`, in milliseconds since the epoch; undefined unless `listed`, the Inbox
-// listing they come from, covers that whole period: it reaches back past it or, where `whole`, holds
-// the whole Inbox, and it knows the list of every message in it.
+// 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing they come
+// from covers that whole period: one of the `listed` rows, those whose date shows how far back it
+// reaches, is older than the period or, where `whole`, it holds the whole Inbox, and it knows the
+// list of every message in it.
 export const listCount = (
   listed: readonly Readonly<{ receivedAt: string }>[],
   messages: readonly Readonly<{ receivedAt: string; list?: string }>[],
