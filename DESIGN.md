@@ -573,7 +573,8 @@ form accessories, keyboards, status bar).
   height, clamped from 420 to 720pt. On regular-width iPad a reply or forward
   docks across the reading column's lower two thirds, at most 720pt tall as the
   Portrait Compose Inline frame draws it, and a new message opens as
-  a card centred on the window, at most 874pt wide. Expand covers the app window on iPad and moves the Draft into
+  a card centred on the window, at most 874pt wide, 30pt below the status bar and
+  36pt above the screen edge or keyboard. Expand covers the app window on iPad and moves the Draft into
   its own New Message window on the Mac
   ([38 · #1058](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=528-66002)).
   Compact
@@ -615,8 +616,8 @@ form accessories, keyboards, status bar).
   value and recipient tokens Body 17/22 (a token is its name alone); the From
   Pop-up is 34pt of Subheadline 15/20; an Attachment Chip's name is Subheadline
   Emphasized and its size Footnote; the On device marker is Caption 1 Emphasized.
-  On iPad a recipient token is its name alone too, 23.6pt tall in the list's
-  Body 15/18 with 6.9pt corners.
+  On regular-width iPad a recipient token is its name alone too, 23.6pt tall in
+  the list's Body 15/18 with 6.9pt corners; a compact iPad window draws iPhone's.
   A suggested subject carries the On device marker until explicit
   Use Subject acceptance makes it ordinary Draft content. A subject the person
   types is ordinary Draft content.

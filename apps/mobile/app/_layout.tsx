@@ -322,8 +322,10 @@ function floatingComposer({
     {
       width: card,
       left: (width - card) / 2,
-      top: top + 2 * spacing.xl,
-      bottom: 2 * spacing.l + keyboard,
+      // 30pt below the status bar and 36pt above the keyboard or screen edge, as the #2071 frames
+      // draw it.
+      top: top + 30,
+      bottom: 36 + keyboard,
       backgroundColor: colors.surfaceContent,
       borderColor: colors.separator,
       boxShadow: colors.menuShadow,

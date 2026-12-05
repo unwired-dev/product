@@ -1144,12 +1144,20 @@ describe('the Tiptap evaluation composer', () => {
     expect(page.props.injectedJavaScriptBeforeContentLoaded).toContain(
       '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17);',
     );
+    const { report } = simulatedPage();
+    const regular =
+      "cssText = '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);";
+    // A resize while the page loads waits for its ready report.
     await act(async () => {
       await screen.rerender(ui('regular'));
     });
-    expect(injectedScripts.at(-1)).toContain(
-      "cssText = '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);",
-    );
+    expect(
+      injectedScripts.filter((script) => script.includes(regular)),
+    ).toHaveLength(0);
+    await report({});
+    expect(
+      injectedScripts.filter((script) => script.includes(regular)),
+    ).toHaveLength(1);
   });
 
   it.each([
