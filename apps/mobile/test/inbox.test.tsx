@@ -2132,6 +2132,14 @@ describe('connected Gmail Inbox', () => {
       expect(pane.getByText('Jonas Weber, Ana Kovač')).toBeVisible();
       await fireEvent.press(screen.getByRole('button', { name: 'Select All' }));
       expect(screen.getByText('3 of 3 selected')).toBeVisible();
+      // A row the Unread filter hides leaves the selection and does not come back selected.
+      const filter = () => screen.getByRole('togglebutton', { name: 'Filter' });
+      await fireEvent.press(filter());
+      // Opening Lunch on Friday read it, so Unread lists Tickets for Lisbon alone.
+      expect(screen.getByText('1 of 1 selected')).toBeVisible();
+      await fireEvent.press(filter());
+      expect(screen.getByText('1 of 3 selected')).toBeVisible();
+      await fireEvent.press(screen.getByRole('button', { name: 'Select All' }));
       await fireEvent.press(
         screen.getByRole('button', { name: 'Deselect All' }),
       );

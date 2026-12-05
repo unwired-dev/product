@@ -36,6 +36,10 @@ function useListSelection(keys: readonly string[], scope: string) {
   }
   const selecting = state?.scope === scope;
   const chosen = selecting ? keys.filter((key) => state.chosen.has(key)) : [];
+  // A row that leaves the list, as a filter hides it, does not come back selected.
+  if (selecting && chosen.length < state.chosen.size) {
+    setState({ scope, chosen: new Set(chosen) });
+  }
   return {
     selecting,
     chosen: new Set(chosen),

@@ -1477,7 +1477,7 @@ export function Inbox({
     scope: JSON.stringify([profile, scope, folder, view, searching]),
     searching,
     toolbar,
-    ...besideReader(inWindow, selected),
+    ...besideReader(inWindow, composing, selected),
     onClose,
     rowOf: selectedRowOf,
   });
@@ -1894,12 +1894,15 @@ function TopMatchDivider({
 }
 
 // Whether the list sits beside iPad's reader, and the message open there, which selecting yields to.
+// A docked Draft hides the window's bar, which holds the selection's toast and Undo, so it ends
+// selecting and withholds Select.
 function besideReader(
   inWindow: boolean,
+  composing: string | undefined,
   selected: Readonly<{ mailbox: string; id: string }> | undefined,
 ) {
   return {
-    beside: ipad && inWindow,
+    beside: ipad && inWindow && composing === undefined,
     opened: selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   };
 }
