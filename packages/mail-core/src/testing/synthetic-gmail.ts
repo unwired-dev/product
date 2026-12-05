@@ -743,12 +743,17 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
           const listed = Object.entries(messages)
             .filter(([, message]) => message.labelIds?.includes('INBOX'))
             .map(([id]) => ({ id, threadId: threadOf(id) }));
-          return reply(
+          const page = reply(
             200,
             item('pageToken') === '2'
               ? { messages: listed.slice(2) }
               : { messages: listed.slice(0, 2), nextPageToken: '2' },
           );
+          // `registration-performance` holds the German strings journeys' search for 30 seconds,
+          // so they capture Searching.
+          return scenario === 'registration-performance' && item('q') === 'zzqx'
+            ? Effect.delay(page, '30 seconds')
+            : page;
         },
       };
       // One message, as its format asks for it.

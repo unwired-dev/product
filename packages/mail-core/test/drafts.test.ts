@@ -1484,6 +1484,13 @@ describe('entering Draft recipients', () => {
       ),
     ).toBe(false);
 
+    // A table is content too.
+    const table = {
+      kind: 'table',
+      rows: [[{ blocks: lines('Schedule') }]],
+    } as const;
+    expect(onlyQueryIn([table, ...lines('@an')], query)).toBe(false);
+
     const withTomas = { ...draft, to: [{ address: 'tomas@example.com' }] };
 
     // The greeting uses a recorded given name, else the display name; never the address.
@@ -1518,6 +1525,11 @@ describe('entering Draft recipients', () => {
         choice,
       ).draft.to,
     ).toStrictEqual([{ address: 'tomas@example.com' }]);
+    // After a table, the query is written text, so it becomes the name.
+    expect(
+      addBodyRecipient({ ...typed, body: [table, ...lines('', '@an')] }, choice)
+        .draft.body,
+    ).toStrictEqual([table, ...lines('', 'Anna')]);
   });
 
   it('puts only the name in written text and lists people already on the Draft with their role', () => {

@@ -21,6 +21,7 @@ import {
   ReceivedAttachments,
   withoutLinkFrom,
 } from './message-body.tsx';
+import { useOffersPrint } from './message-print.tsx';
 import { MessageSummary } from './message-summary.tsx';
 import { useRemoteImages } from './remote-content.tsx';
 import { MessageTranslation } from './translation.tsx';
@@ -57,6 +58,7 @@ export function ImapMessageBody({
     readonly inbox: ImapInbox;
     readonly id: string;
   }>(undefined);
+  useOffersPrint(body, current);
   useLayoutEffect(() => {
     showing.current = { inbox, id };
     return () => {

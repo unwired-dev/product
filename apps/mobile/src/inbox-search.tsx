@@ -1,6 +1,6 @@
 import type { Translate } from '@private-email/localization';
 import type { ViewScope } from '@private-email/mail-core/mailboxes';
-import type { ReactNode, RefObject } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 import type { TextInputInstance } from 'react-native';
 
 import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
@@ -267,6 +267,7 @@ export function InboxToolbar({
   notice,
   listNotice,
   paused,
+  selection,
 }: {
   readonly hidden: boolean;
   readonly ready: boolean;
@@ -284,6 +285,13 @@ export function InboxToolbar({
         spoken?: string;
         onOpen: () => void;
       }>
+    | undefined;
+  // While messages are selected, their changes take the toolbar.
+  readonly selection?:
+    | Pick<
+        ComponentProps<typeof SearchToolbar>,
+        'selectionItems' | 'onSelectionItem'
+      >
     | undefined;
 }) {
   const { t } = useLocalization();
@@ -355,6 +363,8 @@ export function InboxToolbar({
             ready={ready}
             searchLabel={t('search.label')}
             searching={searching}
+            destructiveTint={colors.statusDestructive}
+            {...selection}
           />
         )}
       />

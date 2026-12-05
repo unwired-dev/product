@@ -150,7 +150,7 @@ signing/provisioning setup described in the [Mac client guide](macos-client.md#v
 [`src/testing/de.json`](../packages/localization/src/testing/de.json) is a German
 test catalog for layout checks, never a shipped language. It translates the
 strings of the screens in [#2096](https://github.com/unwired-dev/product/issues/2096)'s
-frames; other keys fall back to English. Mac and iPhone Mock Mail Session builds offer
+frames and Search's No Results and Searching states; other keys fall back to English. Mac and iPhone Mock Mail Session builds offer
 it as **Deutsch** after the shipped languages: Metro substitutes
 `src/testing/catalogs.ts` for `src/shipped-catalogs.ts`, and the native build (on
 iPhone, the Expo localization plugin) copies the catalog and its manifest into
@@ -160,8 +160,9 @@ Every other Mac journey launches with `-interfaceLanguage en`, so a German Mac
 still runs them in English.
 
 The Mac German strings journey signs in, relaunches with `-interfaceLanguage de`
-and checks the Inbox with a Thread open, the Command Palette, a New Message window
-and Settings › Notifications against the frames, in Light and Dark:
+and checks the Inbox with a Thread open, the Command Palette, a New Message window,
+Settings › Notifications, and Search's No Results and Searching states against the frames,
+in Light and Dark:
 
 ```sh
 UNWIRED_MOCK_SCENARIO=registration-performance \
@@ -173,7 +174,8 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 
 The iPhone German strings journey adds a Gmail mailbox to the Microsoft one,
 relaunches with `-interfaceLanguage de` and checks the Inbox, a Thread, a New
-Message with the keyboard up and Settings against the frames. In the Inbox, the
+Message with the keyboard up, Settings, and Search's No Results and Searching states
+against the frames. In the Inbox, the
 swipe hint's **Hinweis ausblenden**, a system button, retires the hint
 ([#3190](https://github.com/unwired-dev/product/issues/3190)). Build the
 `registration-performance` Mock Mail Session as the
@@ -188,9 +190,13 @@ UNWIRED_JOURNEY=testGermanStrings UNWIRED_APPEARANCE=light \
 ```
 
 On an iPad the same journey turns on Mail Assistance while it adds Gmail, relaunches in
-German in landscape and checks the Inbox with a Thread and its summary open: the sidebar,
-the Command Input, the heading and its subtitle, the rows, the reader toolbar and header,
-and the summary marker. Pass the iPad device type instead:
+German, turns to landscape (launched there, Mailboxes starts hidden:
+[#3515](https://github.com/unwired-dev/product/issues/3515)) and checks Search's No Results
+and Searching states beside an empty reader, after the search key ends editing, as the frames
+draw them ([#3516](https://github.com/unwired-dev/product/issues/3516)). It then checks the
+Inbox with a Thread and its summary open: the sidebar, the Command Input, the heading and its
+subtitle, the rows, the reader toolbar and header, and the summary marker. Pass the iPad
+device type instead:
 
 ```sh
 UNWIRED_JOURNEY=testGermanStrings UNWIRED_APPEARANCE=light \

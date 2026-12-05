@@ -18,7 +18,7 @@ import {
   imapQuickActions,
   searchedFolders,
 } from '../src/imap-actions.ts';
-import { createImapInbox } from '../src/imap-inbox.ts';
+import { createImapInbox, createImapReceipts } from '../src/imap-inbox.ts';
 import { createMailboxes, searchGmail } from '../src/mailboxes.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
@@ -207,6 +207,80 @@ const interruptIdle = (native: NativeImapMailbox) => {
       throw Object.assign(new Error('Synthetic outage'), { code: 'offline' });
     }
     return native.imapIdle(scope, request);
+  };
+};
+
+// One IMAP connection through `createMailboxes`, whose registration can close its Inbox for
+// authorization, as a single mailbox does by needing a mailbox, and reopen it, with Pins following moves. The first move the server applies
+// waits to answer until `release`.
+const reauthorizedMailboxes = (
+  imap: ReturnType<typeof createSyntheticImap>,
+  pin: ReturnType<typeof pinFollower>,
+) => {
+  const registeredKinds = {
+    connected: 'connected',
+    authorization: 'mailbox-needed',
+  } as const;
+  const registered = (state: 'connected' | 'authorization') => ({
+    busy: false,
+    failed: false,
+    snapshot: {
+      kind: registeredKinds[state],
+      productAccountId: 'account',
+      signInProvider: 'apple' as const,
+      mailboxes: JSON.stringify([
+        {
+          id: 'imap-connection',
+          address: 'alex@example.invalid',
+          provider: 'imap',
+          imap: { host: 'imap.example.invalid', port: 993, username: 'alex' },
+          state,
+        },
+      ]),
+    },
+  });
+  let current = registered('connected');
+  const changed = new Set<() => void>();
+  const applied = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  let move: NativeImapMailbox['imapMove'] = async (...args) => {
+    move = imap.native.imapMove;
+    const receipt = await imap.native.imapMove(...args);
+    applied.resolve(undefined);
+    await release.promise;
+    return receipt;
+  };
+  const mailboxes = createMailboxes(
+    syntheticConnections(
+      {},
+      {
+        'imap-connection': {
+          ...imap.native,
+          imapMove: (...args) => move(...args),
+        },
+      },
+    ),
+    {
+      getSnapshot: () => current,
+      subscribe: (listener) => {
+        changed.add(listener);
+        return () => changed.delete(listener);
+      },
+    },
+    { relocated: (_connection, from, to) => pin.relocated(from, to) },
+  );
+  return {
+    mailboxes,
+    applied: applied.promise,
+    release: () => {
+      release.resolve(undefined);
+    },
+    register: (state: 'connected' | 'authorization') => {
+      current = registered(state);
+      for (const listener of changed) {
+        listener();
+      }
+    },
   };
 };
 
@@ -1162,6 +1236,149 @@ describe('organizing IMAP mail', () => {
       expect(pin.state.pinned).toBe(inD.id);
     });
     relaunched.forget();
+  });
+
+  it('carries a Pin through a move held while the cache was locked and a later move another window made first', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('B');
+    imap.addFolder('C');
+    imap.deliver('INBOX', { subject: 'Pinned' });
+    const pin = pinFollower('');
+    const receipts = createImapReceipts(pin.relocated);
+    const recovery = failingRecovery(imap);
+
+    // Pin storage refuses the first move, answered while the cache was locked.
+    const locked = createImapInbox(
+      {
+        ...imap.native,
+        commitMailbox: recovery.commitMailbox,
+        imapMove: async (...args) => {
+          const receipt = await imap.native.imapMove(...args);
+          recovery.fail('locked');
+          return receipt;
+        },
+      },
+      { receipts },
+    );
+    await locked.load();
+    const message = first(ready(locked.getSnapshot()).messages);
+    pin.state.pinned = message.id;
+    await locked.organize(message, { kind: 'move', destination: 'B' });
+    expect(locked.getSnapshot().kind).toBe('locked');
+    expect(savedRelocations(imap)).toBeUndefined();
+
+    // Another window opens first and moves the message on, with Pin storage accepting.
+    pin.state.keeps = true;
+    const window = createImapInbox(imap.native, { receipts });
+    await window.load();
+    await window.discardPending(blockedId(window.getSnapshot()));
+    await window.openFolder('B');
+    await window.organize(first(folderMessages(window.folder('B'))), {
+      kind: 'move',
+      destination: 'C',
+    });
+    await window.openFolder('C');
+    const inC = first(folderMessages(window.folder('C')));
+    window.forget();
+
+    await locked.load();
+    await vi.waitFor(() => {
+      expect(pin.state.pinned).toBe(inC.id);
+    });
+    locked.forget();
+  });
+
+  it('carries a Pin through a move whose answer comes after its Inbox closed and the reopened Inbox moved the message on', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('C');
+    imap.addFolder('D');
+    imap.deliver('INBOX', { subject: 'Pinned' });
+    const pin = pinFollower('');
+    pin.state.keeps = true;
+    const { mailboxes, applied, release, register } = reauthorizedMailboxes(
+      imap,
+      pin,
+    );
+    await mailboxes.load();
+    const closing = imapInbox(mailboxes);
+    const message = first(ready(closing.getSnapshot()).messages);
+    pin.state.pinned = message.id;
+
+    // The server applies the move to C, whose answer waits while authorization closes the Inbox
+    // and its replacement moves the message on to D.
+    const moving = closing.organize(message, {
+      kind: 'move',
+      destination: 'C',
+    });
+    await applied;
+    register('authorization');
+    register('connected');
+    const reopened = imapInbox(mailboxes);
+    expect(reopened).not.toBe(closing);
+    await reopened.load();
+    await reopened.discardPending(blockedId(reopened.getSnapshot()));
+    await reopened.openFolder('C');
+    await reopened.organize(first(folderMessages(reopened.folder('C'))), {
+      kind: 'move',
+      destination: 'D',
+    });
+    await reopened.openFolder('D');
+    const inD = first(folderMessages(reopened.folder('D')));
+
+    release();
+    await moving;
+    await vi.waitFor(() => {
+      expect(pin.state.pinned).toBe(inD.id);
+    });
+    register('authorization');
+  });
+
+  it('carries a Pin through a move answered while its connection needed authorization and Pin storage was locked', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('C');
+    imap.addFolder('D');
+    imap.deliver('INBOX', { subject: 'Pinned' });
+    const pin = pinFollower('');
+    const { mailboxes, applied, release, register } = reauthorizedMailboxes(
+      imap,
+      pin,
+    );
+    await mailboxes.load();
+    const closing = imapInbox(mailboxes);
+    const message = first(ready(closing.getSnapshot()).messages);
+    pin.state.pinned = message.id;
+
+    // The move to C answers after authorization closed the Inbox, while Pin storage refuses.
+    const moving = closing.organize(message, {
+      kind: 'move',
+      destination: 'C',
+    });
+    await applied;
+    register('authorization');
+    release();
+    await moving;
+    expect(pin.state.pinned).toBe(message.id);
+
+    // The reopened Inbox hands it once storage accepts, then moves the message on to D.
+    pin.state.keeps = true;
+    register('connected');
+    const reopened = imapInbox(mailboxes);
+    await reopened.load();
+    await reopened.discardPending(blockedId(reopened.getSnapshot()));
+    await reopened.openFolder('C');
+    await reopened.organize(first(folderMessages(reopened.folder('C'))), {
+      kind: 'move',
+      destination: 'D',
+    });
+    await reopened.openFolder('D');
+    const inD = first(folderMessages(reopened.folder('D')));
+    await vi.waitFor(() => {
+      expect(pin.state.pinned).toBe(inD.id);
+    });
+    register('authorization');
   });
 
   it('repeats a relocation not kept once an opening asked again while it was answering', async () => {

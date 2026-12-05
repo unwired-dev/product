@@ -521,6 +521,13 @@ both panels, whose preview shows the reader's header above the body, are kept as
 attachments. The journey does not print. It sets Light; `testMessagePrintDark` runs it
 in Dark.
 
+`testMessageExportPDF` uses the same build and sign-in
+([#3530](https://github.com/unwired-dev/product/issues/3530)). In formatted Gmail update
+002, **More › Export as PDF…** opens the system save panel as a sheet on the Inbox window,
+named after the subject. The journey goes to a folder of the runner's own and saves; the
+PDF there must hold the subject. The More menu, the save panel and the PDF's first page are
+kept as attachments. It sets Light; `testMessageExportPDFDark` runs it in Dark.
+
 `testThreadReader` needs a `registration-thread` build
 ([#3322](https://github.com/unwired-dev/product/issues/3322)). It connects the
 synthetic Google mailbox and sizes the window to the frames' 1280×800. Opening
@@ -1254,6 +1261,16 @@ system menu closed at Command-period in only three of five runs, so its Escape w
 hardware keyboard ([#2873](https://github.com/unwired-dev/product/issues/2873)). The message stays open
 and read. A capture of each, named with the appearance, is kept.
 
+## iPad Print journey
+
+`testMessagePrint` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMessagePrint` on iPad; iPhone skips it, since its frames have no Print…
+([#3535](https://github.com/unwired-dev/product/issues/3535)). It connects the synthetic Gmail
+mailbox, turns the iPad to landscape as the P1 frames draw it, opens a message, waits for its
+body and chooses **More › Print…**, which must be enabled once the body has
+loaded. The system print panel opens over the reader; closing it without printing shows no
+failure alert. A capture of the More menu and of the panel is kept.
+
 ## iPhone and iPad presenter rotation journey
 
 `testPresenterRotation` runs on a `registration-declined` Release build with
@@ -1280,6 +1297,15 @@ long press on Send opens the Send menu, whose **Send Now** must say "No Undo"
 with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with Send Now" and
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
+
+`testSelectMessages` runs on iPhone on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testSelectMessages`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
+([#3528](https://github.com/unwired-dev/product/issues/3528)); iPad skips it. It connects the
+synthetic Gmail mailbox, opens the Inbox's **…** beside Back and chooses **Select Messages**:
+**Select All**, "0 Selected" and **Done** take the bar, and the toolbar's Archive stays dimmed.
+Tapping two rows selects them, "2 Selected", and Archive archives both with one toast,
+"Archived 2 Messages", whose **Undo** returns them. The captures "Inbox More menu",
+"Select Messages" and "Bulk Undo" are named with the appearance.
 
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
@@ -1567,9 +1593,7 @@ and Return submits it. On iPad each audit permits the Mailboxes sidebar's
 SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
 grows with the text size: after the Mailboxes audit the journey relaunches at the largest
 accessibility size, checks that the button is more than two and a half times as tall and still
-in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
-audit permits the unlabeled message-list-row view that some runs report
-([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
 ([#3484](https://github.com/unwired-dev/product/issues/3484)), whose
@@ -1626,7 +1650,10 @@ These gaps belong to [#849](https://github.com/unwired-dev/product/issues/849).
 
 It runs XCTest's accessibility audit on the Inbox, Mailboxes, Command Palette,
 Settings, reader, composer and Link Editor, and prints each issue as an `ACCESSIBILITY` JSON
-line in the test log, with a screenshot of each audited screen.
+line in the test log, with a screenshot of each audited screen. An audit that includes the
+description audit runs it first, on its own, then the other types: run with every type, it
+reported views it could not locate on iPad Mailboxes in each of ten runs, and alone in none of ten
+([#2843](https://github.com/unwired-dev/product/issues/2843)).
 The audit handler permits these known findings:
 
 - the software keyboard's suggestion cells;
