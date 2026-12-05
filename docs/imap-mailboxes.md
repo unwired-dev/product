@@ -256,6 +256,10 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   search result. Beside them the row keeps `sentAt`: the envelope's date or, where it
   names none from the years 1970 to 9999, INTERNALDATE. Any folder's row also keeps the
   `\Draft` flag, which each read of the cached folder brings up to date.
+- The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read
+  from every cached folder and every folder's history segments, by message ID. A folder whose
+  cache and history disagree about UIDVALIDITY counts only the newer, and a message flagged
+  `\Draft` never counts.
 - The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address)
   is answered as for Gmail, from the cached Sent folder and that folder's history segments,
   asking neither the mail server nor the product backend. Messages are ordered and dated
@@ -770,7 +774,7 @@ presentation authorizes them, cache restoration and Never, loads ending with the
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
-is the latest. `test/imap-attachments.test.ts` lists an attachment without a server
+is the latest; `test/thread-mail.test.ts` lists the saved mail of pinned Threads. `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
 cancellation that aborts the source read and frees its load once the read ends, a new

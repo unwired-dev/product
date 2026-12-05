@@ -1,0 +1,206 @@
+import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
+
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
+
+type Gmail = ReturnType<typeof createSyntheticGmail>;
+type Inbox = ReturnType<typeof createInboxStore>;
+type Answer = Awaited<ReturnType<Inbox['savedThreadMail']>>;
+
+const day = (index: number) => Date.UTC(2026, 8, index);
+const failed = { kind: 'failed' };
+
+// The IDs an answer lists, newest first.
+const ids = (
+  answer: Answer | Awaited<ReturnType<ImapInbox['savedThreadMail']>>,
+) => (answer?.kind === 'read' ? answer.messages.map(({ id }) => id) : answer);
+
+const createInbox = (
+  native: Parameters<typeof createInboxStore>[0],
+  provider?: 'microsoft-graph',
+) => {
+  const inbox = createInboxStore(
+    native,
+    provider === undefined ? {} : { provider },
+  );
+  onTestFinished(() => inbox.forget());
+  return inbox;
+};
+const historyOf = (state: GmailInboxState) =>
+  state.kind === 'ready' ? state.history : undefined;
+const synchronized = async (inbox: Inbox) => {
+  await inbox.load();
+  await vi.waitFor(
+    () => {
+      expect(historyOf(inbox.getSnapshot())?.complete).toBe(true);
+    },
+    { timeout: 60_000 },
+  );
+  return inbox;
+};
+
+// A message in `thread`, archived so only the history keeps it once newer mail fills the Inbox.
+const filed = (gmail: Gmail, at: number, thread: string) => {
+  const id = gmail.deliver({ at, thread });
+  gmail.archive(id);
+  return id;
+};
+const filler = (gmail: Gmail, count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    gmail.deliver({ at: day(10) + index * 1000 }),
+  );
+
+describe('the saved Gmail mail of some Threads', () => {
+  it('lists every saved message of the Threads, revealed or not, and asks Gmail nothing', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const first = filed(gmail, day(1), 'pinned');
+    const second = gmail.deliver({ at: day(2), thread: 'pinned' });
+    gmail.setLabel(
+      gmail.deliver({ at: day(3), thread: 'pinned' }),
+      'DRAFT',
+      true,
+    );
+    const other = filed(gmail, day(4), 'other');
+    const lone = filed(gmail, day(5), 'lone');
+    filler(gmail, 250);
+    const inbox = await synchronized(createInbox(gmail.native));
+    const requests = gmail.requests.length;
+    const answers = [
+      ids(await inbox.savedThreadMail(['pinned', 'lone'])),
+      ids(await inbox.savedThreadMail(['missing'])),
+    ];
+    expect(gmail.requests).toHaveLength(requests);
+    expect(answers).toStrictEqual([[lone, second, first], []]);
+    expect(answers.flat()).not.toContain(other);
+  });
+
+  it('leaves out a message Gmail removed, and reads what was saved offline', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const first = filed(gmail, day(1), 'pinned');
+    const second = filed(gmail, day(2), 'pinned');
+    filler(gmail, 250);
+    const inbox = await synchronized(createInbox(gmail.native));
+    gmail.remove(second);
+    await inbox.load();
+    const answers = [ids(await inbox.savedThreadMail(['pinned']))];
+    inbox.forget();
+    gmail.fail(...Array.from({ length: 9 }, () => ({ code: 'offline' })));
+    const relaunched = createInbox(gmail.native);
+    await relaunched.load();
+    answers.push(ids(await relaunched.savedThreadMail(['pinned'])));
+    expect(answers).toStrictEqual([[first], [first]]);
+  });
+
+  it('fails when the saved mail cannot be read, and answers nothing once forgotten', async () => {
+    expect.hasAssertions();
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    onTestFinished(() => {
+      logged.mockRestore();
+    });
+    const gmail = createSyntheticGmail();
+    filed(gmail, day(1), 'pinned');
+    filler(gmail, 250);
+    let openSegment = gmail.native.openMailboxSegment;
+    const inbox = await synchronized(
+      createInbox({
+        ...gmail.native,
+        openMailboxSegment: (owner, name) => openSegment(owner, name),
+      }),
+    );
+    openSegment = () =>
+      Promise.reject(
+        Object.assign(new Error('pinned'), { code: 'unavailable' }),
+      );
+    const answers = [await inbox.savedThreadMail(['pinned'])];
+    inbox.forget();
+    answers.push(await inbox.savedThreadMail(['pinned']));
+    expect(answers).toStrictEqual([failed, undefined]);
+    const lines = JSON.stringify(logged.mock.calls);
+    expect(lines).toContain('Thread mail could not be looked up');
+    expect(lines).not.toContain('pinned');
+  });
+});
+
+describe('the saved Microsoft mail of some Threads', () => {
+  it('lists a conversation across folders, without drafts or other conversations', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const received = graph.deliver({ at: day(1), conversation: 'pinned' });
+    const filedAway = graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'sentitems',
+    });
+    graph.deliver({ at: day(3), conversation: 'pinned', folder: 'drafts' });
+    graph.deliver({ at: day(4) });
+    const inbox = await synchronized(
+      createInbox(graph.native, 'microsoft-graph'),
+    );
+    const requests = graph.requests.length;
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+      filedAway,
+      received,
+    ]);
+    expect(graph.requests).toHaveLength(requests);
+  });
+});
+
+type ImapInbox = ReturnType<typeof createImapInbox>;
+type Imap = ReturnType<typeof createSyntheticImap>;
+
+// Opened, with every folder's history downloaded.
+const downloaded = async (imap: Imap) => {
+  const inbox = createImapInbox(imap.native);
+  onTestFinished(() => inbox.forget());
+  await inbox.load();
+  await vi.waitFor(() => {
+    const state = inbox.getSnapshot();
+    expect(state.kind === 'ready' && state.history?.complete).toBe(true);
+  });
+  return inbox;
+};
+
+describe('the saved IMAP mail of some Threads', () => {
+  it('lists each pinned message in any folder, cached or downloaded, and never a draft', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    const inInbox = `7.${imap.deliver('INBOX', { subject: 'In', received: day(1) })}.INBOX`;
+    const filedAway = `3.${imap.deliver('Archive', { subject: 'Filed', received: day(2) })}.Archive`;
+    const draft = `3.${imap.deliver('Archive', {
+      subject: 'Draft',
+      received: day(3),
+      flags: [String.raw`\Draft`],
+    })}.Archive`;
+    const other = `3.${imap.deliver('Archive', { subject: 'Other', received: day(4) })}.Archive`;
+    const inbox = await downloaded(imap);
+    const reads = imap.server.reads.length;
+    imap.server.failure = 'offline';
+    const answers = [
+      ids(await inbox.savedThreadMail([inInbox, filedAway, draft])),
+      ids(await inbox.savedThreadMail([])),
+    ];
+    expect(imap.server.reads).toHaveLength(reads);
+    expect(answers).toStrictEqual([[filedAway, inInbox], []]);
+    expect(answers.flat()).not.toContain(other);
+  });
+
+  it('counts no row of a folder made anew', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    const before = `3.${imap.deliver('Archive', { subject: 'Filed', received: day(2) })}.Archive`;
+    const inbox = await downloaded(imap);
+    imap.renumber('Archive');
+    await inbox.openFolder('Archive');
+    await expect(inbox.savedThreadMail([before])).resolves.toStrictEqual({
+      kind: 'read',
+      messages: [],
+    });
+  });
+});
