@@ -720,15 +720,16 @@ const settled = (
             [head.message.id, withLabels(head.message, confirmed)],
           ]),
         }),
-    // A Microsoft message's folder history records it, as Gmail's All Mail does, so an older
-    // removal there no longer hides it.
+    // A Microsoft message moved into a folder joins its history, so an older removal there no
+    // longer hides it; a flag change leaves the state the history read, its draft mark too.
     ...(document.graphHistory === undefined
       ? {}
       : {
           graphHistory: {
             ...document.graphHistory,
             folders: document.graphHistory.folders.map((entry) =>
-              confirmed.includes(entry.folder)
+              confirmed.includes(entry.folder) &&
+              !head.message.labels.includes(entry.folder)
                 ? {
                     ...entry,
                     history: recorded(entry.history, [

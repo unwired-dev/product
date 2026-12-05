@@ -440,6 +440,13 @@ describe('the saved Microsoft mail of some Threads', () => {
         kept,
       ]);
     });
+    // A confirmed flag change leaves the history's draft mark while the next read fails.
+    const row = rowOf(inbox.getSnapshot(), 'ARCHIVE', draft);
+    expect(row).toBeDefined();
+    archive.refuse();
+    await inbox.organize(row!, gmailAction.unread);
+    expect(rowOf(inbox.getSnapshot(), 'ARCHIVE', draft)?.unread).toBe(true);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
   });
 });
 
