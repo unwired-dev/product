@@ -720,7 +720,8 @@ export const createImapReceipts = (
   let held: readonly ImapRelocation[] = [];
   // Moves still waiting for the server's answer, which may come before the held ones.
   let answering = 0;
-  let inboxes = 0;
+  // Set once the moves' owner left, after which none is kept.
+  let retired = false;
   let handing = false;
   // A request that arrived while handing, which runs once it ends.
   let requested = false;
@@ -768,10 +769,10 @@ export const createImapReceipts = (
     follows: relocated !== undefined,
     // Saved with each commit, so a move answered while storage is locked still counts.
     held: () => held,
-    // A move the server applied, after the move that brought its message there. Kept only while
-    // an Inbox still uses these receipts.
+    // A move the server applied, after the move that brought its message there, also one answered
+    // after its Inbox closed.
     add: (relocation: ImapRelocation) => {
-      if (inboxes > 0) {
+      if (!retired) {
         held = followMoves([...held, relocation]);
       }
     },
@@ -799,14 +800,9 @@ export const createImapReceipts = (
             void hand();
           }),
       ),
-    enter: () => {
-      inboxes += 1;
-    },
-    leave: () => {
-      inboxes -= 1;
-      if (inboxes === 0) {
-        held = [];
-      }
+    retire: () => {
+      retired = true;
+      held = [];
     },
   } as const;
 };
@@ -1013,7 +1009,7 @@ export function createImapInbox(
     connection = '',
     chosen: initiallyChosen,
     relocated,
-    receipts = createImapReceipts(relocated),
+    receipts: given,
   }: Readonly<{
     // Called after native code purged this device because another device removed it.
     removed?: (() => void) | undefined;
@@ -1033,11 +1029,12 @@ export function createImapInbox(
     relocated?:
       | ((from: string, to: string | undefined) => Promise<boolean>)
       | undefined;
-    // Shared by the connection's Inboxes in this process.
+    // Shared by the connection's Inboxes in this process, which retires them once its owner
+    // leaves; otherwise the Inbox's own, retired when it is forgotten.
     receipts?: ImapReceipts;
   }> = {},
 ) {
-  receipts.enter();
+  const receipts = given ?? createImapReceipts(relocated);
   const semaphore = Semaphore.makeUnsafe(1);
   const foreground = foregroundPermit(semaphore);
   const speculativeLane = Semaphore.makeUnsafe(1);
@@ -4206,8 +4203,8 @@ export function createImapInbox(
     },
     // Forgets the mail held in memory when the connection or its account leaves the Inbox.
     forget: () => {
-      if (!forgotten) {
-        receipts.leave();
+      if (given === undefined) {
+        receipts.retire();
       }
       forgotten = true;
       attachments.discard();

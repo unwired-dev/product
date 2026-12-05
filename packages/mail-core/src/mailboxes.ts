@@ -502,12 +502,14 @@ type OpenMailbox = Readonly<{
   state: MailboxConnection['state'];
 }>;
 
-// The connections whose Inbox can open, each owned by its Product Account, connection and address.
-const openMailboxes = (account: RegistrationSnapshot): readonly OpenMailbox[] =>
+// The connections listed while an Inbox can open, each owned by its Product Account, connection
+// and address.
+const listedMailboxes = (
+  account: RegistrationSnapshot,
+): readonly OpenMailbox[] =>
   canOpenInbox(account) && account.kind !== 'signed-out'
-    ? mailboxesOf(account)
-        .filter(({ state }) => state !== 'authorization')
-        .map(({ id, provider, address, profile, epoch, folders, state }) => ({
+    ? mailboxesOf(account).map(
+        ({ id, provider, address, profile, epoch, folders, state }) => ({
           account: account.productAccountId,
           epoch: epoch ?? 'legacy',
           id,
@@ -522,8 +524,12 @@ const openMailboxes = (account: RegistrationSnapshot): readonly OpenMailbox[] =>
             address,
             epoch ?? 'legacy',
           ].join('\n'),
-        }))
+        }),
+      )
     : [];
+// The connections whose Inbox can open.
+const openMailboxes = (account: RegistrationSnapshot) =>
+  listedMailboxes(account).filter(({ state }) => state !== 'authorization');
 
 // The Inbox open for one connection; an IMAP one is read through its folders.
 type Opened = Readonly<
@@ -600,9 +606,8 @@ export function createMailboxes(
   // A usage limit's automatic resume verifies its connection first, as a push wake does.
   const { refreshInbox } = registration;
   const inboxes = new Map<string, Opened>();
-  // Each IMAP connection's moves, shared by the Inboxes its owner opens here, also one that
-  // replaces a closed Inbox while that one's move still waits for its answer; see
-  // createImapReceipts.
+  // Each IMAP connection's moves, shared by the Inboxes its owner opens here, also across a gap
+  // while it needs authorization, until the owner leaves; see createImapReceipts.
   const receipts = new Map<string, ReturnType<typeof createImapReceipts>>();
   const receiptsOf = (owner: string, id: string) => {
     const known = receipts.get(owner);
@@ -939,6 +944,13 @@ export function createMailboxes(
     const { snapshot: account, busy, failed } = registration.getSnapshot();
     const open = openMailboxes(account);
     const closed = forgetClosed(open);
+    const owners = new Set(listedMailboxes(account).map(({ owner }) => owner));
+    for (const [owner, kept] of receipts) {
+      if (!owners.has(owner)) {
+        kept.retire();
+        receipts.delete(owner);
+      }
+    }
     const opened = openNew(open, mailboxLoading);
     // A pause outlasts its Inbox while registration runs, fails, or names why setup paused, as an
     // unconfirmed Product Sign-In does. A cancelled sign-in republishes the same snapshot, which
