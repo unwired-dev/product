@@ -175,9 +175,9 @@ const styles = StyleSheet.create({
 });
 
 // The body as the sheet's frames draw it. In the compact layout the text starts 20pt in, in body's
-// 22pt lines at 17pt, and a short body ends its last line 122pt below From, so its first line moves
-// up as lines are added until it reaches the top; in the regular layout 36.8pt in and 23pt below the
-// format bar, in 25pt lines, as the current composer's body. Both draw in the primary text colour,
+// 22pt lines at 17pt, and a short body of paragraphs ends its last line 122pt below the page's top,
+// so its first line moves up as lines are added until it reaches the top; in the regular layout
+// 36.8pt in and 23pt below the format bar, in 25pt lines, as the current composer's body. Both draw in the primary text colour,
 // with no space between paragraphs beyond their lines, and the caret in the accent fill.
 const pageStyle = (size: 'compact' | 'regular') =>
   Platform.OS === 'ios'

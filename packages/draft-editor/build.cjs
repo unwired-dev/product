@@ -18,7 +18,7 @@ const style = `
 html, body { margin: 0; min-height: 100%; background: transparent; }
 body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 .ProseMirror { display: var(--draft-display, block); flex-direction: column; justify-content: flex-end; min-height: 100vh; box-sizing: border-box; padding: var(--draft-inset-top, 12px) var(--draft-inset-x, 16px); line-height: var(--draft-line-height, normal); color: var(--draft-text, CanvasText); caret-color: var(--draft-caret, auto); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ProseMirror::after { content: ''; flex: 0 1 var(--draft-end-space, 0px); }
+.ProseMirror::after { content: ''; flex: 1 0 0; max-height: var(--draft-end-space, 0px); pointer-events: none; }
 .ProseMirror p { margin: 0 0 var(--draft-paragraph-gap, 0.75em); }
 .ProseMirror h1, .ProseMirror h2, .ProseMirror h3 { margin: 0 0 0.5em; line-height: 1.25; }
 .ProseMirror h1 { font-size: 1.6em; }
