@@ -3304,7 +3304,7 @@ function useOpenPresenters({
 
 // iPhone's window-filling composer, the iPad New Message card, or an iPad reply docked beneath
 // the message it answers.
-type Presentation = 'compact' | 'card' | 'docked';
+export type Presentation = 'compact' | 'card' | 'docked';
 
 // Each presentation's header and title additions.
 const headerStyles = {
@@ -3345,7 +3345,10 @@ const sheetStyles = (sheet: boolean) =>
       }
     : { header: null, title: null, fromRow: null };
 
-const presentationOf = (regular: boolean, draft: Draft): Presentation => {
+export const presentationOf = (
+  regular: boolean,
+  draft: Draft,
+): Presentation => {
   if (!regular) {
     return 'compact';
   }

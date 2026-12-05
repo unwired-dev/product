@@ -103,6 +103,7 @@ import {
   isSlashTool,
   padFieldInset,
   padInset,
+  presentationOf,
   QuotedText,
   retires,
   savedOf,
@@ -1295,7 +1296,7 @@ function EvaluationEditor({
         <View style={s.fill}>
           <EditorHeader
             subject={draft.subject}
-            docked={draft.response !== undefined}
+            presentation={presentationOf(layout.size === 'regular', draft)}
             busy={closing === 'saving'}
             asks={changed(draft, shownStored, keeping)}
             closeItems={[
