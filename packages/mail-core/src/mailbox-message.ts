@@ -38,6 +38,9 @@ export const GmailMessageSchema = Schema.Struct({
   // A message Graph reports as a draft, in any folder. Absent otherwise, for Gmail, which labels its
   // drafts, and in rows saved before it was kept.
   draft: Schema.optionalKey(Schema.Literal(true)),
+  // A cached Microsoft row its folder's history recorded leaving that folder. The folder shows it
+  // until its own next read replaces or drops it; Pins skip it.
+  left: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
 

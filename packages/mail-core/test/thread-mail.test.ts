@@ -38,6 +38,9 @@ const viewOf = (state: GmailInboxState, label: string) =>
         ?.find((view) => view.label === label)
         ?.messages.map(({ id }) => id)
     : undefined;
+// The rows the history's segments hold.
+const historyRows = (inbox: Inbox) =>
+  historyOf(inbox.getSnapshot())?.downloaded ?? 0;
 const synchronized = async (inbox: Inbox) => {
   await inbox.load();
   await vi.waitFor(
@@ -250,6 +253,40 @@ describe('the saved Microsoft mail of some Threads', () => {
       moved,
       deleted,
     ]);
+  });
+
+  it('counts no cached row whose recorded removal its folder history folded in', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const deleted = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const archive = refusingOnce(
+      graph.native,
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    const before = historyRows(inbox);
+    graph.move(deleted, 'deleteditems');
+    // Enough recorded changes that the history folds them, the removal too, into its segments.
+    Array.from({ length: 200 }, (_, index) =>
+      graph.deliver({ at: day(3) + index * 1000, folder: 'archive' }),
+    );
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(historyRows(inbox)).toBe(before + 199);
+      },
+      { timeout: 60_000 },
+    );
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toContain(deleted);
   });
 
   it('counts no cached row its folder history listed as a draft', async () => {

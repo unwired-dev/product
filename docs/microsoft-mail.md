@@ -134,8 +134,10 @@ or a message Graph reports as a draft (`isDraft`), which every listing, search a
 message a delta round names asks for ([#3556](https://github.com/unwired-dev/product/issues/3556)).
 A row saved before then, or listed outside Sent Items from a page link issued before then, carries
 no such mark; in Sent Items such a draft is still known by its empty recipients. A saved folder's
-row does not count when that folder's history last recorded it leaving the folder, or as a draft,
-though the folder shows it until its own next read; a moved message counts where it went.
+row does not count once that folder's history recorded it leaving the folder, which marks the row,
+so a fold or a new pass cannot bring it back; nor when that history last saw it as a draft. The
+folder shows the row until its own next read replaces or drops it; a moved message counts where it
+went.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting

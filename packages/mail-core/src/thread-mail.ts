@@ -46,26 +46,29 @@ const latest = <M extends Row>(
     (message) => !drops(message),
   );
 
-// A Microsoft folder's cached rows, without those its history last saw leaving the folder or as a
-// draft: the cache keeps them until its own next read. A message stays a draft while it stays in
-// its folder, as sending one moves it to Sent Items.
+// A Microsoft folder's cached rows, without those its history recorded leaving the folder, which
+// the cache keeps until its own next read, or last saw as a draft: a message stays a draft while it
+// stays in its folder, as sending one moves it to Sent Items.
 const cachedIn = (
   history: MailboxHistory | undefined,
   segments: ReadonlyMap<string, readonly GmailMessage[]>,
   rows: readonly GmailMessage[],
 ) => {
-  if (history === undefined) {
-    return rows;
-  }
   const removed = new Map(
-    history.changes.map(({ id, message }) => [id, message === undefined]),
+    (history?.changes ?? []).map(({ id, message }) => [
+      id,
+      message === undefined,
+    ]),
   );
   const drafts = new Set(
-    latest(stored(history, segments), () => false)
+    latest(history === undefined ? [] : stored(history, segments), () => false)
       .filter((message) => message.draft === true)
       .map(({ id }) => id),
   );
-  return rows.filter(({ id }) => removed.get(id) !== true && !drafts.has(id));
+  return rows.filter(
+    ({ id, left }) =>
+      left !== true && removed.get(id) !== true && !drafts.has(id),
+  );
 };
 
 // The messages of `threads` a Gmail or Microsoft mailbox saved: Gmail's history of All Mail, or

@@ -53,6 +53,7 @@ import {
   restartedFolder,
   walkDue,
   withFolders,
+  withLeftRows,
 } from './graph-history.ts';
 import {
   cacheLimit,
@@ -1312,7 +1313,7 @@ export function createGraphReader(
         ? history(scope, document, options).pipe(
             Effect.map(
               Option.map(({ history: graphHistory, written }) => ({
-                document: { ...document, graphHistory },
+                document: withLeftRows(document, graphHistory),
                 written,
                 keep: graphSegmentNames(graphHistory),
               })),

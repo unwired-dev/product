@@ -204,3 +204,43 @@ export const graphProgress = (document: MailboxDocument) => {
 
 export const graphSegmentNames = ({ folders }: GraphHistory) =>
   folders.flatMap(({ history }) => segmentNames(history));
+
+// Each message's latest change a folder's history recorded; undefined once it left the folder.
+const latestChanges = (from: GraphHistory | undefined, folder: string) =>
+  new Map(
+    from?.folders
+      .find((entry) => entry.folder === folder)
+      ?.history.changes.map(({ id, message }) => [id, message]),
+  );
+
+// `document` with `history`, its cached rows of each folder that history newly recorded leaving the
+// folder marked `left`.
+export const withLeftRows = (
+  document: MailboxDocument,
+  history: GraphHistory,
+): MailboxDocument => {
+  const marked = (folder: string, rows: readonly GmailMessage[]) => {
+    const before = latestChanges(document.graphHistory, folder);
+    const after = latestChanges(history, folder);
+    const left = (id: string) =>
+      after.has(id) &&
+      after.get(id) === undefined &&
+      !(before.has(id) && before.get(id) === undefined);
+    return rows.map((message) =>
+      left(message.id) ? { ...message, left: true as const } : message,
+    );
+  };
+  return {
+    ...document,
+    graphHistory: history,
+    messages: marked('INBOX', document.messages),
+    ...(document.views === undefined
+      ? {}
+      : {
+          views: document.views.map((view) => ({
+            ...view,
+            messages: marked(view.label, view.messages),
+          })),
+        }),
+  };
+};
