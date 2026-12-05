@@ -680,7 +680,8 @@ export const layoutStyles = {
   // Body recipient tokens. An entry stays beside recipients while 60pt fit.
   compact: StyleSheet.create({
     content: { flexGrow: 1 },
-    body: { flexGrow: 1 },
+    // With the notices' 8pt, the first line starts 12pt below From, as the frames draw it.
+    body: { flexGrow: 1, paddingTop: spacing.m - spacing.s },
     // At the body's inset, its 12pt bottom padding apart from the body's last line.
     signature: { paddingHorizontal: inset },
     quoted: {},
@@ -2913,13 +2914,16 @@ export function ComposerNotices({
   readonly onKeepEditing: () => void;
 }) {
   const { t } = useLocalization();
+  const { size } = use(ComposerLayoutContext);
   const mailboxes = use(AccountContext)?.mailboxes ?? [];
   const store = useDraftStore();
   const running = useSyncExternalStore(store.subscribe, store.getImports);
   // The file still importing that Send waits for.
   const waiting = addingAsset(draft, running)?.name;
-  // Nothing holds the body down while there is nothing to say.
+  // On iPad nothing holds the body down while there is nothing to say; iPhone's body inset counts
+  // the notices' 8pt.
   if (
+    size === 'regular' &&
     (closing === undefined || closing === 'saving') &&
     blocked === undefined &&
     waiting === undefined &&
@@ -4344,6 +4348,8 @@ function BodyMenuAnchor({
         {line.marker}
         {spanCopy(line.spans)}
         {index < each.length - 1 ? '\n' : ''}
+        {/* An empty last line measures in its own line height only with a character in it. */}
+        {index === each.length - 1 && !written(line) ? '\u200B' : ''}
       </Text>
     ));
   const last = lines.at(-1);

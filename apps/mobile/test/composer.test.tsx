@@ -709,6 +709,18 @@ const shownLines = () =>
       spans: leaves(line).map(spanOf),
     }));
 const shownSpans = () => shownLines().flatMap(({ spans }) => spans);
+// Each body line's own line height.
+const lineHeights = () =>
+  screen
+    .getByLabelText('Message body')
+    .children.flatMap((line) =>
+      typeof line === 'string'
+        ? []
+        : [
+            StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
+              ?.lineHeight,
+          ],
+    );
 // Each body line's alignment and its spans' flattened styles, the span color over the line's.
 const shownFormatting = (body: Shown) =>
   body.children.flatMap((line) =>
@@ -1819,17 +1831,6 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    const lineHeights = () =>
-      screen
-        .getByLabelText('Message body')
-        .children.flatMap((line) =>
-          typeof line === 'string'
-            ? []
-            : [
-                StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
-                  ?.lineHeight,
-              ],
-        );
     // Until the next paragraph is written, its empty line and the caret's are whole lines.
     await fireEvent.changeText(
       screen.getByLabelText('Message body'),
