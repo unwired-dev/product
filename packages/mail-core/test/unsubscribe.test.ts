@@ -638,8 +638,8 @@ describe("a list's messages in the Inbox", () => {
 
   it('counts the IMAP Inbox messages each list sent in the last 30 days', async () => {
     expect.hasAssertions();
+    // The cache holds the whole Inbox.
     const imap = createSyntheticImap();
-    // Mail from 2020 shows the cache reaches back past the 30 days.
     imap.deliver('INBOX', { subject: 'Old' });
     deliverList(imap, 'deals.shop.example', now - day);
     deliverList(imap, 'Deals . Shop.Example', now - 29 * day);
@@ -654,24 +654,18 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('deals.shop.example', now)).toBe(2);
     expect(inbox.listCount('news.shop.example', now)).toBe(1);
     expect(inbox.listCount('other.example', now)).toBe(0);
-
-    // A cache holding the whole Inbox covers the 30 days without older mail.
-    const recent = createSyntheticImap();
-    deliverList(recent, 'deals.shop.example', now - day);
-    const recentInbox = createImapInbox(recent.native);
-    await recentInbox.load();
-    expect(recentInbox.listCount('deals.shop.example', now)).toBe(1);
   });
 
   it('counts nothing when the IMAP cache does not cover the 30 days', async () => {
     expect.hasAssertions();
-    // Only recent mail and an old message moved in under the newest UID: the newest window of a
-    // larger Inbox, whose older UIDs may hold recent mail.
+    // The newest UIDs of a larger Inbox: an old message moved in, now its lowest cached UID, does
+    // not show that the recent mail below it is cached.
     const recent = createSyntheticImap();
-    for (let index = 0; index < 200; index += 1) {
+    deliverList(recent, 'a.example', now - day);
+    recent.deliver('INBOX', { subject: 'Old' });
+    for (let index = 0; index < 199; index += 1) {
       deliverList(recent, 'a.example', now - day);
     }
-    recent.deliver('INBOX', { subject: 'Old' });
     const recentInbox = createImapInbox(recent.native);
     await recentInbox.load();
     expect(recentInbox.listCount('a.example', now)).toBeUndefined();

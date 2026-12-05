@@ -78,13 +78,11 @@ address are counted apart. It answers only while the listing covers the whole
 period and every message in it was listed with its `List-Id`. A Gmail listing
 covers it once completed (its checkpoint is current), reaching back past the
 period or holding the whole Inbox (fewer than its 200 newest messages). An IMAP
-Inbox cache, which keeps the newest UIDs, covers it when its lowest-UID message
-is older than the period (a message moved in keeps its date under a new UID) or
-when it holds the whole Inbox: its last read listed as many messages as the
-Inbox held. Its size alone doesn't show that, since a message leaving the Inbox
-lists no older one in its place. Where that lowest-UID message was itself moved in
-with an older date, recent mail below it may go uncounted; the cache cannot tell
-when a message entered the Inbox. It also answers nothing unless the Inbox's
+Inbox cache covers it only when it holds the whole Inbox: its last read listed
+every message the Inbox held when examined. A partial cache keeps the Inbox's
+newest UIDs, whose dates cannot show how far back it reaches, since a message
+moved in keeps its older date, so an IMAP Inbox of more than 200 messages shows
+no count ([#3570](https://github.com/unwired-dev/product/issues/3570)). It also answers nothing unless the Inbox's
 synchronization is current: while one runs, or after one failed, such as
 offline or until the account is signed in again, newer mail may be missing; nor
 for IMAP from a move into the Inbox, such as Undo of Archive, until the Inbox is
