@@ -76,7 +76,7 @@ export function usePinMessages() {
       return [];
     }
     const refused = new Set(
-      changed.map(({ connection, thread }) => key(connection, thread)),
+      changed.refused.map(({ connection, thread }) => key(connection, thread)),
     );
     const failed = refused.size;
     if (failed === 0) {
@@ -84,10 +84,10 @@ export function usePinMessages() {
     }
     const name = pinned ? 'unpin' : 'pin';
     Alert.alert(
-      threads.size === 1
+      changed.asked === 1
         ? t(`pins.${name}Failed`)
         : t(`pins.${name}FailedCount`, { count: failed }),
-      failed === threads.size
+      failed === changed.asked
         ? t('pins.tryAgain')
         : t('pins.tryAgainCount', { count: failed }),
       [{ text: t('common.ok') }],

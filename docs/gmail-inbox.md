@@ -644,12 +644,12 @@ reader's place shows the selection: the count ("2 Messages Selected"), the selec
 it", with **Archive** and **Delete** in the reader's toolbar, each enabled only when the selection
 offers it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
 **Pin** ([#3565](https://github.com/unwired-dev/product/issues/3565)), enabled while a message is
-selected, pins each selected message's Thread not yet pinned, once per Thread; it reads **Unpin**
-when every selected Thread is pinned, and then unpins them all. Pins are product state, so no
+selected, pins each selected message's Thread once, after any Pin or Unpin still being written;
+it reads **Unpin** when every selected Thread is pinned, and then unpins them all. Pins are product state, so no
 provider is asked and no toast or Undo follows: once this device's storage keeps the change,
 selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
 and one alert explains the refusal, counting the refused Threads when the change covered more than
-one.
+one Thread storage did not already hold as asked.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds

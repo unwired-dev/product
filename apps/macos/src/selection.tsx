@@ -551,8 +551,8 @@ export function useInboxSelection({
   );
   // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
   // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
-  // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
-  // offer Pin.
+  // started meanwhile. Storage skips the Threads it already holds as asked, after any earlier Pin or
+  // Unpin, so the ones left selected still offer Pin.
   const pending =
     pinning?.request === selection.state?.request ? pinning : undefined;
   const pin = async () => {
@@ -562,11 +562,10 @@ export function useInboxSelection({
     const request = selection.request();
     setPinning({ request, unpins: allPinned });
     const refused = await pinMessages(
-      chosen
-        .filter(
-          ({ mailbox, message }) => allPinned || !pinned(mailbox.id, message),
-        )
-        .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
+      chosen.map(({ mailbox, message }) => ({
+        connection: mailbox.id,
+        message,
+      })),
       allPinned,
     ).finally(() => {
       setPinning((current) =>

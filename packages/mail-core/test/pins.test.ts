@@ -293,6 +293,29 @@ describe('stored Pins', () => {
     expect(state.commits).toBe(0);
   });
 
+  it("starts a selection's change once the one before it is written, counting the Threads it changes (#3565)", async () => {
+    expect.hasAssertions();
+    const stored = storage();
+    const { store } = stored;
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+    ];
+    await store.changeEach(threads, false);
+    // Pin starts as Unpin writes the first Thread, and pins both again after it.
+    const { state } = stored;
+    let pinning: Promise<unknown> = Promise.resolve();
+    state.before = () => {
+      pinning = store.changeEach(threads, false);
+    };
+    await expect(store.changeEach(threads, true)).resolves.toStrictEqual({
+      refused: [],
+      asked: 2,
+    });
+    await expect(pinning).resolves.toStrictEqual({ refused: [], asked: 2 });
+    await expect(store.pins(['gmail'])).resolves.toHaveLength(2);
+  });
+
   it('lists nothing from a stored document that does not decode', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue();
