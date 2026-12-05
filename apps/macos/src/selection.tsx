@@ -21,6 +21,7 @@ import type { InboxMailbox } from './private-storage.ts';
 
 import { Glass, GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
 import { styles as inboxStyles } from './inbox-styles.ts';
+import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { ReaderToolbar } from './message-detail.tsx';
 import { ActionButton, useFocusRing } from './organize.tsx';
@@ -264,16 +265,16 @@ function SelectedMessages({
             color={colors.textSecondary}
           />
         </View>
-        <Text
+        <Label
           accessibilityRole="header"
           style={[styles.title, { color: colors.textPrimary }]}>
           {t('selection.selected', { count })}
-        </Text>
-        <Text
+        </Label>
+        <Label
           numberOfLines={2}
           style={[styles.names, { color: colors.textSecondary }]}>
           {senders.join(', ')}
-        </Text>
+        </Label>
         <View style={styles.actions}>
           {reading === undefined ? null : (
             <ActionButton
@@ -292,9 +293,9 @@ function SelectedMessages({
             onPress={onPin}
           />
         </View>
-        <Text style={[styles.hint, { color: colors.textSecondary }]}>
+        <Label style={[styles.hint, { color: colors.textSecondary }]}>
           {t('selection.hint')}
-        </Text>
+        </Label>
       </View>
     </View>
   );

@@ -32,6 +32,7 @@ export const styles = StyleSheet.create({
   title: { ...textStyles.title3Emphasized },
   subtitle: { flexDirection: 'row' },
   subtitleText: { ...textStyles.subheadline, flexShrink: 1 },
+  subtitleLabel: { flexShrink: 1 },
   // Rows scroll under the floating bar.
   list: {
     paddingHorizontal: 6,

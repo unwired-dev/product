@@ -1561,19 +1561,34 @@ export function Inbox({
               subtitle,
             })}
             style={styles.heading}>
-            <Text
+            {/* While selecting, the title and the count are read on their own. */}
+            <View
+              accessible={selection.selecting}
               accessibilityRole="header"
-              numberOfLines={1}
-              style={[styles.title, { color: colors.textPrimary }]}>
-              {title}
-            </Text>
-            <View style={styles.subtitle}>
+              accessibilityLabel={title}>
               <Text
-                accessibilityLiveRegion="polite"
+                accessibilityRole="header"
                 numberOfLines={1}
-                style={[styles.subtitleText, { color: colors.textSecondary }]}>
-                {subtitle}
+                style={[styles.title, { color: colors.textPrimary }]}>
+                {title}
               </Text>
+            </View>
+            <View style={styles.subtitle}>
+              <View
+                accessible={selection.selecting}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={subtitle}
+                style={styles.subtitleLabel}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  numberOfLines={1}
+                  style={[
+                    styles.subtitleText,
+                    { color: colors.textSecondary },
+                  ]}>
+                  {subtitle}
+                </Text>
+              </View>
               <SelectAllLink
                 shown={selection.more}
                 onPress={() => {
