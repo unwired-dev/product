@@ -36,7 +36,7 @@ import type { Registration } from './registration.ts';
 import { logNote, rejectionCode } from './diagnostics.ts';
 import { gmailAction } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
-import { createImapInbox } from './imap-inbox.ts';
+import { createImapInbox, createImapReceipts } from './imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from './inbox-store.ts';
 import { folded, queryWords } from './mailbox-matching.ts';
 import { newestFirst } from './mailbox-views.ts';
@@ -600,6 +600,19 @@ export function createMailboxes(
   // A usage limit's automatic resume verifies its connection first, as a push wake does.
   const { refreshInbox } = registration;
   const inboxes = new Map<string, Opened>();
+  // Each IMAP connection's moves, shared by the Inboxes it opens here; see createImapReceipts.
+  const receipts = new Map<string, ReturnType<typeof createImapReceipts>>();
+  const receiptsOf = (id: string) => {
+    const known = receipts.get(id);
+    if (known !== undefined) {
+      return known;
+    }
+    const created = createImapReceipts(
+      relocated && ((from, to) => relocated(id, from, to)),
+    );
+    receipts.set(id, created);
+    return created;
+  };
   // The time Gmail named for a connection whose Inbox closed while waiting for it, such as when
   // the Product Sign-In could not be confirmed, kept for that connection's owner.
   const keptPauses = new Map<
@@ -825,7 +838,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 chosen: folders,
-                relocated: relocated && ((from, to) => relocated(id, from, to)),
+                receipts: receiptsOf(id),
               }),
             }
           : {

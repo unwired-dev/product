@@ -18,7 +18,7 @@ import {
   imapQuickActions,
   searchedFolders,
 } from '../src/imap-actions.ts';
-import { createImapInbox } from '../src/imap-inbox.ts';
+import { createImapInbox, createImapReceipts } from '../src/imap-inbox.ts';
 import { createMailboxes, searchGmail } from '../src/mailboxes.ts';
 import { syntheticConnections } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
@@ -1162,6 +1162,112 @@ describe('organizing IMAP mail', () => {
       expect(pin.state.pinned).toBe(inD.id);
     });
     relaunched.forget();
+  });
+
+  it('carries a Pin through a move held while the cache was locked and a later move another window made first', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('B');
+    imap.addFolder('C');
+    imap.deliver('INBOX', { subject: 'Pinned' });
+    const pin = pinFollower('');
+    const receipts = createImapReceipts(pin.relocated);
+    const recovery = failingRecovery(imap);
+
+    // Pin storage refuses the first move, answered while the cache was locked.
+    const locked = createImapInbox(
+      {
+        ...imap.native,
+        commitMailbox: recovery.commitMailbox,
+        imapMove: async (...args) => {
+          const receipt = await imap.native.imapMove(...args);
+          recovery.fail('locked');
+          return receipt;
+        },
+      },
+      { receipts },
+    );
+    await locked.load();
+    const message = first(ready(locked.getSnapshot()).messages);
+    pin.state.pinned = message.id;
+    await locked.organize(message, { kind: 'move', destination: 'B' });
+    expect(locked.getSnapshot().kind).toBe('locked');
+    expect(savedRelocations(imap)).toBeUndefined();
+
+    // Another window opens first and moves the message on, with Pin storage accepting.
+    pin.state.keeps = true;
+    const window = createImapInbox(imap.native, { receipts });
+    await window.load();
+    await window.discardPending(blockedId(window.getSnapshot()));
+    await window.openFolder('B');
+    await window.organize(first(folderMessages(window.folder('B'))), {
+      kind: 'move',
+      destination: 'C',
+    });
+    await window.openFolder('C');
+    const inC = first(folderMessages(window.folder('C')));
+    window.forget();
+
+    await locked.load();
+    await vi.waitFor(() => {
+      expect(pin.state.pinned).toBe(inC.id);
+    });
+    locked.forget();
+  });
+
+  it('carries a Pin through a move whose answer is still coming when another window moves the message on', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('C');
+    imap.addFolder('D');
+    imap.deliver('INBOX', { subject: 'Pinned' });
+    const pin = pinFollower('');
+    pin.state.keeps = true;
+    const receipts = createImapReceipts(pin.relocated);
+
+    // The server applies one window's move to C, whose answer waits while another window moves
+    // the message on to D.
+    const applied = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const answering = createImapInbox(
+      {
+        ...imap.native,
+        imapMove: async (...args) => {
+          const receipt = await imap.native.imapMove(...args);
+          applied.resolve(undefined);
+          await release.promise;
+          return receipt;
+        },
+      },
+      { receipts },
+    );
+    await answering.load();
+    const message = first(ready(answering.getSnapshot()).messages);
+    pin.state.pinned = message.id;
+    const moving = answering.organize(message, {
+      kind: 'move',
+      destination: 'C',
+    });
+    await applied.promise;
+
+    const window = createImapInbox(imap.native, { receipts });
+    await window.load();
+    await window.discardPending(blockedId(window.getSnapshot()));
+    await window.openFolder('C');
+    await window.organize(first(folderMessages(window.folder('C'))), {
+      kind: 'move',
+      destination: 'D',
+    });
+    await window.openFolder('D');
+    const inD = first(folderMessages(window.folder('D')));
+    window.forget();
+
+    release.resolve(undefined);
+    await moving;
+    await vi.waitFor(() => {
+      expect(pin.state.pinned).toBe(inD.id);
+    });
+    answering.forget();
   });
 
   it('repeats a relocation not kept once an opening asked again while it was answering', async () => {
