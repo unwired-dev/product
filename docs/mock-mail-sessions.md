@@ -197,7 +197,9 @@ In `registration-forward`, that INBOX also lists Jordan Park's Site photo, with 
 ([#2815](https://github.com/unwired-dev/product/issues/2815)).
 In `registration-unsubscribe`, the synthetic Gmail Inbox also lists three newsletters,
 from Trail Notes, Market Weekly and City Bulletin, each with a one-click
-[unsubscribe offer](unsubscribe.md). Every mock build's one-click request answers
+[unsubscribe offer](unsubscribe.md), received a day before the session started, so
+each banner [counts](unsubscribe.md#counting-the-lists-messages) one message
+([#3555](https://github.com/unwired-dev/product/issues/3555)). Every mock build's one-click request answers
 with the last segment of its URL (`sent`, `failed` or `uncertain`), and `failed`
 for any other URL, without reaching a server.
 In `registration-forward`, the synthetic Gmail Inbox also lists Priya Natarajan's

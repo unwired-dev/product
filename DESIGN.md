@@ -886,11 +886,13 @@ app follows under the issue named:
   panel is the system popover, centred below More's toolbar group and kept
   16 pt inside the window, and its Use … for All Messages button sizes to its
   title, where M2 draws it 212 pt wide.
-- **Unsubscribe banner:** the Mac, iPhone and iPad banners leave out the line
-  under the list name that counts the list's messages and how many were
-  opened ("17 since August, opened 2.") and `Unsubscribe & Archive All…`
-  ([2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)),
-  so it is one line shorter, until #2978 defines it.
+- **Unsubscribe banner:** the Mac, iPhone and iPad banners leave out
+  `Unsubscribe & Archive All…`
+  ([2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)).
+  The line under the list name reads "N messages in this Inbox in the last 30
+  days." in place of the frames' "17 since August, opened 2.", as the owner
+  decided on 1 December 2026 (#2978), and is left out when the count isn't
+  known, as for IMAP and Microsoft mail until their listings keep `List-Id`.
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
   names them. The input there and on the composer's From row ends in the ⌘K key

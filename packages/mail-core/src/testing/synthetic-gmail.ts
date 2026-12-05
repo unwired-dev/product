@@ -1,4 +1,5 @@
 import * as Arr from 'effect/Array';
+import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Base64 from 'effect/encoding/Base64';
@@ -344,9 +345,12 @@ const syntheticForward: Readonly<Record<string, SyntheticGmailMessage>> = {
     file: `Team,Budget\n${'Engineering,48000\n'.repeat(180_000)}`,
   },
 };
-// The `registration-unsubscribe` mailbox adds three newsletters with one-click unsubscribe offers.
+// The `registration-unsubscribe` mailbox adds three newsletters with one-click unsubscribe offers,
+// received a day before `now` so the banner counts each list's messages in the last 30 days.
 // The mock native request answers with its URL's last segment: sent, failed and uncertain.
-const syntheticNewsletters: Readonly<Record<string, SyntheticGmailMessage>> =
+const syntheticNewsletters = (
+  now: number,
+): Readonly<Record<string, SyntheticGmailMessage>> =>
   Object.fromEntries(
     (
       [
@@ -360,7 +364,7 @@ const syntheticNewsletters: Readonly<Record<string, SyntheticGmailMessage>> =
         from: `${list} <news@${name}.example.invalid>`,
         subject: `This week in ${list}`,
         snippet: `The latest from ${list}.`,
-        internalDate: String(1_759_390_000_000 - index * 60_000),
+        internalDate: String(now - 86_400_000 - index * 60_000),
         labelIds: ['INBOX'],
         text: `The latest from ${list}.`,
         headers: [
@@ -498,7 +502,8 @@ function view(message: SyntheticGmailMessage, { item, query }: RequestURL) {
     item('format') === 'metadata' &&
     (requested.has('content-type') || requested.has('content-disposition'))
   ) {
-    // The Inbox's listing also asks for Content-Type, beside the envelope headers it reads.
+    // The Inbox's listing also asks for Content-Type and List-Id, beside the envelope headers it
+    // reads.
     const listed = summary(message);
     const { payload } = admission(message, requested);
     return {
@@ -506,8 +511,8 @@ function view(message: SyntheticGmailMessage, { item, query }: RequestURL) {
       payload: {
         ...payload,
         headers: [
-          ...listed.payload.headers.filter(({ name }) =>
-            requested.has(name.toLowerCase()),
+          ...[...listed.payload.headers, ...(message.headers ?? [])].filter(
+            ({ name }) => requested.has(name.toLowerCase()),
           ),
           ...payload.headers,
         ],
@@ -528,7 +533,7 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
         ...(scenario === 'registration-thread' ? syntheticThread : {}),
         ...(scenario === 'registration-invitation' ? syntheticInvitation : {}),
         ...(scenario === 'registration-unsubscribe'
-          ? syntheticNewsletters
+          ? syntheticNewsletters(yield* Clock.currentTimeMillis)
           : {}),
         ...(scenario === 'registration-forward' ? syntheticForward : {}),
         ...(scenario === 'registration-performance'
