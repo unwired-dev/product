@@ -833,8 +833,11 @@ the same. Every row of a pinned Thread
 shows `pin.fill` in `status/warning` before its date, and VoiceOver says Pinned. A Pin is
 stored on this device through `@private-email/mail-core/pins`, works offline, never waits
 for or changes the provider, and is offered while provider actions are not; a change
-storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). The
-Pins mailbox and synchronization follow in
+storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). Each
+Pin and Unpin then reaches the account's other Trusted Devices through
+[Private Sync](private-product-sync.md) as the connection's sealed record
+([#3548](https://github.com/unwired-dev/product/issues/3548)); a change made offline waits on
+this device until Product Sync is back. The Pins mailbox follows in
 [#2084](https://github.com/unwired-dev/product/issues/2084).
 
 ## Reading messages
