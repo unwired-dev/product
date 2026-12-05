@@ -5752,7 +5752,7 @@ describe('composing Drafts', () => {
     expect(screen.getByLabelText('Text style')).toHaveStyle({ flexShrink: 1 });
     expect(
       scrollViewAround(screen.getByLabelText('More Files and Templates')),
-    ).toHaveStyle({ flex: 0, flexGrow: 1 });
+    ).toHaveStyle({ flexGrow: 1, flexShrink: 0 });
     await choose('More Lists and Links', 'Undo');
     expect(shownLines()[0]?.marker).toBe('');
     // Add Link opens the Link Editor from the menu.

@@ -6700,8 +6700,6 @@ final class InboxTests: XCTestCase {
     keep.tap()
   }
 
-  // #3261: in the Draft editor page, Outdent and Indent, iPhone's in the Format panel and iPad's on
-  // the format bar, nest list items as the current composer does, one Undo step each.
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
   // folded format bar's file menu stays on the bar, in both composers.
   func testDockedFormatBar() throws {
@@ -6728,15 +6726,18 @@ final class InboxTests: XCTestCase {
     attachScreen("Docked reply", of: app, to: self)
     formatControl("Numbered List", in: app).tap()
     waitUntil { self.formatSelected("Numbered List", in: app) }
-    // The bar's last control lies within the docked reply, in reach.
+    // The bar's last control lies whole within the format rail and the docked reply, in reach.
     let files = app.buttons["More Files and Templates"].firstMatch
+    let rails = app.scrollViews.containing(NSPredicate(format: "label == %@", "More Files and Templates"))
     waitUntil {
-      files.isHittable
-        && composer.frame.contains(CGPoint(x: files.frame.maxX - 1, y: files.frame.midY))
+      files.isHittable && composer.frame.contains(files.frame)
+        && rails.allElementsBoundByIndex.allSatisfy { $0.frame.contains(files.frame) }
     }
     attachScreen("Docked reply with Numbered List", of: app, to: self)
   }
 
+  // #3261: in the Draft editor page, Outdent and Indent, iPhone's in the Format panel and iPad's on
+  // the format bar, nest list items as the current composer does, one Undo step each.
   func testDraftEditorListIndent() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment

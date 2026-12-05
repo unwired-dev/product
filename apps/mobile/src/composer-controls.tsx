@@ -264,13 +264,13 @@ const styles = StyleSheet.create({
   popUpPrefix: { flexShrink: 0 },
 });
 
-// The full format bar's rail scrolls. The folded bar's rail keeps its controls' width, so a long
-// Text style title truncates rather than pushing them off the bar (#2892), and its frame sets the
-// buttons side by side.
+// The full format bar's rail scrolls. The folded bar's rail keeps its controls' width, overriding
+// a horizontal ScrollView's own flexShrink, so a long Text style title truncates rather than
+// pushing them off the bar (#2892); its frame sets the buttons side by side.
 const fullBar = StyleSheet.create({ textStyle: {}, rail: {}, railContent: {} });
 const foldedBar = StyleSheet.create({
   textStyle: { flexShrink: 1 },
-  rail: { flex: 0, flexGrow: 1 },
+  rail: { flex: 0, flexGrow: 1, flexShrink: 0 },
   railContent: { gap: 0 },
 });
 
