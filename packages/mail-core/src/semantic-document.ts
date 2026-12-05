@@ -242,8 +242,19 @@ export const withText = (
     return text;
   }
   const { prefix, suffix } = sharedEnds(before, text);
-  // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
-  const last = replaced ? locate(before, replaced.end).line : before.length;
+  // The last replaced block. A replacement ending at the start of a later block's text leaves that
+  // block, and the tables before it, after the edit.
+  let last = before.length;
+  if (replaced) {
+    // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
+    const end = locate(before, replaced.end);
+    // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
+    const start = locate(before, replaced.start);
+    last =
+      end.line > start.line && end.column <= end.marker
+        ? end.line - 1
+        : end.line;
+  }
   // Where each table goes: before the text block at that index, or at the end.
   const tables = new Map<number, Table[]>();
   let blocks = 0;

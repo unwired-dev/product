@@ -1102,6 +1102,32 @@ describe('editing a Semantic Message Document', () => {
         end,
       ]);
     }
+    // A replacement that repeats the selected lines keeps the table before Headline too.
+    expect(
+      withText(
+        body,
+        replaceSelection(document, selection, 'Alpha\nTwo\n').document,
+        selection,
+      ),
+    ).toStrictEqual([intro, alpha, two, table, headline, end]);
+    const notes = { kind: 'heading1', spans: [{ text: 'Notes' }] } as const;
+    const noted: SemanticDocument = [intro, alpha, notes, headline, end];
+    const both = { start: 6, end: 18 };
+    expect(
+      withText(
+        [intro, alpha, notes, table, headline, end],
+        replaceSelection(noted, both, 'Alpha\nNotes\nNotes\n').document,
+        both,
+      ),
+    ).toStrictEqual([
+      intro,
+      alpha,
+      notes,
+      { kind: 'paragraph', spans: [{ text: 'Notes' }] },
+      table,
+      headline,
+      end,
+    ]);
     // An indented list item after the selection keeps its kind and indent.
     const item = {
       kind: 'bulleted',
