@@ -505,7 +505,10 @@ or None, and edits the chosen one with bold, italic, underline and links
 ([#2056](https://github.com/unwired-dev/product/issues/2056),
 [#2059](https://github.com/unwired-dev/product/issues/2059)). Leaving the editor,
 or a format or link change, stores the signature; empty text or Delete clears it.
-An edit that does not commit shows the stored signature again and says so.
+An edit that does not commit shows the stored signature again and says so. On iPhone
+and iPad, account verification that starts while a signature is typed leaves the
+editor focused; the signature is stored when the editor is left
+([#3562](https://github.com/unwired-dev/product/issues/3562)).
 
 mail-core keeps the rules for the From identity's signature in a Draft
 ([#3307](https://github.com/unwired-dev/product/issues/3307)); the Mac
