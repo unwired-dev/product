@@ -4963,7 +4963,7 @@ function Editor({
     const greeting = recipientMenu.greeting(recipient);
     const name = recipientMenu.name(recipient);
     const present = recipientRole(latest, recipient.address) !== undefined;
-    const inserted = onlyQueryIn(textOf(latest.body), query) ? greeting : name;
+    const inserted = onlyQueryIn(latest.body, query) ? greeting : name;
     const result = addBodyRecipient(latest, {
       query,
       recipient,
