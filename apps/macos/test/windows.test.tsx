@@ -2824,6 +2824,69 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('lets only the latest Pin of a selection narrow it (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      await app.findByRole('button', { name: /Trip plans/u });
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until Pin is pressed again.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      // Storage holds the first Pin's first Thread and refuses the second Pin's, pressed meanwhile;
+      // the first Pin then succeeds, but the second's refused Thread stays selected.
+      commitPins
+        .mockImplementationOnce(async (owner, revision) => {
+          await held;
+          return { owner, revision: revision + 1 };
+        })
+        .mockRejectedValueOnce(
+          Object.assign(new Error('conflict'), { code: 'conflict' }),
+        );
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: '1 Thread couldn’t be pinned',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      await waitFor(() => {
+        expect(app.getByText(/^1 of 2 selected/u)).toBeVisible();
+      });
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

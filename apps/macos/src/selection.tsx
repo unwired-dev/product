@@ -154,8 +154,8 @@ type Selecting = Readonly<{
   chosen: ReadonlySet<string>;
   // The row last clicked, which Shift-click extends from.
   last?: string | undefined;
-  // The selection as the person made it, once messages that left the list are no longer `chosen`.
-  asMade?: ReadonlySet<string>;
+  // The latest Pin or Unpin of the selection, which alone may narrow it once storage answers.
+  request?: object;
 }>;
 
 // A listed row: its own ID, and the key of the message it lists.
@@ -175,11 +175,7 @@ function keptIn(
   const chosen = [...state.chosen].filter((key) => listed.has(key));
   return chosen.length === state.chosen.size
     ? state
-    : {
-        ...state,
-        chosen: new Set(chosen),
-        asMade: state.asMade ?? state.chosen,
-      };
+    : { ...state, chosen: new Set(chosen) };
 }
 
 // Selecting messages in the list (#3527): `rows` in list order, a message listed twice once per
@@ -227,14 +223,17 @@ function useListSelection(rows: readonly Row[], scope: string) {
         return { scope, chosen, last: row };
       });
     },
-    // Keeps those of `kept` still listed selected, or ends selecting when none is, while the
-    // selection is the one the person made as `from`.
-    narrow: (from: ReadonlySet<string>, kept: readonly string[]) => {
+    // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
+    request: () => {
+      const request = {};
+      setState((current) => current && { ...current, request });
+      return request;
+    },
+    // Keeps those of `kept` still listed selected, or ends selecting when none is, while `request`
+    // is the latest Pin or Unpin and the person has not changed the selection since.
+    narrow: (request: object, kept: readonly string[]) => {
       setState((current) => {
-        if (
-          current === undefined ||
-          (current.asMade ?? current.chosen) !== from
-        ) {
+        if (current?.request !== request) {
           return current;
         }
         const left = kept.filter((key) => current.chosen.has(key));
@@ -545,10 +544,11 @@ export function useInboxSelection({
     pinned(mailbox.id, message),
   );
   // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
-  // whose Threads it refused stay selected, unless the selection changed meanwhile. Pin changes
-  // only the Threads not yet pinned, so the ones left selected still offer Pin.
+  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
+  // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
+  // offer Pin.
   const pin = async () => {
-    const from = selection.state?.asMade ?? selection.state?.chosen;
+    const request = selection.request();
     const refused = await pinMessages(
       chosen
         .filter(
@@ -557,12 +557,10 @@ export function useInboxSelection({
         .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
       allPinned,
     );
-    if (from !== undefined) {
-      selection.narrow(
-        from,
-        refused.map(({ connection, message }) => keyOf(connection, message.id)),
-      );
-    }
+    selection.narrow(
+      request,
+      refused.map(({ connection, message }) => keyOf(connection, message.id)),
+    );
   };
   const checked = new Set(selection.chosen);
   const total = selectable.size;
