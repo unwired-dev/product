@@ -548,11 +548,17 @@ describe("a list's messages in the Inbox", () => {
     const earlier = createInboxStore(gmail.native);
     await earlier.load();
     expect(earlier.listCount('a.example', now)).toBe(1);
+    // The saved document keeps its other keys, such as its version and checkpoint.
     const saved = Schema.decodeSync(
       Schema.fromJsonString(
-        Schema.Struct({
-          messages: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-        }),
+        Schema.StructWithRest(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)],
+        ),
       ),
     )(String(gmail.commits.at(-1)));
     await gmail.native.commitMailbox(
