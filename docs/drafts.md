@@ -246,7 +246,9 @@ transport and known native exit gaps.
   three backticks, at the start of a paragraph applies that block kind and removes
   the marker; one **Undo** restores the literal marker. Return continues a list,
   quote or code block, and deleting into a list marker turns the item into a
-  paragraph. List markers are shown, never stored. Lists nest three levels deep:
+  paragraph. Deleting or replacing whole lines up to the start of a block keeps
+  that block's kind, alignment and level ([#2869](https://github.com/unwired-dev/product/issues/2869)).
+  List markers are shown, never stored. Lists nest three levels deep:
   **Outdent** and **Indent** follow the list buttons, in the Format panel on
   iPhone and on the format bar on iPad and Mac, and a hardware keyboard's Tab
   and Shift-Tab do the same whenever the selection holds a list item, also in a
@@ -356,7 +358,8 @@ The Mac Draft editor page opens the same menu
 Each block can also be centered, right-aligned or justified; a block without an
 alignment is start-aligned, and a Draft holding any other alignment is not saved
 or synchronized. A line break keeps the alignment of the block it splits, joining
-two blocks keeps the first block's, and typing, formatting, block kinds, inline
+two blocks keeps the first block's, removing whole lines before a block keeps
+that block's, and typing, formatting, block kinds, inline
 images, replacements and Undo keep it. Sent mail aligns headings, paragraphs, list
 items and quotes; code lines share one `<pre>` and are sent without their alignment.
 Every composer shows a Draft's alignment. No composer sets one, and no Draft

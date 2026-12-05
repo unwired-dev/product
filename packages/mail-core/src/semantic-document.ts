@@ -701,6 +701,7 @@ const edgesOf = (lines: readonly Block[], { start, end }: Change) => {
     from,
     to,
     first,
+    last,
     kind: removesMarker ? 'paragraph' : first.kind,
     head: sliceSpans(first.spans, 0, Math.max(0, from.column - from.marker)),
     tail: sliceSpans(last.spans, Math.max(0, to.column - to.marker)),
@@ -708,14 +709,22 @@ const edgesOf = (lines: readonly Block[], { start, end }: Change) => {
 };
 
 // Replaces the changed span of the lines, returning the new lines and the caret after it. Every
-// created block keeps the alignment of the block the change starts in.
+// created block keeps the alignment of the block the change starts in, except a kept suffix block.
 // fallow-ignore-next-line complexity -- Inherited marks and created block kinds are one splice.
 const splice = (
   lines: readonly Block[],
   change: Change,
   marks: readonly Mark[] | undefined,
 ) => {
-  const { from, to, first, kind, head, tail } = edgesOf(lines, change);
+  const {
+    from,
+    to,
+    first,
+    last: end,
+    kind,
+    head,
+    tail,
+  } = edgesOf(lines, change);
   const typed = marks ?? marksOf(head.at(-1) ?? tail[0]);
   const paint = paintOf(head.at(-1) ?? tail[0]);
   // Replacing text keeps the link of its first replaced character; text inserted inside a link
@@ -734,6 +743,14 @@ const splice = (
     .split('\n');
   const above = head.length === 0 && parts.length > 1 && parts[0] === '';
   const last = parts.length - 1;
+  // A change ending at the start of a later block's text keeps that block for the line after it,
+  // unless it joins that text to the kept start of the line it starts in.
+  const suffix =
+    to.line > from.line &&
+    (to.column === 0 || to.column === to.marker) &&
+    (last > 0 || head.length === 0)
+      ? end
+      : undefined;
   // A line the edit leaves as it was stays the same block, so what sits beside it stays there.
   // When the edit splits a line, that is the created line holding the line's own text.
   const unchanged = (
@@ -747,9 +764,12 @@ const splice = (
       ? original
       : block;
   const created = parts.map((text, index): Block => {
+    const ending = index === last ? suffix : undefined;
     const block: Block = {
-      ...first,
-      kind: createdKind(kind, { index, count: parts.length, above }),
+      ...(ending ?? first),
+      kind:
+        ending?.kind ??
+        createdKind(kind, { index, count: parts.length, above }),
       spans: joinSpans(
         index === 0 ? head : [],
         [spanOf(text, typed, { link, ...paint })],
@@ -966,17 +986,22 @@ export function replaceSelection(
     undefined,
   );
   const last = lines[to.line];
+  // A selection ending at the start of a later block's text leaves that block unselected.
+  const atStart = to.line > from.line && to.column <= to.marker;
   const tailRemains =
-    last !== undefined && to.column - to.marker < lengthOf(last.spans);
-  const originals = lines.slice(from.line, to.line + 1);
-  const lastKind = last?.kind ?? 'paragraph';
+    atStart ||
+    (last !== undefined && to.column - to.marker < lengthOf(last.spans));
+  const originals = lines.slice(from.line, atStart ? to.line : to.line + 1);
+  const lastKind = originals.at(-1)?.kind ?? 'paragraph';
   const translated = result.lines
     .slice(from.line, result.line + 1)
     .map((line, index) => {
       // Retain corresponding selected blocks' kinds and alignments, and those of the block of an
-      // unselected suffix.
+      // unselected suffix, unless it joins the kept start of the first line.
       const source =
-        index === result.line - from.line && index > 0 && tailRemains
+        index === result.line - from.line &&
+        tailRemains &&
+        (index > 0 || (atStart && from.column <= from.marker))
           ? last
           : originals[index];
       return {
