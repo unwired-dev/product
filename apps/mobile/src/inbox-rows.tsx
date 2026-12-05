@@ -1,5 +1,6 @@
 import type { Message } from '@private-email/mail-core';
 import type { Command, CommandTarget } from '@private-email/mail-core/commands';
+import type { MenuSection } from '@private-email/mail-core/context-menu';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
@@ -33,6 +34,7 @@ export type RowAction = Readonly<{
 }>;
 const noActions: readonly RowAction[] = [];
 const noCommands: readonly Command[] = [];
+const noSections: readonly MenuSection[] = [];
 const noSubscription = () => () => undefined;
 
 // A field with the search's matched words in bold.
@@ -75,6 +77,7 @@ export function MessageRow({
   beforeDivider = false,
   query,
   reader,
+  checked,
 }: {
   readonly message: Message | GmailMessage | ImapMessage;
   // Shown when the Inbox holds more than one mailbox.
@@ -96,7 +99,13 @@ export function MessageRow({
   // The reader's command target while this message is open in it; only then does the row follow
   // the commands the reader offers.
   readonly reader?: CommandTarget | undefined;
+  // While messages are selected on iPhone, whether this one is: the row shows its selection circle,
+  // a tap selects or deselects it, and a selected row takes the quiet fill (#3528).
+  readonly checked?: boolean | undefined;
 }) {
+  const selecting = checked !== undefined;
+  const unread = [styles.unread, selecting && styles.unreadSelecting];
+  const separated = !(selected || checked === true || beforeDivider);
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
@@ -116,6 +125,18 @@ export function MessageRow({
   );
   const attachment = 'attachment' in message && message.attachment;
   const label = messageRowLabel(t, message, { pinned, mailbox, status });
+  const menu = rowContextMenu(t, message.id, actions);
+  const sections =
+    reader === undefined
+      ? menu
+      : readerRowMenu(t, menu, {
+          target: reader,
+          commands: messageCommands(offered, reader),
+        });
+  // While selecting, a row offers neither its menu nor its actions.
+  const organizing = selecting
+    ? { sections: noSections, actions: noActions }
+    : { sections, actions };
   return (
     <ContextMenu
       // iPhone lifts the row as its 22pt contextual preview, which holds the text 16pt in on both
@@ -123,22 +144,17 @@ export function MessageRow({
       previewRadius={ipad ? radius.card : radius.mailboxGroup}
       onPreview={ipad ? undefined : setPreviewing}
       style={styles.rowSpacing}
-      sections={
-        reader === undefined
-          ? rowContextMenu(t, message.id, actions)
-          : readerRowMenu(t, rowContextMenu(t, message.id, actions), {
-              target: reader,
-              commands: messageCommands(offered, reader),
-            })
-      }>
+      sections={organizing.sections}>
       <Pressable
-        accessibilityActions={actions.map(({ name, label: actionLabel }) => ({
-          name,
-          label: actionLabel,
-        }))}
+        accessibilityActions={organizing.actions.map(
+          ({ name, label: actionLabel }) => ({
+            name,
+            label: actionLabel,
+          }),
+        )}
         accessibilityLabel={label}
         accessibilityRole="button"
-        accessibilityState={{ selected }}
+        accessibilityState={{ selected: selected || checked === true }}
         focusable
         onAccessibilityAction={({ nativeEvent }) => {
           actions.find(({ name }) => name === nativeEvent.actionName)?.run();
@@ -152,10 +168,12 @@ export function MessageRow({
               : 'transparent',
           },
           selected && { backgroundColor: colors.accentFill },
+          selectingStyle(checked, colors),
           previewing && styles.rowPreview,
         ]}>
         {({ pressed }) => (
           <>
+            <SelectionCircle checked={checked} />
             <View style={[styles.rowHeading, large && styles.rowHeadingWrap]}>
               <Text
                 style={[
@@ -231,7 +249,7 @@ export function MessageRow({
             {message.unread ? (
               <View
                 style={[
-                  styles.unread,
+                  unread,
                   {
                     backgroundColor: pressed
                       ? colors.accentInk
@@ -241,7 +259,7 @@ export function MessageRow({
                 ]}
               />
             ) : null}
-            {selected || beforeDivider ? null : (
+            {separated ? (
               <View
                 testID="row-separator"
                 style={[
@@ -249,11 +267,53 @@ export function MessageRow({
                   { backgroundColor: colors.separator },
                 ]}
               />
-            )}
+            ) : null}
           </>
         )}
       </Pressable>
     </ContextMenu>
+  );
+}
+
+// While selecting, the row leaves room for its circle, and a selected row takes the quiet fill with
+// its edge against it, in place of the separator beneath, as the Select Messages frames draw it.
+function selectingStyle(
+  checked: boolean | undefined,
+  colors: ReturnType<typeof usePalette>,
+) {
+  if (checked === undefined) {
+    return undefined;
+  }
+  return [
+    styles.rowSelecting,
+    checked && [
+      styles.rowChecked,
+      {
+        backgroundColor: colors.fillQuiet,
+        borderBottomColor: colors.separator,
+      },
+    ],
+  ];
+}
+
+// A row's selection circle while selecting, filled once the row is selected.
+function SelectionCircle({
+  checked,
+}: {
+  readonly checked: boolean | undefined;
+}) {
+  const colors = usePalette();
+  if (checked === undefined) {
+    return null;
+  }
+  return (
+    <View style={styles.selectionCircle}>
+      <SFSymbol
+        name={checked ? 'checkmark.circle.fill' : 'circle'}
+        size={18}
+        color={checked ? colors.accentFill : colors.textSecondary}
+      />
+    </View>
   );
 }
 
