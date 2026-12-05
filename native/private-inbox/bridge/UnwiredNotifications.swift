@@ -243,12 +243,12 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
       let key = NSApp.keyWindow?.identifier?.rawValue
       let window = readers.keys.first { "inbox-window-\($0)" == key } ?? readers.keys.sorted().first
       NSApp.activate()
-      // An open window that has not started reading yet reads the queued notification.
-      if let open = window.flatMap(Self.window)
-        ?? NSApp.windows.first(where: {
-          Self.isOpen($0) && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true
-        })
-      {
+      // An open window that is not reading yet reads the queued notification: a visible one first,
+      // so a minimized one comes back only when it is the only Inbox left.
+      let inbox = { (open: (NSWindow) -> Bool) in
+        NSApp.windows.first { open($0) && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true }
+      }
+      if let open = window.flatMap(Self.window) ?? inbox(\.isVisible) ?? inbox(\.isMiniaturized) {
         if open.isMiniaturized { open.deminiaturize(nil) }
         open.makeKeyAndOrderFront(nil)
       } else {
