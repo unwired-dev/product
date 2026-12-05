@@ -993,15 +993,16 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 In All Inboxes, Select starts selecting. A click selects Gmail update 001 and
 Shift-click on Gmail update 002 selects the three rows from one to the other,
 Outlook update 001 between them. Command-A selects every listed message, so
-Select All leaves the subtitle, and Done ends selecting. Selecting the same three
-again and choosing the toolbar's Archive asks both mailboxes for their parts:
-Archived 3 Messages shows, the rows leave the list, and Command-Z returns all
-three. The captures "Bulk Selection", with three selected, and "Bulk Undo" are
-named with the appearance. The Mac window suite covers the toast's Undo button,
-the count and Undo another window shows, a mailbox leaving the Profile
-withdrawing that Undo, and Pin and Unpin keeping selected the Threads storage
-refuses. The mail-core bulk selection suite covers Mark as Read and a change a
-connection cannot make. No journey covers them.
+Select All leaves the subtitle, and Done ends selecting. Selecting the same
+three again and choosing the toolbar's Archive asks both mailboxes for their
+parts: Archived 3 Messages shows, the rows leave the list, and Command-Z returns
+all three. The captures "Bulk Selection", with three selected, and "Bulk Undo"
+are taken in the frames' 1280×800 window and named with the appearance. The Mac
+window suite covers the toast's Undo button, the count and Undo another window
+shows, a mailbox leaving the Profile withdrawing that Undo, and Pin and Unpin
+keeping selected the Threads storage refuses. The mail-core bulk selection suite
+covers Mark as Read and a change a connection cannot make. No journey covers
+them.
 
 ## Mac All Inboxes and Search shortcuts journey
 
