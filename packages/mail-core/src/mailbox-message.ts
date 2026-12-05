@@ -35,6 +35,9 @@ export const GmailMessageSchema = Schema.Struct({
   // whose top-level Content-Type is `multipart/mixed`. Absent otherwise and in rows saved before it
   // was kept.
   attachment: Schema.optionalKey(Schema.Literal(true)),
+  // The Mailing List Identity of a Gmail message's List-Id header, '' when it conveys none. Absent
+  // for Microsoft mail and in rows saved before it was kept, whose list is unknown.
+  list: Schema.optionalKey(Schema.String),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
 

@@ -2331,6 +2331,8 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(offer.waitForExistence(timeout: 20), list)
       // The button stays disabled until the saved-request lookup answers.
       waitUntil { offer.isEnabled && offer.isHittable }
+      // #3555: each list's one newsletter arrived a day before the session started.
+      XCTAssertTrue(labelled(app, "1 message in this Inbox in the last 30 days.").exists, list)
       if name == "sent" { capture("banner") }
       offer.tap()
       let alert = app.alerts["Unsubscribe from \(list)?"]
@@ -5440,6 +5442,68 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["This message couldn’t be printed"].waitForExistence(timeout: 3))
   }
 
+  // #3553: iPad's More offers Export as PDF… after Print…, which opens Save to Files with the open
+  // message's PDF named after its subject; saving it says nothing, and Files then lists it.
+  func testMessageExportPDF() throws {
+    continueAfterFailure = false
+    try XCTSkipUnless(
+      UIDevice.current.userInterfaceIdiom == .pad, "iPhone's frames have no Export as PDF…")
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+      if files.state != .notRunning { files.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    // Landscape, as the approved P1 frame draws the menu.
+    rotate(app, to: .landscapeLeft)
+    rowan.tap()
+    XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
+    // Export as PDF… waits for the body.
+    XCTAssertTrue(
+      app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "seed order"))
+        .firstMatch.waitForExistence(timeout: 15))
+    app.buttons["More"].tap()
+    let export = app.buttons["Export as PDF…"]
+    XCTAssertTrue(export.waitForExistence(timeout: 10))
+    XCTAssertTrue(export.isEnabled)
+    XCTAssertLessThan(app.buttons["Print…"].frame.minY, export.frame.minY)
+    attachScreen("More menu with Export as PDF", of: XCUIScreen.main, to: self)
+    export.tap()
+    // Save to Files, in the app's own process, names the PDF after the subject.
+    let named = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
+        "Garden plans for spring", "Garden plans for spring"))
+    let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "Move"]))
+      .firstMatch
+    guard save.waitForExistence(timeout: 30) else {
+      print(app.debugDescription)
+      return XCTFail("Save to Files did not open")
+    }
+    _ = settledFrame(of: save)
+    attachScreen("Save to Files", of: XCUIScreen.main, to: self)
+    XCTAssertTrue(named.firstMatch.exists, app.debugDescription)
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 15))
+    XCTAssertFalse(app.staticTexts["This message couldn’t be exported"].waitForExistence(timeout: 3))
+    // Files lists the saved PDF.
+    files.launch()
+    let saved = files.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", "Garden plans for spring")).firstMatch
+    let onMyIPad = files.cells["On My iPad"]
+    XCTAssertTrue(onMyIPad.waitForExistence(timeout: 20))
+    onMyIPad.tap()
+    XCTAssertTrue(saved.waitForExistence(timeout: 10), files.debugDescription)
+    attachScreen("Files with the PDF", of: XCUIScreen.main, to: self)
+  }
+
   // #2907: each presenter stays shown, its controls in reach, while the device turns to Landscape
   // and back, the link confirmation too (#2909); iPad's More menu closes as the system closes
   // menus at a turn. CI covers the iPad Filters popover and `testComposerSheet` the iPhone composer.
@@ -6724,6 +6788,42 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(webText("/sho", in: app).exists)
     attachScreen("Shorten Text from the Draft editor page Slash Command Menu", of: app, to: self)
     keep.tap()
+  }
+
+  // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
+  // folded format bar's file menu stays on the bar, in both composers.
+  func testDockedFormatBar() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone has no docked reply")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    let page = environment["UNWIRED_TEST_SCENARIO"] == "registration-draft-editor"
+    if !page { XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined") }
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    if page { signInToDraftEditor(app) } else { connectGmail(app) }
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rowan.tap()
+    let reply = app.buttons["Reply"].firstMatch
+    waitUntil { reply.isEnabled && reply.isHittable }
+    reply.tap()
+    let composer = app.otherElements["composer-overlay"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    XCTAssertEqual(composer.frame.width, 442, accuracy: 1)
+    attachScreen("Docked reply", of: app, to: self)
+    formatControl("Numbered List", in: app).tap()
+    waitUntil { self.formatSelected("Numbered List", in: app) }
+    // The bar's last control lies whole within the format rail and the docked reply, in reach.
+    let files = app.buttons["More Files and Templates"].firstMatch
+    let rails = app.scrollViews.containing(NSPredicate(format: "label == %@", "More Files and Templates"))
+    waitUntil {
+      files.isHittable && composer.frame.contains(files.frame)
+        && rails.allElementsBoundByIndex.allSatisfy { $0.frame.contains(files.frame) }
+    }
+    attachScreen("Docked reply with Numbered List", of: app, to: self)
   }
 
   // #3261: in the Draft editor page, Outdent and Indent, iPhone's in the Format panel and iPad's on

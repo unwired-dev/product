@@ -9,6 +9,7 @@ import type {
   UnsubscribeOutcome,
 } from '@private-email/mail-core/unsubscribe';
 import type { ReactNode } from 'react';
+import type { StyleProp, TextStyle } from 'react-native';
 
 import { Alert, Button, Host, Spacer, Text } from '@expo/ui/swift-ui';
 import { frame } from '@expo/ui/swift-ui/modifiers';
@@ -537,6 +538,32 @@ const wordsOf = (
   };
 };
 
+// The banner's `summary`, or while it says nothing else, how many messages the offer's list sent to
+// this Inbox in the last 30 days, while the Inbox listing covers them.
+function Summary({
+  offer,
+  summary,
+  style,
+}: Readonly<{
+  offer: UnsubscribeOffer;
+  summary: string | undefined;
+  style: StyleProp<TextStyle>;
+}>) {
+  const { t } = useLocalization();
+  const inbox = useInboxActions();
+  const count = useSyncExternalStore(inbox.subscribe, () =>
+    offer.identity === undefined || !('listCount' in inbox)
+      ? undefined
+      : inbox.listCount(offer.identity, Date.now()),
+  );
+  const text =
+    summary ??
+    (count === undefined ? undefined : t('unsubscribe.listCount', { count }));
+  return text === undefined ? null : (
+    <NativeText style={style}>{text}</NativeText>
+  );
+}
+
 // Sign In… asks the provider again; an IMAP password and a missing outgoing server are repaired in
 // the mailbox's settings, from Mailbox Settings….
 function Repair({
@@ -910,17 +937,16 @@ function Banner({
           ]}>
           {words.marker}
         </NativeText>
-        {words.summary === undefined ? null : (
-          <NativeText
-            style={[
-              ipad
-                ? [styles.padBannerText, styles.padUnsubscribeText]
-                : [styles.bannerText, styles.unsubscribeText],
-              { color: colors.textSecondary },
-            ]}>
-            {words.summary}
-          </NativeText>
-        )}
+        <Summary
+          offer={offer}
+          summary={words.summary}
+          style={[
+            ipad
+              ? [styles.padBannerText, styles.padUnsubscribeText]
+              : [styles.bannerText, styles.unsubscribeText],
+            { color: colors.textSecondary },
+          ]}
+        />
       </View>
       {actions}
       {entry.asking === true && offered && blocked === undefined ? (

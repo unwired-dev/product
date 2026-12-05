@@ -1148,7 +1148,9 @@ Build it as in [Mock Mail Sessions](mock-mail-sessions.md) with
 `UNWIRED_MOCK_SCENARIO=registration-unsubscribe` and run it once per appearance
 (`UNWIRED_APPEARANCE=light`, then `dark`), as the
 [IMAP folder journey](#iphone-and-ipad-imap-spam-and-trash-folder-journey) does.
-It opens each newsletter, presses the banner's **Unsubscribe…**, confirms in the
+It opens each newsletter, checks that the banner counts its one message in this Inbox
+in the last 30 days ([#3555](https://github.com/unwired-dev/product/issues/3555)),
+presses the banner's **Unsubscribe…**, confirms in the
 system alert and waits for the outcome: sent for Trail Notes, failed for Market
 Weekly and uncertain for City Bulletin. On iPad it runs in landscape, as the frames
 are drawn. It captures the banner, the confirmation and each outcome, named with
@@ -1296,6 +1298,26 @@ mailbox, turns the iPad to landscape as the P1 frames draw it, opens a message, 
 body and chooses **More › Print…**, which must be enabled once the body has
 loaded. The system print panel opens over the reader; closing it without printing shows no
 failure alert. A capture of the More menu and of the panel is kept.
+
+## iPad docked format bar journey
+
+`testDockedFormatBar` runs on a `registration-declined` or `registration-draft-editor` Release
+build with `UNWIRED_JOURNEY=testDockedFormatBar` on iPad; iPhone skips it
+([#2892](https://github.com/unwired-dev/product/issues/2892)). It connects the synthetic Gmail
+mailbox, replies to a message in portrait and chooses **Numbered List** in the 442pt docked
+reply. The Text style title truncates, and the folded format bar's **More Files and Templates**
+must stay hittable and whole within the format rail and the reply. The captures "Docked reply" and "Docked reply with Numbered
+List" are named with the appearance.
+
+## iPad Export as PDF journey
+
+`testMessageExportPDF` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMessageExportPDF` on iPad; iPhone skips it, since its frames have no
+Export as PDF… ([#3553](https://github.com/unwired-dev/product/issues/3553)). It connects the
+synthetic Gmail mailbox, turns the iPad to landscape, opens a message, waits for its body
+and chooses **More › Export as PDF…**, which must be enabled and follow Print…. Save to Files
+opens with the PDF named after the subject; saving it shows no failure alert, and the Files
+app then lists the PDF. Captures of the More menu, Save to Files and Files are kept.
 
 ## iPhone and iPad presenter rotation journey
 

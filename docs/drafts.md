@@ -505,7 +505,10 @@ or None, and edits the chosen one with bold, italic, underline and links
 ([#2056](https://github.com/unwired-dev/product/issues/2056),
 [#2059](https://github.com/unwired-dev/product/issues/2059)). Leaving the editor,
 or a format or link change, stores the signature; empty text or Delete clears it.
-An edit that does not commit shows the stored signature again and says so.
+An edit that does not commit shows the stored signature again and says so. On iPhone
+and iPad, account verification that starts while a signature is typed leaves the
+editor focused; the signature is stored when the editor is left
+([#3562](https://github.com/unwired-dev/product/issues/3562)).
 
 mail-core keeps the rules for the From identity's signature in a Draft
 ([#3307](https://github.com/unwired-dev/product/issues/3307)); the Mac
@@ -1228,8 +1231,9 @@ Removing a reminder on Send, Discard or an empty Close reaches the other devices
 when they synchronize. A composer already open shows a reminder another device set,
 changed or removed as soon as this device synchronizes
 ([#2897](https://github.com/unwired-dev/product/issues/2897)). A reminder whose
-removal storage refused after Send or Discard stays stored; a later #658 slice
-removes it.
+removal storage refused after Send or Discard, or that the app stopped before
+removing, is removed by the device that sent or discarded its Draft, and then on the
+others when they synchronize ([#2899](https://github.com/unwired-dev/product/issues/2899)).
 
 A due reminder posts a notification on the device that set its current value
 ([#2990](https://github.com/unwired-dev/product/issues/2990)), scheduled for its

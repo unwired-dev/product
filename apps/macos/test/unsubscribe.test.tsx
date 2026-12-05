@@ -71,7 +71,7 @@ function Reader({
 }
 
 // The reader showing the first of `count` messages with `headers` from a synthetic Gmail mailbox,
-// in the `work` Profile. Each request ends as `outcomes` says, and each stored-request lookup answers
+// received at `at`, in the `work` Profile. Each request ends as `outcomes` says, and each stored-request lookup answers
 // as `stored` says, in turn; later ones find none. Only the native request and its record are
 // substituted.
 async function opened({
@@ -79,11 +79,13 @@ async function opened({
   outcomes = [],
   stored = [],
   count = 1,
+  at,
 }: Readonly<{
   headers?: Readonly<Record<string, string>>;
   outcomes?: ReadonlyArray<() => Promise<UnsubscribeOutcome>>;
   stored?: ReadonlyArray<Promise<SentUnsubscribeRequest | undefined>>;
   count?: number;
+  at?: number;
 }> = {}) {
   const gmail = createSyntheticGmail({ address: me });
   const ids = Array.from({ length: count }, () =>
@@ -92,6 +94,7 @@ async function opened({
       subject: 'Black Friday',
       headers,
       content: { text: 'This week only.' },
+      ...(at === undefined ? {} : { at }),
     }),
   );
   const inbox = createInboxStore(gmail.native);
@@ -218,6 +221,31 @@ describe('the reader’s one-click Unsubscribe', () => {
     expect(screen.getByText(confirmation)).toBeOnTheScreen();
     await press('Cancel');
     expect(requests).toStrictEqual([]);
+  });
+
+  it('counts the list’s messages in this Inbox over the last 30 days', async () => {
+    expect.hasAssertions();
+    await opened({
+      count: 2,
+      at: Date.now() - 86_400_000,
+      outcomes: [() => Promise.resolve('sent')],
+    });
+    const line = '2 messages in this Inbox in the last 30 days.';
+    await expect(screen.findByText(line)).resolves.toBeOnTheScreen();
+
+    // Where the request stands replaces the count.
+    await press('Unsubscribe…');
+    await press('Unsubscribe');
+    await screen.findByText('Unsubscribe request sent');
+    expect(screen.queryByText(line)).not.toBeOnTheScreen();
+  });
+
+  it('counts nothing for a list without a Mailing List Identity', async () => {
+    expect.hasAssertions();
+    const { 'List-Id': _listId, ...unidentified } = oneClick;
+    await opened({ headers: unidentified, at: Date.now() - 86_400_000 });
+    await screen.findByRole('button', { name: 'Unsubscribe…' });
+    expect(screen.queryByText(/in the last 30 days/u)).not.toBeOnTheScreen();
   });
 
   it('sends once from the More menu’s confirmation, then shows that it was sent', async () => {

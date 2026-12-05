@@ -8,6 +8,7 @@ import type {
   UnsubscribeOffer,
   UnsubscribeOutcome,
 } from '@private-email/mail-core/unsubscribe';
+import type { StyleProp, TextStyle } from 'react-native';
 
 import { imapPresetOf } from '@private-email/mail-core/imap-setup';
 import {
@@ -114,7 +115,7 @@ const next = () => {
 
 // The opened message's store; one without bodies, such as the preview fixture, offers nothing.
 type Source = Pick<GmailInbox, 'subscribe'> &
-  Partial<Pick<GmailInbox, 'responseSource'>>;
+  Partial<Pick<GmailInbox, 'responseSource' | 'listCount'>>;
 
 // Whether the provider refused the request until the receiving connection signs in again. A
 // connection that needs authorization has no open Inbox, so the reader only learns it this way.
@@ -650,6 +651,39 @@ const wordsOf = (
   };
 };
 
+// The banner's `summary`, or while it says nothing else, how many messages the offer's list sent to
+// this Inbox in the last 30 days, while the Inbox listing covers them.
+// fallow-ignore-start code-duplication -- iPhone and iPad keep their own copy: the apps share no UI package.
+function Summary({
+  inbox,
+  offer,
+  summary,
+  style,
+}: Readonly<{
+  inbox: Source;
+  offer: UnsubscribeOffer;
+  summary: string | undefined;
+  style: StyleProp<TextStyle>;
+}>) {
+  const { t } = useLocalization();
+  const count = useSyncExternalStore(inbox.subscribe, () =>
+    offer.identity === undefined
+      ? undefined
+      : inbox.listCount?.(offer.identity, Date.now()),
+  );
+  const text =
+    summary ??
+    (count === undefined ? undefined : t('unsubscribe.listCount', { count }));
+  return text === undefined ? null : (
+    <Label
+      accessibilityLiveRegion="polite"
+      style={style}>
+      {text}
+    </Label>
+  );
+}
+// fallow-ignore-end code-duplication
+
 // Sign In… asks the provider again; an IMAP password and a missing outgoing server are repaired in
 // the mailbox's settings, from Mailbox Settings….
 function Repair({
@@ -876,13 +910,12 @@ export function UnsubscribeBanner({
       collapsable={false}
       style={[styles.banner, { backgroundColor: colors.fillBanner }]}>
       <Label style={[styles.marker, primary]}>{marker}</Label>
-      {summary === undefined ? null : (
-        <Label
-          accessibilityLiveRegion="polite"
-          style={[styles.summary, primary]}>
-          {summary}
-        </Label>
-      )}
+      <Summary
+        inbox={inbox}
+        offer={offer}
+        summary={summary}
+        style={[styles.summary, primary]}
+      />
       {actions === null ? null : <View style={styles.actions}>{actions}</View>}
       <WaitingToast id={waiting} />
     </View>

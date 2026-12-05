@@ -2127,7 +2127,9 @@
     "signInDetail": "{{sender}} unsubscribes by email from {{address}}. {{provider}} needs you to sign in again before this address can send.",
     "signIn": "Sign In…",
     "receiveOnlyDetail": "{{sender}} unsubscribes by email, but {{address}} has no outgoing server, so Unwired can’t send it. It won’t use another address.",
-    "mailboxSettings": "Mailbox Settings…"
+    "mailboxSettings": "Mailbox Settings…",
+    "listCount_one": "{{count}} message in this Inbox in the last 30 days.",
+    "listCount_other": "{{count}} messages in this Inbox in the last 30 days."
   },
   "pins": {
     "pinFailed": "This Thread couldn’t be pinned",

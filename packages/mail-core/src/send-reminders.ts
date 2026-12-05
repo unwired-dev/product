@@ -74,6 +74,9 @@ const StoredDocumentSchema = Schema.Struct({
   // Each record whose current reminder this device set, so its notification is this device's to
   // post; one another device's record set is none. Reminders stored before notify nowhere.
   notifies: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  // Each Draft whose reminder this device removed, kept while this device removed the Draft: a
+  // reminder for it that arrives since is another device's, as one set after Undo Send.
+  forgotten: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 type Reminders = typeof StoredDocumentSchema.Type;
 const DocumentSchema = Schema.fromJsonString(StoredDocumentSchema);
@@ -466,6 +469,36 @@ export function createSendReminders(
     notify();
   };
 
+  // `document` without record `id`'s reminder, as `changing` removes one.
+  const without = (
+    document: Reminders,
+    { profile, draft }: Pick<SendReminder, 'profile' | 'draft'>,
+  ): Reminders => {
+    const id = recordId({ profile, draft });
+    const reminders = document.reminders.filter(
+      (each) => recordId(each) !== id,
+    );
+    const notifies = (document.notifies ?? []).filter((each) => each !== id);
+    if (sync !== undefined) {
+      return {
+        ...document,
+        reminders,
+        cancelled: [
+          ...(document.cancelled ?? []).filter((each) => each.id !== id),
+          { id, token: writeId() },
+        ],
+        notifies,
+        forgotten: [
+          ...(document.forgotten ?? []).filter((each) => each !== draft),
+          draft,
+        ],
+      };
+    }
+    return reminders.length === document.reminders.length
+      ? document
+      : { ...document, reminders, notifies };
+  };
+
   // Resolves whether storage holds `reminder`, or its removal when null, as `profile`'s reminder for
   // Draft `draft`, then publishes it. A reminder for a Draft another Profile's reminder names is
   // refused. With Private Sync, each removal is also kept as a cancellation to publish, so a reminder
@@ -500,22 +533,12 @@ export function createSendReminders(
                   (each) => each.id !== id,
                 ),
                 notifies: [...notifies, id],
+                forgotten: (document.forgotten ?? []).filter(
+                  (each) => each !== draft,
+                ),
               };
         }
-        if (sync !== undefined) {
-          return {
-            ...document,
-            reminders: others,
-            cancelled: [
-              ...(document.cancelled ?? []).filter((each) => each.id !== id),
-              { id, token: writeId() },
-            ],
-            notifies,
-          };
-        }
-        return current === undefined
-          ? document
-          : { ...document, reminders: others, notifies };
+        return without(document, { profile, draft });
       }).pipe(
         Effect.map((next) => next !== undefined),
         Effect.catchTag('DraftStorageFailure', (error) =>
@@ -527,6 +550,59 @@ export function createSendReminders(
       void synchronize();
     }
     return stored;
+  };
+
+  // Removes each reminder whose Draft `drafts` no longer lists because this device removed it, as
+  // one left by a Send or Discard that stopped before removing it, or whose removal storage refused:
+  // any, without Private Sync; one whose Draft `drafts` says this device removed; and one this
+  // device set for a Draft Product Sync never knew, which was listed here and so removed here. A
+  // removal taken from another device removes nothing here, as Undo Send can return the Draft
+  // there; that device's cancellation arrives through Private Sync. `drafts` is read once the
+  // reminders are, while the account that owns them is signed in.
+  const forgetRemoved = async (
+    drafts: Readonly<{
+      getSnapshot: () => DraftsState;
+      removed: (id: string) => boolean | undefined;
+    }>,
+  ) => {
+    let removed = false;
+    const stored = await runLogged(
+      changed(signedIn(), (document) => {
+        const listed = drafts.getSnapshot();
+        if (listed.kind !== 'ready') {
+          return document;
+        }
+        const notifies = new Set(document.notifies);
+        const forgotten = (document.forgotten ?? []).filter(
+          (draft) => drafts.removed(draft) === true,
+        );
+        const next = document.reminders
+          .filter((reminder) => {
+            const here = drafts.removed(reminder.draft);
+            return (
+              !listed.drafts.some(({ id }) => id === reminder.draft) &&
+              (sync === undefined ||
+                (here === true && !forgotten.includes(reminder.draft)) ||
+                (here === undefined && notifies.has(recordId(reminder))))
+            );
+          })
+          .reduce(
+            (each, reminder) => without(each, reminder),
+            forgotten.length === (document.forgotten ?? []).length
+              ? document
+              : { ...document, forgotten },
+          );
+        removed = next.reminders.length !== document.reminders.length;
+        return next;
+      }).pipe(
+        Effect.catchTag('DraftStorageFailure', (error) =>
+          report(error).pipe(Effect.as(undefined)),
+        ),
+      ),
+    );
+    if (stored !== undefined && removed) {
+      void synchronize();
+    }
   };
 
   return {
@@ -575,6 +651,7 @@ export function createSendReminders(
     },
     // Removes `profile`'s reminder for Draft `draft`. Resolves whether storage no longer holds it.
     cancel: (profile: string, draft: string) => changing(profile, draft, null),
+    forgetRemoved,
     // Merges Private Sync into this device's reminders and publishes this device's changes;
     // resolves once no pass is running.
     synchronize,
@@ -658,8 +735,9 @@ const reminderNotificationContent = (
 
 // Keeps this device's Send Reminder notifications on the reminders it set, for Drafts it lists, at
 // its Show Sender and Subject level, after every change to those reminders, the Drafts or the
-// notification settings. Nothing changes while the Drafts or reminders cannot be read, so a locked
-// device or a launch still opening storage withdraws nothing.
+// notification settings, and removes reminders whose Draft is gone (`forgetRemoved`).
+// Nothing changes while the Drafts or reminders cannot be read, so a locked device or a launch
+// still opening storage withdraws nothing.
 export function followReminderNotifications(
   host: NativeReminderNotifications,
   {
@@ -668,9 +746,10 @@ export function followReminderNotifications(
     settings,
     translate,
   }: Readonly<{
-    reminders: Pick<SendReminders, 'notifying' | 'subscribe'>;
+    reminders: Pick<SendReminders, 'notifying' | 'subscribe' | 'forgetRemoved'>;
     drafts: Readonly<{
       getSnapshot: () => DraftsState;
+      removed: (id: string) => boolean | undefined;
       subscribe: (listener: () => void) => () => void;
     }>;
     settings: Readonly<{
@@ -689,11 +768,12 @@ export function followReminderNotifications(
     const started = settingsChanges;
     const listed = drafts.getSnapshot();
     const current = settings.getSnapshot();
-    if (listed.kind !== 'ready' || current === undefined) {
+    if (listed.kind !== 'ready') {
       return;
     }
+    yield* Effect.promise(() => reminders.forgetRemoved(drafts));
     const notifying = yield* Effect.promise(reminders.notifying);
-    if (notifying === undefined) {
+    if (notifying === undefined || current === undefined) {
       return;
     }
     const t = translate();
