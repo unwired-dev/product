@@ -234,6 +234,8 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
     // Brings the key window's reader, or another one, forward, or opens an Inbox window when none is
     // open; resolves the reading window.
     @discardableResult func show() -> String? {
+      // A hidden application's windows are not visible until it unhides; a minimized one is open.
+      if NSApp.isHidden { NSApp.unhideWithoutActivation() }
       // A closed window's reader never reads again.
       for window in readers.keys where Self.window(window) == nil {
         readers.removeValue(forKey: window)?.continuation.resume(returning: nil)
@@ -241,10 +243,11 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
       let key = NSApp.keyWindow?.identifier?.rawValue
       let window = readers.keys.first { "inbox-window-\($0)" == key } ?? readers.keys.sorted().first
       NSApp.activate()
-      if let window {
-        Self.window(window)?.makeKeyAndOrderFront(nil)
+      if let window, let open = Self.window(window) {
+        if open.isMiniaturized { open.deminiaturize(nil) }
+        open.makeKeyAndOrderFront(nil)
       } else if !NSApp.windows.contains(where: {
-        $0.isVisible && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true
+        Self.isOpen($0) && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true
       }) {
         // An open window that has not started reading yet reads the queued notification.
         NSApp.sendAction(Selector(("newWindow:")), to: nil, from: nil)
@@ -282,7 +285,11 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
 
   #if os(macOS)
     private static func window(_ id: String) -> NSWindow? {
-      NSApp.windows.first { $0.identifier?.rawValue == "inbox-window-\(id)" && $0.isVisible }
+      NSApp.windows.first { $0.identifier?.rawValue == "inbox-window-\(id)" && isOpen($0) }
+    }
+
+    private static func isOpen(_ window: NSWindow) -> Bool {
+      window.isVisible || window.isMiniaturized
     }
   #endif
 }
