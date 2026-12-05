@@ -615,6 +615,22 @@ is the toast above the toolbar, such as "Archived 2 Messages" with **Undo**, in 
 connection's own toast and status until a connection reports something else. Another view,
 mailbox or search ends selecting.
 
+On iPad, where the list sits beside the reader in a regular-width window
+([#3547](https://github.com/unwired-dev/product/issues/3547)), **Select** stands beside the
+Command Input while the list has messages and search is closed. It closes the reader and starts
+selecting: **Done** takes its place, **Select All** (**Deselect All**) takes the title row's
+trailing end, and the status line reads "2 of 12 selected". Each listed message shows its
+selection circle in a gutter before the row, and a tap selects or deselects it as on iPhone. The
+reader's place shows the selection: the count ("2 Messages Selected"), the selected senders,
+**Mark as Read** (or **Mark as Unread**) and the hint "Tap a row to add or remove it", with
+**Archive** and **Delete** in the reader's toolbar, each enabled only when the selection offers
+it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+Opening a message, as from a notification, ends selecting, and so does anything that hides the
+selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
+list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
+**Select**. On iPhone and iPad, a selected message that a filter hides leaves the selection and
+does not return selected.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the
@@ -833,8 +849,11 @@ the same. Every row of a pinned Thread
 shows `pin.fill` in `status/warning` before its date, and VoiceOver says Pinned. A Pin is
 stored on this device through `@private-email/mail-core/pins`, works offline, never waits
 for or changes the provider, and is offered while provider actions are not; a change
-storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). The
-Pins mailbox and synchronization follow in
+storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). Each
+Pin and Unpin then reaches the account's other Trusted Devices through
+[Private Sync](private-product-sync.md) as the connection's sealed record
+([#3548](https://github.com/unwired-dev/product/issues/3548)); a change made offline waits on
+this device until Product Sync is back. The Pins mailbox follows in
 [#2084](https://github.com/unwired-dev/product/issues/2084).
 
 ## Reading messages

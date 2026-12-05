@@ -1,13 +1,80 @@
-import type { NativePins } from '@private-email/mail-core/pins';
+import type { NativePins, NativePinSync } from '@private-email/mail-core/pins';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
+import type { SyntheticProductSync } from '@private-email/mail-core/testing/drafts';
 
 import { createPins, pinnedThread } from '@private-email/mail-core/pins';
+import { createSyntheticProductSync } from '@private-email/mail-core/testing/drafts';
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
 
 const november8 = Date.UTC(2026, 10, 8);
 
+const openRecord = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.String,
+      version: Schema.Finite,
+      pins: Schema.String,
+    }),
+  ),
+);
+
+// Product Sync as native code moves Pin records for `owner`: one record per Mailbox Connection
+// under an identifier derived from its own.
+const remote = (server: SyntheticProductSync): NativePinSync => ({
+  pullPins: (owner, known) => {
+    const refused = server.reach();
+    if (refused !== undefined) {
+      return Promise.reject(refused);
+    }
+    const opened = server
+      .list(owner, 'mailbox-pins.')
+      .map(({ identifier, sealed, updatedAt }) => {
+        const record = Option.getOrUndefined(
+          openRecord(server.open(sealed, owner, identifier) ?? ''),
+        );
+        return record === undefined ||
+          identifier !== `mailbox-pins.${record.id}`
+          ? { identifier }
+          : { identifier, record: { ...record, updatedAt } };
+      });
+    return Promise.resolve({
+      owner,
+      records: opened.flatMap(({ record }) =>
+        record === undefined ? [] : [record],
+      ),
+      unreadable: known.filter((id) =>
+        opened.some(
+          ({ identifier, record }) =>
+            identifier === `mailbox-pins.${id}` && record === undefined,
+        ),
+      ),
+    });
+  },
+  pushPins: async (owner, { id, version, pins, expectedUpdatedAt }) => {
+    const refused = server.reach();
+    if (refused !== undefined) {
+      throw refused;
+    }
+    const identifier = `mailbox-pins.${id}`;
+    return {
+      owner,
+      ...server.put(owner, identifier, {
+        sealed: server.seal(
+          owner,
+          identifier,
+          JSON.stringify({ id, version, pins }),
+        ),
+        expected: expectedUpdatedAt,
+      }),
+    };
+  },
+});
+
 // Native Pin storage as the store sees it: one document for the signed-in account, replaced only
-// from the revision read. The clock starts on 8 November.
-const storage = () => {
+// from the revision read. The clock starts on 8 November. With `server`, the store also
+// synchronizes through it as `sync`.
+const storage = (server?: SyntheticProductSync) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(november8);
   onTestFinished(() => {
@@ -72,8 +139,14 @@ const storage = () => {
       failed: false,
     }),
   };
-  const relaunch = () => createPins(native, registration);
-  return { state, store: relaunch(), relaunch };
+  const sync = server === undefined ? undefined : remote(server);
+  const relaunch = () =>
+    createPins(
+      native,
+      registration,
+      sync === undefined ? undefined : { native: sync },
+    );
+  return { state, store: relaunch(), relaunch, sync };
 };
 
 describe('stored Pins', () => {
@@ -230,5 +303,232 @@ describe('stored Pins', () => {
     unsubscribe();
     await store.unpin('imap', 'INBOX:7:42');
     expect(changes).toBe(2);
+  });
+});
+
+describe('synchronized Pins', () => {
+  // Two Trusted Devices of one Product Account sharing Product Sync.
+  const devices = () => {
+    const server = createSyntheticProductSync();
+    return { server, mac: storage(server), phone: storage(server) };
+  };
+
+  it('carries a Pin and its Unpin to another device in the same connection only', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    await mac.store.pin('gmail', 'thread-1');
+    await mac.store.synchronize();
+    let told = 0;
+    phone.store.subscribe(() => {
+      told += 1;
+    });
+    await phone.store.synchronize();
+    expect(told).toBe(1);
+    await expect(phone.store.pins(['gmail', 'outlook'])).resolves.toStrictEqual(
+      [{ connection: 'gmail', thread: 'thread-1', pinnedAt: november8 }],
+    );
+    // Convex names the record by its connection alone, never by a Thread.
+    expect(server.identifiers('account-1')).toStrictEqual([
+      'mailbox-pins.gmail',
+    ]);
+
+    vi.setSystemTime(november8 + 1000);
+    await phone.store.pin('gmail', 'thread-2');
+    await phone.store.unpin('gmail', 'thread-1');
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual([
+      { connection: 'gmail', thread: 'thread-2', pinnedAt: november8 + 1000 },
+    ]);
+  });
+
+  it('keeps offline changes on the device and publishes them once Product Sync is back', async () => {
+    expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue();
+    const { server, mac, phone } = devices();
+    server.setReachable(false);
+    await expect(mac.store.pin('imap', 'INBOX:7:42')).resolves.toBe(true);
+    await mac.store.synchronize();
+    await expect(mac.store.pins(['imap'])).resolves.toHaveLength(1);
+    expect(server.identifiers('account-1')).toStrictEqual([]);
+
+    server.setReachable(true);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    await expect(phone.store.pins(['imap'])).resolves.toStrictEqual([
+      { connection: 'imap', thread: 'INBOX:7:42', pinnedAt: november8 },
+    ]);
+  });
+
+  it.each([
+    ['the Mac', 'the phone', ['mac', 'phone', 'mac']],
+    ['the phone', 'the Mac', ['phone', 'mac', 'phone']],
+  ] as const)(
+    'converges on the later change of each Thread when %s synchronizes before %s',
+    async (_first, _second, order) => {
+      expect.hasAssertions();
+      const { server, mac, phone } = devices();
+      await mac.store.pin('gmail', 'thread-1');
+      await mac.store.synchronize();
+      await phone.store.synchronize();
+
+      server.setReachable(false);
+      vi.setSystemTime(november8 + 10);
+      await phone.store.unpin('gmail', 'thread-1');
+      vi.setSystemTime(november8 + 20);
+      await mac.store.unpin('gmail', 'thread-1');
+      await mac.store.pin('gmail', 'thread-2');
+      vi.setSystemTime(november8 + 30);
+      await mac.store.pin('gmail', 'thread-1');
+      vi.setSystemTime(november8 + 40);
+      await phone.store.pin('gmail', 'thread-2');
+      vi.setSystemTime(november8 + 50);
+      await phone.store.unpin('gmail', 'thread-2');
+
+      server.setReachable(true);
+      const named = { mac, phone };
+      for (const device of order) {
+        await named[device].store.synchronize();
+      }
+      const converged = [
+        { connection: 'gmail', thread: 'thread-1', pinnedAt: november8 + 30 },
+      ];
+      await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual(converged);
+      await expect(phone.store.pins(['gmail'])).resolves.toStrictEqual(
+        converged,
+      );
+    },
+  );
+
+  it.each([
+    ['the Mac', ['mac', 'phone', 'mac']],
+    ['the phone', ['phone', 'mac', 'phone']],
+  ] as const)(
+    'keeps an Unpin made at the same instant as a Pin on every device when %s synchronizes first',
+    async (_first, order) => {
+      expect.hasAssertions();
+      const { mac, phone } = devices();
+      await mac.store.pin('gmail', 'thread-1');
+      await mac.store.synchronize();
+      await phone.store.synchronize();
+      vi.setSystemTime(november8 + 3);
+      await mac.store.unpin('gmail', 'thread-1');
+      vi.setSystemTime(november8 + 5);
+      await mac.store.pin('gmail', 'thread-1');
+      await phone.store.unpin('gmail', 'thread-1');
+      const named = { mac, phone };
+      for (const device of order) {
+        await named[device].store.synchronize();
+      }
+      await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual([]);
+      await expect(phone.store.pins(['gmail'])).resolves.toStrictEqual([]);
+    },
+  );
+
+  it('carries an IMAP Pin that followed its message to another UID, with its date', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.store.pin('imap', 'INBOX:7:42');
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    vi.setSystemTime(november8 + 1000);
+    await expect(
+      mac.store.move('imap', 'INBOX:7:42', 'Archive:3:9'),
+    ).resolves.toBe(true);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    await expect(phone.store.pins(['imap'])).resolves.toStrictEqual([
+      { connection: 'imap', thread: 'Archive:3:9', pinnedAt: november8 },
+    ]);
+    // A move that reported no new UID removes the Pin on every device.
+    await phone.store.move('imap', 'Archive:3:9', undefined);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    await expect(mac.store.pins(['imap'])).resolves.toStrictEqual([]);
+  });
+
+  it('writes again from the newer record when another device wrote meanwhile', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.store.pin('gmail', 'thread-1');
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    // The Mac writes the record between the phone's read and its write.
+    const pull = phone.sync!.pullPins;
+    vi.spyOn(phone.sync!, 'pullPins').mockImplementationOnce(
+      async (owner, known) => {
+        const stale = await pull(owner, known);
+        await mac.store.pin('gmail', 'thread-2');
+        await mac.store.synchronize();
+        return stale;
+      },
+    );
+    const push = vi.spyOn(phone.sync!, 'pushPins');
+    vi.setSystemTime(november8 + 1000);
+    await phone.store.pin('gmail', 'thread-3');
+    await phone.store.synchronize();
+    await expect(
+      Promise.all(push.mock.results.map(({ value }) => value)),
+    ).resolves.toMatchObject([{ committed: false }, { committed: true }]);
+    await mac.store.synchronize();
+    for (const device of [mac, phone]) {
+      const pins = await device.store.pins(['gmail']);
+      expect(new Set(pins?.map(({ thread }) => thread))).toStrictEqual(
+        new Set(['thread-1', 'thread-2', 'thread-3']),
+      );
+    }
+  });
+
+  it('changes nothing for a record that does not open or names another connection, and keeps it', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    await mac.store.pin('gmail', 'thread-1');
+    await mac.store.pin('outlook', 'conversation-1');
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+
+    // The gmail record served under the outlook connection's identifier.
+    const gmail = String(server.get('account-1', 'mailbox-pins.gmail')?.sealed);
+    server.replace('account-1', 'mailbox-pins.outlook', gmail);
+    // A record that opens but names another connection.
+    server.replace(
+      'account-1',
+      'mailbox-pins.gmail',
+      server.seal(
+        'account-1',
+        'mailbox-pins.gmail',
+        JSON.stringify({
+          id: 'gmail',
+          version: 9,
+          pins: JSON.stringify({
+            connection: 'outlook',
+            changes: [{ thread: 'thread-1', pinned: false, at: november8 + 5 }],
+          }),
+        }),
+      ),
+    );
+    const replaced = server.get('account-1', 'mailbox-pins.gmail')?.sealed;
+    vi.setSystemTime(november8 + 1000);
+    await phone.store.pin('outlook', 'conversation-2');
+    await phone.store.synchronize();
+    await expect(phone.store.pins(['gmail', 'outlook'])).resolves.toStrictEqual(
+      [
+        { connection: 'gmail', thread: 'thread-1', pinnedAt: november8 },
+        {
+          connection: 'outlook',
+          thread: 'conversation-1',
+          pinnedAt: november8,
+        },
+        {
+          connection: 'outlook',
+          thread: 'conversation-2',
+          pinnedAt: november8 + 1000,
+        },
+      ],
+    );
+    expect(server.get('account-1', 'mailbox-pins.outlook')?.sealed).toBe(gmail);
+    expect(server.get('account-1', 'mailbox-pins.gmail')?.sealed).toBe(
+      replaced,
+    );
   });
 });

@@ -3,7 +3,10 @@ import type { RegistrationSnapshot } from '@private-email/mail-core/registration
 
 import { draftOf } from '@private-email/mail-core/drafts';
 import { undoSendWindow } from '@private-email/mail-core/outbox';
-import { createRegistration } from '@private-email/mail-core/registration';
+import {
+  createRegistration,
+  defaultProfile,
+} from '@private-email/mail-core/registration';
 import {
   createSyntheticDrafts,
   createSyntheticProductSync,
@@ -33,7 +36,8 @@ const ownerOf = (snapshot: RegistrationSnapshot) =>
   'productAccountId' in snapshot ? snapshot.productAccountId : undefined;
 
 describe('application-owned Outbox execution', () => {
-  it('sends in preview without mounted windows while the app is in the background', async () => {
+  /* oxlint-disable vitest/max-expects -- One process follows the Outbox from its first import. */
+  it('sends in preview without mounted windows while the app is in the background, and tells of a refusal there with a notification', async () => {
     expect.hasAssertions();
     const { vault } = createSyntheticVault();
     const registered = createRegistration(vault);
@@ -45,6 +49,8 @@ describe('application-owned Outbox execution', () => {
     });
     const gmail = createSyntheticGmail();
     const connection = syntheticMailboxes['alex@example.invalid'];
+    const posts = jest.fn<Promise<null>, [unknown]>(async () => null);
+    const notices = { postOutboxNotification: posts };
     const bridge = jest
       .spyOn(TurboModuleRegistry, 'getEnforcing')
       .mockReturnValue({
@@ -54,6 +60,7 @@ describe('application-owned Outbox execution', () => {
         ...storage.sync,
         ...storage.delivery,
         ...syntheticConnections({ [connection]: gmail }),
+        ...notices,
       });
     const initial = AppState.currentState;
     AppState.currentState = 'background';
@@ -75,31 +82,66 @@ describe('application-owned Outbox execution', () => {
         };
         await host.registration.restoreOnce();
         await host.drafts.load();
-        const id = present(
-          await host.drafts.create({
-            id: connection,
-            address: 'alex@example.invalid',
-          }),
-        );
-        // The Draft sync that creating it queued runs on the fake clock, ahead of the edit.
-        await jest.advanceTimersByTimeAsync(0);
-        const draft = present(draftOf(host.drafts.getSnapshot(), id));
-        const addressed = {
-          ...draft,
-          to: [{ address: 'sam@example.invalid' }],
+        // Sends a new Draft and waits out its Undo Send Window while the app is in `state`.
+        const send = async (state: 'active' | 'background') => {
+          const id = present(
+            await host.drafts.create({
+              id: connection,
+              address: 'alex@example.invalid',
+            }),
+          );
+          // The Draft sync that creating it queued runs on the fake clock, ahead of the edit.
+          await jest.advanceTimersByTimeAsync(0);
+          const draft = present(draftOf(host.drafts.getSnapshot(), id));
+          const addressed = {
+            ...draft,
+            to: [{ address: 'sam@example.invalid' }],
+          };
+          await host.drafts.update(addressed, draft);
+          const current = present(draftOf(host.drafts.getSnapshot(), id));
+          await expect(
+            host.outbox.send(() => current),
+          ).resolves.toBeUndefined();
+          // No React root exists: closing the last window has no owner to dispose.
+          AppState.currentState = state;
+          change(state);
+          await jest.advanceTimersByTimeAsync(undoSendWindow);
+          await host.outbox.process();
+          return current.id;
         };
-        await host.drafts.update(addressed, draft);
-        const current = present(draftOf(host.drafts.getSnapshot(), id));
-        await expect(host.outbox.send(() => current)).resolves.toBeUndefined();
-        // No React root exists: closing the last window has no owner to dispose.
-        change('background');
-        await jest.advanceTimersByTimeAsync(undoSendWindow);
-        await host.outbox.process();
+        await send('background');
         expect(gmail.sends).toHaveLength(1);
+        AppState.currentState = 'active';
         change('active');
         await host.outbox.process();
         expect(gmail.sends).toHaveLength(1);
         expect(host.drafts.getOutbox()).toStrictEqual([]);
+        expect(posts).not.toHaveBeenCalled();
+
+        // A refusal while the app is active leaves telling to the toast; one in the background
+        // posts its outcome alone.
+        gmail.failSend({ status: 400, body: '{}' });
+        await send('active');
+        expect(posts).not.toHaveBeenCalled();
+        gmail.failSend({ status: 400, body: '{}' });
+        const refused = await send('background');
+        const { sendAt } = present(
+          host.outbox.getSnapshot().find(({ id }) => id === refused),
+        );
+        expect(host.outbox.getSnapshot()).toMatchObject([
+          { state: 'failed' },
+          { id: refused, state: 'failed' },
+        ]);
+        expect(posts.mock.calls).toStrictEqual([
+          [
+            {
+              id: `outbox-notice.${refused}:${sendAt}`,
+              owner: ownerOf(snapshot),
+              profile: defaultProfile,
+              body: 'Message wasn’t sent',
+            },
+          ],
+        ]);
       } finally {
         host.outbox.dispose();
       }
@@ -109,4 +151,5 @@ describe('application-owned Outbox execution', () => {
       bridge.mockRestore();
     }
   });
+  /* oxlint-enable vitest/max-expects */
 });
