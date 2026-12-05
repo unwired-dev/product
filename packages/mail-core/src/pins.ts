@@ -528,16 +528,17 @@ export function createPins(
             refused.push(each);
           }
         }
-        if (signedIn() !== account) {
-          return undefined;
-        }
-        // A Thread whose read failed may already be as asked: storage is read once more to tell.
+        // A Thread whose read failed may already be as asked: storage is read once more to tell, and
+        // hosts read the Pins again when it is.
         const stored =
           refused.length === 0
             ? undefined
             : await runLogged(
                 opened(account).pipe(Effect.orElseSucceed(() => undefined)),
               );
+        if (signedIn() !== account) {
+          return undefined;
+        }
         const left =
           stored === undefined
             ? refused
@@ -545,6 +546,9 @@ export function createPins(
                 ({ connection, thread }) =>
                   stored.pins.some(isPin(connection, thread)) === pinned,
               );
+        if (left.length < refused.length) {
+          changed();
+        }
         return { refused: left, asked: asked - (refused.length - left.length) };
       });
       return runLogged(batch.pipe(batching.withPermit));

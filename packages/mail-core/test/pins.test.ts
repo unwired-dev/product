@@ -333,11 +333,32 @@ describe('stored Pins', () => {
       { connection: 'gmail', thread: 'thread-1' },
       { connection: 'gmail', thread: 'thread-2' },
     ];
+    const listener = vi.fn<() => void>();
+    store.subscribe(listener);
     await expect(store.changeEach(threads, false)).resolves.toStrictEqual({
       refused: [],
       asked: 1,
     });
-    await expect(store.pins(['gmail'])).resolves.toHaveLength(2);
+    // Hosts read again for the second Thread's Pin and for the first Thread found pinned.
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops a selection once another account signs in while its refusals are read again (#3565)', async () => {
+    expect.hasAssertions();
+    const { state, store } = storage();
+    await store.pin('gmail', 'thread-1');
+    // Storage is locked for the Thread's read, and another account signs in as it is read again.
+    const reads = (function* locks() {
+      yield true;
+      state.account = 'account-2';
+      yield false;
+    })();
+    Object.defineProperty(state, 'locked', {
+      get: () => reads.next().value,
+    });
+    await expect(
+      store.changeEach([{ connection: 'gmail', thread: 'thread-1' }], false),
+    ).resolves.toBeUndefined();
   });
 
   it('lists nothing from a stored document that does not decode', async () => {
