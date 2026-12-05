@@ -5306,12 +5306,17 @@ final class InboxTests: XCTestCase {
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
     let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
-    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
     app.launch()
     XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
     connectGmail(app)
     let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
     XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    // Landscape, as the approved P1 frame draws the menu.
+    rotate(app, to: .landscapeLeft)
     rowan.tap()
     XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
     // Print… waits for the body.
@@ -5322,13 +5327,14 @@ final class InboxTests: XCTestCase {
     let print = app.buttons["Print…"]
     XCTAssertTrue(print.waitForExistence(timeout: 10))
     XCTAssertTrue(print.isEnabled)
-    attachScreen("More menu with Print", of: app, to: self)
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    attachScreen("More menu with Print", of: XCUIScreen.main, to: self)
     print.tap()
     // The system print panel, in the app's own process, offers its Print button.
     let panel = app.buttons.matching(NSPredicate(format: "label == %@", "Print")).firstMatch
     XCTAssertTrue(panel.waitForExistence(timeout: 30))
     _ = settledFrame(of: panel)
-    attachScreen("Print panel", of: app, to: self)
+    attachScreen("Print panel", of: XCUIScreen.main, to: self)
     let cancel = app.buttons["Cancel"]
     if cancel.exists {
       cancel.tap()

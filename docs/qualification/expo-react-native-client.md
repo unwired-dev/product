@@ -11,6 +11,19 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPad Print… from the reader's More menu, 2026-12-05
+
+[#3535](https://github.com/unwired-dev/product/issues/3535), a slice of
+[#854](https://github.com/unwired-dev/product/issues/854), adds `testMessagePrint`. It used a
+`registration-declined` Release Simulator build of `81f25fcda`, with the journey from this pull request (Xcode 27.2 `27B52`, iOS 27
+runtime, host load 10–30) on iPad Pro 11-inch (M5). The journey passed in Light in portrait, then
+in Dark and in Light in landscape, the orientation the approved P1 frames show. Each run
+opens a message, waits for its body, finds **More › Print…** first and enabled, opens the
+system print panel with the message's page (subject, sender, date and body, its remote image
+left unloaded) and closes the panel without printing, which shows no alert. The captures are
+in the pull request beside the approved frames. iPhone skips the journey: its frames have no
+Print…. Printing to a real printer is not covered.
+
 ## iPhone and iPad list indent journey in Light and Dark, 2026-12-04
 
 [#2782](https://github.com/unwired-dev/product/issues/2782) runs

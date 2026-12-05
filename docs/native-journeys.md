@@ -1259,7 +1259,8 @@ and read. A capture of each, named with the appearance, is kept.
 `testMessagePrint` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMessagePrint` on iPad; iPhone skips it, since its frames have no Print…
 ([#3535](https://github.com/unwired-dev/product/issues/3535)). It connects the synthetic Gmail
-mailbox, opens a message and chooses **More › Print…**, which must be enabled once the body has
+mailbox, turns the iPad to landscape as the P1 frames draw it, opens a message, waits for its
+body and chooses **More › Print…**, which must be enabled once the body has
 loaded. The system print panel opens over the reader; closing it without printing shows no
 failure alert. A capture of the More menu and of the panel is kept.
 
