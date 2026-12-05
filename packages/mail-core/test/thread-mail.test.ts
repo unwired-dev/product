@@ -263,6 +263,8 @@ describe('the saved IMAP mail of some Threads', () => {
     for (const index of [1, 2, 3, 4, 5, 6, 7, 8]) {
       imap.addFolder(`Other ${index}`);
     }
+    // No history pass may discard the old rows first.
+    imap.server.historyFailure = 'offline';
     await inbox.load();
     for (const index of [1, 2, 3, 4, 5, 6, 7, 8]) {
       await inbox.openFolder(`Other ${index}`);
