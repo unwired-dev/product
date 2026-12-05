@@ -39,6 +39,7 @@ import type {
   Edit,
   Selection,
   SemanticDocument,
+  TableDocument,
 } from './semantic-document.ts';
 
 import {
@@ -539,12 +540,10 @@ export function bodyRecipientQuery(
 }
 
 // Whether the authored body holds only the query and whitespace. The signature and quoted
-// history are kept apart from it; text and inline images are content.
-export const onlyQueryIn = (
-  body: SemanticDocument,
-  query: BodyRecipientQuery,
-) =>
-  body
+// history are kept apart from it; text, inline images and tables are content.
+export const onlyQueryIn = (body: TableDocument, query: BodyRecipientQuery) =>
+  body.every((part) => part.kind !== 'table') &&
+  textOf(body)
     .flatMap(({ spans }) => spans.map(({ text }) => text))
     .join('')
     .trim() === `@${query.text}`;
@@ -741,7 +740,7 @@ export function addBodyRecipient(
   const edit = replaceSelection(
     body,
     query,
-    onlyQueryIn(body, query) ? `${greeting}\n\n` : name,
+    onlyQueryIn(draft.body, query) ? `${greeting}\n\n` : name,
   );
   const present = recipientRole(draft, recipient.address) !== undefined;
   return {

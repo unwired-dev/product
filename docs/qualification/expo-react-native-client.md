@@ -24,6 +24,23 @@ left unloaded) and closes the panel without printing, which shows no alert. The 
 in the pull request beside the approved frames. iPhone skips the journey: its frames have no
 Print…. Printing to a real printer is not covered.
 
+## iPhone Select Messages journey in Light and Dark, 2026-12-05
+
+[#3528](https://github.com/unwired-dev/product/issues/3528), a slice of
+[#849](https://github.com/unwired-dev/product/issues/849), adds the `testSelectMessages`
+journey. It ran on a `registration-declined` Release Simulator build of this change on
+`29dccb53d` with Xcode 27.2 (`27B52`) and macOS 27.2.1, on iPhone 18 Pro, once in Dark and
+once in Light. Both passed on the first attempt (about 355 s each, most of it signing in), at
+a 1-minute host load of 7–30.
+
+- The Inbox's **…** beside Back opens a system menu with **Select Messages**; **Select All**,
+  "0 Selected" and **Done** then take the bar, and the toolbar's Archive is dimmed.
+- Two tapped rows are selected ("2 Selected"), and Archive archives both with one toast,
+  "Archived 2 Messages", whose **Undo** returns them.
+- Not covered natively: Mark as Read or Unread and Delete, which take Archive's path, and a
+  selection across connections with partial failures, which the mail-core `bulk-selection`
+  tests cover. iPad selection is a later slice.
+
 ## iPhone and iPad list indent journey in Light and Dark, 2026-12-04
 
 [#2782](https://github.com/unwired-dev/product/issues/2782) runs

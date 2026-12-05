@@ -808,7 +808,7 @@ function EvaluationEditor({
     recipientNext.current = {
       revision: reported.revision,
       recipient,
-      inserted: onlyQueryIn(textOf(latest.body), query) ? greeting : name,
+      inserted: onlyQueryIn(latest.body, query) ? greeting : name,
     };
     run({
       type: 'replace',

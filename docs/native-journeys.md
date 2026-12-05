@@ -1298,6 +1298,15 @@ with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with 
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
 
+`testSelectMessages` runs on iPhone on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testSelectMessages`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
+([#3528](https://github.com/unwired-dev/product/issues/3528)); iPad skips it. It connects the
+synthetic Gmail mailbox, opens the Inbox's **…** beside Back and chooses **Select Messages**:
+**Select All**, "0 Selected" and **Done** take the bar, and the toolbar's Archive stays dimmed.
+Tapping two rows selects them, "2 Selected", and Archive archives both with one toast,
+"Archived 2 Messages", whose **Undo** returns them. The captures "Inbox More menu",
+"Select Messages" and "Bulk Undo" are named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`
