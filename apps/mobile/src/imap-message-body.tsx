@@ -58,6 +58,7 @@ export function ImapMessageBody({
     readonly inbox: ImapInbox;
     readonly id: string;
   }>(undefined);
+  useOffersPrint(body, current);
   useLayoutEffect(() => {
     showing.current = { inbox, id };
     return () => {
@@ -78,10 +79,6 @@ export function ImapMessageBody({
       confirm?.(withoutLinkFrom(inbox, id));
     };
   }, [body, confirm, inbox, id]);
-  useOffersPrint(
-    body?.kind === 'ready' ? body.presentation : undefined,
-    current,
-  );
   if (body === undefined || body.kind === 'loading') {
     return <BodyLoading provider={undefined} />;
   }

@@ -1412,6 +1412,7 @@ export function GmailMessageBody({
   const body = useSyncExternalStore(inbox.subscribe, () =>
     inbox.messageBody(id, reader),
   );
+  useOffersPrint(body, current);
   const confirm = use(LinkConfirmationContext);
   // The message this reader shows, cleared as soon as it changes or closes, so input queued for a
   // previous message is recognized before any passive cleanup runs.
@@ -1440,10 +1441,6 @@ export function GmailMessageBody({
       confirm?.(withoutLinkFrom(inbox, id));
     };
   }, [body, confirm, inbox, id]);
-  useOffersPrint(
-    body?.kind === 'ready' ? body.presentation : undefined,
-    current,
-  );
 
   if (body === undefined || body.kind === 'loading') {
     return <BodyLoading provider={provider} />;

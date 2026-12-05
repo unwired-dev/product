@@ -682,7 +682,7 @@ function MoreButton({
           accessibilityLabel={t('message.more')}
           hitSlop={compact ? undefined : scaledToolbarSlop}
           sections={[
-            { items: compact ? [] : print },
+            { items: print },
             {
               items: [
                 ...items([

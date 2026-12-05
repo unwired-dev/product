@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 
@@ -100,10 +100,14 @@ export function MessagePrintScope({
 // Offers the reader's open message for printing once its body has loaded; `current` says whether
 // the reader still shows that body, so a Print… queued before it changed prints nothing.
 export function useOffersPrint(
-  presentation: MessagePresentation | undefined,
+  body:
+    | (Readonly<{ kind: string }> &
+        Partial<Readonly<{ presentation: MessagePresentation }>>)
+    | undefined,
   current: () => boolean,
 ) {
   const setShown = use(OneMessagePrint)?.setShown;
+  const presentation = body?.kind === 'ready' ? body.presentation : undefined;
   const latest = useRef(current);
   useLayoutEffect(() => {
     latest.current = current;
@@ -119,11 +123,11 @@ export function useOffersPrint(
   }, [setShown, presentation]);
 }
 
-// More's Print…, dimmed until the open message's body has loaded.
+// iPad More's Print…, dimmed until the open message's body has loaded; iPhone's frames have none.
 export function usePrintMenu(): readonly MenuItem[] {
   const { t } = useLocalization();
   const scope = use(OneMessagePrint);
-  return scope === undefined
+  return scope === undefined || Platform.OS !== 'ios' || !Platform.isPad
     ? []
     : [
         {

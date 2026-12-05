@@ -37,6 +37,8 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
 - The message reader's Copy Link action uses `expo-clipboard`, with the native
   module included in the reviewed Expo autolinking scope. Regenerate and rebuild
   development clients after adding or updating it.
+- The iPad reader's Print… uses `expo-print`, also in the reviewed autolinking
+  scope; regenerate and rebuild after updating it.
 - Follow [native component selection](agents/native-components.md) for controls,
   navigation and presentation. Use provided React Native and Expo components
   before custom equivalents. Compose mail content with React Native `StyleSheet`
