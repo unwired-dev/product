@@ -1016,6 +1016,10 @@ describe('a reminder whose Draft is gone', () => {
     const id = present(await mac.drafts.create(alex), 'a new Draft');
     await mac.drafts.sync();
     await phone.drafts.sync();
+    // The phone set the reminder the Mac replaces after Undo Send.
+    await phoneReminders.remind('work', { ...keys, draft: id });
+    await phoneReminders.synchronize();
+    await macReminders.synchronize();
     await expect(
       mac.drafts.admit(
         id,
@@ -1033,15 +1037,15 @@ describe('a reminder whose Draft is gone', () => {
     await phone.drafts.sync();
     await expect(mac.drafts.restore(id)).resolves.toBe(id);
 
-    // The new reminder reaches the phone before the returned Draft does.
-    await macReminders.remind('work', { ...keys, draft: id });
+    // The phone takes the Send before the new reminder or the returned Draft.
+    const later = keys.dueAt + 3_600_000;
+    await macReminders.remind('work', { ...keys, draft: id, dueAt: later });
     await macReminders.synchronize();
-    await phoneReminders.synchronize();
     await following(phoneReminders, phone.drafts);
     await phoneReminders.synchronize();
     await macReminders.synchronize();
     await expect(macReminders.reminders('work')).resolves.toStrictEqual([
-      { ...keys, draft: id, profile: 'work' },
+      { ...keys, draft: id, dueAt: later, profile: 'work' },
     ]);
   });
 

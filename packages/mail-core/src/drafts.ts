@@ -1782,8 +1782,8 @@ export function createDrafts(
   // Records a forget kept for such a copy, by the forget call that removes them once it is safe.
   const withheld = new Map<string, number>();
   let state: DraftsState = { kind: 'closed' };
-  // Drafts whose removal this device published since the account opened.
-  let published = new Set<string>();
+  // The version of each Draft's removal this device published since the account opened.
+  let published = new Map<string, number>();
   let started = false;
   // Every open editor by the version it edits, saved or not, so a version that synchronization
   // moves to a conflicting copy takes its editor along.
@@ -2291,7 +2291,7 @@ export function createDrafts(
         }
         synced = [...synced.filter(({ id }) => id !== written.id), written];
         if (written.draft === null) {
-          published.add(written.id);
+          published.set(written.id, written.version);
         }
         dirty = true;
         yield* flush(current, account);
@@ -3410,7 +3410,7 @@ export function createDrafts(
     revision = 0;
     base = [];
     synced = [];
-    published = new Set();
+    published = new Map();
     outbox = [];
     outboxBase = [];
     sent = [];
@@ -3547,14 +3547,21 @@ export function createDrafts(
   return {
     getSnapshot: () => state,
     // Whether this device removed Draft `id`, as Send or Discard does, and the open Drafts no longer
-    // list it: Product Sync still holds its record, or this device published the removal since the
-    // account opened. A removal adopted from another device is no evidence, as Undo Send returns
-    // the same Draft there.
-    removed: (id: string) =>
-      state.kind === 'ready' &&
-      (published.has(id) ||
-        synced.some((each) => each.id === id && each.draft !== null)) &&
-      !state.drafts.some((draft) => draft.id === id),
+    // list it: Product Sync's record still holds it, or is the removal this device published since
+    // the account opened. A removal adopted from another device is no evidence, as Undo Send can
+    // return the same Draft there. Undefined when Product Sync never knew the Draft.
+    removed: (id: string) => {
+      if (
+        state.kind !== 'ready' ||
+        state.drafts.some((draft) => draft.id === id)
+      ) {
+        return false;
+      }
+      const entry = synced.find((each) => each.id === id);
+      return entry === undefined
+        ? undefined
+        : entry.draft !== null || published.get(id) === entry.version;
+    },
     // The Outbox of the open Product Account, oldest Send first.
     getOutbox: () => outbox,
     // The latest sends confirmed for the open Product Account.

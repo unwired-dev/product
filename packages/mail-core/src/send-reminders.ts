@@ -538,16 +538,17 @@ export function createSendReminders(
     return stored;
   };
 
-  // Removes each reminder whose Draft `drafts` no longer lists, as one left by a Send or Discard that
-  // stopped before removing it, or whose removal storage refused: one this device set, as its Draft
-  // was listed here; any, without Private Sync; and one whose Draft this device removed. A reminder
-  // another device set may arrive before its Draft, so not being listed alone removes nothing; the
-  // other devices take the removal through Private Sync. `drafts` is read once the reminders are,
-  // while the account that owns them is signed in.
+  // Removes each reminder whose Draft `drafts` no longer lists because this device removed it, as
+  // one left by a Send or Discard that stopped before removing it, or whose removal storage refused:
+  // any, without Private Sync; one whose Draft `drafts` says this device removed; and one this
+  // device set for a Draft Product Sync never knew, which was listed here and so removed here. A
+  // removal taken from another device removes nothing here, as Undo Send can return the Draft
+  // there; that device's cancellation arrives through Private Sync. `drafts` is read once the
+  // reminders are, while the account that owns them is signed in.
   const forgetRemoved = async (
     drafts: Readonly<{
       getSnapshot: () => DraftsState;
-      removed: (id: string) => boolean;
+      removed: (id: string) => boolean | undefined;
     }>,
   ) => {
     let removed = false;
@@ -559,13 +560,15 @@ export function createSendReminders(
         }
         const notifies = new Set(document.notifies);
         const next = document.reminders
-          .filter(
-            (reminder) =>
+          .filter((reminder) => {
+            const here = drafts.removed(reminder.draft);
+            return (
               !listed.drafts.some(({ id }) => id === reminder.draft) &&
               (sync === undefined ||
-                notifies.has(recordId(reminder)) ||
-                drafts.removed(reminder.draft)),
-          )
+                here === true ||
+                (here === undefined && notifies.has(recordId(reminder))))
+            );
+          })
           .reduce(
             (each, reminder) => without(each, recordId(reminder)),
             document,
@@ -727,7 +730,7 @@ export function followReminderNotifications(
     reminders: Pick<SendReminders, 'notifying' | 'subscribe' | 'forgetRemoved'>;
     drafts: Readonly<{
       getSnapshot: () => DraftsState;
-      removed: (id: string) => boolean;
+      removed: (id: string) => boolean | undefined;
       subscribe: (listener: () => void) => () => void;
     }>;
     settings: Readonly<{
