@@ -11,6 +11,22 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPad docked reply at the largest text size, 2026-12-05
+
+[#2882](https://github.com/unwired-dev/product/issues/2882) gives a docked
+reply's From its own row at the accessibility text sizes. It used an
+`open-read-relaunch` Release Simulator build of `64fa694d5` (Xcode 27.2, iOS 27
+runtime, host load 5–13) on iPad Pro 11-inch (M5). A focused copy of
+`registration-performance` that starts at the composer's largest-text step
+passed once in Light and once in Dark. At Accessibility XXXL the reopened
+Draft's docked reply shows From wider than tall and within the screen, the body
+in reach, and Subject and To each scrolling into reach. The captures are in the
+pull request.
+
+- The full journey stops earlier, at the iPad Mailboxes audit
+  ([#2843](https://github.com/unwired-dev/product/issues/2843)), so it does not
+  reach this step until that is fixed.
+
 ## iPhone and iPad list indent journey in Light and Dark, 2026-12-04
 
 [#2782](https://github.com/unwired-dev/product/issues/2782) runs
@@ -429,10 +445,11 @@ where iPhone 18 Pro passed the whole journey too.
   ([#2885](https://github.com/unwired-dev/product/issues/2885)). The journey
   closes the popover from the title row so that the tap cannot land in the
   body, but the collapse still stops some runs until #2885 is fixed.
-- At Accessibility XXXL, the reopened Draft's docked reply has a From picker
-  706 points tall that covers its fields
+- At Accessibility XXXL, the reopened Draft's docked reply had a From picker
+  706 points tall that covered its fields
   ([#2882](https://github.com/unwired-dev/product/issues/2882)). The journey
-  expands the reply before checking the fields.
+  expanded the reply before checking the fields; see the 2026-12-05 entry for
+  the fix.
 - **Light, landscape, VoiceOver and physical devices are deferred.**
 
 ## Software keyboard in New Label and the iPad composer card, 2026-11-25
