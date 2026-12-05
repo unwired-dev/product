@@ -285,13 +285,13 @@ function selectingSlop(selecting: boolean) {
   return ipad && selecting ? { left: selectionGutter } : undefined;
 }
 
-// The separator beneath a row, or on iPad the seam drawn over its fill against another selected
-// row, as one strip.
-function edgeStyle(unseparated: boolean, joined: boolean | undefined) {
+// The inset separator beneath a row, unless hidden. On iPad, a selected row joined to the selected
+// row below draws the seam instead, as one strip over its fill, even where the separator is hidden.
+function edgeStyle(hideInsetSeparator: boolean, joined: boolean | undefined) {
   if (ipad && joined === true) {
     return styles.seam;
   }
-  return unseparated ? undefined : styles.separator;
+  return hideInsetSeparator ? undefined : styles.separator;
 }
 
 // While selecting, the row leaves room for its circle, and a selected row takes its fill, with
