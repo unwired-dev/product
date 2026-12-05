@@ -152,9 +152,17 @@ function SignatureEditor({
   };
   // Saves run in order, so each compares with what the one before it stored.
   const saving = useRef(Promise.resolve());
-  const commit = (next: SemanticDocument) => {
-    const run = saving.current.then(() => save(next));
-    saving.current = run.catch(() => undefined);
+  const commit = (edit: SemanticDocument) => {
+    const earlier = saving.current;
+    const run = (async () => {
+      try {
+        await earlier;
+      } catch {
+        // That save's own caller reports its failure; this one still runs.
+      }
+      await save(edit);
+    })();
+    saving.current = run;
     return run;
   };
   const leave = () => {
