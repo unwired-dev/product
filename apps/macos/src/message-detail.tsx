@@ -358,8 +358,14 @@ export function MessageDetail({
   readonly onCompose?: ((id: string) => void) | undefined;
 }) {
   const profile = useProfile();
+  // Printing outlives each message and a cleared reader, so a PDF that fails after either is still
+  // explained.
   if (mailbox === undefined || id === undefined) {
-    return <EmptyDetail id={id} />;
+    return (
+      <MessagePrintScope>
+        <EmptyDetail id={id} />
+      </MessagePrintScope>
+    );
   }
   const message = (
     <MessageZoomScope id={`${mailbox}/${id}`}>
@@ -371,7 +377,6 @@ export function MessageDetail({
       />
     </MessageZoomScope>
   );
-  // Printing outlives each message, so a PDF that fails after another opened is still explained.
   return (
     <MessagePrintScope>
       <MailboxScope

@@ -1,6 +1,5 @@
 import type { MessagePresentation } from '@private-email/mail-core/message-body';
 import type { ReactNode, RefObject } from 'react';
-import type { View } from 'react-native';
 
 import { labelImagePlaceholders } from '@private-email/mail-core/message-body';
 import { palette } from '@private-email/mail-core/theme';
@@ -13,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import type { PopUpItem } from './composer-controls.tsx';
 
@@ -93,6 +93,8 @@ const OneMessagePrint = createContext<
   | undefined
 >(undefined);
 
+const styles = StyleSheet.create({ reader: { flex: 1 } });
+
 // Prints the reader's open message: More's Print… and File › Print… (Command-P), which the window
 // offers while the message's body has loaded, and More's Export as PDF…. The system print or save
 // panel opens as a sheet on the window; a second Print… or Export as PDF… while it is open starts
@@ -106,11 +108,8 @@ export function MessagePrintScope({
   const window = useWindowIdentifier();
   const [printable, setPrintable] = useState<Printable>();
   const printing = useRef(false);
-  // The reader's current anchor, for a failure that ends after another message opened.
-  const latest = useRef<Printable>(undefined);
-  useEffect(() => {
-    latest.current = printable;
-  }, [printable]);
+  // Anchors a failure that ends after the reader moved on, when the message's own anchor is gone.
+  const reader = useRef<View>(null);
   const print = useCallback(
     (output: Output) => {
       const host = windowHost();
@@ -134,22 +133,19 @@ export function MessagePrintScope({
           .then(() => true)
           .catch(() => false);
         if (!done) {
-          await askInSheet(
-            anchor.current ?? latest.current?.anchor.current ?? null,
-            {
-              title: t(
-                output === 'print'
-                  ? 'reading.printFailed'
-                  : 'reading.exportPDFFailed',
-              ),
-              detail: t(
-                output === 'print'
-                  ? 'reading.printFailedDetail'
-                  : 'reading.exportPDFFailedDetail',
-              ),
-              buttons: [t('common.ok')],
-            },
-          ).answer;
+          await askInSheet(anchor.current ?? reader.current, {
+            title: t(
+              output === 'print'
+                ? 'reading.printFailed'
+                : 'reading.exportPDFFailed',
+            ),
+            detail: t(
+              output === 'print'
+                ? 'reading.printFailedDetail'
+                : 'reading.exportPDFFailedDetail',
+            ),
+            buttons: [t('common.ok')],
+          }).answer;
         }
         printing.current = false;
       })();
@@ -176,7 +172,16 @@ export function MessagePrintScope({
     () => ({ printable: offered, print, setPrintable }),
     [offered, print],
   );
-  return <OneMessagePrint value={value}>{children}</OneMessagePrint>;
+  return (
+    <OneMessagePrint value={value}>
+      <View
+        ref={reader}
+        collapsable={false}
+        style={styles.reader}>
+        {children}
+      </View>
+    </OneMessagePrint>
+  );
 }
 
 // A Thread's other messages, which the reader does not print.

@@ -4508,19 +4508,12 @@ describe('mac windows over a connected Gmail mailbox', () => {
         await Promise.resolve();
       });
 
-      // A PDF the Mac cannot write is explained, also once another message has opened.
+      // A PDF the Mac cannot write is explained, also once the message has left the reader.
       await more();
       await chooseMenuItem('Export as PDF…');
-      await fireEvent.press(
-        await window.findByRole('button', { name: /Oliver Park/u }),
-      );
-      await waitFor(() => {
-        expect(
-          window.getByRole('header', { name: 'Plan for Saturday' }),
-        ).toBeVisible();
-      });
+      await fireEvent.press(window.getByRole('button', { name: 'Archive' }));
       await expect(
-        window.findByText('Saturday at ten.'),
+        window.findByRole('header', { name: 'No Thread Selected' }),
       ).resolves.toBeVisible();
       await act(async () => {
         unwritten(new Error('Synthetic'));
