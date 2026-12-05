@@ -5,18 +5,21 @@ import {
   Host,
   Image,
   Button as SwiftUIButton,
+  Text as SwiftUIText,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityIdentifier,
   accessibilityLabel,
+  background,
   buttonStyle,
   contentShape,
-  controlSize,
   disabled,
+  font,
+  foregroundStyle,
   frame,
   glassEffect,
+  padding,
   shapes,
-  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import {
   ipadListScale,
@@ -51,6 +54,7 @@ export type SelectionPane = Readonly<{
 }>;
 
 const s = ipadListScale;
+const markShape = shapes.roundedRectangle({ cornerRadius: spacing.s * s });
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   // The frames centre the pane's content above a 46pt bottom inset.
@@ -160,22 +164,41 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
               alignment="center"
               style={styles.action}>
               <SwiftUIButton
-                label={mark.label}
-                // The frames' Mark as Read shows an open envelope.
-                systemImage={
-                  mark.id === 'read' ? 'envelope.open' : 'envelope.badge'
-                }
                 modifiers={[
+                  accessibilityLabel(mark.label),
                   accessibilityIdentifier(`selection-${mark.id}`),
-                  buttonStyle('bordered'),
-                  controlSize('large'),
-                  tint(colors.textPrimary),
+                  buttonStyle('plain'),
+                  background(colors.fillQuiet, markShape),
                   disabled(!mark.enabled),
                 ]}
                 onPress={() => {
                   onItem(mark.id);
-                }}
-              />
+                }}>
+                {/* At least the frames' 130 × 32pt, growing with a longer label or a larger text size. */}
+                <HStack
+                  spacing={8 * s}
+                  modifiers={[
+                    padding({ horizontal: 14 * s }),
+                    frame({ minWidth: 130 * s, minHeight: 32 * s }),
+                    contentShape(markShape),
+                  ]}>
+                  <Image
+                    // The frames' Mark as Read shows an open envelope.
+                    systemName={
+                      mark.id === 'read' ? 'envelope.open' : 'envelope.badge'
+                    }
+                    size={10}
+                    color={colors.textPrimary}
+                  />
+                  <SwiftUIText
+                    modifiers={[
+                      font({ textStyle: 'subheadline' }),
+                      foregroundStyle(colors.textPrimary),
+                    ]}>
+                    {mark.label}
+                  </SwiftUIText>
+                </HStack>
+              </SwiftUIButton>
             </Host>
           )}
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
@@ -209,6 +232,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
                   <Image
                     systemName={item.symbol}
                     size={scaledToolbar.symbol}
+                    color={colors.textPrimary}
                     modifiers={[
                       // 44pt square, the touch target, around the frame's 32 × 28pt button.
                       frame({ width: 44, height: 44 }),
