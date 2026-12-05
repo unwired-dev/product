@@ -78,7 +78,7 @@ function useListSelection(keys: readonly string[], scope: string) {
     },
     // The latest Pin or Unpin of the selection, while the person has not changed it since.
     requested: state?.request,
-    // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pin a selection's Threads the same way.
+    // fallow-ignore-start code-duplication -- The apps share no UI package; the Mac window and iPad's selection pane pin a selection's Threads the same way.
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
     request: () => {
       const request = {};
@@ -251,7 +251,7 @@ function useSelectionPin<Item extends Listed>({
   // Unpin, so the ones left selected still offer Pin.
   const pending =
     pinning?.request === selection.requested ? pinning : undefined;
-  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pin a selection's Threads the same way.
+  // fallow-ignore-start code-duplication -- The apps share no UI package; the Mac window and iPad's selection pane pin a selection's Threads the same way.
   const write = async () => {
     if (pending !== undefined) {
       return;

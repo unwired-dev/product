@@ -316,6 +316,30 @@ describe('stored Pins', () => {
     await expect(store.pins(['gmail'])).resolves.toHaveLength(2);
   });
 
+  it('counts no refusal for a Thread already as asked whose read failed (#3565)', async () => {
+    expect.hasAssertions();
+    const { state, store } = storage();
+    await store.pin('gmail', 'thread-1');
+    // Storage is locked for the first Thread's read alone.
+    let locked = true;
+    Object.defineProperty(state, 'locked', {
+      get: () => {
+        const was = locked;
+        locked = false;
+        return was;
+      },
+    });
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+    ];
+    await expect(store.changeEach(threads, false)).resolves.toStrictEqual({
+      refused: [],
+      asked: 1,
+    });
+    await expect(store.pins(['gmail'])).resolves.toHaveLength(2);
+  });
+
   it('lists nothing from a stored document that does not decode', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue();

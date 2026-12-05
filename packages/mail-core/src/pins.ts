@@ -499,9 +499,9 @@ export function createPins(
     unpin: (connection: string, thread: string) =>
       changing(connection, thread, unpinningOf(connection, thread)),
     // Pins, or unpins when `pinned`, each of `threads` in turn for the Product Account signed in
-    // now, after any earlier call finished, and resolves those storage refused with how many it
-    // did not already hold as asked; it stops, resolving undefined, when no account is signed in or
-    // another one signs in meanwhile.
+    // now, after any earlier call finished. Resolves those storage refused and does not hold as
+    // asked, with how many it did not already hold as asked; it stops, resolving undefined, when no
+    // account is signed in or another one signs in meanwhile.
     changeEach: (
       threads: ReadonlyArray<Readonly<{ connection: string; thread: string }>>,
       pinned: boolean,
@@ -528,7 +528,24 @@ export function createPins(
             refused.push(each);
           }
         }
-        return signedIn() === account ? { refused, asked } : undefined;
+        if (signedIn() !== account) {
+          return undefined;
+        }
+        // A Thread whose read failed may already be as asked: storage is read once more to tell.
+        const stored =
+          refused.length === 0
+            ? undefined
+            : await runLogged(
+                opened(account).pipe(Effect.orElseSucceed(() => undefined)),
+              );
+        const left =
+          stored === undefined
+            ? refused
+            : refused.filter(
+                ({ connection, thread }) =>
+                  stored.pins.some(isPin(connection, thread)) === pinned,
+              );
+        return { refused: left, asked: asked - (refused.length - left.length) };
       });
       return runLogged(batch.pipe(batching.withPermit));
     },
