@@ -51,7 +51,7 @@ On iPhone and iPad the page's body is drawn as the current composer's: on iPhone
 20pt in, in Body's 22pt lines at 17pt, with a short body of paragraphs ending
 its last line 122pt below the page's top, so its first line moves up as lines
 are added; on iPad 36.8pt in
-and 23pt below the format bar, in 25pt lines. A compact iPad window takes
+and 24pt below the format bar, in 25pt lines. A compact iPad window takes
 iPhone's body, and a resize between the layouts restyles the open page. Its text takes `text/primary`, its
 caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
 an empty line and the caret sit on three consecutive lines, as the

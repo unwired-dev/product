@@ -1146,7 +1146,7 @@ describe('the Tiptap evaluation composer', () => {
     );
     const { report } = simulatedPage();
     const regular =
-      "cssText = '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);";
+      "cssText = '--draft-inset-top: 24px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);";
     // A resize while the page loads waits for its ready report.
     await act(async () => {
       await screen.rerender(ui('regular'));
