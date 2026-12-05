@@ -278,6 +278,8 @@ export const typography = {
     title3Emphasized: style(20, 25, '600'),
   },
   ipadList: {
+    // The Bulk Selection frames' reading pane count (#3547).
+    title2: style(20, 25, '400'),
     title3Emphasized: style(17, 23, '600'),
     body: style(15, 18, '400'),
     subheadline: style(13, 16, '400'),

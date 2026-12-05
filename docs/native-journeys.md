@@ -1333,6 +1333,16 @@ Tapping two rows selects them, "2 Selected", and Archive archives both with one 
 "Archived 2 Messages", whose **Undo** returns them. The captures "Inbox More menu",
 "Select Messages" and "Bulk Undo" are named with the appearance.
 
+`testIPadSelectMessages` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadSelectMessages`, once with `UNWIRED_APPEARANCE=light` and once with
+`dark` ([#3547](https://github.com/unwired-dev/product/issues/3547)); iPhone skips it. In
+landscape it connects the synthetic Gmail mailbox and taps **Select** beside the Command Input:
+**Done** and **Select All** take the list's heading, the reader's place shows the hint "Tap a row
+to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows selects them
+("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
+**Undo** returns them. The captures "iPad Inbox with Select", "iPad Bulk Selection" and "iPad Bulk
+Undo" are named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`
@@ -1488,6 +1498,19 @@ being typed in view. **Expand** takes the same Draft over the whole window, and 
 then asks, and **Delete Draft** closes it. The captures "Composer card above the keyboard",
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
+
+## iPad expanded composer keyboard journey
+
+`testExpandedComposerKeyboard` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testExpandedComposerKeyboard` on iPad; iPhone skips it
+([#2885](https://github.com/unwired-dev/product/issues/2885)). It connects the synthetic Gmail
+mailbox, opens New Message and presses **Expand**. In each of five rounds the software keyboard's
+Hide Keyboard key hides the keyboard and a tap in the body raises it again, a pinch lands on the
+keyboard, and the Link Editor opens for a selected word; with its Link field typed in, the
+keyboard is hidden and raised again and pinched while the popover stays open, and then the popover
+closes. After every step To, Subject and the `Message body` text view stay in the accessibility
+tree, inside the window and at least 20 pt tall, with the body starting above a docked keyboard.
+The capture "Expanded composer after keyboard transitions" is named with the appearance.
 
 ## iPhone and iPad Apple registration journey
 

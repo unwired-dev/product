@@ -1266,6 +1266,34 @@ extension UnwiredRegistration {
     }
   }
 
+  @objc(pullPins:known:resolver:rejecter:)
+  func pullPins(
+    _ owner: String, known: [String],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pullPins", owner: owner, resolve, reject: reject) { _, sync in
+      try await sync.pull(PinsRecord.self, known: known)
+    }
+  }
+
+  // `record` carries the Mailbox Connection's identifier, the record's write count, its JSON and
+  // the revision it replaces.
+  @objc(pushPins:record:resolver:rejecter:)
+  func pushPins(
+    _ owner: String, record: [String: Any],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pushPins", owner: owner, resolve, reject: reject) { _, sync in
+      guard let id = record["id"] as? String, !id.isEmpty, id.count <= 200,
+        let version = (record["version"] as? Double).flatMap({ Int(exactly: $0) }), version >= 1,
+        let pins = record["pins"] as? String
+      else { throw RegistrationError.unavailable }
+      return try await sync.push(
+        PinsRecord(id: id, version: version, content: pins),
+        expected: record["expectedUpdatedAt"] as? Double)
+    }
+  }
+
   @objc(uploadDraftAsset:asset:resolver:rejecter:)
   func uploadDraftAsset(
     _ owner: String, asset: [String: Any],

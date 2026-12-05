@@ -595,8 +595,9 @@ The account's **Pins**
 ([#2272](https://github.com/unwired-dev/product/issues/2272)) are kept like its
 Inbox preferences, in their own sealed document that no other document opens as.
 TypeScript decodes each Pin's Mailbox Connection, Thread and date; another account
-reads none, and every account purge removes the document. They are not
-synchronized yet; see [Pins](architecture/product/organization.md#pins).
+reads none, and every account purge removes the document. Each connection's Pins
+synchronize through Private Sync as its own sealed record; see
+[Pins](architecture/product/organization.md#pins).
 
 The account's **sent unsubscribe requests**
 ([#2823](https://github.com/unwired-dev/product/issues/2823)) are kept like its
