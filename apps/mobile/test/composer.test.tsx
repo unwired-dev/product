@@ -498,6 +498,16 @@ const contextMenuAround = (element: Parameters<typeof fireEvent.press>[0]) => {
   return node;
 };
 
+// The scroll view around a rendered control.
+const scrollViewAround = (element: Parameters<typeof fireEvent.press>[0]) => {
+  let node = element.parent;
+  while (node !== null && node.type !== 'RCTScrollView') {
+    node = node.parent;
+  }
+  ok(node, 'Expected a scroll view');
+  return node;
+};
+
 // An asset row's context menu, which a touch and hold opens.
 const assetMenuOf = (row: Parameters<typeof fireEvent.press>[0]) => {
   const props: unknown = contextMenuAround(row).props;
@@ -5736,6 +5746,13 @@ describe('composing Drafts', () => {
     ).toStrictEqual(['Underline']);
     await choose('More Lists and Links', 'Numbered List');
     expect(shownLines()[0]?.marker).toBe('1. ');
+    // The longest Text style title truncates instead of pushing the files menu off the bar: the
+    // title shrinks and the rail keeps its controls' width (#2892).
+    expect(screen.getByText('Numbered List')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Text style')).toHaveStyle({ flexShrink: 1 });
+    expect(
+      scrollViewAround(screen.getByLabelText('More Files and Templates')),
+    ).toHaveStyle({ flex: 0, flexGrow: 1 });
     await choose('More Lists and Links', 'Undo');
     expect(shownLines()[0]?.marker).toBe('');
     // Add Link opens the Link Editor from the menu.

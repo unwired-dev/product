@@ -1297,6 +1297,16 @@ body and chooses **More › Print…**, which must be enabled once the body has
 loaded. The system print panel opens over the reader; closing it without printing shows no
 failure alert. A capture of the More menu and of the panel is kept.
 
+## iPad docked format bar journey
+
+`testDockedFormatBar` runs on a `registration-declined` or `registration-draft-editor` Release
+build with `UNWIRED_JOURNEY=testDockedFormatBar` on iPad; iPhone skips it
+([#2892](https://github.com/unwired-dev/product/issues/2892)). It connects the synthetic Gmail
+mailbox, replies to a message in portrait and chooses **Numbered List** in the 442pt docked
+reply. The Text style title truncates, and the folded format bar's **More Files and Templates**
+must stay hittable within the reply. The captures "Docked reply" and "Docked reply with Numbered
+List" are named with the appearance.
+
 ## iPhone and iPad presenter rotation journey
 
 `testPresenterRotation` runs on a `registration-declined` Release build with
