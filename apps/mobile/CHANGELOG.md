@@ -1,5 +1,647 @@
 # @private-email/mobile
 
+## 0.3.0
+
+### Minor Changes
+
+- 9f70616: iPhone and iPad offer each unsaved message the previous run kept (#2379, part of #1989).
+
+  - Once the Drafts open after a relaunch, and while no composer is open, the app asks **Recover unsaved message?** in a system alert for each composer recovery record the previous run left in the shown Mail Profile. **Restore** opens the composer on the recovered version, which Close then asks to save; **Discard** removes the record unless a composer has the Draft open, and keeps the stored Draft as it was. Records this run writes are never offered.
+
+- 9054e1a: iPhone and iPad disable Send while the Draft cannot be sent as it is, and say why before Send is pressed (#2396, part of #2092).
+
+  - **Add a recipient to send.** shows under To, or on one line above a docked iPad reply's From and Send; text that is not an address says it is not a complete address once its field is left. VoiceOver reads the reason with Send.
+  - A sending mailbox that needs sign-in again shows the Authorization Needed banner under From, with **Sign In…**; the Sent folder, file and other sender problems show among the composer's notices.
+
+- 0f25336: Each Trusted Device reports its kind and when it was last active in an end-to-end encrypted
+  Trusted Device Record (ADR 0079). The Trusted Devices list in the registration snapshot includes
+  the device in hand, marked `current`, and gives each device its reported `kind` and `activeAt`.
+  On iPhone and iPad, Account & Devices lists every Trusted Device with its kind's symbol, its name
+  and "This iPhone" or "This iPad" with Current Device, "Last active …" with the exact time, or
+  "Added …" with a neutral symbol until the device reports. VoiceOver reads each row as one element
+  with Remove as its action. The Mac still lists only the devices it can remove (#2607).
+- ed3e5d8: On iPhone and iPad, Message Zoom… in the reader's More menu zooms the open formatted message alone until it closes, and Use … for All Messages keeps the level as Settings › Reading's Message Zoom (#2806).
+- 82e8d34: On iPhone and iPad, the reader's sender menu offers Block Domain… under Block Sender…: its sheet blocks the sender's exact domain, with its subdomains or alone, and can exempt the person's contacts there. Settings › Blocked Senders lists each Mail Profile's Domains before its Addresses, shows an `xn--` domain with the characters it displays, and unblocks a domain by swipe or Edit. Mail core adds `offeredDomain`, `parentDomain`, `addressesAtDomain` and `shownDomain`.
+- 70e2779: Settings › Reading on iPhone, iPad and Mac offers **Mark as Read** for each Mail Profile: **Immediately** (the default), **After 2 seconds** or **Manually**. The reader marks Gmail, Microsoft and IMAP mail read on opening as the Profile chose, and the choice syncs to the Profile's other devices (#2829).
+- 432b580: On iPhone and iPad, the body's @ also works in written text, where choosing a person replaces only the query with their given name, else display name, else address, and it lists people already in To, Cc or Bcc with their role at the row's trailing edge, keeping that role and never adding them twice. On the Mac, iPhone and iPad, people already on the Draft always follow the other recent people, once each, under their newest name from their mail, else the Draft's, and match either name. `@private-email/mail-core` drops `bodyRecipientSuggestions`, which `bodySuggestionSections` replaced (#3108).
+
+### Patch Changes
+
+- 9d395a4: Preview Inbox builds read a fixed clock from the `-UnwiredNow` launch argument, so the visual report captures the same times and dividers on every run (#1061).
+- 8101627: SwiftMail moves to release 1.18.0. An IMAP search whose server completes without
+  reporting its matches now fails and can be retried, instead of reading as no
+  matches. Closing an IMAP session no longer waits for a command still in flight:
+  the command is cancelled and its connection closes. A server that refuses the
+  listing of another user's or a shared namespace no longer fails the folder list;
+  the mail cached under that namespace stays, for now even after its folders are
+  removed, while only listed folders appear and serve as Sent or Drafts. When the wait for new mail ends,
+  events the server sends before it acknowledges the end still reach the wait.
+- 282b41c: Cancelling an IMAP attachment download, or closing a message's last reader while
+  one downloads, now ends the mail server's transfer of the message source instead
+  of letting it finish in the background, so a new download can start sooner.
+- 63d5dcc: IMAP reads of message lists, flags and header fields now stop as soon as a mail
+  server sends more replies than the messages they asked for, or header fields
+  larger than their budget, instead of keeping everything the server sends.
+- f6bdbd4: When Gmail has expired a mailbox's history, the next synchronization asks Gmail again for each online search result and Show Latest message the app holds, and drops those Gmail deleted meanwhile: a search no longer lists a deleted message, and an older invitation stops offering **Show Latest** for a deleted newer revision. Results Gmail still has, and their open reader, stay (#1859).
+- d5b1d4c: iPad Command Palette: the esc key cap that closes it takes a 44pt touch target at every text size, so it passes the hit-area audit (#1873).
+- f85260d: Composer: the header title, which offers **Open Command Palette** to VoiceOver, is a 44pt accessibility element, so it passes the hit-area audit on iPad (#1873).
+- 9eb341e: iPhone Mailboxes shows a Mailbox Connection's problem as a warning triangle beside its
+  header, which VoiceOver reads with the header, and the connection's Inbox row keeps its unread
+  count. While the connection needs sign-in again, a banner above its folders says so and offers
+  Sign In…, or Enter the Password… for an IMAP account (#2099).
+- ce04f2c: Message dates follow the device's time zone instead of UTC. The reader's header on Mac and iPad
+  says `Today, 8:12`, `Yesterday, 8:12`, `Sun 11 Oct, 21:14`, or the date with its year, in the
+  interface language's conventions; iPhone's compact header names the day as its list row does.
+  VoiceOver reads the full date and time. Message rows, the list's day dividers and Only Mail from
+  Today use the same day, which changes at local midnight and with the device's time zone. The
+  native language settings now report `timeZone`, and `messageDateSections` and `filterMessages`
+  take it. A response still quotes a full UTC date for a message without a Date header (#2102).
+- 21f5b6a: On iPhone the message body fills the composer, with attachments at its bottom, and Subject, To and Cc follow it below the fold (#2119). Send while it waits for a recipient scrolls to the fields and focuses To, or the field whose text it refuses, with its reason.
+- 22026ed: In a compact iPad window the reader shows the Command input in its navigation bar, beside Back
+  with the mailbox's unread count, and the composer sheet ends its From row with the input as the
+  command symbol alone (#2133).
+  Composer navigation counts the leaves it allowed, so a command waiting on a closing composer can
+  tell when another destination was chosen.
+- 2e994bd: The iPhone and iPad Remind Me to Send choices name the time zone in full on device, as in "Times in
+  Central European Standard Time (Prague)", instead of only "Central": Hermes on Apple splits
+  `formatToParts` at each space, so the line now takes the name from the formatted date. The iPad
+  popover takes its frame's width, so the line stays on one line (#2147).
+- 6a38208: iPad at the accessibility text sizes: Mailboxes hides in Portrait and Landscape, so the list and the reader keep their words whole, and **Show Sidebar** shows Mailboxes in the list's place beside the reader. Choosing a Mailbox shows its list again (#2193).
+- 9b3b88c: With no message selected, the Mac and iPad reader shows only **No Thread Selected** (#2349).
+- 0f3fba1: **More from Mail Servers** no longer drops another mailbox's failed search. A
+  mailbox whose first page failed keeps its reason and **Try Again** until it is
+  searched again, so the online results no longer read as **No Results** when that
+  mailbox was never searched.
+- fd50bbb: Searching a Unified Mailbox such as Sent now settles on its results on the Mac, iPad and
+  iPhone. Before, the list was rebuilt on every render, so the search asked again which results
+  had saved bodies and never stopped re-rendering (#2355).
+- 43405df: On iPad, search shows the first saved result directly under **Top Results**. The other results keep their date sections beneath it (#2372).
+
+  On iPhone and iPad, a row that Undo restores no longer appears at full height for a moment before its motion starts.
+
+- e015cfb: A composer whose Draft update the store declines, as when its sender moved into another Mail Profile, no longer counts that version as saved: Save keeps the composer open and its recovery record stays. On the Mac, an idle Inbox window offers a recovery record once a mailbox moves into its Profile (#2373, part of #1989).
+- e74502a: Composer recovery waits for a pending New Message and tries a refused record removal again (#2381, part of #1989).
+
+  - iPhone and iPad no longer ask **Recover unsaved message?** while a new Draft is being created, so **Restore** cannot open a composer that the new message then replaces. The record is offered once that composer closes.
+  - On iPhone, iPad and Mac, an open composer keeps a recovery record it could not remove and removes it with the next write. A removal that finishes after newer edits were journaled leaves their record in place.
+
+- 92f1de1: The iPhone composer uses the iOS text styles: Compose Fields are 44pt rows of Body 17/22 under a 1pt rule, recipient tokens show their name in Body, the From pop-up is a 34pt capsule of Subheadline, Attachment Chips space their parts 10pt apart, and the On device marker is Caption 1 Emphasized (#2384, part of #2088).
+- ec16f71: Connecting an Outlook.com mailbox no longer stops at **Mailbox access was interrupted** after consent: the app accepts the authorization callback Microsoft returns with a trailing slash (#2389).
+- 6d7c277: The iPhone and iPad reader show a body that is still loading and one that cannot be shown as their frames draw them: on iPad **Downloading from Gmail…** above still placeholder lines, on iPhone a centred **Loading message…**, and on both a **Couldn’t load this message** banner with the reason and **Try Again** (#2395, part of #2091).
+- ae9692a: IMAP mailboxes find a message's Sent copy by its Message-ID instead of a Content-Type search, so Seznam Email, whose server drops the connection on that search, files Sent copies and **Check Again** can confirm a message whose delivery was unknown (#2402).
+- 2e70718: iPhone reader: in a Gmail mailbox the bottom toolbar sits 8pt lower, where the approved frames place it. The closed New Label… sheet had lifted it (#2409, #3188).
+- 2c8dd33: On iPad a docked reply stops growing at 720pt, so in Portrait it is 442×720 across the reader as the Portrait Compose Inline frame draws it; Landscape keeps two thirds of the window.
+- ec47cb4: On iPad, rotating to Landscape and back returns Portrait to its default and hides Mailboxes again, keeping the list at the window's edge beside the reader; before, a rotation could leave Mailboxes shown, narrowing the list (#2414, part of #2095).
+- e6be4e9: iPhone Mock Mail Session builds offer the German test catalog as **Deutsch**, as Mac ones do; shipped builds never carry it. A recipient field's placeholder that does not fit beside Cc/Bcc now ends with an ellipsis instead of clipping (#2415, part of #2096).
+- 98f27cb: iPhone says a Trusted Device removal in two sentences: “{name} loses access to your Unwired account and sync, and you save a new Recovery Key. Mail it already holds can’t be erased remotely.” iPad and Mac keep the full explanation (#2416, part of #2100).
+- 592c536: The iPhone Command Palette hint at the top of the Inbox list is drawn as the approved frames show: a quiet card with a 10pt radius and no shadow, and a 44pt round Dismiss. VoiceOver reads its title and detail as one element, then Dismiss (#2418, part of #2100).
+- e1948d0: On iPhone and iPad, Settings › Blocked Senders that this device couldn’t read says **Couldn’t Load Blocked Senders** in the middle of the page, as the approved frames draw it, and **Try Again** reads them again; before, the page asked to leave it and open it again (#2420, part of #2100).
+- 31951ed: iPad All Inboxes: the subtitle under the heading shows only the unread count and sync status, as drawn, instead of repeating "All Inboxes" (#2424, part of #2096).
+- cba213b: On iPhone and iPad, a search that matches nothing shows the **No Results** state: centred on iPhone with its icon tile above "No mail saved on this device matches “…”", and at the top of iPad's list naming the scope and the query. While the mail servers are searched, an activity indicator stands above "Searching All Inboxes…" on iPhone, naming the shown scope, and above the mailboxes searched on iPad, as in "Searching All Mailboxes…". No Results waits until the list has listed and the mail servers have answered completely (#2435, part of #2090).
+- 5246109: On iPhone and iPad, **New Label…** after a Gmail message's labels opens **Labels**: type a name, and **Create “Acme” inside “Clients”** creates the nested label in Gmail and applies it, while a name a label already has applies that label. A name another label has in a different case offers **Use “clients/acme”** or **Edit Name** instead of creating a duplicate (#2441, part of #1683).
+- 1872d39: On the Mac, **New Label…** in a Gmail message's **Labels** menu opens the **Labels** popover in place of the name alert: type a name, and **Create “Acme” inside “Clients”** creates the nested label in Gmail and applies it, a listed label applies at once, and a name another label has in a different case offers **Use “clients/acme”** or **Edit Name** in a sheet. iPhone, iPad and Mac share the naming rules through `typedLabel` in `@private-email/mail-core/gmail-actions` (#2442, part of #1683).
+- 4698039: An open online search stops listing a message once its provider confirms it deleted (Gmail's history or its expired-history check, or an IMAP change made on this device that moves it out of its folder or finds it no longer on the server), without searching again. The other results keep their order and their next page. IMAP Inbox snapshots now carry their held search results as `found`, as Gmail's do (#2451).
+- dbb1218: An IMAP mailbox's open Sent folder now shows the copy the app just filed there, without a
+  pull-down to refresh: once filing succeeds, the Sent folder saved on this device is read again
+  before the message leaves the Outbox (#2454).
+- 3b19eb2: On iPhone and iPad, the Send menu (a long press on Send) offers **Send Now**, "No Undo": it sends through the same Outbox checks as Send but without the Undo Send Window, with no confirmation. While a file is still being added, Send Now is dimmed and says "Waiting for <file> to finish". The Outbox's `send` takes a third `delay` argument, the Undo Send Window in milliseconds, which Send Now sets to 0 (#2457, part of #1674).
+- 21d2d85: On iPhone and iPad, an invitation in an IMAP mailbox that can send offers **Accept**, **Maybe** and **Decline**: the response waits in the Outbox for the Undo Send Window with **Undo** and **View in Outbox**, then goes through the mailbox's own mail server, and the card names that server when it accepts, refuses or doesn't confirm the response. **View in Outbox** ends a search and shows the Outbox at the top of the message list. The Outbox shows the response in its own row with its meeting, choice and status, **Undo**, **Check Again** and **Open Invitation**, and no Edit (#2460, part of #1279).
+- 44a7672: On Mac, iPhone and iPad, when storage refuses Undo for a waiting IMAP invitation response, the invitation card says **Couldn’t undo your response** and the Outbox row says _Couldn’t undo. Still waiting to send._, each with an amber warning triangle and **Try Again** in place of **Undo**. The notice clears once the response stops waiting (#2462).
+- 0afa87f: When an IMAP mailbox's mail server refuses the password for an invitation
+  response, the invitation card offers **Mailbox Settings…** below Accept, Maybe and
+  Decline. It opens Settings at the mailboxes, scrolled to that mailbox's password entry
+  (#2463).
+- c416829: On iPhone and iPad, **Outdent** and **Indent** follow the list buttons in the Format panel and the format bar, and a hardware keyboard's Tab and Shift-Tab do the same inside a list. Lists nest three levels deep, each change is one Undo step, and sent mail nests the lists. The Semantic Message Document's list blocks gain an optional `indent` (1 or 2), `listIndentAt` and `indentList` change it, and `listNumbersOf` counts numbered items per level (#2465, part of #1679).
+- 61a81c1: iPhone and iPad: Send and Send Now with files that were not added ask “Send without 2 attachments?”, naming each file and why, then remove them and send the rest.
+- 17eb728: On iPhone and iPad a downloaded attachment's context menu is titled with its file name and offers **Save to Files…**, which saves a copy through the system document picker. The reader then shows a toast naming the folder and the copy's file name, with **Show** to open it in Files; cancelling says nothing, and when nothing was saved the reader says so and offers **Save to Files…** again (#2469, part of #1681). The inbox store's `saveAttachmentCopy` resolves the saved copy, `'cancelled'` or `'failed'`.
+- 72aec6f: On iPad, the Filters popover opened in Portrait lines its leading edge up with the "Filtered by" control again after rotating to Landscape shows the sidebar, and centres on the control again after rotating back; before, it kept the placement it opened with (#2472).
+- 005823d: On iPhone and iPad, **Settings › Notifications** offers an **App Icon Badge** pop-up with **Off** and **Unread in Inbox**. It starts **Off** and stays on this device. With **Unread in Inbox**, the app icon shows how many unread messages this device lists in the Inbox of every open mailbox, updated as mail arrives, is read or is archived, also during background synchronization, and cleared when the choice is **Off**, notifications are turned off, the last mailbox is removed or the person signs out. Asking for notification permission now includes the badge; while notifications are off, the choice stays, dimmed (#2478, part of #1723).
+- de5f548: On iPhone and iPad, Settings has a **Reading** page under a new Mail group. **Message Zoom** (100% by default) zooms each received formatted message as you read it. The choice stays on this device; app text keeps following the system Text Size, and the message and your Drafts don't change (#2483, part of #1728).
+- 191b6d3: Reader: VoiceOver reads the header's sender details as one element with **Copy Address** and **Block Sender…**, which in iPad's two-line header is large enough to press (#2484).
+- f93b580: iPad: the Sync Status Capsule fits a list narrower than itself, as beside the sidebar in portrait, wrapping its message instead of being clipped, and its buttons keep their 44pt targets (#2484).
+- 345644a: On iPhone and iPad, Settings › Reading has **Fit Wide Messages to the Screen**, on by default and kept on this device. A received formatted message wider than the reader now shrinks to the reader's width at every Message Zoom instead of scrolling sideways; turned off, it scrolls sideways as before (#2485, part of #1728).
+- 21ef44a: Gmail's usage limit (a 429, or a 403 for a daily or rate limit) now pauses a Gmail Inbox's synchronization instead of retrying at once: until the time Gmail named, or after a wait that grows with each limit in a row, keeping saved mail and changes made meanwhile. The Gmail Inbox state reports the pause as `limit`, with Gmail's time and the day's count. On iPhone and iPad the Sync Status capsule says **Gmail paused** with that time, and the connection's details keep **Try Again** unavailable until it (#2488).
+- 9a7cf95: iPhone, iPad and Mac composers share one composer recovery journal from mail-core (#2492).
+
+  - mail-core adds the `recovery-journal` entry point: `createRecoveryJournal` keeps an open composer's unsaved version in its recovery record two seconds after an edit and on return to the foreground, through an Effect-managed wait that disposing the composer cancels.
+  - Recording, removal retries and Mac Quit waiting for removal behave as before.
+
+- 41140eb: Gmail's usage limit on the grant verification that activation and refresh run (a 403 for a daily or rate limit, like a 429) now keeps the saved Inbox open from its cache instead of asking to authorize Gmail again. A usage limit's automatic resume first verifies that connection again, as a push wake does, so a connection whose verification met the limit synchronizes at Gmail's time; `createInboxStore` takes that verification as its `verify` option (#2502).
+- 7f14b01: A Gmail push wake now verifies only the mailbox it synchronizes with its provider. It still checks the Product Account and this Trusted Device, but no longer refreshes every other connection's grant or logs into every IMAP server within the wake's 25 seconds. After a wake that launched the app, the other mailboxes open their saved Inbox until the next activation or background refresh verifies them; in a running app they keep the access they had (#2506).
+- 4f84d5a: The concluded DeBERTa categorization spike is removed: the `categorization-spike` Mock Mail Session, its page on Mac, iPhone and iPad, the `@private-email/mail-core/testing/categorization-spike` entry point and the Core ML runner are gone. The reports remain the record (#2516).
+- 08f38d8: On iPhone and iPad, while the Inbox's search field has focus, one tap on **Search Mail
+  Servers** now starts the server search and one tap on a result opens it, instead of the first
+  tap only ending editing. Opening a message ends search editing, so the keyboard does not stay
+  over the reader (#2549).
+- 768201e: On iPhone and iPad, touching and holding an inline image's row in the composer offers Small (320 px), Medium (640 px), Large (1024 px) and Original, with a checkmark at the current size, then Remove Image; VoiceOver offers the sizes as actions. A size applies to every use of the image in the body as one Undo step. mail-core adds `imageWidthOf` and `withImageWidth` (#2577, part of #1735).
+- abd9eec: On iPhone and iPad the Outbox is a row after Sent, in Mailboxes on iPhone and in the sidebar on iPad, while the Mail Profile has a message in it, instead of rows at the top of the Inbox column. Selecting it, or View in Outbox, ends a search and lists the messages under the heading Outbox with a subtitle counting those waiting and those not sent; when the last one leaves, the list returns to All Inboxes. VoiceOver hears where each message stands whichever list shows (#2589, part of #2101).
+- f7ca447: On iPhone and iPad, toasts are Liquid Glass capsules instead of deep graphite: 48pt tall with a 24pt radius, the symbol and message in the primary text color and the action in the accent ink in Light. On iPhone a message that does not fit one line wraps to a 64pt toast. The refused Undo or Edit toast shows the frames' shorter "Couldn’t return the message to Drafts." (on iPad with the subject); VoiceOver still hears the full sentence (#2591, part of #2104).
+- a1e183e: **Forward** and **Attach to New Message** download again an attachment saved before the mailbox's access was renewed, as happens on every Mac activation, and attach the received file. Forward marked it "Not added" and Attach did nothing (#2604, part of #632).
+- 97c347a: On iPhone the composer is the system sheet over the mail it was started from. Swiping the sheet down is the same as **Close**: an unchanged Draft closes, an empty one is removed, and changed content asks **Delete Draft** or **Save Draft** first while the sheet stays open. The sheet's downward swipe belongs to the system, so the composer no longer opens the Command Palette on iPhone, as the app's other sheets do not (#2610).
+
+  On iPhone and iPad, **Delete Draft** and **Save Draft** open over **Close** and visibly grow out of it, from a fifth of their size, as a system menu opens over its button; a tap outside them keeps editing (#2610).
+
+  On iPhone the composer header matches the Compose frame: Send sits 16pt from the edge rather than 24pt, the title is centred, and in the sheet From sits directly under the header (#2610).
+
+- 811634a: On iPhone and iPad, **Edit** in Mailboxes, beside Account on iPhone and the sidebar toggle on iPad, lets Favorites show or hide each row and reorder them until **Done**; All Inboxes stays shown. The rows are the Profile's synchronized Inbox preference the Mac already edits, hiding the selected Unified Mailbox selects the first row still shown, and the Command Palette opens each Unified Mailbox, leaving a reader or composer that covers the list first, and, while the iPad sidebar shows, Edit Favorites (#2611, part of #2106). Edit also shows or hides each Mailbox Connection and its folders and reorders them: connections in the Profile's shared order, where a refused order says so, and each connection's visibility and folders in synchronized Inbox preference fields of their own (`showSection`, `changeFolders` and `sections`, which is undefined until read and after a failed read; `sectionShown`, `sectionFolders`, `folderRows`, `showFolder`, `moveFolder`, and `showFavorite`, so a tap stores the opposite of what its row showed even when another write lands first and leaves every other folder in its stored place, even one this device has yet to list, and a tap that changes nothing stored, as on a connection's Inbox or on All Inboxes, which stay shown, writes nothing, so another device's newer choice stands). A hidden connection leaves All Inboxes and its search, and posts no New Mail Notifications on any device, the Mac included, as each delivery pulls the preferences from Private Sync once the notification settings are read, then checks the Profile its connection is in in the same step that hands them to the host (`arrived` takes `settle` and `eligible(profile)`), so a hide or move counts for every delivery checked after this device stores it, and none posts while that pull fails, the Profile's record does not open, or another device's write overtakes every pass (`pulled`); until the preferences are read, and while a later read fails, none posts, even one already pending. Hiding the selected connection or folder selects All Inboxes. A drag scrolls Mailboxes near its edges once the row moves, and changes nothing when another device reorders the rows meanwhile: `arrangeMailboxes` takes the order it was made `from` and writes nothing when the stored order differs, and an arrangement made during foreground verification is stored once it finishes; a Favorites or folder move onto rows whose order this device stored after showing them writes nothing either, as a `changeFavorites` or `changeFolders` change that returns undefined writes nothing. After a relaunch, All Inboxes lists no account's mail, nor Mailboxes any account, and Edit, from its button or the Command Palette, is unavailable, until the preferences are read, and All Inboxes names no hidden account, not even one waiting for or needing sign-in, nor counts one in its Sync Status Capsule, its subtitle, Filters, loading state, search progress or answer, or pull to refresh, and an account's own Inbox is named as its scope; All Inboxes takes its loading state, readiness and row motion only from the accounts it shows, none of them hidden, so a row leaving as an account is hidden leaves at once; while the preferences are read it shows it is loading, and after a failed read (`unreadable`, for each account whose read failed) it says so with Try Again, which, like pull to refresh, reads them again, a pull while they are read or unreadable then synchronizing the accounts they show; with every account hidden, even one waiting for sign-in, it names itself, not the provider, and shows No Mail and search answers once the preferences are read, without waiting for any account to list; a drag whose account another device removes ends with it; search widened from a connection's Inbox to every Inbox answers once the preferences are read, which a pull there reads again; signed out, `sections` hides none. `sidebarCommands` takes `unified` as optional, as it takes `favorites`.
+- 6a9034c: iPhone and iPad: the Save your Recovery Key step offers **Copy** and **Save to Files** under the key. Copy puts the key on this device's clipboard only, where it stays for two minutes; Save to Files hands a plain-text file with the key to the system's save panel and keeps no copy. Neither confirms the key (#2616).
+- 98348fc: A Favorites or folder move, or a checkmark, made from an order that another Trusted Device has since changed and published now gives way to that change when this device synchronizes, so the other device's reorder is no longer lost. Moves made on one device before it publishes all stay (#2628).
+- 884e20c: In a compact iPad window (Slide Over, a narrow Split View or a narrow window) the composer is the
+  system sheet, as on iPhone: swiping it down is Close, and it offers no Command Palette. A composer
+  keeps where it opened while the window changes width, with its Draft, selection and Undo history
+  (#2645).
+- 9f819a0: Warnings, such as Authorization Needed and the Pin indicator, are amber in Light (`#9A5B00`) so they no longer look like the cinnabar On device seal. In Dark the unread dot is lighter (`#7A7E88`) and reaches 4.10:1 on the message list. iPad text uses whole-point sizes in place of the 1.15× fractions, and the shared tokens gain 24pt and 40pt spacing steps and lose the unused sheet and duplicate inset-group radii (#2650).
+
+  The On device marker shows the `cpu` symbol in place of the lock, so it no longer reads as Profile Lock or encryption.
+
+- 677485c: On iPad and iPhone, typing `/` at the start of a body block opens the Slash Command Menu with the Basic Blocks: Text, Heading 1 to 3, Bulleted List, Numbered List, Quote and Code Block. Typing filters them; a tap, Return or Tab sets the block and removes the typed command as one Undo step. An iPad hardware keyboard moves the highlight with Up and Down Arrow and closes the menu with Escape (#2656).
+- 270175e: On iPad, the reader's More menu lists Move to Spam directly after Mark as Read or Unread and before Move to…, as the approved frame draws it. On iPhone and iPad, mail in Spam offers Not Spam there instead of Move to Inbox; Trash keeps Move to Inbox (#2662).
+- 8c26803: On iPad and iPhone, the Slash Command Menu lists Attach File… and Insert Image… under Insert, after the Basic Blocks. Typing filters both sections. Choosing one removes the typed command and opens the same picker as the format bar, which places an inserted image at the caret when it returns (#2668).
+- 6ab54a8: In a compact iPad window, the Command input in the reader's navigation bar and on the composer sheet's From row ends in the ⌘K key cap (#2670).
+- 1f68c5c: A Gmail or Microsoft Inbox whose synchronization the app's return to the foreground interrupted synchronizes again once the restore ends. A newly connected Outlook.com mailbox on iPhone no longer stays on **Loading Inbox** until the app is relaunched (#2676).
+- ac45565: On the Mac, Settings gains a Mail group with **Reading**: Text Size follows macOS, and **Message zoom** zooms received formatted mail in the reader from 50% to 300%, kept on this Mac only. The message and Drafts don't change, and an open message keeps its selection as the zoom changes. Remote images further down a message taller than the reader now load as they come near on the Mac too (#2678, #2680).
+- 98770d0: Message zoom keeps the text at the top of the reader in place on Mac, iPhone and iPad,
+  also across the reader's 20,000-point cap; iPhone and iPad zoom the open document in
+  place instead of reopening it.
+- 9cba349: On iPad and iPhone, the Slash Command Menu lists the Writing tools that apply after Insert, in the format bar's groups: Generate a Draft…, Suggest Reply on a reply, and the text tools while the body has text. Typing filters them, and choosing one removes the typed command and runs it as the format bar does (#2687).
+- aa9ba6e: Outlook.com and Microsoft 365 meeting invitations show the invitation card on Mac, iPhone and iPad, read from the message's MIME, and **Accept**, **Maybe** or **Decline** sends one reply through the owning Microsoft connection. **Check Again** finds an unconfirmed reply in Sent Items by its Message-ID, and the card names the provider Outlook.com or Microsoft 365 (#2703).
+- 4b51584: An IMAP folder refresh now fails, keeping the previous folder list, when the mail
+  server's session ends during the listing and the new session reports different
+  namespaces. Before, one of the ways the mail library logs in again went unnoticed,
+  and the listing combined folders from both sessions.
+- 2ed2a21: An inline image's size menu now names the image's own size under Original: its width and height on iPhone and iPad, and its width on the Mac, read on the device with the row's thumbnail (#2729, part of #1735).
+- b291d02: At the accessibility text sizes Settings rows on iPhone and iPad put their value and controls
+  beneath the title, so titles such as Language keep the row's width, and pop-up choices, the
+  destinations, the account name and Profile mailbox addresses wrap instead of truncating; account and Profile monogram
+  letters keep the circle's size (#2730).
+- 9776ab0: An IMAP mailbox whose server times out while the app checks its account again now stays
+  offline with its saved mail shown, instead of saying the mail saved on this device can't be
+  shown. Work that a registration restore invalidates keeps the open IMAP Inbox, which opens
+  again once the restore ends, as a Gmail Inbox already does (#2731).
+- 1852c56: On iPhone and iPad, a recipient field whose entry wraps beneath its recipients, as at the largest accessibility text sizes, keeps the entry one line tall, so the composer no longer stretches it to the sheet's height and its recipients and **Show Cc and Bcc** scroll into reach again (#2736).
+- a2e3173: On iPad, focusing the Recovery Key field on Add this device scrolls it and Unlock with Recovery Key above the software keyboard (#2743).
+- c164dce: While Gmail's usage limit pauses a Gmail Inbox until the time Gmail named, registration verification no longer asks Gmail about that connection: activation, Refresh, every Try Again and push wakes skip it, including while its storage is locked or unreadable, and it keeps the access this process verified, so changes made meanwhile are still saved; while any Gmail mailbox is paused, full registration verification also skips push watch renewal for every connection. It verifies again at Gmail's time. `createRegistration` and `createRegistrationFlow` take the `paused` connections, which the host reads from the new `Mailboxes.paused` and Inbox store `paused`; native `forgetMailboxAccess` takes the connections whose access it keeps (#2745).
+- fe92fe9: **Forward** and **Attach to New Message** keep a downloaded attachment on the device until the Draft has copied it, so a reader that closes first, as when the iPhone composer replaces it, no longer leaves the file **Not added** (#2763).
+- 191b6d3: iPad: Mailboxes shown with **Show Sidebar** stay shown after the text size goes to an accessibility size and back (#2768).
+- 4fda2a6: Writing tools can now say when a rewrite needs clarification. A `needs-clarification` rejection from the native model reads as a text-free `{ kind: 'clarification' }` Draft assistance state for Rewrite, Expand Text, Shorten Text, Make More Friendly and Make More Neutral, and as `failed` for every other operation. On Mac, iPhone and iPad the composer shows the approved card: "Couldn’t rewrite this. Your Draft is unchanged — edit your original to make it clearer, then try again." It offers Try Again and Close and leaves the Draft and its Undo history unchanged (#2776).
+- 1f9abc9: A Gmail reader's labels open in native presenters instead of a glass panel: on iPhone, More's
+  Labels and the Reply sheet's Labels open a system sheet, and New Label… opens its own sheet once
+  that one closes; on iPad, the toolbar's Labels opens a system popover, where New Label… takes the
+  labels' place. A tap outside closes either one, as the system does (#2781, part of #1056).
+  The labels follow the #1683 frames: a Labels title over the Gmail account, grouped rows with a
+  checkmark on applied labels and, on iPad, a folder button to move; New Label's Cancel and disabled
+  Apply draw a visible capsule on iPhone too. In Light, the labels and New Label keep the system's glass.
+- f5b82b9: In the composer on iPhone, iPad and Mac, Tab and Shift-Tab indent and outdent the selected list items whenever Indent and Outdent would, including a selection that starts in a quote and runs into a list (#2782).
+- 055aa6c: iPhone Settings rows draw their symbols at 15pt, Signature's at 12.5pt, within the frames' 24pt slot, and Delete Unwired Account… is a 52pt row, its 36pt button in 8pt padding (#2783).
+- 00ee1d1: The evaluation composer opens Attach on iPhone, and Writing tools on iPhone and iPad, as system menus, as the regular composer does.
+  On iPhone, both composers' Attach and Writing tools menus end at the trailing edge and bottom of the composer controls, which hide while a menu is open, and list their actions top-down. The regular composer's iPhone controls now end 16pt from the trailing edge, as the frames draw them. The iPhone compose sheet shows the system grabber. On iPhone, the evaluation composer's header, From and body sit where the frames place them, and its body text uses the primary text colour. Paste Image shows two pages. iPad and Mac keep their sheet top and editor text as before.
+- 7def2c1: On iPhone and iPad, a file that wasn't added names why, or says "Wasn't added", and offers Try Again, which adds the same file again without a picker. An importing file reads "Importing… 64%" with a progress bar, and while it imports the reason above the body names it and VoiceOver reads it with Send (#2795).
+- f05195f: On iPhone and iPad, each Trusted Device in Account & Devices ends in a chevron and opens its
+  detail: its name, its kind, when it was added and the exact time it was last active, or Added
+  alone until it reports. The device in hand shows Current Device. Remove moves from the row into
+  the detail, where it keeps its confirmation and the new Recovery Key's last four characters, and
+  iPad's confirmation now says it in iPhone's two sentences. VoiceOver reads a row as one element
+  that opens the detail, and each field of the detail as one element. A removal settled by Cancel leaves the list even when the list cannot be read again
+  (#2802).
+- 5f1fa3a: On iPhone and iPad, **Settings › Notifications** lists each Mail Profile with a **Badge and sound** switch. A Profile switched off adds nothing to the App Icon Badge, and its New Mail Notifications play no sound. Every switch starts on and stays on this device; while notifications are off, the group is hidden and the choices are kept (#2809, part of #1723).
+- eaa3ffc: On iPhone and iPad, **Settings › Notifications** offers a **New Mail Sound** pop-up under **App Icon Badge** with **Default** (the system notification sound) and **None**. It starts at **Default** and stays on this device. New Mail Notifications play the chosen sound, or none; while notifications are off, the choice stays, dimmed (#2812, part of #1723).
+- e42849e: Native error-reporting metadata now always carries the fixed public app namespace
+  `dev.unwired.mail`. A host whose bundle identifier differs, such as a Mock Mail
+  Session qualification build, previously showed error reporting as unavailable
+  because the shared schema rejected its namespace (#2819).
+- ae1ee73: Synchronize each Draft's Send Reminder between the Product Account's Trusted Devices through Private Sync (#2830, part of #658).
+
+  - Each reminder is a sealed `send-reminder.` record under an identifier derived from its Mail Profile's and Draft's, holding the Draft and Mail Profile identifiers, the due instant, the time zone and a random write identifier, never Draft content; a removal leaves a sealed tombstone. Native code adds `pullSendReminders` and `pushSendReminder`.
+  - `createSendReminders` takes an optional `NativeSendReminderSync` and gains `synchronize`. A reminder set, changed or removed offline is published by compare-and-set once Private Sync is reachable. A removal wins over a concurrent change, and of two concurrent changes the first written wins, so devices converge on one reminder. Cancelling a reminder that has not arrived yet publishes its removal, and cancelling one Profile's reminder never touches another Profile's reminder for the same Draft.
+  - The Mac and iPhone/iPad mailbox screens synchronize reminders when they open and when the app becomes active or goes to the background, so a reminder removed by Send or Discard on one device is removed on the others.
+
+- 209dfa9: The assistance qualification build now runs a separate on-device clarification check before Rewrite, Expand Text, Shorten Text, Make More Friendly and Make More Neutral, and its corpus (version 5) adds cases that must and must not ask for clarification (#2849).
+- 9f0a58e: Every build that runs the on-device model now asks it whether a text can be edited without guessing before Rewrite, Expand Text, Shorten Text, Make More Friendly and Make More Neutral, adding a median of 0.6 s to an edit. Text the model flags as contradicting itself or unreadable shows the clarification card instead of a rewrite. One German contradiction the check misses is an accepted known limitation and is edited as before (#2849).
+- ea9225a: Writing tools ask the on-device model for plain prose that keeps who asks whom, so Shorten and Make More Neutral no longer wrap a long note in JSON and Make More Friendly no longer turns a request into an offer. A Draft assistance result that is a JSON object now fails like a malformed result and leaves the Draft unchanged. The assistance qualification corpus (version 6) adds a long note under Rewrite, Shorten and Make More Neutral and fails a Make More Friendly request that comes back reversed (#2854).
+- 9322f52: Drafts now keep tables, with their header cells, merged cells and formatted cell
+  text, through saving and reopening. The composers do not show a table yet, but
+  editing a Draft's text, subject or recipients no longer removes it, and sent mail
+  writes header cells as table headers.
+
+  In mail-core, `DraftSchema.body` is a `TableDocument`; `textOf` gives the text a
+  composer edits and `withText` writes an edit back without removing the tables.
+
+- 37dd285: The Tiptap Draft editor page edits a Draft's tables: Tab and Shift-Tab move
+  between cells, Tab leaves the last cell without adding a row, Return adds a line
+  in a cell, Backspace after a table selects it and a second deletes it as one Undo
+  step, and the caret's cell is outlined. A table the page cannot edit unchanged is
+  kept as it is. The composers still give the page the Draft's text without its
+  tables.
+
+  The page's `draftEditor.document`, its `update` message's `document` and the
+  `replace` command now carry a `TableDocument`.
+
+- 6375e5f: iPad composer: at the accessibility text sizes a docked reply's From takes a row of its own beneath the header, so its address no longer breaks into a column of letters that fills the reply and hides the body and fields (#2882).
+- 972916c: The Tiptap Draft editor page keeps a Draft's alignment, list levels, text colors, backgrounds,
+  font families and sizes through opening, editing and saving, and shows them as the current
+  composer does, with Dark colors and per-level list numbering. Typing, Return, joined blocks,
+  edits of a selection, marks and block kinds keep them as the current composer does; pasted HTML
+  still carries none. mail-core's new `body-display` entry
+  point holds `formatStyleOf`, `isListKind`, `listNumbersOf` and `markersOf` without a schema
+  library, so the page can bundle them; `semantic-document` still exports the first three (#2884).
+- 1ecb7f0: On iPad, the expanded composer keeps its body, Subject and To laid out through software keyboard show and hide transitions, including ones made while the Link Editor is open. Before this fix, a keyboard reported with no height could make the composer's keyboard padding grow without limit, so the body left the screen until the composer closed (#2885).
+- f946a72: On iPad, a long Text style title such as **Numbered List** truncates on a narrow format bar instead of pushing **More Files and Templates** off the bar, in a docked reply and in the Draft editor page composer (#2892).
+- 8dd9f59: Open composers show a Send Reminder another device changed (#2897, part of #658).
+
+  - `createSendReminders` gains `subscribe`, which tells a listener after each change this device stores, including a reminder a synchronization pass took from another device, and after each synchronization, so a read that failed meanwhile is made again.
+  - The Mac and iPhone/iPad composers read their Draft's reminder again on each change, so a reminder another device set, changed or removed appears in, changes in or leaves an open composer's banner as soon as this device synchronizes.
+
+- b183689: On iPhone and iPad, when the system closes a message link's confirmation without a choice, the
+  link is discarded as Cancel discards it, so choosing a link again asks again (#2909).
+- cf500a3: A message stays shown in the reader while a composer opens over it and after the composer
+  closes: on iPhone beneath the New Message sheet, on iPad above a docked reply or beneath the New
+  Message card. It no longer turns into a spinner and lays its body out again, and it keeps its
+  scroll position (#2917).
+- 4ed9390: On iPad, narrowing the window to compact width while the evaluation composer is open no longer
+  pushes Send and the Command Palette input out of the header: the title truncates first, as in the
+  regular composer (#2924).
+- c181143: iPhone and iPad Settings › Signatures keeps taking keys while the account is verified in the background. A verification that started mid-word used to end the edit and store the signature typed so far (#3562, #2934). Signature saves now run in the order they were made, also across identities, and a refused save keeps text typed since.
+- 1eb19dc: On iPhone and iPad, the Draft editor page of `registration-draft-editor` builds keeps unsaved
+  edits in a composer recovery record, as the current composer does, and **Restore** after the app
+  ends reopens them in the page instead of the current composer (#2944).
+- b9e1782: On iPhone and iPad, the Draft editor page opens the current composer's Slash Command Menu when `/` is typed first in a body block. The menu hangs under the caret's line, the page hands it Return, Tab, the arrows and Escape, and its choice is one page edit that one Undo reverts.
+- f6e54e4: On iPhone and iPad, the Send Reminder choices end with Choose Date and Time…, which shows the system's calendar and time in the same sheet or popover. It starts at the Draft's reminder or Tomorrow Morning, refuses days before today and times that have passed, and Set Reminder stores the picked instant with the device's time zone.
+- 320d3e9: On iPhone and iPad, a message with a one-click unsubscribe offer shows an Unsubscribe banner naming its mailing list, and **Unsubscribe…** in the reader's More menu. **Unsubscribe…** asks first in a system alert, naming the list and the receiving address, and only **Unsubscribe** sends the request, once. The banner then says the request was sent, dated, or that it failed or got no clear answer, with **Try Again**, which sends again without asking, and **Block Sender…**. A list the Mail Profile asked to leave in the 14 days before the message arrived shows as sent. A message whose only offer is `mailto:` shows neither yet (#2985).
+
+  The `registration-unsubscribe` Mock Mail Session lists three one-click newsletters, and mock builds answer a one-click request with the outcome its URL names.
+
+- 2dd6518: On the Mac, a file that wasn't added keeps its copy while it can be tried again: its row names why, or says "Wasn't added", and offers Try Again, which adds the same file without a picker; while a file imports, the reason above the body names it and VoiceOver reads it as Send's help. Send's question names a received attachment that couldn't be downloaded (#2991).
+- bba3bab: Mac, iPhone and iPad offer the same Send Reminder times (#3001): This Evening at
+  18:00 while it is still ahead, Tomorrow Morning at 8:00, This Weekend on Saturday
+  at 9:00 from Sunday to Thursday, and Next Week on Monday at 8:00. The Mac gains
+  This Weekend and Next Week and moves to 18:00 and 8:00, so Choose Date and Time…
+  starts tomorrow at 8:00; iPad gains This Weekend. Mail-core's `reminderTimes`
+  returns these times and replaces `mobileReminderTimes`.
+  The Mac reminder menu shows each time on its title's line, right-aligned, through
+  the new menu item `detail`, and wraps its note in small type; the iPhone sheet
+  shows its grabber and separates its rows. The iPad popover's Cancel is primary text
+  on the quiet fill.
+- 7be517a: Update Expo to the 58.1.0 releases `expo install --check` expects (#3007): `expo`, `@expo/ui`, `expo-dev-client`, `expo-glass-effect`, `expo-router`, `jest-expo` and `babel-preset-expo`, carrying the `@expo/ui`, `expo-dev-launcher` and `expo-glass-effect` patches unchanged and moving the release notices' Expo licence supplements to the new versions. Expo Router 58.0.33 makes `@react-native-masked-view/masked-view` an optional peer, so the app, which does not use it, no longer links its native module.
+- a7717ba: On iPhone and iPad, the Settings rows that run one action (Enter the Password…, Remove…, Delete, Add Profile…, Duplicate Profile and Remove Profile…) are system buttons, so VoiceOver reads each as one button with its disabled state and the system draws the press feedback (#3029).
+- 3966b92: On iPhone and iPad, Error Reporting's Delete My Error Reports and its deletion follow-up (Check Deletion Status, Try Again) are system buttons, so VoiceOver reads each as one button with its disabled state and the system draws the press feedback. A disabled Settings action row now dims to the 45% the frames draw (#3041).
+- 932dce0: On iPhone and iPad, Settings push buttons (such as Add Gmail…, Remove and Allow Notifications) are system buttons, so VoiceOver reads each as one button with its disabled state and the system draws the press feedback. A destructive push button keeps its label without a fill, as the frames draw it. A long title wraps inside its group, and at larger text sizes push buttons side by side stack (#3045).
+- 757d89c: On iPhone and iPad, a message whose list unsubscribes by email offers Unsubscribe… too: it emails the request from the receiving mailbox through the Outbox, shows it waiting with the Undo Send toast, then sent and dated, refused or unknown, and says when the mailbox must sign in again or receives only.
+- d2ff3f5: On iPhone and iPad, the Labels rows that run one action (New Label…, Create “…”, a matching label and iPad's Move to a label) are system buttons, so VoiceOver reads each as one button with its disabled state and the system draws the press feedback (#3061).
+- 91a6618: The Move picker's Back, Close and Cancel on iPhone and its selectable folder rows on iPad are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3073).
+
+  At the largest text sizes, and after the text size changes while they are open, the Move picker's rows and the Settings action rows fit their labels, truncating a long name with an ellipsis instead of clipping it.
+
+- 22e2d1f: On iPhone, the Reply sheet's Close, tiles and action rows are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3074).
+- febc5b0: On iPhone and iPad, the Sync Status details' Done, each connection's Try Again, Enter the Password… or Allow Access…, and a paused Gmail connection's Try Again are system buttons, so VoiceOver reads each as one button with its disabled state and the system draws the press feedback (#3075).
+- 5dfed4b: On iPhone, a sheet drag that starts on a system button in the sheet, such as the Labels sheet's New Label…, no longer runs that button when the drag is released before the sheet closes (#3077).
+- 157176d: On iPhone, the Settings list's account card and destination rows are system buttons, so VoiceOver reads each as one button and the system draws the press feedback. Settings rows that run one action now keep their height when the text size changes while Settings is open (#3079).
+- 4b48adb: On iPhone and iPad, Settings › Privacy's Error Reporting row and, on iPhone, each Spam and Trash Folders row in Email Accounts are system buttons, so VoiceOver reads each as one button with its status or folders and the system draws the press feedback (#3080).
+- 20dffd7: Forward opens its Draft at once on Mac, iPhone and iPad: each original file that isn't downloaded yet shows as importing while the Draft downloads it, and one that couldn't be downloaded is Not added with Try Again. The reader no longer shows Preparing to forward… (#3119). While a file downloads, saving a Draft and its recovery writes no longer wait for it, so text typed meanwhile survives the app closing.
+
+  The `registration-forward` Mock Mail Session lists a message whose attachment downloads after 30 seconds, to show a forward's importing file in native captures.
+
+- faa5e93: iPhone Move sheet: the folder rows are system buttons, as the iPad popover's already are.
+- b1e3e55: The Filters sheet's and popover's Apply is a system button on iPhone and iPad, so VoiceOver reads it as one button and the system draws its press feedback (#3127).
+- 50eac67: On iPhone and iPad, the reader's Translate is a system button, so VoiceOver reads it as one button and the system draws the press feedback (#3129).
+- 17fe0cf: On iPhone and iPad, Remind Me to Send's **Choose Date and Time…** and, on iPhone, its times are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3135).
+- 0bbef9d: An Outlook.com or Microsoft 365 invitation card whose mailbox Microsoft refused reads **{provider} needs your permission** and **Sign in to {address} again and allow sending mail. Nothing has been sent.**, as the approved M3 frame shows; Gmail keeps **needs you to sign in again** (#3136).
+- f17b79b: On iPhone and iPad, the mailbox provider rows in onboarding and in Add an IMAP Mailbox are system buttons, so VoiceOver reads each as one button with its detail as the hint and the system draws the press feedback (#3139).
+
+  At the largest text sizes, and after the text size changes while the list is open, the provider rows wrap their details instead of clipping them.
+
+- d64afd6: On iPhone and iPad, the organizing notice's Undo, Try Again and Discard Change are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3140).
+- 178355a: On iPhone and iPad, a change that took a message out of the Inbox shows its outcome and Undo in the glass toast above the search bar, as the approved frames draw it, instead of the inline notice. The toast stays until the next outcome, and an IMAP Undo pressed while the move is still being sent runs once the server answers (#3141).
+- 7c8975f: On iPad, the sidebar toggle is a system button, so VoiceOver reads it as one button and the system draws the press feedback; its symbol takes the approved frames' primary text colour (#3143).
+- 2fd2e9e: On iPhone, the Authorization Needed banner's Sign In… or Enter the Password… is a system button, so VoiceOver reads it as one button and the system draws the press feedback (#3147).
+- eb79014: On iPhone and iPad, the Command Palette's **Back to commands** and, where the palette is attached to the top, its **Cancel** are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3149).
+- 86cf090: On iPhone and iPad, Settings › Appearance's Light, Dark and System and List density's Comfortable and Compact are system buttons, so VoiceOver reads each as one button, the chosen one as selected, and the system draws the press feedback (#3154).
+- 9661406: iPhone and iPad Block Domain: the subdomain choice rows are system buttons, and VoiceOver reads the chosen one as selected.
+- 26497e9: On iPad, Remind Me to Send's times are system buttons, so VoiceOver reads each as one button, the chosen one as selected, and the system draws the press feedback (#3157).
+- 4a57c01: iPhone and iPad reader: the links listed below a message body are system buttons that VoiceOver reads as links.
+- f01f644: On iPhone and iPad, Other IMAP Account's SMTP **Security** is a system pop-up, as the approved frames draw it: its menu checks **SSL/TLS** or **STARTTLS**, replacing the two chips (#3162).
+- 8998ab2: On iPhone and iPad, Settings › Signatures' address rows and Settings › Profiles' Profile rows are system buttons, so VoiceOver reads each as one button, the chosen one as selected and a failed signature save as the row's hint, and the system draws the press feedback (#3165).
+- 58ea8c6: On iPad, the Settings sidebar's account row and destination items are system buttons, so VoiceOver reads each as one button, the shown destination as selected, and the system draws the press feedback (#3166).
+- ea815f2: On iPhone and iPad, Inbox search's **Search Mail Servers**, **More from Mail Servers** and **Try Again** are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3169).
+- 70f277f: On iPhone and iPad, the Mailboxes rows are system buttons, so VoiceOver reads each as one button with its unread count or notice, the shown mailbox as selected, and the system draws the press feedback (#3172).
+- 997cc41: On iPhone and iPad, onboarding's Continue, Sign in with Apple, the other sign-in actions and Welcome's Privacy & Data link are system buttons, so VoiceOver reads each as one button and the system draws the press feedback (#3179).
+- be5faed: On Mac, iPhone and iPad, a forwarded file that Gmail or Microsoft is still downloading shows its progress in the Draft: its row reads Downloading 1.9 of 3.1 MB, with a progress bar (#3181). The `registration-forward` Mock Mail Session's attachment is now 3.1 MB and reports its progress each second.
+- 14ebaa9: On iPhone and iPad, the glass toast's action (**Show**, **Save to Files…**, **Undo** and **Try Again**) is a system button, so VoiceOver reads it as one button and the system draws its press feedback (#3182).
+- b66d84e: On iPhone, the Command Palette swipe hint's **Dismiss** is a system button, so VoiceOver reads it as one button and the system draws the press feedback (#3190).
+- 07bf99d: iPhone and iPad Filters: the checkbox rows are system buttons, and VoiceOver reads a checked one as selected.
+- f46eccd: iPhone and iPad Labels: each Gmail label in the list is a system button, and VoiceOver reads an applied one as selected.
+- f9f93ba: On iPad, the Command Palette's **esc** key cap is a system button, so VoiceOver reads it as one button, "Cancel", and the system draws the press feedback (#3198).
+- 3a5eebc: On iPhone and iPad, the shared push button (**Retry**, **Allow Access**, **Enter the Password…**, the setup and trust-step buttons, **Choose Folders…**, Remind Me to Send's **Change** and **Remove Reminder**, and the composer's close alerts) is a system button, so VoiceOver reads it as one button and the system draws its press feedback (#3202). A downward swipe released early from a system button in the composer, such as **Change**, no longer presses it.
+- 3db9ec8: iPhone and iPad Search: the scope choice between All Mailboxes and Current Mailbox is the system segmented control.
+- 5776130: iPhone and iPad Command Palette: the command and choice rows are system buttons.
+- d42a5f1: On iPad and iPhone, the Slash Command Menu lists Translate to… while the body has text that fits the translation limit. Choosing it removes the typed command and opens the translation panel on the whole authored body (#3217).
+- e5aca89: Gmail messages labelled `SENT` keep the addresses in their To, Cc and Bcc in the device's encrypted mailbox cache, for a later automatic choice of From. Nothing is shown yet, and Sent mail saved before this change is not listed again (#3223).
+- 68096df: Microsoft messages in Sent Items keep the addresses in their To, Cc and Bcc in the device's encrypted mailbox cache, as Gmail's Sent mail does, for a later automatic choice of From. Nothing is shown yet, and Sent mail saved before this change is not listed again (#3227).
+- c568e4a: IMAP messages in the folder the server marks `\Sent` keep the addresses in their To, Cc and Bcc in the device's encrypted mailbox cache, as Gmail's Sent mail does, for a later automatic choice of From. Nothing is shown yet, and Sent mail saved before this change is not listed again (#3231).
+- 259b6a6: The Gmail and Microsoft Inboxes answer, from the device's encrypted mailbox cache alone, which saved Sent message to an address is the latest, for a later automatic choice of From. Nothing is shown yet (#3234).
+- b8b6e3f: iPhone and iPad no longer freeze for good when a sheet opens while React Native measures text. A text storage edited off the main thread no longer waits for UIKit's leftover search field observer on the main queue (#3239).
+- 43c399e: IMAP Inboxes answer, from the device's encrypted mailbox cache alone, which saved Sent message to an address is the latest, as Gmail and Microsoft Inboxes do, for a later automatic choice of From. Sent mail also keeps when its sender says it was sent. Nothing is shown yet (#3245).
+- b789b14: Writing tools: on Mac, iPhone and iPad, the On device marker of Shorten Text, Expand Text, Make More Friendly and Make More Neutral reads Rewrite · Shorter, Rewrite · Longer, Rewrite · Friendlier and Rewrite · More Neutral. In the iPhone and iPad composer, Show and Hide Quoted Text are Footnote Emphasized (#3258).
+- 39e75bf: The Draft editor page indents and outdents list items as the current composer does: Outdent and Indent beside the list buttons, Tab and Shift-Tab in a list, and Format › Increase Indent and Decrease Indent on the Mac, each as one Undo step (#3261).
+- f738688: iPhone and iPad Sync Status Capsule: the capsule and its Try Again are system buttons.
+- 69a31b3: iPhone composer: the Format panel ends 8pt above the screen's bottom edge, with its last row in full, in both composers.
+- dcc9072: The composers on the Draft editor page open a Draft with its tables, and save and send the tables as edited there. Rewrites, translation, reply suggestions, links, the Slash Command Menu and placed images act on the text around the tables; while the selection is in a table, the Link control, Writing tools and the Slash Command Menu are unavailable. The page's `update` message carries `table` for such a selection, `knownAssets` takes and returns a body with tables, no image added or moved inline replaces a table, `withText` takes the replaced text range so a rewrite stays on its side of a table, and `linkAt` finds the link the Link control edits.
+- 2662c7f: iPhone and iPad: the reader's and composer's text actions are system buttons.
+- 72b38d1: iPhone and iPad composer: the Close question's Delete Draft and Save Draft are system buttons.
+- 28c399f: iPhone and iPad composer: the Writing tools card matches its frames, with the frame's inset, padding, corners, marker and message type and no separator rim.
+- a7b831b: iPhone and iPad composer: the Recipient Suggestions rows are system buttons.
+- cdd7657: iPhone and iPad composer: the Slash Command Menu rows are system buttons.
+- 0be5b1d: Draft editor page: a reply or forward shows its quoted text behind Show Quoted Text, as in the current composers.
+- fca0fbc: iPhone and iPad Block Domain sheet: at the largest text sizes, and in iPad landscape, the form scrolls and Cancel and Block stay in the sheet. At accessibility text sizes, a domain longer than 24 characters is named by the title alone and Block reads "Block".
+- ea18caa: Draft editor page on iPhone and iPad: Writing tools offer Generate a Draft and every text tool, and the Slash Command Menu offers Generate a Draft…, as in the current composer.
+- 7711091: iPhone and iPad composer: the recipient tokens are system buttons.
+- bd64000: Update Expo to the 58.1.1 releases and `@expo/ui` 58.1.0 that `expo install --check` expects.
+- bc129d3: The open Inbox's `findThread(id)` reads the rest of a message's Thread from Gmail (`threads/<id>`, which the native Gmail read now admits) or Microsoft (messages with its `conversationId` in every folder, at most 100) and holds those messages as search results are held, so the Thread lists them. No reader calls it yet (#3323).
+- 005ce24: IMAP envelope reads now also fetch each message's References field and return its Message-ID, In-Reply-To and first References id. mail-core names a listed IMAP message's Thread from them, the first References id, else the In-Reply-To, else its own Message-ID, and `threadRows` groups IMAP mail of one connection by it, across folders. A References field larger than the header budget is skipped rather than stalling the folder. A message naming no valid RFC 5322 id, or cached before Threads were kept, stays a row of its own; Pins stay on their message (#3326).
+- 67401fe: Untrusted messages can no longer stall or crash reading and Reply preparation. CSS escapes in sender styles validate in linear time on any property; sender and recipient address headers, and recipients entered in a Draft, parse in linear time when long, whitespace-heavy or missing angle brackets; the sanitized document nests no deeper than WebKit's 512-element parser depth, replacing deeper elements by a space, so the rest of the message renders instead of overflowing the call stack; and nested narrow boxes check for text once per element (#3329).
+- b5d6906: An open composer, including the Draft editor page on iPhone, iPad and Mac, now stops showing its Draft as soon as another Product Account opens or signs out, and unlocking storage never brings back the earlier account's version (#3331).
+- 9043f3f: Sign-in, device and sync calls to the Unwired backend no longer keep cookies or cached responses,
+  never follow a redirect, and fail on a reply larger than 40 MiB. Verifying a
+  Gmail authorization reads its profile the same way, bounded to 1 MiB.
+- 0932e3c: Recovery, enrollment and Device Revocation now refuse a Private Sync key ring with an epoch below 1, a repeated epoch, a key that is not 256 bits or a current epoch that is not the newest. A removal's ring must also move to a newer epoch than the device holds and keep the earliest epoch's key, which derives every record identifier (#3336).
+- fee0b2c: Sending now refuses a sender or recipient address that holds a comma, semicolon,
+  quote, angle bracket or other character that would delimit or quote another
+  address, and IMAP setup and SMTP submission refuse the same addresses. IMAP
+  reads refuse folder names with control characters and zero message identifiers,
+  and every sent message and invitation response gets a full-length MIME boundary.
+- b3c5409: Loading a remote image or sending a one-click unsubscribe request now always
+  stops at its timeout or when cancelled, even while the server's certificate is
+  still being checked. Cancelling right before the connection starts no longer
+  leaves the request waiting forever, and looking up the server's address no
+  longer holds up other work in the app.
+- f5ffcae: Opening a cached mailbox no longer freezes the app while a background save holds private storage (#3349). Private storage reads and writes run on one queue of their own, off the main thread and Swift's shared worker threads, and a storage lock interrupted by a signal is retried instead of failing.
+- be9158c: Native menus, alerts and Mail Profile monograms no longer crash the app when a title, letter, color or item id is missing or an alert's button index is out of range. A native label missing from every catalog shows its key instead of crashing, a locale without a language takes the interface language, and looking up the Mac's menu labels no longer resets the system time zone, which only a settings read refreshes (#3350).
+- 997766d: A Microsoft Graph `410 Gone` on a read outside a delta round now fails the synchronization for a later retry instead of leaving it stuck in Syncing. A tapped New Mail Notification that fails to open is logged, and later taps still open. Releasing a reader's message twice no longer releases the body another reader still holds, in Gmail, Microsoft and IMAP Inboxes (#3353).
+- 504337b: A malformed synchronization time no longer shows "Updated NaN days ago", and a message with a malformed arrival time no longer crashes the message list: it is listed after the dated mail under a divider without a month. A two-digit year or an impossible date such as 31 February counts as malformed instead of landing in 1999 or March, years before 100 keep their century when the list counts days, and the list's month sections follow the display calendar its dividers name, so a Hebrew month is one section (#3354).
+- df52e0f: On the Mac, a new Draft, reply or forward starts with its From identity's
+  signature, shown as its own text after the body. Changing From swaps an unedited
+  signature in the same Undo step, offers Replace, Remove or Keep Edited Signature
+  for an edited one, and an unreadable signature shows a warning with Try Again
+  (#3366). On iPhone and iPad, changing From on a Draft the Mac signed swaps its
+  unedited signature too, and adds none to a Draft without one.
+
+  A multiline text input on the Mac, such as the composer body and the Settings
+  signature editor, no longer draws its text 14pt above its top, VoiceOver reads its label on the text it focuses, and text set
+  from the app, such as a signature restored by Undo, is measured again at its full
+  height.
+
+- c54e8d9: Draft editor page on iPhone and iPad: the Templates menus insert a Mail Template after the selection and save the Draft as one, as in the current composer.
+- bdaca10: iPhone and iPad drop a text storage change still queued for a removed observer, keep the navigation bar title's size observation to itself, and style segmented controls once the app has launched (#3400).
+- cb4ddc9: On iPhone and iPad, a relaunch shows the Mail Profile's last chosen view and selected message again, from the mail this device holds. The place is kept for each Profile in the encrypted, device-local window places document; a link, including a Draft's, or a notification or Draft opened while the place is read shows instead, and a message that has gone, or whose mailbox the Profile no longer connects or awaits authorization, leaves nothing selected (#3406). On the Mac, a restored window no longer keeps a saved message selected once its Mail Profile no longer connects that message's mailbox, or the mailbox awaits authorization.
+- 572df8a: Draft editor page composer: on the Mac it offers the Compose actions menu's Discard and the Command Palette's Draft commands, as the current composer does; on every host a Discard or Delete Draft that storage rejects offers to try discarding again instead of saving.
+- 3840d92: On Mac, a Contacts read for the body's @ suggestions or Block Domain that a newer read
+  replaced no longer overwrites it when it finishes late, and the addresses read are dropped
+  once the suggestions close, as on iPhone and iPad. Reading Contacts without asking no longer
+  counts as having asked for access on either host (#3418).
+- 6069451: Draft editor page on iPhone and iPad: Close on a changed Draft is a system menu with Delete Draft and Save Draft, which finish without a further question; an unchanged Draft closes and an empty one is removed at once, and leaving with changes asks in a system alert.
+- 9b9041e: iPhone and iPad composer: new messages, replies and forwards start with the sender's signature, shown apart from the body under "Signature for {address}" or "Edited signature". A From change swaps an unedited signature, offers Replace or Remove Signature and Keep Edited Signature for an edited one, and a signature that cannot be read shows a warning with Try Again. With a hardware keyboard, Down Arrow from the body's last line moves into the signature, on iPad Tab outside a list does too and Shift-Tab moves back, and Command-Z and Shift-Command-Z undo and redo, including a From change with its signature swap; Insert Image is unavailable while the signature has the caret. On every platform, VoiceOver hears each From change that keeps an edited signature, not only the first. mail-core now holds the signature area, From-change offer and banner-history rules both composers use.
+- 2239139: Draft editor page on iPhone and iPad: Send opens the Send menu with Send Now and Remind Me to Send…, the editor shows the Draft's Send Reminder banner, and Send, Delete Draft or closing an empty Draft removes its reminder, as in the current composer.
+- cbf4919: A width change in the Mac reader withdraws the remote images its replaced message view had brought near, and late scrolls from that view are ignored, so images the new view never brings near are no longer loaded. On every host, a near-image check that runs after such a replacement no longer reports the replaced view's images (#3459).
+- 4ec8a84: Draft editor page: Close, Save Draft, Expand and Send wait at most 5 seconds for the page to
+  confirm its last edits. A page that never answers, or no page view at all, now fails the
+  finish with Try Again and resumes editing, instead of leaving the editor saving and a pending
+  navigation, window close or Quit waiting for good (#3461).
+- 0c252d3: On iPhone and iPad, a reply sent from a notification and the background delivery task ask iOS for background time before the Outbox resumes, instead of a moment after (#3462).
+- f055fd7: On iPhone and iPad, Block Sender's confirmation and Remove device's confirmation open again after the system closes them without a choice, and a late close from Block Sender's confirmation no longer closes the failure notice that replaced it (#3470).
+- 5934029: On iPhone and iPad, a send of the shown Mail Profile that is refused or whose
+  outcome becomes unknown shows a toast, "Message wasn’t sent" or "Sending status
+  unknown", with View in Outbox. Mail-core's `outboxNotices` decides which sends
+  each toast tells of, on Mac and mobile alike.
+- 29dccb5: The iPhone and iPad composer's template menu no longer looks empty when the Draft's Profile's templates cannot be read: it keeps the Profile's last list, or says Templates unavailable and offers Try Again, as on Mac (#3474). Its Insert Template and Templates unavailable headings are now the system menu's section titles, which a `MenuSection` can now carry.
+- 90f3cd4: On iPhone, iPad and Mac, a message body that fails while it is drawn shows "This message didn’t open" with Try Again in its place, instead of emptying the whole window, and the failure goes to opt-in error reporting (#3475).
+- 2d544c9: Microsoft Inbox rows on Mac, iPad and iPhone show a paperclip before the time when the message has an attachment that isn't inline, and VoiceOver reads "Attachment" in the row's label. Graph's `hasAttachments` joins the listing, delta and search reads, and listed messages carry `attachment: true` (#3478).
+- 5ff138d: On iPhone and iPad, Command-K from a hardware keyboard opens the Command Palette, with or without a field focused. While a composer sheet is up, it opens the sheet's palette (#3484).
+- 4c86bff: On iPhone and iPad, opening a `mailto:` link now starts a New Message from the
+  Startup Profile's Default Sending Identity holding the link's recipients,
+  subject and body.
+- 341a2fc: On iPhone and iPad, a send refused or left uncertain while the app is not
+  active posts a system notification, "Message wasn’t sent" or "Sending status
+  unknown", with nothing of the message; tapping it opens the sending Mail
+  Profile's Outbox. Mail-core adds `followOutboxNotifications`, the host's
+  `followOutboxNotifications` and the `postOutboxNotification` native call.
+- 7b93ddf: IMAP Inbox rows on Mac, iPad and iPhone show the attachment paperclip when the message's top-level Content-Type is `multipart/mixed`. The envelope read fetches Content-Type beside References, so no request is added, and listed messages carry `attachment: true` (#3504). The sign is approximate, and a folder whose header read is refused as too large lists without it, as do rows saved before this change until they are listed again.
+- 85ad685: On iPhone, the Inbox's navigation bar has More (…) beside Back with Select Messages. While selecting, Select All, the selection's count and Done take the bar, each message row shows a selection circle that a tap toggles, and the system toolbar offers Mark as Read or Mark as Unread, Archive and Delete when every selected message takes them. A change asks each connection once and shows one toast, such as "Archived 2 Messages", with one Undo when every connection offers one.
+- f2af5ee: On iPad, **Print…** leads the reader's More menu and prints the open message in the system print panel, with the page the Mac prints: the subject, the sender, the date and the body as the reader shows it. Printing loads nothing from the network (#3535).
+- a8fcd22: On iPhone and iPad, the Draft editor page opens the current composer's Recipient Suggestions when `@` is typed at a paragraph start or after whitespace. The menu hangs under the `@`'s line, spanning the sheet on iPhone and starting under the `@` on iPad; a tap, or a hardware keyboard's arrows with Return or Tab, chooses, and Escape closes it. A choice is one page edit that adds the person to To; one Undo restores the `@` and removes that person, and Redo applies both again.
+
+  In every composer, a body holding a table no longer counts as empty, so choosing a person for an `@` there inserts their name, not the greeting.
+
+- 53429c7: On iPhone and iPad the Draft editor page draws its body as the #2071 frames do: a paragraph adds no space beyond its lines, so a greeting, an empty line and the caret sit on three consecutive lines, and the caret takes the accent fill. On iPhone a short body ends its last line where the frames' body box does, so its first line moves up as lines are added until it reaches the top. In the regular iPad layout the body starts 36.8pt in and 24pt below the format bar, in 25pt lines of the primary text colour, as the current composer's; a compact window and a resize follow the layout. Regular-width iPad recipient tokens in both composers are their name alone, 23.6pt tall in the list's body type, as on iPhone, and the new message card sits 30pt below the status bar and 36pt above the screen edge or keyboard, with the frames' 1.15× Mac Sheet corners, stroke and shadow (`cardShadow`). The Mac page keeps its body styling (#3540).
+- 0df6fe0: On iPad, beside the reader, the Inbox's command row has Select. While selecting, Done replaces it, the title row offers Select All and its status line counts the selection ("2 of 12 selected"), each message row shows a selection circle that a tap toggles, and the reader's place shows the selection: its count, the selected senders, Mark as Read or Mark as Unread and a hint, with Archive and Delete in its toolbar. A change asks each connection once and shows one toast, with one Undo when every connection offers one.
+
+  On iPhone and iPad, a selected message that a filter hides leaves the selection instead of returning selected.
+
+- 783bce8: Pins synchronize through Private Sync: each Mailbox Connection's Pins and Unpins reach the account's other Trusted Devices as one sealed record, the later change winning per Thread and an Unpin winning at the same instant. A change made offline is published at the next synchronization after Product Sync is back, such as when the Inbox opens or returns to the foreground (#3548).
+- c5cb4cd: On iPad, **Export as PDF…** follows Print… in the reader's More menu and saves the page Print… prints as a PDF, named after the subject, where the person chooses in Save to Files (#3553).
+- 8faf65a: The Unsubscribe banner on Mac, iPhone and iPad says how many messages a Gmail
+  list sent to this Inbox in the last 30 days, under the list's name. Gmail's
+  Inbox listing now keeps each message's Mailing List Identity from its `List-Id`
+  header, on this device only. The line is left out until the listing covers the
+  whole 30 days, and for IMAP and Microsoft mail for now (#3555).
+- 0302409: Refresh dependencies to the latest compatible versions: Effect 4.1.5, Convex 1.51, jose 6.2.18, i18next 27.2 and react-i18next 18.0, parse5 8.1, the CSS parser 4.0.3 and Tiptap 3.34 in the Draft editor page. The Mac app moves to React Native macOS 0.83, with React Native 0.83.10 and React 19.2, and to WebView 14.0.1, the version iPhone and iPad use. In Effect 4.1 a request that waits for a lock can no longer take a free lock ahead of an earlier waiter, so a history backfill step in a Gmail, Microsoft or IMAP Inbox now steps aside for any Inbox request that is waiting, such as a synchronization, a change being sent or Discard Change, so a history read no longer delays them. Each tagged error class now carries a type brand, so another class with the same fields no longer type-checks as it.
+- Updated dependencies [ebb70f1]
+- Updated dependencies [f6bdbd4]
+- Updated dependencies [2b6b0a2]
+- Updated dependencies [37fb753]
+- Updated dependencies [ce04f2c]
+- Updated dependencies [22026ed]
+- Updated dependencies [6d21e32]
+- Updated dependencies [643fe96]
+- Updated dependencies [e662cb5]
+- Updated dependencies [9b3b88c]
+- Updated dependencies [fd50bbb]
+- Updated dependencies [e015cfb]
+- Updated dependencies [e74502a]
+- Updated dependencies [6dcbd4b]
+- Updated dependencies [6d7c277]
+- Updated dependencies [9054e1a]
+- Updated dependencies [e6be4e9]
+- Updated dependencies [98f27cb]
+- Updated dependencies [e1948d0]
+- Updated dependencies [d6a124c]
+- Updated dependencies [3f2363b]
+- Updated dependencies [5246109]
+- Updated dependencies [1872d39]
+- Updated dependencies [16ef069]
+- Updated dependencies [4698039]
+- Updated dependencies [dbb1218]
+- Updated dependencies [3b19eb2]
+- Updated dependencies [44a7672]
+- Updated dependencies [c416829]
+- Updated dependencies [17eb728]
+- Updated dependencies [b981eff]
+- Updated dependencies [4a29bf4]
+- Updated dependencies [005823d]
+- Updated dependencies [fb5b3a4]
+- Updated dependencies [21ef44a]
+- Updated dependencies [9a7cf95]
+- Updated dependencies [d0534ac]
+- Updated dependencies [41140eb]
+- Updated dependencies [7f14b01]
+- Updated dependencies [e49531b]
+- Updated dependencies [4f84d5a]
+- Updated dependencies [768201e]
+- Updated dependencies [f7ca447]
+- Updated dependencies [b2ff343]
+- Updated dependencies [d0be5d8]
+- Updated dependencies [d7bd630]
+- Updated dependencies [f539826]
+- Updated dependencies [a1e183e]
+- Updated dependencies [0f25336]
+- Updated dependencies [811634a]
+- Updated dependencies [6a9034c]
+- Updated dependencies [1250d61]
+- Updated dependencies [98348fc]
+- Updated dependencies [ee744fd]
+- Updated dependencies [9f819a0]
+- Updated dependencies [3e2a738]
+- Updated dependencies [50a787b]
+- Updated dependencies [677485c]
+- Updated dependencies [270175e]
+- Updated dependencies [ce6b413]
+- Updated dependencies [8c26803]
+- Updated dependencies [1f68c5c]
+- Updated dependencies [ac45565]
+- Updated dependencies [9cba349]
+- Updated dependencies [c95a25b]
+- Updated dependencies [a0b02eb]
+- Updated dependencies [aa9ba6e]
+- Updated dependencies [a8e8d3f]
+- Updated dependencies [2ed2a21]
+- Updated dependencies [9776ab0]
+- Updated dependencies [c164dce]
+- Updated dependencies [c02f7b3]
+- Updated dependencies [592aac1]
+- Updated dependencies [fe92fe9]
+- Updated dependencies [4fda2a6]
+- Updated dependencies [f5b82b9]
+- Updated dependencies [00ee1d1]
+- Updated dependencies [746507f]
+- Updated dependencies [6149408]
+- Updated dependencies [7def2c1]
+- Updated dependencies [c995d5d]
+- Updated dependencies [f05195f]
+- Updated dependencies [ea52abb]
+- Updated dependencies [b789ff7]
+- Updated dependencies [6851cf1]
+- Updated dependencies [f14bf7b]
+- Updated dependencies [5f1fa3a]
+- Updated dependencies [1ff7a94]
+- Updated dependencies [eaa3ffc]
+- Updated dependencies [b14694f]
+- Updated dependencies [0fa2962]
+- Updated dependencies [82e8d34]
+- Updated dependencies [07d0ee3]
+- Updated dependencies [361a4f3]
+- Updated dependencies [70e2779]
+- Updated dependencies [ae1ee73]
+- Updated dependencies [209dfa9]
+- Updated dependencies [ea9225a]
+- Updated dependencies [9322f52]
+- Updated dependencies [37dd285]
+- Updated dependencies [90f337b]
+- Updated dependencies [972916c]
+- Updated dependencies [6fef500]
+- Updated dependencies [8dd9f59]
+- Updated dependencies [8fd1735]
+- Updated dependencies [c181143]
+- Updated dependencies [a2d2027]
+- Updated dependencies [b9e1782]
+- Updated dependencies [90c6a63]
+- Updated dependencies [33508c9]
+- Updated dependencies [a2a2c32]
+- Updated dependencies [5dc1d7b]
+- Updated dependencies [3c710f3]
+- Updated dependencies [f6e54e4]
+- Updated dependencies [67a8f0a]
+- Updated dependencies [320d3e9]
+- Updated dependencies [4e72a1a]
+- Updated dependencies [2dd6518]
+- Updated dependencies [e343f79]
+- Updated dependencies [bba3bab]
+- Updated dependencies [e97ad73]
+- Updated dependencies [06323ec]
+- Updated dependencies [f375899]
+- Updated dependencies [d6e84a2]
+- Updated dependencies [5df441d]
+- Updated dependencies [5df441d]
+- Updated dependencies [3e852e6]
+- Updated dependencies [2fcf2ba]
+- Updated dependencies [27cd600]
+- Updated dependencies [432b580]
+- Updated dependencies [20dffd7]
+- Updated dependencies [c66d1e5]
+- Updated dependencies [0bbef9d]
+- Updated dependencies [be5faed]
+- Updated dependencies [d42a5f1]
+- Updated dependencies [e5aca89]
+- Updated dependencies [68096df]
+- Updated dependencies [c568e4a]
+- Updated dependencies [259b6a6]
+- Updated dependencies [43c399e]
+- Updated dependencies [b789b14]
+- Updated dependencies [39e75bf]
+- Updated dependencies [dcc9072]
+- Updated dependencies [2d7d34a]
+- Updated dependencies [89920f7]
+- Updated dependencies [3289424]
+- Updated dependencies [b856a1a]
+- Updated dependencies [edc4320]
+- Updated dependencies [6c3a0f2]
+- Updated dependencies [bc129d3]
+- Updated dependencies [7e5528f]
+- Updated dependencies [005ce24]
+- Updated dependencies [67401fe]
+- Updated dependencies [82db165]
+- Updated dependencies [997766d]
+- Updated dependencies [504337b]
+- Updated dependencies [df52e0f]
+- Updated dependencies [5d9918c]
+- Updated dependencies [c54e8d9]
+- Updated dependencies [234ffa1]
+- Updated dependencies [9b9041e]
+- Updated dependencies [5e23449]
+- Updated dependencies [0b20fe5]
+- Updated dependencies [ef425f4]
+- Updated dependencies [c7e7f71]
+- Updated dependencies [aad7b6e]
+- Updated dependencies [55d6f28]
+- Updated dependencies [11fd74d]
+- Updated dependencies [a04d349]
+- Updated dependencies [f632169]
+- Updated dependencies [da8c82a]
+- Updated dependencies [4ec8a84]
+- Updated dependencies [eee7fd4]
+- Updated dependencies [c991952]
+- Updated dependencies [b79228d]
+- Updated dependencies [5934029]
+- Updated dependencies [29dccb5]
+- Updated dependencies [2d544c9]
+- Updated dependencies [741faaa]
+- Updated dependencies [7c82211]
+- Updated dependencies [341a2fc]
+- Updated dependencies [7b93ddf]
+- Updated dependencies [3484387]
+- Updated dependencies [72f9f63]
+- Updated dependencies [85ad685]
+- Updated dependencies [fca5ed0]
+- Updated dependencies [f2af5ee]
+- Updated dependencies [a8fcd22]
+- Updated dependencies [53429c7]
+- Updated dependencies [0df6fe0]
+- Updated dependencies [783bce8]
+- Updated dependencies [e25266d]
+- Updated dependencies [2a13f8d]
+- Updated dependencies [894f620]
+- Updated dependencies [0302409]
+  - @private-email/localization@0.2.0
+  - @private-email/mail-core@0.2.0
+  - @private-email/draft-editor@0.2.0
+
 ## 0.2.0
 
 ### Minor Changes
