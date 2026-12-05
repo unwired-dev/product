@@ -215,7 +215,10 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
               </SwiftUIButton>
             </Host>
           )}
-          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+          {/* Mark as Read's touch target reaches under the hint, which takes no touches. */}
+          <Text
+            pointerEvents="none"
+            style={[styles.hint, { color: colors.textSecondary }]}>
             {t('selection.tapHint')}
           </Text>
         </View>
