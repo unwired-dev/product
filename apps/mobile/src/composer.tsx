@@ -5514,6 +5514,7 @@ function Editor({
       setSelection(selectionNow.current);
     }
   };
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   // Choosing a person for the @ replaces it with the greeting, or in written text the name, and
   // adds a person not yet on the Draft to To, as one edit.
   const chooseRecipient = (recipient: Recipient) => {
@@ -5529,7 +5530,7 @@ function Editor({
     const greeting = recipientMenu.greeting(recipient);
     const name = recipientMenu.name(recipient);
     const present = recipientRole(latest, recipient.address) !== undefined;
-    const inserted = onlyQueryIn(textOf(latest.body), query) ? greeting : name;
+    const inserted = onlyQueryIn(latest.body, query) ? greeting : name;
     const result = addBodyRecipient(latest, {
       query,
       recipient,
@@ -5546,6 +5547,7 @@ function Editor({
       recipientMenu.added(recipient, present, inserted),
     );
   };
+  // fallow-ignore-end code-duplication
   // Captures authored text for an explicitly requested translation, text tool, reply suggestion or
   // generated draft.
   const capture = (text: (draft: Draft) => CapturedDraftText) => {

@@ -1364,7 +1364,7 @@ describe('the Tiptap evaluation composer', () => {
     }
   });
 
-  it('inserts no template while a recipient choice waits, and a template’s @ opens no suggestions', async () => {
+  it('inserts no template while a recipient choice waits, and a template’s or link’s @ opens no suggestions', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
     const gmail = createSyntheticGmail();
@@ -1443,6 +1443,38 @@ describe('the Tiptap evaluation composer', () => {
       replaced: inserted,
     });
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Hello');
+    expect(menu()).toBeNull();
+
+    // Nor does a link's @.
+    await report({
+      document: [paragraph('Read today')],
+      selection: { start: 5, end: 10 },
+    });
+    // iPhone keeps the Link control in the Format panel.
+    await press('Format');
+    await press('Add Link');
+    await fireEvent.changeText(screen.getByLabelText('Text'), '@');
+    await fireEvent.changeText(
+      screen.getByLabelText('Link'),
+      'https://docs.example.invalid',
+    );
+    const linked = revision();
+    await press('Apply');
+    expect(lastCommand()).toContain(`"revision":${linked}`);
+    await report({
+      document: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Read ' },
+            { text: '@', link: 'https://docs.example.invalid' },
+          ],
+        },
+      ],
+      selection: { start: 6, end: 6 },
+      caret,
+      replaced: linked,
+    });
     expect(menu()).toBeNull();
   });
 
