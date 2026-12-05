@@ -312,11 +312,13 @@ const menuHost = () => {
       removeListeners: typeof ignore;
       guardClose: typeof ignore;
       setComposerIndents: typeof ignore;
+      setMessagePrintable: typeof ignore;
     }> = {
     addListener: ignore,
     removeListeners: ignore,
     guardClose: ignore,
     setComposerIndents: ignore,
+    setMessagePrintable: ignore,
   };
   return windowHostWith(host);
 };

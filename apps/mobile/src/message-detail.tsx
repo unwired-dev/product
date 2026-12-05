@@ -100,6 +100,7 @@ import {
   useReaderScrollTo,
   useReaderViewport,
 } from './message-body.tsx';
+import { MessagePrintScope } from './message-print.tsx';
 import { MessageSummary } from './message-summary.tsx';
 import {
   MessageActions,
@@ -1189,99 +1190,101 @@ function MailboxMessage({
     />
   );
   return (
-    <SafeAreaView
-      edges={readerEdges}
-      style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
-      <ResponseStatusContext value={setResponseStatus}>
-        <SaveOutcomeContext value={saving.start}>
-          <LinkConfirmationProvider
-            inbox={actions}
-            ids={[message.id]}>
-            <RegisterCommands
-              offer={() =>
-                expectedCommands(t, {
-                  target: commandTarget(mailbox?.id, message),
-                  disabled: t('commands.unavailable'),
-                })
-              }
-            />
-            {header ? <ReaderHeader subject={message.subject} /> : null}
-            {compact ? null : (
-              <View
-                // Its empty width leaves taps to the message beneath.
-                pointerEvents="box-none"
-                style={styles.topToolbar}>
-                {toolbar}
-              </View>
-            )}
-            {header ? null : <RegularHeader subject={message.subject} />}
-            <SaveFailedNotice shown={saving.shown} />
-            <ReaderScrollView
-              contentContainerStyle={[
-                singleContent,
-                inset,
-                clearsBottom(windowBar !== undefined, insets.bottom),
-              ]}>
-              <UnsubscribeBanner
-                message={message}
-                above
+    <MessagePrintScope message={message}>
+      <SafeAreaView
+        edges={readerEdges}
+        style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
+        <ResponseStatusContext value={setResponseStatus}>
+          <SaveOutcomeContext value={saving.start}>
+            <LinkConfirmationProvider
+              inbox={actions}
+              ids={[message.id]}>
+              <RegisterCommands
+                offer={() =>
+                  expectedCommands(t, {
+                    target: commandTarget(mailbox?.id, message),
+                    disabled: t('commands.unavailable'),
+                  })
+                }
               />
-              {/* iPhone counts a single message as its frames count a thread's. */}
-              {compact ? <MessageCount count={1} /> : null}
-              <MessageMetadata message={message} />
-              <UnsubscribeBanner message={message} />
-              <MessageActionsNotice id={message.id} />
-              <ResponseStatusNotice
-                status={responseStatus}
-                id={message.id}
-              />
-              <BodyBoundary
-                key={message.id}
-                id={message.id}>
-                <ReaderBody
-                  inbox={actions}
-                  message={message}
-                  connection={mailbox?.id}
-                />
-              </BodyBoundary>
-            </ReaderScrollView>
-            {compact ? (
-              <>
-                <ReaderEdge />
+              {header ? <ReaderHeader subject={message.subject} /> : null}
+              {compact ? null : (
                 <View
-                  // The gaps between its groups leave taps to the message beneath.
+                  // Its empty width leaves taps to the message beneath.
                   pointerEvents="box-none"
-                  style={[
-                    styles.bottomToolbar,
-                    { bottom: insets.bottom + toolbarLift },
-                  ]}>
-                  <View
-                    pointerEvents="box-none"
-                    style={styles.bottomActions}>
-                    {toolbar}
-                  </View>
-                  {sender === undefined || onCompose === undefined ? null : (
-                    <View pointerEvents="box-none">
-                      <ComposeButton
-                        mailbox={sender}
-                        onCompose={onCompose}
-                      />
-                    </View>
-                  )}
+                  style={styles.topToolbar}>
+                  {toolbar}
                 </View>
-              </>
-            ) : null}
-            <SaveOutcomeToast
-              shown={saving.shown}
-              bottom={
-                insets.bottom + toolbarLift + bottomToolbarHeight + spacing.m
-              }
-              other={unsubscribing}
-            />
-          </LinkConfirmationProvider>
-        </SaveOutcomeContext>
-      </ResponseStatusContext>
-    </SafeAreaView>
+              )}
+              {header ? null : <RegularHeader subject={message.subject} />}
+              <SaveFailedNotice shown={saving.shown} />
+              <ReaderScrollView
+                contentContainerStyle={[
+                  singleContent,
+                  inset,
+                  clearsBottom(windowBar !== undefined, insets.bottom),
+                ]}>
+                <UnsubscribeBanner
+                  message={message}
+                  above
+                />
+                {/* iPhone counts a single message as its frames count a thread's. */}
+                {compact ? <MessageCount count={1} /> : null}
+                <MessageMetadata message={message} />
+                <UnsubscribeBanner message={message} />
+                <MessageActionsNotice id={message.id} />
+                <ResponseStatusNotice
+                  status={responseStatus}
+                  id={message.id}
+                />
+                <BodyBoundary
+                  key={message.id}
+                  id={message.id}>
+                  <ReaderBody
+                    inbox={actions}
+                    message={message}
+                    connection={mailbox?.id}
+                  />
+                </BodyBoundary>
+              </ReaderScrollView>
+              {compact ? (
+                <>
+                  <ReaderEdge />
+                  <View
+                    // The gaps between its groups leave taps to the message beneath.
+                    pointerEvents="box-none"
+                    style={[
+                      styles.bottomToolbar,
+                      { bottom: insets.bottom + toolbarLift },
+                    ]}>
+                    <View
+                      pointerEvents="box-none"
+                      style={styles.bottomActions}>
+                      {toolbar}
+                    </View>
+                    {sender === undefined || onCompose === undefined ? null : (
+                      <View pointerEvents="box-none">
+                        <ComposeButton
+                          mailbox={sender}
+                          onCompose={onCompose}
+                        />
+                      </View>
+                    )}
+                  </View>
+                </>
+              ) : null}
+              <SaveOutcomeToast
+                shown={saving.shown}
+                bottom={
+                  insets.bottom + toolbarLift + bottomToolbarHeight + spacing.m
+                }
+                other={unsubscribing}
+              />
+            </LinkConfirmationProvider>
+          </SaveOutcomeContext>
+        </ResponseStatusContext>
+      </SafeAreaView>
+    </MessagePrintScope>
   );
 }
 

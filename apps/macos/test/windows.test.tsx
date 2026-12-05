@@ -1,6 +1,10 @@
 import { ok } from 'node:assert/strict';
 
 import type {
+  Outbox,
+  OutboxSnapshotEntry,
+} from '@private-email/mail-core/outbox';
+import type {
   MailboxConnection,
   Registration,
 } from '@private-email/mail-core/registration';
@@ -29,6 +33,7 @@ import {
   profilesOf,
 } from '@private-email/mail-core/registration';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { emptyDocument } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
   createSyntheticGmail,
@@ -3962,10 +3967,11 @@ describe('mac windows over a connected Gmail mailbox', () => {
       const more = await window.findByRole('button', { name: 'More' });
       expect(window.queryByRole('button', { name: 'Labels' })).toBeNull();
       await fireEvent.press(more);
-      // Mark as Read and Move to are the toolbar's own buttons, so More holds Print…, Move to Spam,
-      // Labels and Message Zoom…, which a plain-text message dims.
+      // Mark as Read and Move to are the toolbar's own buttons, so More holds Print…, Export as
+      // PDF…, Move to Spam, Labels and Message Zoom…, which a plain-text message dims.
       expect(menuItems()).toMatchObject([
         { title: 'Print…' },
+        { title: 'Export as PDF…' },
         { title: 'Move to Spam' },
         {
           title: 'Labels',
@@ -4385,6 +4391,149 @@ describe('mac windows over a connected Gmail mailbox', () => {
         'inbox-window-first',
         false,
       );
+    } finally {
+      await app.unmount();
+      commands.mockRestore();
+    }
+  });
+
+  it('exports the open message as a PDF from More, one panel at a time', async () => {
+    expect.hasAssertions();
+    const printMessage = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockResolvedValue(null);
+    let saved: (value: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The save panel stays open until the test saves.
+    const panel = new Promise((resolve) => {
+      saved = resolve;
+    });
+    let unwritten: (reason: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The PDF is written after the test opens another message.
+    const writing = new Promise((_resolve, reject) => {
+      unwritten = reject;
+    });
+    const exportMessagePDF = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockReturnValueOnce(panel)
+      .mockReturnValueOnce(writing);
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessageZoomable: () => void;
+        setMessagePrintable: () => void;
+        printMessage: typeof printMessage;
+        exportMessagePDF: typeof exportMessagePDF;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessageZoomable: () => undefined,
+      setMessagePrintable: () => undefined,
+      printMessage,
+      exportMessagePDF,
+    };
+    const commands = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan for Saturday',
+      content: { text: 'Saturday at ten.' },
+    });
+    gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const { registration } = await connectedRegistration();
+    const list = createMailboxes(
+      syntheticConnections({ [alex]: { native: gmail.native } }),
+      registration,
+    );
+    showMailboxes(list);
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const more = async () => {
+      await fireEvent.press(
+        await within(await app.findByTestId('inbox-window-first')).findByRole(
+          'button',
+          { name: 'More' },
+        ),
+      );
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', {
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
+        }),
+      );
+      await app.findByTestId('message-webview');
+      // Export as PDF… follows Print… in More's first group.
+      await more();
+      expect(menuItems()[1]).toMatchObject({
+        title: 'Export as PDF…',
+        symbol: 'doc.richtext',
+        disabled: false,
+      });
+      await chooseMenuItem('Export as PDF…');
+      await waitFor(() => {
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(exportMessagePDF).toHaveBeenCalledTimes(1);
+      });
+      // It saves the page Print… prints, named after the subject, and fetches nothing.
+      const html = String(exportMessagePDF.mock.lastCall?.[1]);
+      expect(exportMessagePDF.mock.lastCall?.[0]).toBe('inbox-window-first');
+      expect(exportMessagePDF.mock.lastCall?.[2]).toBe('Invoice 2026-114');
+      expect(html).toContain('>Invoice 2026-114</h1>');
+      expect(html).toContain('<strong>Mara Novak</strong>');
+      expect(html).toContain('48 000 CZK');
+      expect(html).not.toContain('https://images.example.invalid');
+
+      // While its save panel is open, neither Print… nor another export starts.
+      await act(async () => {
+        DeviceEventEmitter.emit('print', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      await more();
+      await chooseMenuItem('Export as PDF…');
+      expect(printMessage).not.toHaveBeenCalled();
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(exportMessagePDF).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        saved(null);
+        await Promise.resolve();
+      });
+
+      // A PDF the Mac cannot write is explained, also once the message has left the reader.
+      await more();
+      await chooseMenuItem('Export as PDF…');
+      await fireEvent.press(window.getByRole('button', { name: 'Archive' }));
+      await expect(
+        window.findByRole('header', { name: 'No Thread Selected' }),
+      ).resolves.toBeVisible();
+      await act(async () => {
+        unwritten(new Error('Synthetic'));
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This message couldn’t be exported',
+          detail: 'The PDF wasn’t saved. Try again.',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      expect(exportMessagePDF).toHaveBeenCalledTimes(2);
     } finally {
       await app.unmount();
       commands.mockRestore();
@@ -5158,6 +5307,103 @@ describe('mac windows of different Mail Profiles', () => {
     } finally {
       prompt.mockRestore();
       read.mockRestore();
+      replaced.restore();
+    }
+  });
+
+  it('shows a clicked Outbox notification’s Profile Outbox in the window it reaches (#3550)', async () => {
+    expect.hasAssertions();
+    const { vault, work } = await createTwoProfileRegistration();
+    const store = createRegistration(vault);
+    await store.restore();
+    const owner = signedInAccount(store);
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      outbox: Outbox;
+    }>('../src/registration.ts');
+    const replaced = jest.replaceProperty(
+      registrationModule,
+      'registration',
+      store,
+    );
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    showMailboxes(singleMailbox(inbox, alex));
+    // A refused send in each Profile, so each lists its Outbox.
+    const refused = mailboxesOf(store.getSnapshot().snapshot).map(
+      ({ id: connection }): OutboxSnapshotEntry => ({
+        id: `refused-${connection}`,
+        draft: {
+          id: `refused-${connection}`,
+          connection,
+          from: 'alex@example.invalid',
+          to: [{ address: 'sam@example.invalid' }],
+          cc: [],
+          bcc: [],
+          subject: 'Refused',
+          body: emptyDocument,
+          updatedAt: 0,
+        },
+        message: { segments: [], size: 0 },
+        sendAt: 0,
+        state: 'failed',
+        problem: 'refused',
+        check: 'idle',
+      }),
+    );
+    const outbox = jest.replaceProperty(registrationModule, 'outbox', {
+      ...registrationModule.outbox,
+      getSnapshot: () => refused,
+      subscribe: () => () => undefined,
+    });
+    // Native code hands each clicked notification to the window reading it.
+    const taps: Array<(tap: unknown) => void> = [];
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      nextOpenedNotification: () =>
+        // oxlint-disable-next-line promise/avoid-new -- A tap arrives when the test clicks.
+        new Promise((resolve) => {
+          taps.push(resolve);
+        }),
+      stopOpenedNotifications: () => Promise.resolve(null),
+      restoreOpenedNotification: () => Promise.resolve(null),
+    });
+    const click = async (profile: string) => {
+      await waitFor(() => {
+        expect(taps).toHaveLength(1);
+      });
+      await act(async () => {
+        taps.shift()?.({ account: owner, action: 'open-outbox', profile });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const app = await render(<RegisteredWindow windowId="tapped" />);
+      await expect(
+        app.findByLabelText('Profile, Primary Profile'),
+      ).resolves.toBeVisible();
+      expect(app.queryByRole('header', { name: 'Outbox' })).toBeNull();
+
+      // The window's own Profile shows its Outbox in place.
+      await click(defaultProfile);
+      await expect(
+        app.findByRole('header', { name: 'Outbox' }),
+      ).resolves.toBeVisible();
+
+      // Another Profile's notification switches the window to that Profile's Outbox.
+      await click(work);
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      expect(app.getByRole('header', { name: 'Outbox' })).toBeVisible();
+    } finally {
+      for (const name of [
+        'nextOpenedNotification',
+        'stopOpenedNotifications',
+        'restoreOpenedNotification',
+      ]) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
+      outbox.restore();
       replaced.restore();
     }
   });

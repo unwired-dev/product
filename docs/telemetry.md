@@ -322,10 +322,79 @@ failed the local opt-out/relaunch probe and is not integrated.
 
 Local macOS 27 probes exercised fresh-off, opt-in, pending-report purge,
 revoke/crash and off/on relaunch without resurrection using the disconnected
-collector. This is feasibility evidence only. Signed iPhone, iPad and Mac app
-crashes, complete consent races, native-to-receiver forwarding, source-map and
-native-symbol readability, 24-hour expiry, live PostHog deletion and quota
-behavior remain protected release checks under #1050. The original implementation
+collector. This is feasibility evidence only.
+
+The Mac host qualification (#2819) ran the collector inside the React Native
+Mac host and forwarded through the app to a loopback receiver. From a terminal
+with Accessibility access, with the Mock Mail Session signing inputs described
+in [Mock Mail Sessions](mock-mail-sessions.md):
+
+```sh
+UNWIRED_MOCK_SCENARIO=registration-enrollment \
+UNWIRED_ERROR_REPORTING_QUALIFICATION=1 \
+UNWIRED_ERROR_REPORTING_CHANNEL=qualification \
+UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1 \
+UNWIRED_CONVEX_URL=https://qualification-loopback.convex.site \
+mise exec -- pnpm --filter @private-email/macos native:build Testing
+UNWIRED_SIGNING_IDENTITY='Apple Development' \
+UNWIRED_MOCK_PROFILE='/absolute/path/to/mock-only.provisionprofile' \
+mise exec -- pnpm --filter @private-email/macos qualify:error-reporting \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app"
+UNWIRED_KEYCHAIN_TESTS=1 \
+UNWIRED_SIGNING_IDENTITY='Apple Development' \
+UNWIRED_DEVELOPMENT_TEAM='<your team>' \
+UNWIRED_STORAGE_PROFILE='/absolute/path/to/storage-probe.provisionprofile' \
+mise exec -- zsh native/private-inbox/integration/test.zsh macos
+```
+
+The last command is the entitled-Keychain purge test described in
+[Private Inbox storage](private-inbox-storage.md).
+
+Each scenario runs a disposable Mock Mail Session copy with a test-only inserted
+library. The library takes every URL Loading System request in the app process:
+it sends the app's Convex requests to a loopback receiver that records them, and
+logs and fails any other request before it connects. Before the uncaught exception, it puts a mailbox
+address, message identifier, file path, URL and typed text into the exception
+reason, a breadcrumb, scope context, an extra and a tag. The copy, its storage
+and its Keychain items are removed afterwards. Evidence is written to
+`artifacts/error-reporting-qualification/`.
+
+On macOS 27.2.1 with Xcode 27.2 (27B52), Node 24.21.0 and Sentry Cocoa 9.30.2,
+all five scenarios passed on 4 December 2026:
+
+- **Forward:** after relaunch, the crash reached the receiver as one report with
+  only the field table's native fields: name, code, frame addresses, image
+  UUIDs and addresses, empty breadcrumbs and causes, and build metadata. The
+  exception reason and the injected breadcrumb and context were omitted.
+- **Withdrawn before the crash:** after relaunch, consent stayed off, no raw
+  report or queued projection remained, and no capture was sent within 75
+  seconds.
+- **Withdrawn in flight:** the receiver held captures. Withdrawing during a
+  retried forward cancelled the held request in under a second, before its
+  10-second timeout, and sent a revoke. After relaunch,
+  nothing remained on disk and no capture was sent. While the forward started
+  at launch is pending, Settings shows the loading state and the switch is
+  disabled until the request ends (up to 10 seconds).
+- **Sign-out:** a crash was queued while the receiver asked for retries.
+  Signing out turned reporting off and discarded the queue. After relaunch,
+  nothing remained and no capture was sent.
+- **Expired:** with the raw crash report aged by 25 hours, relaunch discarded it
+  and sent nothing.
+
+No run started a request outside the receiver, and no request carried an
+injected value. The entitled-Keychain purge test (`AccountRemovalTests` with
+`UNWIRED_KEYCHAIN_TESTS=1` through `native/private-inbox/integration/test.zsh macos`)
+passed. The qualification found that native metadata used the bundle identifier
+as the app namespace. The shared schema rejected it for any host with another
+identifier, so Settings reported error reporting as unavailable. Native metadata
+now always carries `dev.unwired.mail`. It also found that Mac Mock Mail Session
+cleanup left each session's error-reporting Keychain item behind; the cleanup
+helper now removes it. Committed configuration keeps
+UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED at 0.
+
+Signed iPhone, iPad and Mac app crashes, iPhone and iPad forwarding and consent
+races, source-map and native-symbol readability, live PostHog EU ingestion,
+deletion and quota behavior remain protected release checks under #1050. The original implementation
 session had no vendor login. The later read-only configuration check confirmed
 service variables but received HTTP 403 when reading PostHog project settings:
 the existing person/deletion key lacks `project:read`. Use separate authorized

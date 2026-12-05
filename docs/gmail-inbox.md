@@ -577,8 +577,8 @@ Gmail's labels.
 
 The store can also make one change to several Gmail or Microsoft messages at once
 ([#3433](https://github.com/unwired-dev/product/issues/3433)), the rule the bulk
-selection of [#849](https://github.com/unwired-dev/product/issues/849) will use; no host
-offers it yet. Each message's change is its own waiting change, queued in the order given
+selection of [#849](https://github.com/unwired-dev/product/issues/849) uses.
+Each message's change is its own waiting change, queued in the order given
 behind the mailbox's earlier ones, so a refusal settles only that message. Unless every
 message can take the change, none does. One notice names the change and every message, and
 its one **Undo** returns each to where it was, keeping the labels each had before, as one
@@ -587,7 +587,7 @@ at Microsoft). A batch that could not be saved reports its size like other unsav
 
 A selection may span Mailbox Connections, as All Inboxes lists them
 ([#3514](https://github.com/unwired-dev/product/issues/3514), mail-core
-`@private-email/mail-core/bulk-selection`; no host offers it yet). It offers **Archive** and
+`@private-email/mail-core/bulk-selection`). It offers **Archive** and
 **Delete** only when every selected message offers that change at its own connection (Gmail,
 Microsoft or [IMAP](imap-mailboxes.md#organizing)), **Mark as Read** when some selected
 message is unread and every selected unread message offers it, changing only those, and when none
@@ -601,6 +601,35 @@ an IMAP move still has to learn where the server put it or while a Gmail or Micr
 has only its saved Inbox open; a connection whose latest notice changed meanwhile keeps that
 change. Once a connection reports something else, such as a refusal, a later change or its Undo,
 each connection reports its own outcome again, even when it later repeats the same change.
+
+On iPhone ([#3528](https://github.com/unwired-dev/product/issues/3528)) the Inbox's navigation
+bar has **…** beside Back, whose menu offers **Select Messages** while the list has messages and
+search is closed. While selecting, **Select All** (**Deselect All** once every listed message is
+selected) takes Back's place, the title counts the selection ("2 Selected") and **Done** ends it.
+Each listed message shows a selection circle; Drafts and the Outbox take no part. A tap selects or
+deselects a message instead of opening it, and a selected row takes the quiet fill. The system
+toolbar then shows **Mark as Read** (**Mark as Unread** when the selection offers that instead),
+**Archive** and **Delete** in place of Filter, search and New Message, each enabled only when the
+selection offers it. Choosing one makes the change as above and ends selecting; its one outcome
+is the toast above the toolbar, such as "Archived 2 Messages" with **Undo**, in place of each
+connection's own toast and status until a connection reports something else. Another view,
+mailbox or search ends selecting.
+
+On iPad, where the list sits beside the reader in a regular-width window
+([#3547](https://github.com/unwired-dev/product/issues/3547)), **Select** stands beside the
+Command Input while the list has messages and search is closed. It closes the reader and starts
+selecting: **Done** takes its place, **Select All** (**Deselect All**) takes the title row's
+trailing end, and the status line reads "2 of 12 selected". Each listed message shows its
+selection circle in a gutter before the row, and a tap selects or deselects it as on iPhone. The
+reader's place shows the selection: the count ("2 Messages Selected"), the selected senders,
+**Mark as Read** (or **Mark as Unread**) and the hint "Tap a row to add or remove it", with
+**Archive** and **Delete** in the reader's toolbar, each enabled only when the selection offers
+it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+Opening a message, as from a notification, ends selecting, and so does anything that hides the
+selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
+list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
+**Select**. On iPhone and iPad, a selected message that a filter hides leaves the selection and
+does not return selected.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
@@ -820,8 +849,11 @@ the same. Every row of a pinned Thread
 shows `pin.fill` in `status/warning` before its date, and VoiceOver says Pinned. A Pin is
 stored on this device through `@private-email/mail-core/pins`, works offline, never waits
 for or changes the provider, and is offered while provider actions are not; a change
-storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). The
-Pins mailbox and synchronization follow in
+storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). Each
+Pin and Unpin then reaches the account's other Trusted Devices through
+[Private Sync](private-product-sync.md) as the connection's sealed record
+([#3548](https://github.com/unwired-dev/product/issues/3548)); a change made offline waits on
+this device until Product Sync is back. The Pins mailbox follows in
 [#2084](https://github.com/unwired-dev/product/issues/2084).
 
 ## Reading messages

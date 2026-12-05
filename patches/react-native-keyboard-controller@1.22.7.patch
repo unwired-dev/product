@@ -1,5 +1,59 @@
+diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Interactive.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Interactive.swift
+index 7f2cb909ab2243901bb760db2438b7cc84a805d5..2d33eec200d77003fb3fe81f24ac95342a71f154 100644
+--- a/ios/observers/movement/observer/KeyboardMovementObserver+Interactive.swift
++++ b/ios/observers/movement/observer/KeyboardMovementObserver+Interactive.swift
+@@ -54,7 +54,7 @@ extension KeyboardMovementObserver {
+     onEvent(
+       "onKeyboardMoveInteractive",
+       position as NSNumber,
+-      position / CGFloat(keyboardHeight) as NSNumber,
++      progress(at: position) as NSNumber,
+       -1,
+       tag
+     )
+diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
+index 60ae5de6a3bbf8247d30106542c2f238658879dc..a6e5ec421925f48bf68f0fc6d6e4b63841dc59e4 100644
+--- a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
++++ b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
+@@ -64,8 +64,7 @@ extension KeyboardMovementObserver {
+       self.keyboardHeight = keyboardHeight
+ 
+       let height = self.keyboardHeight
+-      // always limit progress to the maximum possible value
+-      let progress = min(height / self.keyboardHeight, 1.0)
++      let progress = self.progress(at: height)
+ 
+       onCancelAnimation()
+       onEvent("onKeyboardMoveEnd", height as NSNumber, progress as NSNumber, duration as NSNumber, tag)
+diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Watcher.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Watcher.swift
+index 61b53a1d996306663e5b2cdc08a9d7793d9d1364..e8d2e385131a85f282ed1af8044e586f6f585d0f 100644
+--- a/ios/observers/movement/observer/KeyboardMovementObserver+Watcher.swift
++++ b/ios/observers/movement/observer/KeyboardMovementObserver+Watcher.swift
+@@ -17,6 +17,13 @@ extension KeyboardMovementObserver {
+     displayLink.isPaused = false
+   }
+ 
++  /// A keyboard without height (a hardware key press hides the software keyboard) has no progress,
++  /// and no position is past the keyboard's full height: dividing by a zero or near-zero height
++  /// otherwise reports an infinite, NaN or huge progress, which collapses keyboard-avoiding layout.
++  func progress(at position: CGFloat) -> CGFloat {
++    keyboardHeight > 0 ? min(max(position / keyboardHeight, 0), 1) : 0
++  }
++
+   @objc func removeKeyboardWatcher() {
+     displayLink.isPaused = true
+   }
+@@ -68,7 +75,7 @@ extension KeyboardMovementObserver {
+     onEvent(
+       "onKeyboardMove",
+       keyboardPosition as NSNumber,
+-      keyboardPosition / CGFloat(keyboardHeight) as NSNumber,
++      progress(at: keyboardPosition) as NSNumber,
+       duration as NSNumber,
+       tag
+     )
 diff --git a/lib/commonjs/components/KeyboardAvoidingView/index.js b/lib/commonjs/components/KeyboardAvoidingView/index.js
-index 7cfa9c82e..d2370cc53 100644
+index 7cfa9c82e321e4dbc12250816801ead4d77c9e4c..d2370cc534f50f9b03513796afc09cd4bd942c79 100644
 --- a/lib/commonjs/components/KeyboardAvoidingView/index.js
 +++ b/lib/commonjs/components/KeyboardAvoidingView/index.js
 @@ -102,7 +102,7 @@ const KeyboardAvoidingView = /*#__PURE__*/(0, _react.forwardRef)(({
@@ -12,7 +66,7 @@ index 7cfa9c82e..d2370cc53 100644
      const bottom = interpolateToRelativeKeyboardHeight(keyboard.progress.value);
      const translateY = interpolateToRelativeKeyboardHeight(translate.value);
 diff --git a/lib/module/components/KeyboardAvoidingView/index.js b/lib/module/components/KeyboardAvoidingView/index.js
-index 99ee6c9d5..5e641959d 100644
+index 99ee6c9d5a12f44500969a3074466603b8293ac4..5e641959d9e9a320b61c6f35ff2245994e03d5f5 100644
 --- a/lib/module/components/KeyboardAvoidingView/index.js
 +++ b/lib/module/components/KeyboardAvoidingView/index.js
 @@ -94,7 +94,7 @@ const KeyboardAvoidingView = /*#__PURE__*/forwardRef(({
@@ -25,7 +79,7 @@ index 99ee6c9d5..5e641959d 100644
      const bottom = interpolateToRelativeKeyboardHeight(keyboard.progress.value);
      const translateY = interpolateToRelativeKeyboardHeight(translate.value);
 diff --git a/src/components/KeyboardAvoidingView/index.tsx b/src/components/KeyboardAvoidingView/index.tsx
-index 85420e4ba..81d3e5a09 100644
+index 85420e4ba4a22cd4445c70889c7ed5b9dc45e571..81d3e5a093e861249bca97ea2d1ff2ca877064da 100644
 --- a/src/components/KeyboardAvoidingView/index.tsx
 +++ b/src/components/KeyboardAvoidingView/index.tsx
 @@ -165,7 +165,7 @@ const KeyboardAvoidingView = forwardRef<

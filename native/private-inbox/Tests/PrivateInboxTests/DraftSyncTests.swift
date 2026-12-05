@@ -220,6 +220,29 @@ struct DraftSyncTests {
     let readingRecords = try #require(pulledReading["records"] as? [[String: Any]])
     #expect(readingRecords.first?["preferences"] as? String == reading)
 
+    // A connection's Pins record is ciphertext under an identifier that names neither the
+    // connection nor a Thread, and a reading preferences record moved there does not open.
+    let pins = #"{"connection":"gmail-1","changes":[{"thread":"thread-42","pinned":true,"at":1}]}"#
+    let pinned = try await phone.push(
+      PinsRecord(id: "gmail-1", version: 1, content: pins), expected: nil)
+    #expect(pinned["committed"] as? Bool == true)
+    let pinsIdentifier = try phone.identifier(PinsRecord.self, "gmail-1")
+    #expect(pinsIdentifier.hasPrefix("mailbox-pins.") && !pinsIdentifier.contains("gmail-1"))
+    let sealedPins = try #require(backend.records[owner]?[pinsIdentifier])
+    #expect(
+      try #require(Data(base64Encoded: sealedPins.encryptedPayload.ciphertextBase64))
+        .range(of: Data("thread-42".utf8)) == nil)
+    let movedPins = try phone.identifier(PinsRecord.self, "imap-1")
+    backend.records[owner]?[movedPins] = StoredPayload(
+      payloadIdentifier: movedPins, encryptedPayload: sealedReading.encryptedPayload,
+      updatedAt: updatedAt)
+    let pulledPins = try await mac.pull(PinsRecord.self, known: ["imap-1"])
+    #expect(pulledPins["unreadable"] as? [String] == ["imap-1"])
+    let pinsRecords = try #require(pulledPins["records"] as? [[String: Any]])
+    #expect(pinsRecords.count == 1)
+    #expect(pinsRecords.first?["id"] as? String == "gmail-1")
+    #expect(pinsRecords.first?["pins"] as? String == pins)
+
     // A Send Reminder record is ciphertext under its own opaque identifier; another Draft's record
     // moved there does not open.
     let reminder =

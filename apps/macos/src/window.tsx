@@ -266,11 +266,13 @@ const useWindowPlace = ({
 // it in the sidebar does.
 const useWindowView = ({
   initialSelection,
+  initialOutbox,
   initialPlace,
   onInitialPlace,
   onPlace,
 }: Readonly<{
   initialSelection: Selection | undefined;
+  initialOutbox: boolean;
   initialPlace: WindowPlace | undefined;
   onInitialPlace: () => void;
   onPlace: ((place: WindowPlace) => void) | undefined;
@@ -283,7 +285,9 @@ const useWindowView = ({
   const [checking, setChecking] = useState(
     initialPlace?.selected !== undefined,
   );
-  const [view, setView] = useState<MailboxView>(initialPlace?.view ?? {});
+  const [view, setView] = useState<MailboxView>(
+    initialOutbox ? { outbox: true } : (initialPlace?.view ?? {}),
+  );
   const restoredSelection = useCallback((listed: boolean) => {
     setChecking(false);
     if (!listed) {
@@ -344,12 +348,26 @@ const returnTarget = (profile: string, origin: string) => {
   return other && { window: other[0], receive: other[1].receive };
 };
 
-// A switcher's Profile or a notification's targeted message, owned by the window above its gate
-// and kept only for the Product Account it was made in.
+// A switcher's Profile, a notification's targeted message or a tapped Outbox notification's
+// Profile, whose Outbox shows, owned by the window above its gate and kept only for the Product
+// Account it was made in.
+type OpenedChoice =
+  | NonNullable<ReturnType<typeof openedTarget>>
+  | Readonly<{ profile: string; outbox: true }>;
 type ProfileChoice = Readonly<{
   account: string;
-  choice: string | NonNullable<ReturnType<typeof openedTarget>>;
+  choice: string | OpenedChoice;
 }>;
+
+// The message a notification opened in the window, or whether one opened its Outbox.
+const openedBy = (choice: ProfileChoice['choice'] | undefined) => {
+  if (choice === undefined || typeof choice === 'string') {
+    return { opened: undefined, outbox: false };
+  }
+  return 'outbox' in choice
+    ? { opened: undefined, outbox: true }
+    : { opened: choice, outbox: false };
+};
 
 export function PreviewWindow({
   windowId,
@@ -412,7 +430,7 @@ function ProfileWindow({
   const owner = account?.account ?? '';
   // Another Product Account's choice never names this one's Profile.
   const current = choice?.account === owner ? choice.choice : undefined;
-  const opened = typeof current === 'string' ? undefined : current;
+  const { opened, outbox } = openedBy(current);
   const choose = (next: ProfileChoice['choice']) => {
     onChoose({ account: owner, choice: next });
   };
@@ -459,6 +477,7 @@ function ProfileWindow({
           initialDraft={launch?.profile === profile ? launch.draft : undefined}
           onInitialDraft={onLaunched}
           initialSelection={opened}
+          initialOutbox={outbox}
           initialPlace={initialPlace}
           onInitialPlace={onRestored}
           onPlace={onPlace}
@@ -518,6 +537,7 @@ function WindowContents({
   initialDraft,
   onInitialDraft,
   initialSelection,
+  initialOutbox,
   initialPlace,
   onInitialPlace,
   onPlace,
@@ -528,19 +548,25 @@ function WindowContents({
   readonly initialDraft: string | undefined;
   readonly onInitialDraft: (() => void) | undefined;
   readonly initialSelection: Selection | undefined;
+  // A tapped Outbox notification switched the window to this Profile to show its Outbox.
+  readonly initialOutbox: boolean;
   // The view and message the window showed when the app last ran, which it shows again.
   readonly initialPlace: WindowPlace | undefined;
   readonly onInitialPlace: () => void;
   // Keeps the window's view and message whenever they change.
   readonly onPlace: ((place: WindowPlace) => void) | undefined;
-  readonly onOpenProfile: (
-    target: NonNullable<ReturnType<typeof openedTarget>>,
-  ) => void;
+  readonly onOpenProfile: (opened: OpenedChoice) => void;
   // Switches only this window to another Mail Profile.
   readonly onProfile: (profile: string) => void;
 }) {
   const { selected, setSelected, view, setView, onRestoredSelection } =
-    useWindowView({ initialSelection, initialPlace, onInitialPlace, onPlace });
+    useWindowView({
+      initialSelection,
+      initialOutbox,
+      initialPlace,
+      onInitialPlace,
+      onPlace,
+    });
   // The window's one composer overlays the reader while it is open.
   const [composing, setComposing] = useState(initialDraft);
   useEffect(() => {
@@ -567,6 +593,10 @@ function WindowContents({
   const [toolbarWidth, setToolbarWidth] = useState(0);
   // Set each time View in Outbox shows the Outbox, which ends a search that would hide it.
   const [outboxShown, setOutboxShown] = useState<object>();
+  const showOutbox = useCallback(() => {
+    setView({ outbox: true });
+    setOutboxShown({});
+  }, [setView]);
   // AppKit owns the sidebar's collapse, including by window resizing; the toggle follows it.
   const [collapsed, setCollapsed] = useState(false);
   const inbox = useMailboxes().find(
@@ -622,7 +652,8 @@ function WindowContents({
   }, [windowId, profile]);
   // A tapped New Mail Notification selects its message in this window's Inbox when the window
   // shows its Mail Profile; native code brings the window forward. Its Reply then starts a reply
-  // as soon as the message's reader offers one.
+  // as soon as the message's reader offers one. A tapped Outbox notification shows its Profile's
+  // Outbox.
   useEffect(() => {
     if (!previewInbox) {
       return followOpenedNotifications(native(), windowId, {
@@ -647,9 +678,26 @@ function WindowContents({
             });
           }
         },
+        openOutbox: (target) => {
+          if (target === profile) {
+            setComposing(undefined);
+            showOutbox();
+          } else {
+            onOpenProfile({ profile: target, outbox: true });
+          }
+        },
       });
     }
-  }, [windowId, profile, leave, onOpenProfile, registry, setSelected, setView]);
+  }, [
+    windowId,
+    profile,
+    leave,
+    onOpenProfile,
+    registry,
+    setSelected,
+    setView,
+    showOutbox,
+  ]);
   // Opening a Draft from either pane shows it in the window's composer, over the reader.
   const compose = (id: string) => {
     setComposing(id);
@@ -748,11 +796,7 @@ function WindowContents({
                               setSelected({ mailbox: selected.mailbox, id });
                             }
                           }}>
-                          <ShowOutboxContext
-                            value={() => {
-                              setView({ outbox: true });
-                              setOutboxShown({});
-                            }}>
+                          <ShowOutboxContext value={showOutbox}>
                             <MessageDetail
                               id={selected?.id}
                               mailbox={selected?.mailbox}

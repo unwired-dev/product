@@ -37,6 +37,8 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
 - The message reader's Copy Link action uses `expo-clipboard`, with the native
   module included in the reviewed Expo autolinking scope. Regenerate and rebuild
   development clients after adding or updating it.
+- The iPad reader's Print… uses `expo-print`, also in the reviewed autolinking
+  scope; regenerate and rebuild after updating it.
 - Follow [native component selection](agents/native-components.md) for controls,
   navigation and presentation. Use provided React Native and Expo components
   before custom equivalents. Compose mail content with React Native `StyleSheet`
@@ -123,8 +125,10 @@ and keep one accessibility element per control (#1508). Reanimated's
 rebuild the native app after changing it. Both composers
 use that library's `KeyboardAvoidingView`, which follows the keyboard frame by
 frame. The pinned keyboard-controller patch clears its padding when avoidance
-is disabled, preserving the iPad composer's collapsed layout. Remove the patch
-when the supported upstream version clears that padding itself.
+is disabled, preserving the iPad composer's collapsed layout, and keeps the
+keyboard's progress between 0 and 1, so a keyboard reported without height no
+longer collapses the expanded iPad composer (#2885). Remove the patch when the
+supported upstream version does both itself.
 
 The composer body shows a Draft's stored fonts through React Native's iOS font
 lookup, which already falls back to the system font at the stored size, weight
@@ -497,6 +501,17 @@ Message Zoom. Plain-text messages, provider content and Drafts don't change, and
 Fit Wide Messages to the Screen keeps fitting at any level. Beside the iPhone Reply
 sheet, which offers the other actions, More lists only Message Zoom…. The Mac's
 Message zoom and fit are in the [macOS client](macos-client.md#reading).
+
+On iPad, **Print…** ([#3535](https://github.com/unwired-dev/product/issues/3535)) leads
+the reader's More menu in its own group, as the approved P1 frame draws it. It is dimmed
+until the open message's body has loaded, and the reader of a Thread doesn't offer it. It
+opens the system print panel (`expo-print`) with the page the Mac prints: the subject,
+the sender's name and address and the date above the body as the reader shows it.
+Formatted mail keeps its sanitized document and policy, so only remote images the reader
+has already loaded appear, and plain text prints as text; printing loads nothing from the
+network. A second Print… while the panel is open starts nothing, closing the panel says
+nothing, and a page that cannot be prepared is explained in an alert. iPhone's frames
+have no Print….
 
 ## Interface language
 

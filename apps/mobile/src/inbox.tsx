@@ -1,5 +1,6 @@
 import type { Translate } from '@private-email/localization';
 import type { Message } from '@private-email/mail-core';
+import type { SelectedRow } from '@private-email/mail-core/bulk-selection';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
@@ -110,7 +111,12 @@ import {
   useSavedBodies,
 } from './mailbox.tsx';
 import { dividerBelow, MovingRow, useRowMotion } from './organize-motion.tsx';
-import { OrganizeStatus, OrganizeToast } from './organize-status.tsx';
+import {
+  OrganizeStatus,
+  OrganizeToast,
+  SelectionReportsContext,
+  SelectionToast,
+} from './organize-status.tsx';
 import {
   OutboxRow,
   forgetRetired,
@@ -120,6 +126,9 @@ import {
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import { useSelectionPane } from './selection-pane.tsx';
+import { useInboxSelection } from './selection.ts';
+import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import {
   SyncStatusCapsule,
   useToolbarPause,
@@ -1420,6 +1429,65 @@ export function Inbox({
     }
     return [pin];
   };
+  // A selected message as its connection takes a change: its store and its quick actions there.
+  const selectedRowOf = ({
+    mailbox,
+    message,
+  }: Readonly<{
+    mailbox: InboxMailbox;
+    message: Message | GmailMessage | ImapMessage;
+  }>): SelectedRow | undefined => {
+    const { state, inbox } = mailbox;
+    // A connection that cannot organize now still takes part, offering nothing: Mark as Read
+    // passes over its mail already read.
+    if ('openFolder' in inbox && 'folder' in message) {
+      return {
+        message,
+        store: inbox,
+        imap: true,
+        offers:
+          state.kind === 'ready' && 'imap' in state
+            ? imapQuickActions(t, message, state)
+            : [],
+      };
+    }
+    if (!('resolvePending' in inbox && 'threadId' in message)) {
+      return undefined;
+    }
+    return {
+      message,
+      store: inbox,
+      offers:
+        state.kind === 'ready' && 'organize' in state && state.organize
+          ? quickActions(t, message, {
+              provider: mailbox.provider ?? 'gmail',
+              unavailableActions: state.unavailableActions,
+              view: folderOf(mailbox.id, message.id),
+            })
+          : [],
+    };
+  };
+  // iPhone, and iPad's list beside the reader, select listed messages, not Drafts or the Outbox
+  // (#3528, #3547).
+  const selection = useInboxSelection({
+    listed: sections.flatMap(({ data }) =>
+      data.flatMap((item) =>
+        'outbox' in item || 'draft' in item ? [] : [item],
+      ),
+    ),
+    scope: JSON.stringify([profile, scope, folder, view, searching]),
+    searching,
+    toolbar,
+    ...besideReader({
+      inWindow,
+      composing,
+      sidebar: use(SidebarToggleContext),
+      selected,
+    }),
+    onClose,
+    rowOf: selectedRowOf,
+  });
+  useSelectionPane(selection.pane);
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -1487,12 +1555,14 @@ export function Inbox({
             onLeave={leave}
             onSearch={ready ? searchState.open : undefined}
             onView={onView}
-            covered={covered}>
+            covered={covered}
+            chrome={selection.chrome}
+            select={selection.select}>
             <SearchHeading search={searchState}>
               <HeadingTitle
                 bar={bar}
-                title={heading.title}
-                subtitle={heading.subtitle}
+                {...selection.heading(heading)}
+                selectAll={selection.selectAll}
               />
             </SearchHeading>
           </InboxHeading>
@@ -1564,6 +1634,7 @@ export function Inbox({
                 <DateDivider
                   receivedAt={first.message.receivedAt}
                   now={now}
+                  selecting={selection.selecting}
                 />
               );
             }}
@@ -1620,16 +1691,18 @@ export function Inbox({
                       unreadable={unreadable}
                       outbox={outboxView !== undefined}
                     />
-                    {searchedMailboxes.map((mailbox) => (
-                      <MailboxScope
-                        key={mailbox.id}
-                        id={mailbox.id}>
-                        <MailboxStatus
-                          address={several ? mailbox.address : undefined}
-                          toast={composing === undefined}
-                        />
-                      </MailboxScope>
-                    ))}
+                    <SelectionReportsContext value={selection.reported}>
+                      {searchedMailboxes.map((mailbox) => (
+                        <MailboxScope
+                          key={mailbox.id}
+                          id={mailbox.id}>
+                          <MailboxStatus
+                            address={several ? mailbox.address : undefined}
+                            toast={composing === undefined}
+                          />
+                        </MailboxScope>
+                      ))}
+                    </SelectionReportsContext>
                     {waiting.map((mailbox) =>
                       mailbox.provider === 'imap' ? (
                         <ImapAuthorizationNeeded
@@ -1727,7 +1800,12 @@ export function Inbox({
                         ) === true)
                     }
                     query={searching ? searched : undefined}
+                    checked={selection.checked(item)}
+                    joined={selection.joined(item, section.data[index + 1])}
                     onSelect={() => {
+                      if (selection.toggled(item)) {
+                        return;
+                      }
                       motion.interrupt();
                       void select({
                         mailbox: item.mailbox.id,
@@ -1775,19 +1853,23 @@ export function Inbox({
               <>
                 {outboxActions.toast}
                 {outboxNotice}
-                {searchedMailboxes.map((mailbox) => (
-                  <MailboxScope
-                    key={mailbox.id}
-                    id={mailbox.id}>
-                    <OrganizeToast />
-                  </MailboxScope>
-                ))}
+                <SelectionReportsContext value={selection.reported}>
+                  {searchedMailboxes.map((mailbox) => (
+                    <MailboxScope
+                      key={mailbox.id}
+                      id={mailbox.id}>
+                      <OrganizeToast />
+                    </MailboxScope>
+                  ))}
+                </SelectionReportsContext>
+                <SelectionToast made={selection.made} />
               </>
             }
             onCompose={onCompose}
             ready={ready}
             scope={scope}
             search={searchState}
+            selection={selection.toolbar}
           />
         </View>
       </SafeAreaView>
@@ -1819,6 +1901,28 @@ function TopMatchDivider({
   );
 }
 
+// Whether the list sits beside iPad's reader, and the message open there, which selecting yields to.
+// A docked Draft hides the window's bar, which holds the selection's toast and Undo, and Mailboxes
+// in the list's place at the accessibility text sizes hides the list: either ends selecting and
+// withholds Select.
+function besideReader({
+  inWindow,
+  composing,
+  sidebar,
+  selected,
+}: Readonly<{
+  inWindow: boolean;
+  composing: string | undefined;
+  sidebar: Readonly<{ shown: boolean; showList?: () => void }> | undefined;
+  selected: Readonly<{ mailbox: string; id: string }> | undefined;
+}>) {
+  const mailboxesInList = sidebar?.showList !== undefined && sidebar.shown;
+  return {
+    beside: ipad && inWindow && composing === undefined && !mailboxesInList,
+    opened: selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
+  };
+}
+
 // The system toolbar holds New Message, so it needs onCompose (#1534).
 function usesToolbar(bar: boolean | undefined, onCompose: unknown) {
   return bar === true && onCompose !== undefined;
@@ -1833,18 +1937,21 @@ function InboxControls({
   sticky,
   stickyOffset,
   paused,
+  selection,
   ...props
 }: Parameters<typeof InboxBar>[0] & {
   readonly toolbar: boolean;
   readonly sticky: boolean;
   readonly stickyOffset: number;
   readonly paused: Parameters<typeof InboxToolbar>[0]['paused'];
+  readonly selection: Parameters<typeof InboxToolbar>[0]['selection'];
 }) {
   if (toolbar && props.onCompose !== undefined) {
     return (
       <InboxToolbar
         {...props}
         paused={paused}
+        selection={selection}
         onCompose={props.onCompose}
       />
     );

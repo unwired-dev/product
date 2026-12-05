@@ -27,7 +27,14 @@ import {
   within,
 } from '@testing-library/react-native';
 import { useState } from 'react';
-import { Dimensions, Modal, Settings, StyleSheet, View } from 'react-native';
+import {
+  Alert,
+  Dimensions,
+  Modal,
+  Settings,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import {
   CommandPaletteProvider,
@@ -40,6 +47,7 @@ import { InboxProvider, useLeaveComposer } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
+import { printPanel } from './print.ts';
 
 // Set the device boundary before the reader's platform-specific modules load.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's platform adapter boundary.
@@ -391,14 +399,16 @@ describe('iPad reader', () => {
       </InboxProvider>
     );
     await render(reader(`7.${uid}.INBOX`));
-    // The approved iPad More Menu frame: Mark as Unread, Move to Spam, Move to….
+    // The approved iPad More Menu frame: Print…, then Mark as Unread, Move to Spam, Move to….
     expect(titles()).toStrictEqual([
+      ['Print…'],
       ['Mark as Unread', 'Move to Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
     await act(() => inbox.openFolder('Junk'));
     await screen.rerender(reader(`3.${junk}.Junk`));
     expect(titles()).toStrictEqual([
+      ['Print…'],
       ['Mark as Unread', 'Not Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
@@ -411,6 +421,142 @@ describe('iPad reader', () => {
     await waitFor(() => {
       expect(imap.server.changes).toContain(`move Junk ${junk} INBOX`);
     });
+  });
+
+  it('prints the open message from More, and explains only a failure', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const formatted = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice <2026-114> & more',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const plain = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan',
+      content: { text: 'Saturday at <ten>.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const reader = (id: string) => (
+      <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox={alex}
+            id={id}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>
+    );
+    const printItem = () =>
+      screen.getByLabelText('More').props.sections[0].items[0];
+    const choosePrint = async () => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: 'print' },
+        });
+      });
+    };
+    const printed = () => String(printPanel.pages.at(-1));
+    // Gmail answers the body only once the test has seen Print… dimmed.
+    const request = gmail.native.gmailRequest;
+    const body = Promise.withResolvers<undefined>();
+    gmail.native.gmailRequest = async (...args) => {
+      await body.promise;
+      return request(...args);
+    };
+    try {
+      await render(reader(formatted));
+      const dimmed = printItem().disabled;
+      await choosePrint();
+      const pagesWhileLoading = printPanel.pages.length;
+      await act(async () => {
+        body.resolve(undefined);
+        await Promise.resolve();
+      });
+      await screen.findByTestId('message-webview');
+      const item = printItem();
+      // The panel stays open until the person prints or closes it; a second Print… starts nothing.
+      const panel = Promise.withResolvers<undefined>();
+      printPanel.answer = () => panel.promise;
+      await choosePrint();
+      await choosePrint();
+      const calls = printPanel.pages.length;
+      const page = printed();
+      // Closing the panel without printing says nothing.
+      await act(async () => {
+        panel.reject(
+          Object.assign(new Error('Printing did not complete'), {
+            code: 'ERR_PRINT_INCOMPLETE',
+          }),
+        );
+        await Promise.resolve();
+      });
+      const alertsAfterClose = alert.mock.calls.length;
+
+      // Plain text prints as escaped text, and a failure is explained.
+      await screen.rerender(reader(plain));
+      await waitFor(() => {
+        expect(printItem()).toMatchObject({ disabled: false });
+      });
+      printPanel.answer = () =>
+        Promise.reject(
+          Object.assign(new Error('Synthetic'), {
+            code: 'ERR_PDF_NOT_RENDERED',
+          }),
+        );
+      await choosePrint();
+      await waitFor(() => {
+        expect(alert).toHaveBeenCalledWith(
+          'This message couldn’t be printed',
+          'The print panel didn’t open. Try again.',
+        );
+      });
+      const text = (html: string, parts: readonly string[]) =>
+        parts.filter((part) => html.includes(part));
+      // The Mac's page: the header above the sanitized body, whose unloaded remote image stays a
+      // placeholder, so printing fetches nothing.
+      const header = [
+        '>Invoice &lt;2026-114&gt; &amp; more</h1>',
+        '<strong>Mara Novak</strong>',
+        'mara@example.invalid',
+        '48 000 CZK',
+        'class="blocked-image" data-remote="0"',
+        "default-src 'none'",
+      ];
+      expect({
+        dimmed,
+        pagesWhileLoading,
+        item: {
+          title: item.title,
+          symbol: item.symbol,
+          disabled: item.disabled,
+        },
+        calls,
+        page: text(page, header),
+        fetches: page.includes('https://images.example.invalid'),
+        alertsAfterClose,
+        plain: text(printed(), ['<p>Saturday at &lt;ten&gt;.</p>']),
+      }).toStrictEqual({
+        dimmed: true,
+        pagesWhileLoading: 0,
+        item: { title: 'Print…', symbol: 'printer', disabled: false },
+        calls: 1,
+        page: header,
+        fetches: false,
+        alertsAfterClose: 0,
+        plain: ['<p>Saturday at &lt;ten&gt;.</p>'],
+      });
+    } finally {
+      body.resolve(undefined);
+      gmail.native.gmailRequest = request;
+      alert.mockRestore();
+      printPanel.answer = () => Promise.resolve();
+    }
   });
 
   it('zooms one message from More until another opens, and keeps a level for all messages', async () => {

@@ -121,6 +121,8 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
         id,
         parentFolderId: folderID('inbox'),
         isRead: extraRead.get(id) ?? true,
+        // Graph always reports a placement's categories; these messages have none.
+        categories: [],
       });
       const extraListed = () =>
         [...extra.values()].map(({ listed: item }) => ({
@@ -145,6 +147,7 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
         id: message,
         parentFolderId: folderID(folder),
         isRead,
+        categories: [],
       });
 
       const write = Effect.fn('SyntheticMicrosoft.write')(function* (

@@ -410,6 +410,8 @@ export function createWindowBar() {
   let lift = 0;
   // A toast from the reader, such as a saved attachment's, shown with the bar's own notice.
   let readerNotice: ReactNode = null;
+  // The list's selection, which the reading column shows in the reader's place (#3547).
+  let selection: ReactNode = null;
   const listeners = new Set<() => void>();
   const changed = () => {
     for (const listener of listeners) {
@@ -437,9 +439,14 @@ export function createWindowBar() {
       readerNotice = next;
       changed();
     },
+    showSelection: (next: ReactNode) => {
+      selection = next;
+      changed();
+    },
     bar: () => bar,
     lift: () => lift,
     readerNotice: () => readerNotice,
+    selection: () => selection,
   };
 }
 

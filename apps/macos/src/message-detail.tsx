@@ -358,37 +358,43 @@ export function MessageDetail({
   readonly onCompose?: ((id: string) => void) | undefined;
 }) {
   const profile = useProfile();
+  // Printing outlives each message and a cleared reader, so a PDF that fails after either is still
+  // explained.
   if (mailbox === undefined || id === undefined) {
-    return <EmptyDetail id={id} />;
+    return (
+      <MessagePrintScope>
+        <EmptyDetail id={id} />
+      </MessagePrintScope>
+    );
   }
   const message = (
     <MessageZoomScope id={`${mailbox}/${id}`}>
-      <MessagePrintScope>
-        <MailboxMessage
-          id={id}
-          folder={folder}
-          onClose={onClose}
-          onCompose={onCompose}
-        />
-      </MessagePrintScope>
+      <MailboxMessage
+        id={id}
+        folder={folder}
+        onClose={onClose}
+        onCompose={onCompose}
+      />
     </MessageZoomScope>
   );
   return (
-    <MailboxScope
-      id={mailbox}
-      fallback={<EmptyDetail id={id} />}>
-      <ProfileMailAssistanceGate profile={profile}>
-        {onCompose === undefined ? (
-          message
-        ) : (
-          <AttachToNewMessage
-            key={`${mailbox}/${id}`}
-            onCompose={onCompose}>
-            {message}
-          </AttachToNewMessage>
-        )}
-      </ProfileMailAssistanceGate>
-    </MailboxScope>
+    <MessagePrintScope>
+      <MailboxScope
+        id={mailbox}
+        fallback={<EmptyDetail id={id} />}>
+        <ProfileMailAssistanceGate profile={profile}>
+          {onCompose === undefined ? (
+            message
+          ) : (
+            <AttachToNewMessage
+              key={`${mailbox}/${id}`}
+              onCompose={onCompose}>
+              {message}
+            </AttachToNewMessage>
+          )}
+        </ProfileMailAssistanceGate>
+      </MailboxScope>
+    </MessagePrintScope>
   );
 }
 

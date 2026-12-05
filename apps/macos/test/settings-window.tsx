@@ -96,6 +96,7 @@ const host = {
   setMessageZoomable: () => undefined,
   setMessagePrintable: () => undefined,
   printMessage: async () => null,
+  exportMessagePDF: async () => null,
   openFolderChoice: (window: string, connection: string, profile: string) => {
     if (sheet === undefined) {
       sheet = { window: `${window}-folder-choice`, connection, profile };

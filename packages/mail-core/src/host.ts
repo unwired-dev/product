@@ -29,7 +29,7 @@ import type { ReadProgress } from './mailbox-read.ts';
 import type { Mailboxes, NativeGmailMailboxes } from './mailboxes.ts';
 import type { NativeNotifications } from './notifications.ts';
 import type { NativeDeliveryClaim } from './outbox.ts';
-import type { NativePins } from './pins.ts';
+import type { NativePins, NativePinSync } from './pins.ts';
 import type { NativeRegistrationVault } from './registration-vault.ts';
 import type { NativeRemoteContent } from './remote-content.ts';
 import type {
@@ -130,6 +130,7 @@ export interface NativeHostModule
     NativeReadingPreferences,
     NativeReadingPreferenceSync,
     NativePins,
+    NativePinSync,
     NativeDeliveryClaim,
     NativeWakes,
     NativeRemoteContent,
@@ -397,7 +398,8 @@ export function createHost(
     },
   );
 
-  // Each pinned Thread, stored encrypted on this device.
+  // Each pinned Thread, stored encrypted on this device and synchronized through Product Sync with
+  // its other Trusted Devices.
   const pins = createPins(
     {
       openPins: () => native().openPins(),
@@ -405,6 +407,14 @@ export function createHost(
         native().commitPins(owner, expectedRevision, document),
     },
     registration,
+    {
+      removed,
+      adoptKeyRotation: () => registration.adoptKeyRotation(),
+      native: {
+        pullPins: (owner, known) => native().pullPins(owner, known),
+        pushPins: (owner, record) => native().pushPins(owner, record),
+      },
+    },
   );
 
   // Each Mail Profile's Inbox preferences, such as its Thread-list density, stored encrypted on this

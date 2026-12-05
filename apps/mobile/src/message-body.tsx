@@ -89,6 +89,7 @@ import { InvitationCard } from './invitation.tsx';
 import { useLocalization } from './localization.ts';
 import { useProviderName } from './mailbox.tsx';
 import { styles } from './message-body-styles.ts';
+import { useOffersPrint } from './message-print.tsx';
 import { AssistanceContext, MessageSummary } from './message-summary.tsx';
 import {
   fittedDocument,
@@ -1411,6 +1412,7 @@ export function GmailMessageBody({
   const body = useSyncExternalStore(inbox.subscribe, () =>
     inbox.messageBody(id, reader),
   );
+  useOffersPrint(body, current);
   const confirm = use(LinkConfirmationContext);
   // The message this reader shows, cleared as soon as it changes or closes, so input queued for a
   // previous message is recognized before any passive cleanup runs.

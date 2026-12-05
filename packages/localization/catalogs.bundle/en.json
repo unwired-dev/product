@@ -132,7 +132,10 @@
     "zoomAll": "Use {{value}}% for All Messages",
     "print": "Print…",
     "printFailed": "This message couldn’t be printed",
-    "printFailedDetail": "The print panel didn’t open. Try again."
+    "printFailedDetail": "The print panel didn’t open. Try again.",
+    "exportPDF": "Export as PDF…",
+    "exportPDFFailed": "This message couldn’t be exported",
+    "exportPDFFailedDetail": "The PDF wasn’t saved. Try again."
   },
   "markRead": {
     "profile": "Mark as Read for {{name}}",
@@ -2130,5 +2133,25 @@
     "pinFailed": "This Thread couldn’t be pinned",
     "unpinFailed": "This Thread couldn’t be unpinned",
     "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again."
+  },
+  "selection": {
+    "selectMessages": "Select Messages",
+    "select": "Select",
+    "selectAll": "Select All",
+    "deselectAll": "Deselect All",
+    "done": "Done",
+    "count": "{{count}} Selected",
+    "status": "{{selected}} of {{total}} selected",
+    "selected_one": "{{count}} Message Selected",
+    "selected_other": "{{count}} Messages Selected",
+    "tapHint": "Tap a row to add or remove it",
+    "changed_read_one": "Marked {{count}} Message as Read",
+    "changed_read_other": "Marked {{count}} Messages as Read",
+    "changed_unread_one": "Marked {{count}} Message as Unread",
+    "changed_unread_other": "Marked {{count}} Messages as Unread",
+    "changed_archive_one": "Archived {{count}} Message",
+    "changed_archive_other": "Archived {{count}} Messages",
+    "changed_trash_one": "Moved {{count}} Message to Trash",
+    "changed_trash_other": "Moved {{count}} Messages to Trash"
   }
 }
