@@ -134,11 +134,13 @@ export function useFocusRing() {
 export function ActionButton({
   label,
   icon,
+  iconSize = 11,
   style,
   onPress,
 }: {
   readonly label: string;
   readonly icon?: string;
+  readonly iconSize?: number;
   readonly style?: ViewStyle;
   readonly onPress: () => void;
 }) {
@@ -165,7 +167,7 @@ export function ActionButton({
       {icon === undefined ? null : (
         <SFSymbol
           name={icon}
-          size={11}
+          size={iconSize}
           color={colors.textPrimary}
         />
       )}

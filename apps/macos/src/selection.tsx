@@ -30,7 +30,8 @@ import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  // Centred in the whole reader, as the frame draws it, with the toolbar floating above.
+  // Centred in the whole reader with the toolbar floating above, 20pt above the middle as the frame
+  // draws it.
   pane: {
     position: 'absolute',
     top: 0,
@@ -40,6 +41,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xxxl,
+    paddingBottom: spacing.xxxl,
     gap: 10,
   },
   tile: {
@@ -80,7 +82,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 18,
     marginRight: 14,
-    paddingHorizontal: spacing.m,
+    // With the 2pt focus border, the label sits 12pt in.
+    paddingHorizontal: 10,
     borderWidth: 2,
     borderRadius: radius.chip,
     borderCurve: 'continuous',
@@ -285,6 +288,7 @@ function SelectedMessages({
           <ActionButton
             style={styles.action}
             icon={pinned ? 'pin.slash' : 'pin'}
+            iconSize={8}
             label={t(pinned ? 'contextMenu.unpin' : 'contextMenu.pin')}
             onPress={onPin}
           />
