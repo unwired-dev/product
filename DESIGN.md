@@ -818,6 +818,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   in Dark than the frames' 5% and 6% overlays. The card grows by the difference;
   its inset, padding and gaps follow the frames
   ([#3281](https://github.com/unwired-dev/product/issues/3281)).
+- **Draft editor page caret:** the page's caret is WebKit's system caret, about
+  23pt tall at 17pt, where the #2071 frames draw it 22pt on iPhone and 21pt on
+  iPad. Its bottom follows the frames within 1pt, so its top sits up to 2.5pt
+  higher and the gap above it from the line before is that much shorter
+  ([#3540](https://github.com/unwired-dev/product/issues/3540)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
