@@ -893,7 +893,8 @@ app follows under the issue named:
   days." in place of the frames' "17 since August, opened 2.", as the owner
   decided on 1 December 2026 (#2978), and is left out when the count isn't
   known, as for Microsoft mail until its listing keeps `List-Id` and for IMAP
-  Inboxes of more than 200 messages, or that once had more (#3570).
+  Inboxes of more than 200 messages, or that still hold mail never cached
+  since they had more (#3570).
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
   names them. The input there and on the composer's From row ends in the ⌘K key

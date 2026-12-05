@@ -536,15 +536,9 @@ export function applyFolderRead(
   cached: FolderCache | undefined,
   read: FolderRead,
 ): FolderCache {
-  // A message the server reported twice, as with an unsolicited FETCH, counts once.
-  const fresh = [
-    ...new Map(
-      read.messages.map((message) => [
-        message.uid,
-        listedMessage(folder, read.uidValidity, message),
-      ]),
-    ).values(),
-  ];
+  const fresh = read.messages.map((message) =>
+    listedMessage(folder, read.uidValidity, message),
+  );
   const replaced =
     read.reset ||
     cached === undefined ||
@@ -556,9 +550,10 @@ export function applyFolderRead(
         const current = flags.get(message.uid);
         return current === undefined ? [] : [withFlags(message, current)];
       });
-  const known = new Set(kept.map(({ uid }) => uid));
+  // One row per UID, a known row over a fresh one: a server may report a message twice, as with an
+  // unsolicited FETCH, and an older cache may hold one twice.
   const merged = Arr.sort(
-    [...kept, ...fresh.filter(({ uid }) => !known.has(uid))],
+    [...new Map([...fresh, ...kept].map((row) => [row.uid, row])).values()],
     byUid,
   ).slice(0, window);
   return {

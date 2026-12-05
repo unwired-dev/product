@@ -636,6 +636,44 @@ describe("a list's messages in the Inbox", () => {
       received: at,
     });
 
+  // Rewrites the rows each saved IMAP folder cache holds, keeping the document's other keys.
+  const reviseSavedRows = (
+    imap: ReturnType<typeof createSyntheticImap>,
+    revise: (
+      rows: ReadonlyArray<Record<string, unknown>>,
+    ) => ReadonlyArray<Record<string, unknown>>,
+  ) => {
+    const saved = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.StructWithRest(
+          Schema.Struct({
+            mailboxes: Schema.Array(
+              Schema.Struct({
+                name: Schema.String,
+                cache: Schema.StructWithRest(
+                  Schema.Struct({
+                    messages: Schema.Array(
+                      Schema.Record(Schema.String, Schema.Unknown),
+                    ),
+                  }),
+                  [Schema.Record(Schema.String, Schema.Unknown)],
+                ),
+              }),
+            ),
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)],
+        ),
+      ),
+    )(String(imap.cache.document));
+    imap.cache.document = JSON.stringify({
+      ...saved,
+      mailboxes: saved.mailboxes.map(({ name, cache }) => ({
+        name,
+        cache: { ...cache, messages: revise(cache.messages) },
+      })),
+    });
+  };
+
   it('counts the IMAP Inbox messages each list sent in the last 30 days', async () => {
     expect.hasAssertions();
     // The cache holds the whole Inbox.
@@ -725,38 +763,7 @@ describe("a list's messages in the Inbox", () => {
     const earlier = createImapInbox(imap.native);
     await earlier.load();
     expect(earlier.listCount('a.example', now)).toBe(1);
-    const saved = Schema.decodeSync(
-      Schema.fromJsonString(
-        Schema.StructWithRest(
-          Schema.Struct({
-            mailboxes: Schema.Array(
-              Schema.Struct({
-                name: Schema.String,
-                cache: Schema.StructWithRest(
-                  Schema.Struct({
-                    messages: Schema.Array(
-                      Schema.Record(Schema.String, Schema.Unknown),
-                    ),
-                  }),
-                  [Schema.Record(Schema.String, Schema.Unknown)],
-                ),
-              }),
-            ),
-          }),
-          [Schema.Record(Schema.String, Schema.Unknown)],
-        ),
-      ),
-    )(String(imap.cache.document));
-    imap.cache.document = JSON.stringify({
-      ...saved,
-      mailboxes: saved.mailboxes.map(({ name, cache }) => ({
-        name,
-        cache: {
-          ...cache,
-          messages: cache.messages.map(({ list: _list, ...row }) => row),
-        },
-      })),
-    });
+    reviseSavedRows(imap, (rows) => rows.map(({ list: _list, ...row }) => row));
     const upgraded = createImapInbox(imap.native);
     await upgraded.load();
     expect(upgraded.listCount('a.example', now)).toBeUndefined();
@@ -871,6 +878,23 @@ describe("a list's messages in the Inbox", () => {
     const repeatedInbox = createImapInbox(repeated.native);
     await repeatedInbox.load();
     expect(repeatedInbox.listCount('a.example', now)).toBeUndefined();
+
+    // Nor does a row an earlier version saved twice.
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Old' });
+    const dropped = deliverList(imap, 'a.example', now - 2 * day);
+    deliverList(imap, 'a.example', now - day);
+    const earlier = createImapInbox(imap.native);
+    await earlier.load();
+    expect(earlier.listCount('a.example', now)).toBe(2);
+    reviseSavedRows(imap, (rows) => {
+      const old = rows.find(({ subject }) => subject === 'Old');
+      assert.ok(old);
+      return [...rows.filter(({ uid }) => uid !== dropped), old];
+    });
+    const upgraded = createImapInbox(imap.native);
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
   });
 
   it('counts nothing after a failed IMAP synchronization', async () => {
