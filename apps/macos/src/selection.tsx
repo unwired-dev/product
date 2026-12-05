@@ -154,13 +154,15 @@ type Selecting = Readonly<{
   chosen: ReadonlySet<string>;
   // The row last clicked, which Shift-click extends from.
   last?: string | undefined;
+  // The selection as the person made it, once messages that left the list are no longer `chosen`.
+  asMade?: ReadonlySet<string>;
 }>;
 
 // A listed row: its own ID, and the key of the message it lists.
 type Row = Readonly<{ row: string; key: string }>;
 
 // The selection still made in `scope`, without the messages `keys` no longer lists; unchanged when
-// it lists every one, so a pending Pin can still narrow it.
+// it lists every one.
 function keptIn(
   state: Selecting | undefined,
   scope: string,
@@ -173,7 +175,11 @@ function keptIn(
   const chosen = [...state.chosen].filter((key) => listed.has(key));
   return chosen.length === state.chosen.size
     ? state
-    : { ...state, chosen: new Set(chosen) };
+    : {
+        ...state,
+        chosen: new Set(chosen),
+        asMade: state.asMade ?? state.chosen,
+      };
 }
 
 // Selecting messages in the list (#3527): `rows` in list order, a message listed twice once per
@@ -221,15 +227,20 @@ function useListSelection(rows: readonly Row[], scope: string) {
         return { scope, chosen, last: row };
       });
     },
-    // Keeps `kept` selected, or ends selecting when it is empty, while the selection is `from`.
+    // Keeps those of `kept` still listed selected, or ends selecting when none is, while the
+    // selection is the one the person made as `from`.
     narrow: (from: ReadonlySet<string>, kept: readonly string[]) => {
       setState((current) => {
-        if (current?.chosen !== from) {
+        if (
+          current === undefined ||
+          (current.asMade ?? current.chosen) !== from
+        ) {
           return current;
         }
-        return kept.length === 0
+        const left = kept.filter((key) => current.chosen.has(key));
+        return left.length === 0
           ? undefined
-          : { ...current, chosen: new Set(kept) };
+          : { ...current, chosen: new Set(left) };
       });
     },
     state: made,
@@ -537,7 +548,7 @@ export function useInboxSelection({
   // whose Threads it refused stay selected, unless the selection changed meanwhile. Pin changes
   // only the Threads not yet pinned, so the ones left selected still offer Pin.
   const pin = async () => {
-    const from = selection.state?.chosen;
+    const from = selection.state?.asMade ?? selection.state?.chosen;
     const refused = await pinMessages(
       chosen
         .filter(

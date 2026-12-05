@@ -2772,6 +2772,58 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('ends selecting once storage keeps a Pin, also when a selected message left the list meanwhile (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      await app.findByRole('button', { name: /Trip plans/u });
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until a message leaves.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      commitPins.mockImplementationOnce(async (owner, revision) => {
+        await held;
+        return { owner, revision: revision + 1 };
+      });
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      gmail.setLabel(lunch, 'INBOX', false);
+      await act(() => list.load());
+      expect(app.getByText(/^1 of 1 selected/u)).toBeVisible();
+      await act(async () => {
+        release();
+        await held;
+      });
+      await expect(
+        app.findByRole('button', { name: 'Select' }),
+      ).resolves.toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

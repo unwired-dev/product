@@ -160,7 +160,8 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(row("Outlook update 001").waitForNonExistence(timeout: 10))
     XCTAssertFalse(row("Gmail update 001").exists)
     XCTAssertFalse(row("Gmail update 002").exists)
-    // Gmail confirms its part; this scenario's Microsoft mailbox is offline, so its part waits.
+    // Gmail reports no refusal or unfinished save, the proxy sibling journeys use; this scenario's
+    // Microsoft mailbox is offline, so its part waits.
     assertProviderActionsSettled(window)
     attach("Bulk Undo")
     app.typeKey("z", modifierFlags: .command)
