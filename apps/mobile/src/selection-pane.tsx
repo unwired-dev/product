@@ -210,11 +210,8 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
                     systemName={item.symbol}
                     size={scaledToolbar.symbol}
                     modifiers={[
-                      // The frame's 32 × 28pt button and its inset, 44pt tall to keep the touch target.
-                      frame({
-                        width: scaledToolbar.width + scaledToolbar.inset,
-                        height: 44,
-                      }),
+                      // 44pt square, the touch target, around the frame's 32 × 28pt button.
+                      frame({ width: 44, height: 44 }),
                       contentShape(shapes.rectangle()),
                     ]}
                   />
