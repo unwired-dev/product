@@ -100,7 +100,8 @@ export function MessageRow({
   // the commands the reader offers.
   readonly reader?: CommandTarget | undefined;
   // While messages are selected, whether this one is: the row shows its selection circle, a tap
-  // selects or deselects it, and a selected row takes the quiet fill (#3528, #3547).
+  // selects or deselects it, and a selected row takes the quiet fill on iPhone and the pressed fill
+  // on iPad (#3528, #3547).
   readonly checked?: boolean | undefined;
 }) {
   const selecting = checked !== undefined;
@@ -252,9 +253,11 @@ export function MessageRow({
                 style={[
                   unread,
                   {
-                    backgroundColor: pressed
-                      ? colors.accentInk
-                      : colors.accentUnread,
+                    // A selected iPad row has the pressed fill, so its dot takes the pressed ink.
+                    backgroundColor:
+                      pressed || (ipad && checked === true)
+                        ? colors.accentInk
+                        : colors.accentUnread,
                   },
                   selected && { backgroundColor: colors.accentOnFill },
                 ]}
@@ -281,8 +284,8 @@ function selectingSlop(selecting: boolean) {
   return ipad && selecting ? { left: selectionGutter } : undefined;
 }
 
-// While selecting, the row leaves room for its circle, and a selected row takes the quiet fill with
-// its edge against it, in place of the separator beneath, as the Select Messages frames draw it.
+// While selecting, the row leaves room for its circle, and a selected row takes its fill, with its
+// edge in place of the separator beneath, as the Select Messages frames draw it.
 function selectingStyle(
   checked: boolean | undefined,
   colors: ReturnType<typeof usePalette>,
@@ -334,9 +337,12 @@ function useMessageTime(receivedAt: string, now: number) {
 export function DateDivider({
   receivedAt,
   now,
+  selecting,
 }: {
   readonly receivedAt: string;
   readonly now: number;
+  // While selecting, iPad's rule stands clear of the circles' gutter, as the rows do.
+  readonly selecting?: boolean | undefined;
 }) {
   const { t } = useLocalization();
   const formats = useMessageDateFormats();
@@ -349,7 +355,7 @@ export function DateDivider({
       accessible
       accessibilityRole="header"
       accessibilityLabel={label}
-      style={styles.divider}>
+      style={[styles.divider, selecting === true && styles.dividerSelecting]}>
       <View
         style={[styles.dividerLine, { backgroundColor: colors.separator }]}
       />

@@ -1634,6 +1634,7 @@ export function Inbox({
                 <DateDivider
                   receivedAt={first.message.receivedAt}
                   now={now}
+                  selecting={selection.selecting}
                 />
               );
             }}

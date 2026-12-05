@@ -114,8 +114,11 @@ export const styles = StyleSheet.create({
   rowSelecting: ipad
     ? { marginLeft: selectionGutter }
     : { paddingLeft: 50, borderRadius: 14 },
-  // A selected row's 1pt edge takes a point of its bottom inset; iPad's takes the fill alone.
-  rowChecked: ipad ? {} : { borderBottomWidth: 1, paddingBottom: 11 },
+  // A selected row's 1pt edge takes a point of its bottom inset.
+  rowChecked: {
+    borderBottomWidth: scale,
+    paddingBottom: ipad ? 8 * scale : 11,
+  },
   selectionCircle: ipad
     ? {
         position: 'absolute',
@@ -167,6 +170,7 @@ export const styles = StyleSheet.create({
     paddingBottom: ipad ? spacing.s * scale : 10 + spacing.s,
     paddingHorizontal: ipad ? 10 * scale : spacing.xs,
   },
+  dividerSelecting: ipad ? { marginLeft: selectionGutter } : {},
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
   dividerLabel: {
     ...(ipad ? typography.ipadList.subheadline : textStyles.footnote),

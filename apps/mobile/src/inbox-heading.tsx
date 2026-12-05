@@ -103,12 +103,10 @@ export function HeadingTitle({
   ) : (
     <View style={styles.heading}>
       {text}
-      {selectAll === undefined ? null : (
-        <SelectButton
-          {...selectAll}
-          testID="select-all"
-        />
-      )}
+      <SelectButton
+        control={selectAll}
+        testID="select-all"
+      />
     </View>
   );
 }
@@ -116,13 +114,20 @@ export function HeadingTitle({
 // iPad's Select, Done or Select All.
 type SelectControl = Readonly<{ label: string; onPress: () => void }>;
 
-// The system's glass capsule, as the iPad Bulk Selection frames draw Select, Done and Select All.
+// The system's glass capsule, as the iPad Bulk Selection frames draw Select, Done and Select All;
+// nothing without a control.
 function SelectButton({
-  label,
-  onPress,
+  control,
   testID,
-}: SelectControl & { readonly testID: string }) {
+}: {
+  readonly control: SelectControl | undefined;
+  readonly testID: string;
+}) {
   const colors = usePalette();
+  if (control === undefined) {
+    return null;
+  }
+  const { label, onPress } = control;
   return (
     <Host
       matchContents
@@ -296,12 +301,10 @@ export function InboxHeading({
           <View style={styles.commandRow}>
             {sidebar?.shown === false ? <SidebarToggle /> : null}
             <CommandInput style={styles.commands} />
-            {select === undefined ? null : (
-              <SelectButton
-                {...select}
-                testID="select-messages"
-              />
-            )}
+            <SelectButton
+              control={select}
+              testID="select-messages"
+            />
           </View>
         ) : null}
         {inBar ? null : children}

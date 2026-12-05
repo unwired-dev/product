@@ -59,7 +59,7 @@ const styles = StyleSheet.create({
     minHeight: 32 * s,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6 * s,
+    gap: 8 * s,
     paddingHorizontal: 14 * s,
     borderRadius: spacing.s * s,
     borderCurve: 'continuous',
@@ -167,7 +167,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
               <SFSymbol
                 // The frames' Mark as Read shows an open envelope.
                 name={mark.id === 'read' ? 'envelope.open' : mark.symbol}
-                size={12}
+                size={10}
                 color={colors.textPrimary}
               />
               <Text style={[styles.label, { color: colors.textPrimary }]}>

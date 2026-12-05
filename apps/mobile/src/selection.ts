@@ -244,15 +244,8 @@ export function useInboxSelection<Item extends Listed>({
       selection.end();
     }
   };
-  // Mark as Unread once none is unread. Mark keeps the Select Messages frames' envelope with its
-  // dot, whichever way it marks.
-  const changes = [
-    chosen.length > 0 && chosen.every(({ message }) => !message.unread)
-      ? 'unread'
-      : 'read',
-    'archive',
-    'trash',
-  ] as const;
+  // Mark keeps the Select Messages frames' envelope with its dot, whichever way it marks.
+  const changes = [markOf(chosen), 'archive', 'trash'] as const;
   const symbols = {
     read: 'envelope.badge',
     unread: 'envelope.badge',
@@ -299,17 +292,10 @@ export function useInboxSelection<Item extends Listed>({
     // The navigation bar's More (…) menu, or Select All and Done while selecting.
     chrome: toolbar ? chrome : undefined,
     // While selecting, the count is iPhone's bar title alone, and iPad's subtitle.
-    heading: (heading: Readonly<{ title: string; subtitle: string }>) => {
-      if (!selection.selecting) {
-        return heading;
-      }
-      return beside
-        ? { title: heading.title, subtitle: t('selection.status', counted) }
-        : {
-            title: t('selection.count', { count: chosen.length }),
-            subtitle: undefined,
-          };
-    },
+    heading: (heading: Readonly<{ title: string; subtitle: string }>) =>
+      selection.selecting
+        ? selectingHeading(t, { heading, beside, counted })
+        : heading,
     ...besideReader(t, {
       beside,
       offered,
@@ -326,6 +312,7 @@ export function useInboxSelection<Item extends Listed>({
         onItem: run,
       },
     }),
+    selecting: selection.selecting,
     // A row's selection circle while selecting: whether it is selected.
     checked: (item: Item) =>
       selection.selecting ? selection.chosen.has(keyOf(item)) : undefined,
@@ -347,4 +334,33 @@ export function useInboxSelection<Item extends Listed>({
         }
       : undefined,
   };
+}
+
+// Mark as Unread once none is unread, Mark as Read otherwise.
+function markOf(chosen: readonly Listed[]) {
+  return chosen.length > 0 && chosen.every(({ message }) => !message.unread)
+    ? 'unread'
+    : 'read';
+}
+
+// The heading while selecting: iPad keeps the title over "N of M selected"; iPhone's count is its
+// bar title alone.
+function selectingHeading(
+  t: Translate,
+  {
+    heading,
+    beside,
+    counted,
+  }: Readonly<{
+    heading: Readonly<{ title: string }>;
+    beside: boolean;
+    counted: Readonly<{ selected: number; total: number }>;
+  }>,
+) {
+  return beside
+    ? { title: heading.title, subtitle: t('selection.status', counted) }
+    : {
+        title: t('selection.count', { count: counted.selected }),
+        subtitle: undefined,
+      };
 }
