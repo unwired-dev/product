@@ -105,6 +105,9 @@ export const SyncedSchema = Schema.Struct({
   draft: Schema.NullOr(DraftSchema),
   version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   updatedAt: Schema.optionalKey(Schema.Finite),
+  // On a removal this device published: the evidence that it removed the Draft, kept while the
+  // record stays at this version.
+  removedHere: Schema.optionalKey(Schema.Literal(true)),
   pending: Schema.optionalKey(
     Schema.Struct({
       draft: DraftSchema,

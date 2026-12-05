@@ -1006,6 +1006,36 @@ describe('a reminder whose Draft is gone', () => {
     await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
   });
 
+  it('is removed after reminder storage refused it and the Discard was published, once storage opens after a relaunch', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const mac = await device(server, 'account-1', 'mac');
+    const phone = await device(server, 'account-1', 'phone');
+    const macReminders = storage(server).store;
+    const phoneReminders = storage(server);
+    const id = present(await mac.drafts.create(alex), 'a new Draft');
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    await macReminders.remind('work', { ...keys, draft: id });
+    await macReminders.synchronize();
+    await phoneReminders.store.synchronize();
+
+    phoneReminders.state.locked = true;
+    await expect(phone.drafts.discard(id)).resolves.toBe(true);
+    await expect(phoneReminders.store.cancel('work', id)).resolves.toBe(false);
+    await following(phoneReminders.store, phone.drafts);
+    await phone.drafts.sync();
+    await phone.relaunch();
+    phoneReminders.state.locked = false;
+    const relaunched = phoneReminders.relaunch();
+    await following(relaunched, phone.drafts);
+    await expect(relaunched.reminders('work')).resolves.toStrictEqual([]);
+
+    await relaunched.synchronize();
+    await macReminders.synchronize();
+    await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
+  });
+
   it('is kept when Undo Send returns its Draft, on a device that took the Send first', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
