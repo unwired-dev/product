@@ -363,32 +363,33 @@ export function MessageDetail({
   }
   const message = (
     <MessageZoomScope id={`${mailbox}/${id}`}>
-      <MessagePrintScope>
-        <MailboxMessage
-          id={id}
-          folder={folder}
-          onClose={onClose}
-          onCompose={onCompose}
-        />
-      </MessagePrintScope>
+      <MailboxMessage
+        id={id}
+        folder={folder}
+        onClose={onClose}
+        onCompose={onCompose}
+      />
     </MessageZoomScope>
   );
+  // Printing outlives each message, so a PDF that fails after another opened is still explained.
   return (
-    <MailboxScope
-      id={mailbox}
-      fallback={<EmptyDetail id={id} />}>
-      <ProfileMailAssistanceGate profile={profile}>
-        {onCompose === undefined ? (
-          message
-        ) : (
-          <AttachToNewMessage
-            key={`${mailbox}/${id}`}
-            onCompose={onCompose}>
-            {message}
-          </AttachToNewMessage>
-        )}
-      </ProfileMailAssistanceGate>
-    </MailboxScope>
+    <MessagePrintScope>
+      <MailboxScope
+        id={mailbox}
+        fallback={<EmptyDetail id={id} />}>
+        <ProfileMailAssistanceGate profile={profile}>
+          {onCompose === undefined ? (
+            message
+          ) : (
+            <AttachToNewMessage
+              key={`${mailbox}/${id}`}
+              onCompose={onCompose}>
+              {message}
+            </AttachToNewMessage>
+          )}
+        </ProfileMailAssistanceGate>
+      </MailboxScope>
+    </MessagePrintScope>
   );
 }
 

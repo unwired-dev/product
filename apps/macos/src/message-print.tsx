@@ -106,6 +106,11 @@ export function MessagePrintScope({
   const window = useWindowIdentifier();
   const [printable, setPrintable] = useState<Printable>();
   const printing = useRef(false);
+  // The reader's current anchor, for a failure that ends after another message opened.
+  const latest = useRef<Printable>(undefined);
+  useEffect(() => {
+    latest.current = printable;
+  }, [printable]);
   const print = useCallback(
     (output: Output) => {
       const host = windowHost();
@@ -129,19 +134,22 @@ export function MessagePrintScope({
           .then(() => true)
           .catch(() => false);
         if (!done) {
-          await askInSheet(anchor.current, {
-            title: t(
-              output === 'print'
-                ? 'reading.printFailed'
-                : 'reading.exportPDFFailed',
-            ),
-            detail: t(
-              output === 'print'
-                ? 'reading.printFailedDetail'
-                : 'reading.exportPDFFailedDetail',
-            ),
-            buttons: [t('common.ok')],
-          }).answer;
+          await askInSheet(
+            anchor.current ?? latest.current?.anchor.current ?? null,
+            {
+              title: t(
+                output === 'print'
+                  ? 'reading.printFailed'
+                  : 'reading.exportPDFFailed',
+              ),
+              detail: t(
+                output === 'print'
+                  ? 'reading.printFailedDetail'
+                  : 'reading.exportPDFFailedDetail',
+              ),
+              buttons: [t('common.ok')],
+            },
+          ).answer;
         }
         printing.current = false;
       })();

@@ -4402,9 +4402,15 @@ describe('mac windows over a connected Gmail mailbox', () => {
     const panel = new Promise((resolve) => {
       saved = resolve;
     });
+    let unwritten: (reason: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The PDF is written after the test opens another message.
+    const writing = new Promise((_resolve, reject) => {
+      unwritten = reject;
+    });
     const exportMessagePDF = jest
       .fn<Promise<unknown>, [string, string, string]>()
-      .mockReturnValueOnce(panel);
+      .mockReturnValueOnce(panel)
+      .mockReturnValueOnce(writing);
     const host: TurboModule &
       Readonly<{
         addListener: () => void;
@@ -4425,6 +4431,11 @@ describe('mac windows over a connected Gmail mailbox', () => {
     };
     const commands = commandModule(host);
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan for Saturday',
+      content: { text: 'Saturday at ten.' },
+    });
     gmail.deliver({
       from: 'Mara Novak <mara@example.invalid>',
       subject: 'Invoice 2026-114',
@@ -4497,10 +4508,24 @@ describe('mac windows over a connected Gmail mailbox', () => {
         await Promise.resolve();
       });
 
-      // A PDF the Mac cannot write is explained.
-      exportMessagePDF.mockRejectedValueOnce(new Error('Synthetic'));
+      // A PDF the Mac cannot write is explained, also once another message has opened.
       await more();
       await chooseMenuItem('Export as PDF…');
+      await fireEvent.press(
+        await window.findByRole('button', { name: /Oliver Park/u }),
+      );
+      await waitFor(() => {
+        expect(
+          window.getByRole('header', { name: 'Plan for Saturday' }),
+        ).toBeVisible();
+      });
+      await expect(
+        window.findByText('Saturday at ten.'),
+      ).resolves.toBeVisible();
+      await act(async () => {
+        unwritten(new Error('Synthetic'));
+        await Promise.resolve();
+      });
       await waitFor(() => {
         expect(sheetShown()).toMatchObject({
           title: 'This message couldn’t be exported',
