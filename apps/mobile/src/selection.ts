@@ -85,22 +85,32 @@ function useMade() {
       Readonly<{ made: SelectionMade; connections: ReadonlySet<string> }>
     >();
   const [settled, setSettled] = useState<SelectionMade>();
+  // Only the latest change settles; an earlier one that finishes later stays replaced.
   useEffect(() => {
+    let latest = true;
     const settle = async (change: SelectionMade) => {
       await change.settled;
-      setSettled(change);
+      if (latest) {
+        setSettled(change);
+      }
     };
     if (made !== undefined) {
       void settle(made.made);
     }
+    return () => {
+      latest = false;
+    };
   }, [made]);
+  const outcome = made === undefined ? undefined : selectionOutcome(made.made);
   const standing =
-    made !== undefined &&
-    (settled !== made.made || selectionOutcome(made.made) !== undefined);
+    made !== undefined && (settled !== made.made || outcome !== undefined);
   return {
     made: made?.made,
     setMade,
-    reported: standing ? made.connections : noConnections,
+    reported: {
+      connections: standing ? made.connections : noConnections,
+      announced: outcome !== undefined,
+    },
   };
 }
 
@@ -151,9 +161,12 @@ export function useInboxSelection<Item extends Listed>({
       selection.end();
     }
   };
-  // Mark keeps the Select Messages frames' envelope with its dot, whichever way it marks.
+  // Mark as Unread once none is unread. Mark keeps the Select Messages frames' envelope with its
+  // dot, whichever way it marks.
   const changes = [
-    offers.includes('unread') ? 'unread' : 'read',
+    chosen.length > 0 && chosen.every(({ message }) => !message.unread)
+      ? 'unread'
+      : 'read',
     'archive',
     'trash',
   ] as const;

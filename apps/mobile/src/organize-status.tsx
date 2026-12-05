@@ -50,14 +50,37 @@ const symbols: Readonly<Record<string, string>> = {
 };
 
 // The connections whose latest outcome is their part of a change to a selection (#3528): its one
-// toast reports them, not each connection's own toast and status.
-export const SelectionReportsContext = createContext<ReadonlySet<string>>(
-  new Set(),
-);
+// toast reports them, not each connection's own toast and status. `announced` once that toast has
+// its one outcome, which it speaks for them.
+export const SelectionReportsContext = createContext<
+  Readonly<{ connections: ReadonlySet<string>; announced: boolean }>
+>({ connections: new Set(), announced: false });
 
 function useReportedBySelection() {
   const id = useMailbox()?.id;
-  return id !== undefined && use(SelectionReportsContext).has(id);
+  return id !== undefined && use(SelectionReportsContext).connections.has(id);
+}
+
+// VoiceOver announces the outcome once, however many windows show it; the action that caused it
+// may have closed the reader. A selection's toast speaks for its parts; while it settles, a part's
+// outcome waits, and is spoken if the connections report their own after all.
+function useAnnounced(notice: object | undefined, words: string | undefined) {
+  const reported = useReportedBySelection();
+  const covered = use(SelectionReportsContext).announced;
+  useEffect(() => {
+    if (
+      notice === undefined ||
+      announced.has(notice) ||
+      (reported && !covered)
+    ) {
+      return;
+    }
+    announced.add(notice);
+    if (!reported && words !== undefined) {
+      AccessibilityInfo.announceForAccessibility(words);
+    }
+  }, [notice, words, reported, covered]);
+  return reported;
 }
 
 // The latest change that took a message out of the Inbox while Undo can reverse it, which the
@@ -106,8 +129,11 @@ function useUndoable() {
     : {
         ...shown(notice),
         ready: true,
+        // Several messages changed at once come back together.
         undo: () => {
-          void store.organize(notice.message, undo);
+          void (notice.batch === undefined
+            ? store.organize(notice.message, undo)
+            : store.undo());
         },
       };
 }
@@ -255,20 +281,13 @@ function ImapOrganizeStatus({
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const reported = useReportedBySelection();
-  const toasted = (useUndoable() !== undefined && toast) || reported;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
-  useEffect(() => {
-    if (notice !== undefined && !announced.has(notice)) {
-      announced.add(notice);
-      if (!reported) {
-        AccessibilityInfo.announceForAccessibility(
-          imapActionCopy(t, notice, provider),
-        );
-      }
-    }
-  }, [notice, provider, t, reported]);
+  const reported = useAnnounced(
+    notice,
+    notice === undefined ? undefined : imapActionCopy(t, notice, provider),
+  );
+  const toasted = (useUndoable() !== undefined && toast) || reported;
   if (imap === undefined) {
     return null;
   }
@@ -311,22 +330,13 @@ function GmailOrganizeStatus({ toast }: { readonly toast: boolean }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const reported = useReportedBySelection();
-  const toasted = (useUndoable() !== undefined && toast) || reported;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
-  // VoiceOver announces the outcome once, however many windows show it; the action that caused it
-  // may have closed the reader. A selection's toast announces its own.
-  useEffect(() => {
-    if (notice !== undefined && !announced.has(notice)) {
-      announced.add(notice);
-      if (!reported) {
-        AccessibilityInfo.announceForAccessibility(
-          gmailActionCopy(t, notice, provider),
-        );
-      }
-    }
-  }, [notice, provider, t, reported]);
+  const reported = useAnnounced(
+    notice,
+    notice === undefined ? undefined : gmailActionCopy(t, notice, provider),
+  );
+  const toasted = (useUndoable() !== undefined && toast) || reported;
   if (
     state.kind !== 'ready' ||
     !('sync' in state) ||

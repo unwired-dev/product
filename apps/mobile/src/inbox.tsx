@@ -1436,31 +1436,34 @@ export function Inbox({
     message: Message | GmailMessage | ImapMessage;
   }>): SelectedRow | undefined => {
     const { state, inbox } = mailbox;
-    if (state.kind !== 'ready') {
-      return undefined;
-    }
-    if ('openFolder' in inbox && 'imap' in state && 'folder' in message) {
+    // A connection that cannot organize now still takes part, offering nothing: Mark as Read
+    // passes over its mail already read.
+    if ('openFolder' in inbox && 'folder' in message) {
       return {
         message,
         store: inbox,
         imap: true,
-        offers: imapQuickActions(t, message, state),
+        offers:
+          state.kind === 'ready' && 'imap' in state
+            ? imapQuickActions(t, message, state)
+            : [],
       };
     }
-    return 'resolvePending' in inbox &&
-      'organize' in state &&
-      state.organize &&
-      'threadId' in message
-      ? {
-          message,
-          store: inbox,
-          offers: quickActions(t, message, {
-            provider: mailbox.provider ?? 'gmail',
-            unavailableActions: state.unavailableActions,
-            view: folderOf(mailbox.id, message.id),
-          }),
-        }
-      : undefined;
+    if (!('resolvePending' in inbox && 'threadId' in message)) {
+      return undefined;
+    }
+    return {
+      message,
+      store: inbox,
+      offers:
+        state.kind === 'ready' && 'organize' in state && state.organize
+          ? quickActions(t, message, {
+              provider: mailbox.provider ?? 'gmail',
+              unavailableActions: state.unavailableActions,
+              view: folderOf(mailbox.id, message.id),
+            })
+          : [],
+    };
   };
   // iPhone selects listed messages, not Drafts or the Outbox (#3528).
   const selection = useInboxSelection({
