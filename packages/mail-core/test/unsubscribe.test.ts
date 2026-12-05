@@ -481,3 +481,91 @@ describe('sent unsubscribe requests', () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("a list's messages in the Inbox", () => {
+  const day = 86_400_000;
+  const now = Date.now();
+  const listId = (identity: string) => ({ 'List-Id': `Shop <${identity}>` });
+
+  it('counts the Gmail Inbox messages each list sent in the last 30 days', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const from = 'Shop <news@shop.example>';
+    gmail.deliver({
+      from,
+      at: now - day,
+      headers: listId('deals.shop.example'),
+    });
+    gmail.deliver({
+      from,
+      at: now - 29 * day,
+      headers: listId('Deals . Shop.Example'),
+    });
+    gmail.deliver({
+      from,
+      at: now - 31 * day,
+      headers: listId('deals.shop.example'),
+    });
+    // Another list from the same address is counted apart.
+    gmail.deliver({
+      from,
+      at: now - 2 * day,
+      headers: listId('news.shop.example'),
+    });
+    gmail.deliver({ at: now - day });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+
+    expect(inbox.listCount('deals.shop.example', now)).toBe(2);
+    expect(inbox.listCount('news.shop.example', now)).toBe(1);
+    expect(inbox.listCount('other.example', now)).toBe(0);
+  });
+
+  it('counts nothing when the listing does not cover the 30 days', async () => {
+    expect.hasAssertions();
+    // The Inbox keeps its 200 newest messages; more in the period leave its start unlisted.
+    const full = createSyntheticGmail();
+    for (let index = 0; index < 201; index += 1) {
+      full.deliver({
+        at: now - day - index * 60_000,
+        headers: listId('a.example'),
+      });
+    }
+    const fullInbox = createInboxStore(full.native);
+    await fullInbox.load();
+    expect(fullInbox.listCount('a.example', now)).toBeUndefined();
+
+    // Rows saved before List-Id was kept don't know their list.
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ at: now - day, headers: listId('a.example') });
+    const earlier = createInboxStore(gmail.native);
+    await earlier.load();
+    expect(earlier.listCount('a.example', now)).toBe(1);
+    const saved = JSON.parse(String(gmail.commits.at(-1))) as Readonly<{
+      messages: ReadonlyArray<Readonly<Record<string, unknown>>>;
+    }>;
+    await gmail.native.commitMailbox(
+      { address: 'alex@example.invalid', generation: '0' },
+      gmail.commits.length,
+      JSON.stringify({
+        ...saved,
+        messages: saved.messages.map(({ list: _list, ...row }) => row),
+      }),
+    );
+    const upgraded = createInboxStore(gmail.native);
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
+
+    // Microsoft listings don't keep List-Id yet, so even an Inbox with no recent mail counts nothing.
+    const graph = createSyntheticGraph();
+    graph.deliver({
+      at: now - 31 * day,
+      headers: [{ name: 'List-Id', value: 'Shop <a.example>' }],
+    });
+    const graphInbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await graphInbox.load();
+    expect(graphInbox.listCount('a.example', now)).toBeUndefined();
+  });
+});

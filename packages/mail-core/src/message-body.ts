@@ -331,6 +331,32 @@ export const withoutComments = (value: string, separator = '') => {
   return output + value.slice(from);
 };
 
+// A header's last bracketed part, or the whole header without brackets.
+export const bracketedOf = (header: string) =>
+  header
+    .slice(header.lastIndexOf('<') + 1)
+    .replace(/>.*$/su, '')
+    .trim();
+
+// An RFC 2919 list identifier: dot-atom text with a label and a namespace, which no URI with a
+// scheme matches.
+const listIdentifier =
+  /^[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)+$/u;
+
+// The Mailing List Identity a List-Id header conveys: its bracketed identifier without case, or
+// undefined. RFC 2919 lets whitespace sit around the identifier's dots; it is no part of the
+// identifier. Elsewhere, as where a comment was, it leaves the identifier invalid.
+export const mailingListOf = (listId: string) => {
+  const header = withoutComments(listId, ' ');
+  const identifier = header.includes('<')
+    ? bracketedOf(header)
+        .split('.')
+        .map((atom) => atom.trim())
+        .join('.')
+    : '';
+  return listIdentifier.test(identifier) ? identifier.toLowerCase() : undefined;
+};
+
 const headerToken = (value: string) =>
   /^\s*(?<token>[\w/-]+)(?=\s|;|$)/u
     .exec(withoutComments(value))?.[1]

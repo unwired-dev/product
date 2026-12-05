@@ -12,7 +12,9 @@ banner, confirmation and outcomes for one-click offers and
 [#2968](https://github.com/unwired-dev/product/issues/2968) its `mailto:` states,
 and [#2985](https://github.com/unwired-dev/product/issues/2985) the iPhone and iPad
 reader's one-click states and [#3060](https://github.com/unwired-dev/product/issues/3060)
-their `mailto:` states, under
+their `mailto:` states, and [#3555](https://github.com/unwired-dev/product/issues/3555),
+a slice of [#2978](https://github.com/unwired-dev/product/issues/2978), counts a
+Gmail list's messages in the banner, under
 [ADR 0044](adr/0044-isolate-standards-based-unsubscribe-actions.md).
 
 ## Finding the offer
@@ -57,6 +59,29 @@ the later request boundary will reject non-public destinations
 ([ADR 0044](adr/0044-isolate-standards-based-unsubscribe-actions.md)). Header
 values stay on the device: they are never logged, sent to Convex or included in
 Product Sync.
+
+## Counting the list's messages
+
+Under the list's name, the banner says how many messages the list sent to this
+Inbox in the last 30 days, such as "2 messages in this Inbox in the last 30
+days.", as the owner decided on 1 December 2026 in #2978. It counts on this
+device from the Inbox listing, never asking the provider, and says nothing
+about whether a message was opened.
+
+Gmail's Inbox listing requests `List-Id` beside its other metadata headers and
+keeps each listed message's Mailing List Identity (`list` in its listing row,
+`''` for none), read as above; the header itself is not kept.
+`listCount(identity, now)` on the Inbox store counts the Inbox's messages with
+that identity received in the 30 days before `now`, so two lists sharing an
+address are counted apart. It answers only while the listing covers the whole
+period: the Gmail listing is current, it reaches back past the period or holds
+the whole Inbox (fewer than its 200 newest messages), and every message in the
+period was listed with its `List-Id`. Otherwise, as while a listing or a refill
+runs, for rows saved before `List-Id` was kept and for Microsoft Graph and IMAP
+mail, whose listings don't keep `List-Id` yet, it answers nothing and the
+banner leaves the line out. An offer without a Mailing List Identity has no
+count either. The line shows while the offer stands; a request's state, or why
+the connection cannot send, takes its place.
 
 ## Sending the one-click request
 
@@ -206,9 +231,8 @@ neither shows a false Sent state.
 
 A message with a one-click offer shows the Unsubscribe banner under its header
 (`apps/macos/src/unsubscribe.tsx`), and the reader's More menu (⋯) adds
-**Unsubscribe…**; a `mailto:` offer shows both too. The banner names the list. The approved frame's count line (how many
-messages the list sent and how many were opened) is left out until
-[#2978](https://github.com/unwired-dev/product/issues/2978) defines it.
+**Unsubscribe…**; a `mailto:` offer shows both too. The banner names the list and,
+when it is known, [counts its messages](#counting-the-lists-messages).
 
 **Unsubscribe…** opens a confirmation popover that names the list, the sender
 and the receiving address, or for a `mailto:` offer the address it emails, the
@@ -259,8 +283,8 @@ the request waits for a Mac Undo Send shortcut.
 
 A message with a one-click or `mailto:` offer shows the Unsubscribe banner
 (`apps/mobile/src/unsubscribe.tsx`), above the message on iPhone and beneath
-its header on iPad, and the reader's More menu (⋯) adds **Unsubscribe…**; the
-count line waits as on the Mac.
+its header on iPad, and the reader's More menu (⋯) adds **Unsubscribe…**; it
+counts the list's messages as on the Mac.
 **Unsubscribe…**, from the banner or the menu, opens a system alert that names
 the list, the sender and the receiving address, or for a `mailto:` offer the
 address it emails, the receiving address and that the email appears in Sent.
@@ -282,7 +306,9 @@ mise exec -- pnpm --dir packages/mail-core exec vitest run test/unsubscribe.test
 
 The tests open a message from synthetic Gmail, Graph and IMAP mailboxes and
 cover each offer, refusal, list name and identity, how a native answer becomes
-an outcome, and which outcomes are recorded and for how long.
+an outcome, which outcomes are recorded and for how long, and a Gmail list's
+count, apart from another list's, with no count for a listing that doesn't
+cover the 30 days, for rows saved before `List-Id` was kept or for Graph mail.
 `test/unsubscribe-mailto.test.ts` sends a `mailto:` request from synthetic
 Gmail, Graph and IMAP connections and covers Undo, a refused handoff and
 connections that cannot send, and that the Outbox records a confirmed request
@@ -291,7 +317,9 @@ connections that cannot send, and that the Outbox records a confirmed request
 reader and covers the banner, the menu item, Cancel, one request per
 confirmation, each outcome, Try Again, the dated Sent state with the lookup's
 Profile and arrival time, the disabled state until that lookup answers, a late
-result after the reader moved to another message.
+result after the reader moved to another message, and the count line, which a
+request's state replaces and which a list without a Mailing List Identity does
+not show.
 `apps/macos/test/unsubscribe-mailto.test.tsx` opens a synthetic iCloud Mail
 message whose offer is `mailto:` through the real Outbox and covers the
 confirmation, the waiting banner and toast, the sent request in SMTP and the
@@ -313,7 +341,8 @@ design judge; it is not part of the committed suite.
 On iPhone,
 `apps/mobile/test/inbox.test.tsx` opens a synthetic Gmail message in the reader
 and covers the banner, the menu item, Cancel, one request per confirmation, a
-failure, Try Again and the dated Sent state, which replaces a failure:
+failure, Try Again and the dated Sent state, which replaces a failure, and the
+count line:
 
 ```sh
 mise exec -- pnpm --dir apps/mobile exec jest test/inbox.test.tsx -t 'Unsubscribe|asked to leave'

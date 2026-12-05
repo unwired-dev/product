@@ -47,6 +47,15 @@ import { textStyles, usePalette } from './theme.ts';
 
 export const UnsubscribeContext = createContext<Unsubscribe>(unsubscribe);
 
+// How many messages in the opened message's Inbox the list with Mailing List Identity `identity`
+// sent in the last 30 days, while the Inbox listing covers them.
+function useListCount(inbox: Source, identity: string | undefined) {
+  const [now] = useState(Date.now);
+  return useSyncExternalStore(inbox.subscribe, () =>
+    identity === undefined ? undefined : inbox.listCount?.(identity, now),
+  );
+}
+
 // The Mac Unsubscribe frames: a 12pt banner with 4pt between its lines and 8pt between buttons,
 // and the confirmation popover's 20pt inset and 10pt rhythm.
 const styles = StyleSheet.create({
@@ -114,7 +123,7 @@ const next = () => {
 
 // The opened message's store; one without bodies, such as the preview fixture, offers nothing.
 type Source = Pick<GmailInbox, 'subscribe'> &
-  Partial<Pick<GmailInbox, 'responseSource'>>;
+  Partial<Pick<GmailInbox, 'responseSource' | 'listCount'>>;
 
 // Whether the provider refused the request until the receiving connection signs in again. A
 // connection that needs authorization has no open Inbox, so the reader only learns it this way.
@@ -589,6 +598,7 @@ const wordsOf = (
     receiving,
     seconds,
     date,
+    count,
   }: Readonly<{
     offer: UnsubscribeOffer;
     outcome: ReturnType<typeof useOffer>['outcome'];
@@ -599,6 +609,8 @@ const wordsOf = (
     address: string;
     receiving: MailboxConnection | undefined;
     date: (at: number) => string;
+    // How many messages in this Inbox the list sent in the last 30 days, when that is known.
+    count: number | undefined;
   }>,
 ) => {
   if (outcome?.kind === 'sent') {
@@ -646,7 +658,9 @@ const wordsOf = (
     summary:
       blocked === 'receive-only'
         ? t('unsubscribe.receiveOnlyDetail', { sender, address })
-        : undefined,
+        : count === undefined
+          ? undefined
+          : t('unsubscribe.listCount', { count }),
   };
 };
 
@@ -754,6 +768,7 @@ export function UnsubscribeBanner({
   const seconds = useSecondsUntil(
     outcome?.kind === 'waiting' ? outcome.sendAt : undefined,
   );
+  const count = useListCount(inbox, offer?.identity);
   useEffect(() => {
     if (offer === undefined) {
       return;
@@ -814,6 +829,7 @@ export function UnsubscribeBanner({
     receiving,
     seconds,
     date: (at) => day.format(at),
+    count,
   });
   let actions = null;
   if (outcome === undefined && blocked !== undefined) {

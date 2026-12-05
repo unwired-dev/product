@@ -278,6 +278,18 @@ function useConfirmed(
   return at === undefined ? undefined : emailed(at, to);
 }
 
+// How many messages in the Inbox the list with Mailing List Identity `identity` sent in the last
+// 30 days, while the Inbox listing covers them.
+function useListCount(identity: string | undefined) {
+  const inbox = useInboxActions();
+  const [now] = useState(Date.now);
+  return useSyncExternalStore(inbox.subscribe, () =>
+    identity === undefined || !('listCount' in inbox)
+      ? undefined
+      : inbox.listCount(identity, now),
+  );
+}
+
 // The opened message's offer in the scoped mailbox and Profile, its Unsubscribe state, and why the
 // receiving connection cannot send a `mailto:` request, if it cannot. A `mailto:` request shows as
 // the Outbox holds it, across relaunches, then as sent once the Outbox confirmed it; one confirmed
@@ -477,6 +489,7 @@ const wordsOf = (
     receiving,
     seconds,
     date,
+    count,
   }: Readonly<{
     offer: UnsubscribeOffer;
     outcome: ReturnType<typeof useOffer>['outcome'];
@@ -487,6 +500,8 @@ const wordsOf = (
     address: string;
     receiving: MailboxConnection | undefined;
     date: (at: number) => string;
+    // How many messages in this Inbox the list sent in the last 30 days, when that is known.
+    count: number | undefined;
   }>,
 ) => {
   if (outcome?.kind === 'sent') {
@@ -533,7 +548,9 @@ const wordsOf = (
     summary:
       blocked === 'receive-only'
         ? t('unsubscribe.receiveOnlyDetail', { sender, address })
-        : undefined,
+        : count === undefined
+          ? undefined
+          : t('unsubscribe.listCount', { count }),
   };
 };
 
@@ -777,6 +794,7 @@ function Banner({
   const seconds = useSecondsUntil(
     outcome?.kind === 'waiting' ? outcome.sendAt : undefined,
   );
+  const count = useListCount(offer?.identity);
   useEffect(() => {
     if (offer === undefined) {
       return undefined;
@@ -840,6 +858,7 @@ function Banner({
           seconds,
           // A locale whose date ends in a period, such as "26. 11.", ends the sentence with it.
           date: (at) => day.format(at).replace(/\.$/u, ''),
+          count,
         });
   // VoiceOver hears each new state of a request sent from this banner once, while it shows; the
   // countdown is not announced again each second.
