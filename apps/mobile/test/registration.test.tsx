@@ -4796,6 +4796,200 @@ describe('product registration', () => {
     expect(choose).not.toHaveBeenCalled();
   }); /* oxlint-enable vitest/max-expects */
 
+  // #2934: verification that starts while a signature is typed, as on activation, keeps the
+  // editor's focus and keys.
+  it('keeps typing a signature while the account is verified', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Signatures');
+    const editor = () =>
+      screen.getByLabelText('Signature for alex@example.invalid');
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    const entered = Promise.withResolvers<undefined>();
+    const held = Promise.withResolvers<undefined>();
+    beforeRead = () => {
+      entered.resolve(undefined);
+      return held.promise;
+    };
+    let resuming = Promise.resolve();
+    await act(async () => {
+      resuming = store.resume();
+      await entered.promise;
+    });
+    try {
+      expect(store.getSnapshot().busy).toBe(true);
+      await fireEvent.changeText(editor(), 'Alex Example');
+      expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    } finally {
+      await act(async () => {
+        held.resolve(undefined);
+        await resuming;
+      });
+    }
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'alex@example.invalid' }),
+      ).toHaveAccessibilityValue({ text: 'Alex Example' });
+    });
+  });
+
+  // Typing goes on while a signature save is pending: a refused save keeps the newer text, and a
+  // later clear, even from an editor opened again, waits for the earlier save.
+  it('keeps signature edits made while an earlier save is pending', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    await connectImap(createRegistration(synthetic.relaunch()), {
+      address: 'other@example.invalid',
+    });
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Signatures');
+    const editor = () =>
+      screen.getByLabelText('Signature for alex@example.invalid');
+    const row = (address = 'alex@example.invalid') =>
+      screen.getByRole('button', { name: address });
+    // Holds the next save inside the store until resolved.
+    const hold = () => {
+      const held = Promise.withResolvers<undefined>();
+      beforeRead = async () => {
+        await held.promise;
+      };
+      return held;
+    };
+
+    // A refused Bold keeps the text typed after it.
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    await fireEvent(editor(), 'selectionChange', {
+      nativeEvent: { selection: { start: 0, end: 4 } },
+    });
+    synthetic.backend.offline = true;
+    const bold = hold();
+    await fireEvent.press(screen.getByRole('button', { name: 'Bold' }));
+    await fireEvent.changeText(editor(), 'Alex Example');
+    await act(async () => {
+      bold.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(store.getSnapshot().signatureFailure).toBeDefined();
+    });
+    expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    synthetic.backend.offline = false;
+    const typed = hold();
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+
+    // A clear made before that save finishes still clears the signature.
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), '');
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    await act(async () => {
+      typed.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'None' });
+    });
+
+    // Saves keep their order when the editor is opened again for another identity and back.
+    const first = hold();
+    const enter = async (text: string) => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), text);
+      await act(async () => {
+        await fireEvent(editor(), 'blur');
+      });
+    };
+    await enter('Alex');
+    await enter('Alex Example');
+    await fireEvent.press(row('other@example.invalid'));
+    await fireEvent.press(row());
+    await enter('Pat');
+    await act(async () => {
+      first.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat' });
+    });
+
+    // An earlier save finishing leaves the text a later save still holds in the editor.
+    const earlier = hold();
+    await enter('Pat Example');
+    const later = Promise.withResolvers<undefined>();
+    const choose = store.chooseSignature.bind(store);
+    // Later saves reach the store in order once released.
+    jest.spyOn(store, 'chooseSignature').mockImplementation(async (...save) => {
+      await later.promise;
+      return choose(...save);
+    });
+    await enter('Pat Example Ltd');
+    await act(async () => {
+      earlier.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example' });
+    });
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    // Leaving without an edit, or opening the editor again, keeps showing that text.
+    await fireEvent(editor(), 'focus');
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await fireEvent.press(row('other@example.invalid'));
+    await fireEvent.press(row());
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await enter('Pat Example Ltd USA');
+    await act(async () => {
+      later.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd USA' });
+    });
+  });
+
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {
     expect.hasAssertions();
     const { synthetic } = await connectedAccount();

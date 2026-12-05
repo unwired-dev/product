@@ -643,6 +643,33 @@ const graphRefills = (
   };
 };
 
+// The period the Unsubscribe banner counts a list's messages over.
+const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
+
+// How many of the Inbox's `messages` the list with Mailing List Identity `identity` sent in the
+// 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
+// that whole period: a current Gmail listing that reaches back past it or holds the whole Inbox,
+// and knows the list of every message in it.
+const listCount = (
+  document: MailboxDocument | undefined,
+  messages: readonly GmailMessage[],
+  { identity, now }: Readonly<{ identity: string; now: number }>,
+) => {
+  const since = now - listCountPeriod;
+  const listed = document?.messages ?? [];
+  const covered =
+    document?.checkpoint.kind === 'current' &&
+    (listed.length < cacheLimit ||
+      listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
+  const recent = messages.filter(({ receivedAt }) => {
+    const at = Date.parse(receivedAt);
+    return at >= since && at <= now;
+  });
+  return covered && recent.every(({ list }) => list !== undefined)
+    ? recent.filter(({ list }) => list === identity).length
+    : undefined;
+};
+
 // History and delta cannot name the older message that now fits after a settlement removes one, so a
 // full Inbox or view it shortened is listed again from the history already applied.
 const withRefills = (
@@ -4738,6 +4765,13 @@ export function createInboxStore(
       >,
       response: InvitationResponse | undefined,
     ) => runLogged(persistence.withPermit(recordResponse(revision, response))),
+    // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
+    // days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
+    // that period and is current: a synchronization under way or failed may have missed newer mail.
+    listCount: (identity: string, now: number) =>
+      state.kind === 'ready' && state.sync === 'current'
+        ? listCount(shown?.document, state.messages, { identity, now })
+        : undefined,
     // An opened message's body and headers, which Reply, Reply All and Forward start from;
     // undefined until both are read.
     responseSource: (id: string) => {

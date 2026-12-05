@@ -38,6 +38,7 @@ import {
   mailboxesOf,
   trustedDevicesOf,
 } from './registration-snapshot.ts';
+import { SemanticDocumentSchema } from './semantic-document.ts';
 
 // A malformed native capability cannot offer an authorization action.
 export const microsoftMailAvailable = Schema.is(
@@ -70,6 +71,9 @@ export type {
 } from './registration-snapshot.ts';
 
 const sameSnapshot = Schema.toEquivalence(RegistrationSnapshotSchema);
+const sameSignature = Schema.toEquivalence(
+  Schema.UndefinedOr(SemanticDocumentSchema),
+);
 
 // Native hosts reject with the registration failure code; a cancelled session is not a failure.
 const isCancelled = Schema.is(
@@ -957,7 +961,8 @@ export function createRegistration(
         profile,
         request(native.chooseSendingDefault(profile, connection)),
       ),
-    // Gives a connection's primary address a signature, or with none clears it.
+    // Gives a connection's primary address a signature, or with none clears it. Saves run in
+    // order, and one that matches what the saves before it stored writes nothing.
     chooseSignature: (
       connection: string,
       signature: SemanticDocument | undefined,
@@ -965,7 +970,15 @@ export function createRegistration(
       changeSetting(
         'signatureFailure',
         connection,
-        request(native.chooseSignature(connection, signature)),
+        Effect.suspend(() =>
+          sameSignature(
+            signature,
+            mailboxesOf(state.snapshot).find(({ id }) => id === connection)
+              ?.signature,
+          )
+            ? Effect.succeed(state.snapshot)
+            : request(native.chooseSignature(connection, signature)),
+        ),
       ),
     link: (provider: SignInProvider) =>
       execute(

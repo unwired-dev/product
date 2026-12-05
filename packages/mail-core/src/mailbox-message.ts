@@ -41,6 +41,9 @@ export const GmailMessageSchema = Schema.Struct({
   // A cached Microsoft row its folder's history recorded leaving that folder. The folder shows it
   // until its own next read replaces or drops it; Pins skip it.
   left: Schema.optionalKey(Schema.Literal(true)),
+  // The Mailing List Identity of a Gmail message's List-Id header, '' when it conveys none. Absent
+  // for Microsoft mail and in rows saved before it was kept, whose list is unknown.
+  list: Schema.optionalKey(Schema.String),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
 
