@@ -531,7 +531,7 @@ export function createPins(
         // A Thread whose read failed may already be as asked: storage is read once more to tell, and
         // hosts read the Pins again when it is.
         const stored =
-          refused.length === 0
+          refused.length === 0 || signedIn() !== account
             ? undefined
             : await runLogged(
                 opened(account).pipe(Effect.orElseSucceed(() => undefined)),
