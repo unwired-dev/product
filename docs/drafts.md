@@ -134,7 +134,8 @@ transport and known native exit gaps.
 - The composer shows the body first, then attachments, then the **Subject**,
   **To**, **Cc** and **Bcc** fields with right-aligned labels. Except in the Mac
   New Message window described above, its header holds
-  Close, the title and a Compose actions menu with Discard, and the format bar (text style, bold, italic,
+  Close, the title and Send; on the Mac a Compose actions menu with Discard
+  follows the title, and on iPhone Close offers Delete Draft. The format bar (text style, bold, italic,
   underline, strikethrough, inline code, lists, Undo, Redo, Translate, Rewrite
   and the file and image controls; on iPhone, iPad and Mac a Writing tools menu
   holds Rewrite, Translate and Suggest Reply) sits under the header on Mac and iPad.

@@ -93,7 +93,7 @@ import { Mailboxes } from '../src/sidebar.tsx';
 import { TranslationContext } from '../src/translation.tsx';
 import { appleContacts } from './contacts.ts';
 import { remindFromSendMenu } from './send-menu.tsx';
-import { choose, queuedChoice, systemMenu } from './system-menu.tsx';
+import { choose, systemMenu } from './system-menu.tsx';
 import {
   chooseTemplateItem,
   saveAsTemplate,
@@ -1807,7 +1807,43 @@ describe('composing Drafts', () => {
     await expect(screen.findByLabelText('Message body')).resolves.toBeVisible();
   });
 
-  it('closes an untouched New Message on Close and on Discard', async () => {
+  // #2925: the iPhone frames space paragraphs 12pt apart.
+  it('draws an empty line between written lines as a 12pt paragraph gap', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    const lineHeights = () =>
+      screen
+        .getByLabelText('Message body')
+        .children.flatMap((line) =>
+          typeof line === 'string'
+            ? []
+            : [
+                StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
+                  ?.lineHeight,
+              ],
+        );
+    // Until the next paragraph is written, its empty line and the caret's are whole lines.
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'Hi Tomáš,\n\n',
+    );
+    expect(lineHeights()).toStrictEqual([undefined, undefined, undefined]);
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'Hi Tomáš,\n\nThe lease',
+    );
+    expect(lineHeights()).toStrictEqual([undefined, 12, undefined]);
+  });
+
+  it('closes an untouched New Message on Close', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -1821,13 +1857,6 @@ describe('composing Drafts', () => {
     // Removing the empty Draft unmounts the editor before Close finishes.
     await press('New Message');
     await press('Close');
-    expect(screen.queryByLabelText('Message body')).not.toBeOnTheScreen();
-    expect(
-      screen.queryByText('This Draft is not available.'),
-    ).not.toBeOnTheScreen();
-    await press('New Message');
-    await choose('Compose actions', 'Discard');
-    await press('Discard Draft');
     expect(screen.queryByLabelText('Message body')).not.toBeOnTheScreen();
     expect(
       screen.queryByText('This Draft is not available.'),
@@ -2114,7 +2143,7 @@ describe('composing Drafts', () => {
     );
   });
 
-  it('keeps Save Draft exclusive while saving despite queued Discard and later typing, and stores that typing', async () => {
+  it('keeps Save Draft exclusive while saving despite queued Delete Draft and later typing, and stores that typing', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -2130,7 +2159,6 @@ describe('composing Drafts', () => {
       screen.getByLabelText('Subject'),
       'Before Close',
     );
-    const queuedDiscard = queuedChoice('Compose actions', 'Discard');
     const queuedClose = queuedPress('Close');
     storage.hold();
     try {
@@ -2138,16 +2166,12 @@ describe('composing Drafts', () => {
         screen.getByLabelText('Subject'),
         'Saving on Close',
       );
-      await saveDraft();
-      expect(
-        screen.getByRole('button', { name: 'Compose actions' }),
-      ).toBeDisabled();
+      await press('Close');
+      const queuedDelete = queuedPress('Delete Draft');
+      await press('Save Draft');
       await act(() => {
-        queuedDiscard();
+        queuedDelete();
       });
-      expect(
-        screen.queryByRole('button', { name: 'Discard Draft' }),
-      ).toBeNull();
       expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
       await fireEvent.changeText(
@@ -3287,9 +3311,9 @@ describe('composing Drafts', () => {
     expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
     await press('New Message');
     await fireEvent.changeText(screen.getByLabelText('Subject'), 'Discard me');
-    await choose('Compose actions', 'Discard');
+    await press('Close');
     storage.failNextCommit('locked');
-    await press('Discard Draft');
+    await press('Delete Draft');
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Discard me');
     expect(
       screen.getByText(
@@ -4226,12 +4250,8 @@ describe('composing Drafts', () => {
     );
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(2);
     // Discarding in the stale window deletes only its own version.
-    await choose('Compose actions', 'Discard', second);
-    await act(async () => {
-      await fireEvent.press(
-        second.getByRole('button', { name: 'Discard Draft' }),
-      );
-    });
+    await inWindow(second, 'Close');
+    await inWindow(second, 'Delete Draft');
     expect(
       draftsOf(drafts.getSnapshot()).map(({ id: each, subject }) => [
         each,
@@ -4545,16 +4565,16 @@ describe('composing Drafts', () => {
         screen.getByLabelText('Subject'),
         'Before discard',
       );
-      await choose('Compose actions', 'Discard');
+      await press('Close');
       await press('Keep Editing');
       await fireEvent.changeText(
         screen.getByLabelText('Message body'),
         'After cancelling discard',
       );
-      await choose('Compose actions', 'Discard');
+      await press('Close');
       storage.hold();
       storage.failNextCommit('locked');
-      await press('Discard Draft');
+      await press('Delete Draft');
       await fireEvent.changeText(
         screen.getByLabelText('Subject'),
         'During discard',
@@ -4587,8 +4607,12 @@ describe('composing Drafts', () => {
       );
       // A callback already queued by this editor cannot recreate its completed discard.
       const queuedSubject = screen.getByLabelText('Subject');
-      await choose('Compose actions', 'Discard');
-      await press('Discard Draft');
+      await fireEvent.changeText(
+        screen.getByLabelText('Message body'),
+        'Before completed discard',
+      );
+      await press('Close');
+      await press('Delete Draft');
       await act(async () => {
         queuedSubject.props.onChangeText('After completed discard');
         await drafts.save();
@@ -4616,8 +4640,8 @@ describe('composing Drafts', () => {
       screen.getByLabelText('Subject'),
       'Before discard',
     );
-    await choose('Compose actions', 'Discard');
-    await press('Discard Draft');
+    await press('Close');
+    await press('Delete Draft');
     // This accepted native event changes the editor while Discard holds it.
     await fireEvent.changeText(
       screen.getByLabelText('Subject'),
@@ -4658,8 +4682,8 @@ describe('composing Drafts', () => {
     await otherWriter.update({ ...before, subject: 'Other writer' }, before);
     storage.hold();
     await fireEvent.changeText(screen.getByLabelText('Subject'), 'Discard me');
-    await choose('Compose actions', 'Discard');
-    await press('Discard Draft');
+    await press('Close');
+    await press('Delete Draft');
     // A native window close destroys the composer independently of its pending Discard.
     await window.unmount();
     await act(async () => {
@@ -5539,8 +5563,10 @@ describe('composing Drafts', () => {
       reminders.store.reminders(defaultProfile),
     ).resolves.toHaveLength(1);
 
-    await choose('Compose actions', 'Discard');
-    await press('Discard Draft');
+    // Setting the reminder stored the Draft, so Close asks once it changes.
+    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Keys');
+    await press('Close');
+    await press('Delete Draft');
     await waitFor(() => {
       expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
     });

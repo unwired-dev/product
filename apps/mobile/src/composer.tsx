@@ -195,7 +195,6 @@ import {
   usePaletteHeader,
 } from './command-palette.tsx';
 import {
-  ComposerActions,
   FormatBar,
   FormatPanel,
   GeneratePrompt,
@@ -352,10 +351,8 @@ const styles = StyleSheet.create({
   // 46pt. Both title in the list's semibold type.
   cardHeader: { paddingTop: 33.8 - 22, paddingBottom: 63 - 33.8 - 22 },
   dockedHeader: { paddingVertical: 1 },
-  // The iPhone sheet's frame keeps 11pt above its header for the grabber, and centres the title
-  // across the sheet: it is offset by Actions and its gap, which Send's side holds beyond Close's.
+  // The iPhone sheet's frame keeps 11pt above its header for the grabber.
   sheetHeader: { paddingTop: 6 + 11 },
-  sheetTitle: { paddingLeft: 44 + spacing.s },
   // From's 34pt pill sits in a 44pt touch target; the frame's From row is the pill and 4pt below it.
   sheetFromRow: { marginVertical: -5 },
   regularTitle: { ...typography.ipadList.body, fontWeight: '600' },
@@ -463,6 +460,7 @@ const styles = StyleSheet.create({
   // The #850 frames draw the signature right after the body's last line, so the body keeps no
   // empty lines of its own and the space after the signature grows instead.
   signedBody: { minHeight: 0, flexGrow: 0 },
+  paragraphGap: { lineHeight: spacing.m },
   // The toggle's 44pt target already leaves the frames' gap above the quote (#3258).
   quoted: { marginHorizontal: inset, marginBottom: spacing.m },
   // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
@@ -2915,16 +2913,13 @@ export function ComposerNotices({
   readonly onKeepEditing: () => void;
 }) {
   const { t } = useLocalization();
-  const { size } = use(ComposerLayoutContext);
   const mailboxes = use(AccountContext)?.mailboxes ?? [];
   const store = useDraftStore();
   const running = useSyncExternalStore(store.subscribe, store.getImports);
   // The file still importing that Send waits for.
   const waiting = addingAsset(draft, running)?.name;
-  // On iPad nothing holds the body down while there is nothing to say; iPhone's body inset counts
-  // the notices' 8pt.
+  // Nothing holds the body down while there is nothing to say.
   if (
-    size === 'regular' &&
     (closing === undefined || closing === 'saving') &&
     blocked === undefined &&
     waiting === undefined &&
@@ -3335,15 +3330,14 @@ const partStyles = {
   },
 } as const;
 
-// The iPhone sheet's header and title additions.
+// The iPhone sheet's header and From row additions.
 const sheetStyles = (sheet: boolean) =>
   sheet
     ? {
         header: styles.sheetHeader,
-        title: styles.sheetTitle,
         fromRow: styles.sheetFromRow,
       }
-    : { header: null, title: null, fromRow: null };
+    : { header: null, fromRow: null };
 
 export const presentationOf = (
   regular: boolean,
@@ -3423,7 +3417,8 @@ const composerTitle = (
   };
 };
 
-// The header's trailing controls. iPhone: the Command input, Actions and Send. The iPad card: From,
+// The header's trailing controls. iPhone: the Command input and Send, as Close asks whether to keep
+// the Draft. The iPad card: From,
 // Expand and Send, as Close asks whether to keep the Draft. The docked reply: Expand and Discard, with
 // From and Send beneath its fields.
 function HeaderControls({
@@ -3484,10 +3479,6 @@ function HeaderControls({
     <>
       <CommandInput />
       {expand}
-      <ComposerActions
-        disabled={discardDisabled}
-        onDiscard={onDiscard}
-      />
       {send(false)}
     </>
   );
@@ -4221,6 +4212,27 @@ function atIndent(laid: LaidText, offset: number) {
 // editor's `viewport`, scrolling inside when taller, and opens over the line when it sits too low
 // for it and more room is above. The editor calls `placeRef` as it scrolls or resizes. `children`
 // draws the menu from where it grows, the height it may take and a report of its rows' height.
+type BodyLine = ReturnType<typeof displayOf>['lines'][number];
+const written = (line: BodyLine | undefined) =>
+  line !== undefined &&
+  (line.marker !== '' || line.spans.some(({ text }) => text !== ''));
+// The iPhone frames space paragraphs 12pt apart, so there an empty line between two written lines
+// draws that gap rather than a whole line.
+const bodyLineStyle = (
+  lines: readonly BodyLine[],
+  index: number,
+  compact: boolean,
+) => {
+  const line = lines[index];
+  const style = line === undefined ? null : kindStyles[line.kind];
+  return compact &&
+    !written(line) &&
+    written(lines[index - 1]) &&
+    written(lines[index + 1])
+    ? [style, styles.paragraphGap]
+    : style;
+};
+
 function BodyMenuAnchor({
   start,
   end,
@@ -4254,6 +4266,7 @@ function BodyMenuAnchor({
   ) => ReactNode;
 }) {
   const appearance = useAppearance();
+  const compact = use(ComposerLayoutContext).size === 'compact';
   const queryLine = useRef<ViewInstance>(null);
   const [room, setRoom] =
     useState<
@@ -4327,7 +4340,7 @@ function BodyMenuAnchor({
       <Text
         // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
         key={index}
-        style={kindStyles[line.kind]}>
+        style={bodyLineStyle(display.lines, index, compact)}>
         {line.marker}
         {spanCopy(line.spans)}
         {index < each.length - 1 ? '\n' : ''}
@@ -6476,7 +6489,6 @@ function Editor({
               style={[
                 styles.title,
                 titleStyles[presentation],
-                sheetParts.title,
                 { color: colors.textPrimary },
               ]}>
               {title}
@@ -6688,7 +6700,7 @@ function Editor({
                     // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
                     key={index}
                     style={[
-                      kindStyles[line.kind],
+                      bodyLineStyle(display.lines, index, !regular),
                       line.kind === 'quote'
                         ? { color: colors.textSecondary }
                         : null,

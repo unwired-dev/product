@@ -41,7 +41,6 @@ import { AssistanceContext } from '../src/message-summary.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { remindFromSendMenu, sendMenuItem } from './send-menu.tsx';
-import { choose } from './system-menu.tsx';
 import {
   addFilesChoice,
   chooseWritingTool,
@@ -681,7 +680,6 @@ describe('sending a Draft', () => {
         'Close Format',
         'Undo',
         'Redo',
-        'Compose actions',
         'Send',
         'Bold',
         'Show Cc and Bcc',
@@ -824,7 +822,7 @@ describe('sending a Draft', () => {
     },
   );
 
-  it('never shows a Draft as unavailable while Send, Discard or Close closes its composer', async () => {
+  it('never shows a Draft as unavailable while Send, Delete Draft or Close closes its composer', async () => {
     expect.hasAssertions();
     const sender = device();
     // Whether each commit after the first render shows the fallback for an unavailable Draft.
@@ -853,8 +851,8 @@ describe('sending a Draft', () => {
       await act(async () => {
         await sender.drafts.save();
       });
-      await choose('Compose actions', 'Discard');
-      await press('Discard Draft');
+      await press('Close');
+      await press('Delete Draft');
       expect(screen.queryByLabelText('Subject')).toBeNull();
       await press('New Message');
       await press('Close');
@@ -1023,8 +1021,8 @@ describe('sending a Draft', () => {
       ).toBeOnTheScreen();
       expect(screen.queryByText(required)).toBeNull();
       expect(send()).not.toBeDisabled();
-      await choose('Compose actions', 'Discard');
-      await press('Discard Draft');
+      await press('Close');
+      await press('Delete Draft');
       // Gmail refuses the first, keeps the second without answering, and answers the third with
       // a server error without keeping it.
       sender.gmail.failSend(
@@ -1043,8 +1041,10 @@ describe('sending a Draft', () => {
       ).toBeOnTheScreen();
       await press('Edit');
       expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Refused');
-      await choose('Compose actions', 'Discard');
-      await press('Discard Draft');
+      // The reopened Draft is unchanged, so Close asks only once it changes.
+      await fireEvent.changeText(screen.getByLabelText('Subject'), 'Removed');
+      await press('Close');
+      await press('Delete Draft');
       await compose('Lost');
       await press('Send');
       await compose('Unknown');
@@ -1153,8 +1153,6 @@ describe('sending a Draft', () => {
       expect(announce.mock.calls.map(([words]) => words)).toStrictEqual([
         // Leaving To with an incomplete address says why once.
         '“sam@example” is not a complete address. Correct it to send.',
-        'Discard this Draft? It is deleted from this device.',
-        'Discard this Draft? It is deleted from this device.',
         warning,
         warning,
         warning,
