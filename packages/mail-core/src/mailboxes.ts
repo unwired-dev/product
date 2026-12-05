@@ -692,6 +692,16 @@ export function createMailboxes(
       listener();
     }
   };
+  // Retires the moves of each owner the account no longer lists.
+  const retireReceipts = (account: RegistrationSnapshot) => {
+    const owners = new Set(listedMailboxes(account).map(({ owner }) => owner));
+    for (const [owner, kept] of receipts) {
+      if (!owners.has(owner)) {
+        kept.retire();
+        receipts.delete(owner);
+      }
+    }
+  };
   // Forgets each Inbox whose connection left, then opens one for each new connection.
   const forgetClosed = (open: readonly OpenMailbox[]) => {
     let changed = false;
@@ -946,13 +956,7 @@ export function createMailboxes(
     const { snapshot: account, busy, failed } = registration.getSnapshot();
     const open = openMailboxes(account);
     const closed = forgetClosed(open);
-    const owners = new Set(listedMailboxes(account).map(({ owner }) => owner));
-    for (const [owner, kept] of receipts) {
-      if (!owners.has(owner)) {
-        kept.retire();
-        receipts.delete(owner);
-      }
-    }
+    retireReceipts(account);
     const opened = openNew(open, mailboxLoading);
     // A pause outlasts its Inbox while registration runs, fails, or names why setup paused, as an
     // unconfirmed Product Sign-In does. A cancelled sign-in republishes the same snapshot, which
