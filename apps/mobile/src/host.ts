@@ -31,6 +31,9 @@ interface RegistrationModule
     name: string,
     contents: string,
   ) => Promise<unknown>;
+  // The iPad reader's Export as PDF…: Save to Files for the PDF at the file URL `pdf`, named
+  // `name`; resolves 'saved' or 'cancelled'.
+  readonly saveMessagePDF: (pdf: string, name: string) => Promise<unknown>;
 }
 
 interface ReportingModule extends TurboModule, NativeErrorReporting {

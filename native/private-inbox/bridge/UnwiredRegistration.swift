@@ -196,6 +196,9 @@ final class UnwiredRegistration: RCTEventEmitter {
   // the picker open left behind, since the system purges temporary files only when it chooses.
   static let recoveryKeyExports = FileManager.default.temporaryDirectory
     .appendingPathComponent("RecoveryKeyExports", isDirectory: true)
+  // The same for the reader's Export as PDF….
+  static let messagePDFExports = FileManager.default.temporaryDirectory
+    .appendingPathComponent("MessagePDFExports", isDirectory: true)
 
   // React Native runs this module's methods here, so it counts listeners here; events are sent
   // here too.
@@ -207,6 +210,7 @@ final class UnwiredRegistration: RCTEventEmitter {
   override init() {
     super.init()
     try? FileManager.default.removeItem(at: Self.recoveryKeyExports)
+    try? FileManager.default.removeItem(at: Self.messagePDFExports)
   }
 
   @MainActor private func store() async throws -> RegistrationStore {
@@ -2838,6 +2842,54 @@ extension UnwiredRegistration {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent((name as NSString).lastPathComponent)
         try Data(contents.utf8).write(
+          to: file, options: [.withoutOverwriting, .completeFileProtection])
+        let presented = AttachmentPresenter.present(
+          file, action: .save, from: origin,
+          failed: { _ in
+            discard()
+            reject("unavailable", nil, nil)
+          }
+        ) { saved in
+          discard()
+          resolve(saved == nil ? "cancelled" : "saved")
+        }
+        guard presented else { throw RegistrationError.unavailable }
+      } catch {
+        discard()
+        reject("unavailable", nil, nil)
+      }
+    }
+  }
+
+  // Export as PDF… in the iPad reader's More: the system picker saves a copy of the PDF rendered at
+  // the file URL `pdf`, named after the message's subject, where the person chooses; the app's
+  // files are deleted once the picker closes. Resolves "saved" or "cancelled".
+  @objc(saveMessagePDF:name:resolver:rejecter:)
+  func saveMessagePDF(
+    _ pdf: String, name: String, resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.main.async {
+      let origin = AttachmentPresenter.origin()
+      let rendered = URL(string: pdf)
+      let folder = Self.messagePDFExports
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let discard = {
+        if let rendered, rendered.isFileURL { _ = try? FileManager.default.removeItem(at: rendered) }
+        _ = try? FileManager.default.removeItem(at: folder)
+      }
+      do {
+        guard let rendered, rendered.isFileURL else { throw RegistrationError.unavailable }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // As on the Mac: a file name cannot hold a slash or a colon, and a subject such as
+        // "Contract.docx" keeps its own ending before the PDF's.
+        var title = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
+          .joined(separator: "-")
+        if (title as NSString).pathExtension.caseInsensitiveCompare("pdf") != .orderedSame {
+          title += ".pdf"
+        }
+        let file = folder.appendingPathComponent(title)
+        try Data(contentsOf: rendered).write(
           to: file, options: [.withoutOverwriting, .completeFileProtection])
         let presented = AttachmentPresenter.present(
           file, action: .save, from: origin,

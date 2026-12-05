@@ -511,6 +511,14 @@ network. A second Print… while the panel is open starts nothing, closing the p
 nothing, and a page that cannot be prepared is explained in an alert. iPhone's frames
 have no Print….
 
+On iPad, **Export as PDF…** ([#3553](https://github.com/unwired-dev/product/issues/3553))
+follows Print… in the same group and is offered exactly when Print… is. It renders the same
+page to a PDF (`expo-print`) and opens the system Save to Files picker, the one that saves
+attachments, with the file named after the subject (a slash or colon becomes a hyphen).
+The app's PDF is deleted once the picker closes. A second Export as PDF… or Print… while
+either is open starts nothing, cancelling says nothing, and a PDF that cannot be made or
+saved is explained in an alert.
+
 ## Interface language
 
 The Sign In page and Settings' **Language** offer a Language menu picker with System Default and a

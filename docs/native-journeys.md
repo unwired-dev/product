@@ -1271,6 +1271,16 @@ body and chooses **More › Print…**, which must be enabled once the body has
 loaded. The system print panel opens over the reader; closing it without printing shows no
 failure alert. A capture of the More menu and of the panel is kept.
 
+## iPad Export as PDF journey
+
+`testMessageExportPDF` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testMessageExportPDF` on iPad; iPhone skips it, since its frames have no
+Export as PDF… ([#3553](https://github.com/unwired-dev/product/issues/3553)). It connects the
+synthetic Gmail mailbox, turns the iPad to landscape, opens a message, waits for its body
+and chooses **More › Export as PDF…**, which must be enabled and follow Print…. Save to Files
+opens with the PDF named after the subject; saving it shows no failure alert, and the Files
+app then lists the PDF. Captures of the More menu, Save to Files and Files are kept.
+
 ## iPhone and iPad presenter rotation journey
 
 `testPresenterRotation` runs on a `registration-declined` Release build with
