@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import XCTest
 
 // The process macOS holds responsible for `pid`, as Activity Monitor groups an app's helpers.
@@ -5580,6 +5581,103 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
   }
 
+  // #3530: More › Export as PDF… opens the system save panel as a sheet on the Inbox window and
+  // saves the open message as a PDF where the panel chose.
+  func testMessageExportPDF() throws {
+    try messageExportPDF(appearance: "Light")
+  }
+
+  func testMessageExportPDFDark() throws {
+    try messageExportPDF(appearance: "Dark")
+  }
+
+  private func messageExportPDF(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ shot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: shot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    // A folder of the runner's own, outside the app's container: the app writes there only
+    // through the access the save panel grants it.
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    XCTAssertNoThrow(
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true))
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let first = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 002"))
+      .firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 60))
+    // The frames' 1280×800 window.
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    first.click()
+    XCTAssertTrue(window.webViews.firstMatch.waitForExistence(timeout: 15))
+    let more = window.menuButtons["More"]
+    XCTAssertTrue(more.waitForExistence(timeout: 15))
+    more.click()
+    let export = more.menuItems["Export as PDF…"]
+    XCTAssertTrue(export.waitForExistence(timeout: 10))
+    XCTAssertTrue(export.isEnabled)
+    attach(XCUIScreen.main.screenshot(), "More with Export as PDF…")
+    export.click()
+    let panel = window.sheets.firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 20))
+    // The panel names the file after the subject.
+    let name = panel.textFields.firstMatch
+    XCTAssertTrue(name.waitForExistence(timeout: 10))
+    XCTAssertTrue((name.value as? String ?? "").contains("Gmail update 002"), "\(name.value ?? "")")
+    attach(window.screenshot(), "Save panel from More")
+    panel.typeKey("g", modifierFlags: [.command, .shift])
+    let goTo = panel.sheets["GoToWindow"]
+    XCTAssertTrue(goTo.waitForExistence(timeout: 10))
+    app.typeText(folder.standardizedFileURL.path)
+    waitUntil { goTo.tables.firstMatch.cells.count > 0 }
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(goTo.waitForNonExistence(timeout: 10))
+    panel.buttons["Save"].click()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 15))
+    func saved() -> [URL] {
+      (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))?
+        .filter { $0.pathExtension == "pdf" } ?? []
+    }
+    waitUntil { saved().count == 1 && PDFDocument(url: saved()[0])?.string != nil }
+    // The PDF holds the page Print… prints: the reader's header above the body.
+    let pdf = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(saved().first)))
+    XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
+    let text = pdf.string ?? ""
+    for line in ["Gmail update 002", "Sender 002", "sender002@example.invalid",
+                 "Nothing here came from a real mailbox."] {
+      XCTAssertTrue(text.contains(line), "\(line) missing from: \(text)")
+    }
+    XCTAssertLessThan(
+      text.range(of: "sender002@example.invalid")!.lowerBound,
+      text.range(of: "Nothing here came from a real mailbox.")!.lowerBound)
+    let page = try XCTUnwrap(pdf.page(at: 0))
+    let image = page.thumbnail(of: page.bounds(for: .mediaBox).size, for: .mediaBox)
+    let attachment = XCTAttachment(image: image)
+    attachment.name = "Exported PDF first page (\(appearance))"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   // #2359: with the German test catalog, the Inbox with a Thread open, the Command Palette, a New
   // Message window and Settings › Notifications lay out as #2096's frames draw them.
   func testGermanStrings() throws {
@@ -5650,8 +5748,9 @@ final class WindowTests: XCTestCase {
       window.buttons["Befehlspalette öffnen"], window.buttons["Archivieren"],
       window.buttons["Löschen"], window.menuButtons["Ordner"], window.buttons["Antworten"],
       window.buttons["Allen antworten"], window.buttons["Weiterleiten"],
+      // Move to Spam is in More (#3222).
       window.buttons["Anheften"], window.buttons["Als ungelesen markieren"],
-      window.buttons["In Spam bewegen"], window.menuButtons["Mehr"],
+      window.menuButtons["Mehr"],
     ]
     assertLaidOut(toolbar, in: window)
     // One toolbar row, as drawn.
@@ -5674,6 +5773,32 @@ final class WindowTests: XCTestCase {
     attach(window, "Command Palette")
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+
+    // #2784: Search's No Results and Searching, as #2090's frames draw them. The Mock Mail
+    // Session holds the mail server search, so Searching stays.
+    let search = window.textFields["Absender und Betreffe durchsuchen"]
+    app.typeKey("f", modifierFlags: .command)
+    waitForFocus(search)
+    app.typeText("zzqx")
+    let noResults = window.staticTexts["Keine Ergebnisse"]
+    XCTAssertTrue(noResults.waitForExistence(timeout: 15))
+    let servers = window.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
+    let searchHeading = text("Keine Ergebnisse · Alle Postfächer", in: window)
+    let detail = text("Prüfe die Schreibweise oder suche nach weniger Wörtern.", in: window)
+    assertLaidOut([searchHeading, noResults, detail, servers, search], in: window)
+    XCTAssertLessThanOrEqual(searchHeading.frame.maxX, toolbar[0].frame.minX)
+    attach(window, "Search No Results")
+    servers.click()
+    let searching = text("Alle Postfächer wird durchsucht …", in: window)
+    XCTAssertTrue(searching.waitForExistence(timeout: 15))
+    assertLaidOut(
+      [searching, window.progressIndicators["Mail-Server werden durchsucht"], search], in: window)
+    XCTAssertLessThanOrEqual(searching.frame.maxX, toolbar[0].frame.minX)
+    attach(window, "Search Searching")
+    // Clearing the query shows the Inbox again.
+    app.typeKey("a", modifierFlags: .command)
+    app.typeKey(.delete, modifierFlags: [])
+    waitUntil { (search.value as? String ?? "").isEmpty }
 
     window.buttons["Neue Nachricht"].click()
     XCTAssertTrue(window.buttons["Erweitern"].waitForExistence(timeout: 15))

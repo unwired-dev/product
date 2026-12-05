@@ -32,6 +32,7 @@
     "expo-dev-client": "catalog:mobile",
     "expo-glass-effect": "catalog:mobile",
     "expo-linking": "catalog:mobile",
+    "expo-print": "catalog:mobile",
     "expo-router": "catalog:mobile",
     "expo-status-bar": "catalog:mobile",
     "expo-task-manager": "catalog:mobile",

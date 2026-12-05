@@ -57,6 +57,7 @@ export function App({
   restore,
   outbox,
   mailTemplates,
+  gmail,
   sendReminders,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
@@ -71,16 +72,20 @@ export function App({
   readonly outbox?: ReturnType<typeof createOutbox>;
   // The account's Mail Templates, in place of none.
   readonly mailTemplates?: ReturnType<typeof createMailTemplates>;
+  // Alex's Gmail mail, in place of one synthetic message.
+  readonly gmail?: ReturnType<typeof createSyntheticGmail>;
   // Send Reminder storage, in place of the app's own.
   readonly sendReminders?: ReturnType<typeof createSendReminders>;
 }) {
   const mailboxes = useMemo(
     () =>
       createMailboxes(
-        syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+        syntheticConnections({
+          [alex]: gmail ?? createSyntheticGmail({ messages: 1 }),
+        }),
         registration,
       ),
-    [],
+    [gmail],
   );
   const [composing, setComposing] = useState(restore?.version.id);
   return (

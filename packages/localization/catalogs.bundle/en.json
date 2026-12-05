@@ -132,7 +132,10 @@
     "zoomAll": "Use {{value}}% for All Messages",
     "print": "Print…",
     "printFailed": "This message couldn’t be printed",
-    "printFailedDetail": "The print panel didn’t open. Try again."
+    "printFailedDetail": "The print panel didn’t open. Try again.",
+    "exportPDF": "Export as PDF…",
+    "exportPDFFailed": "This message couldn’t be exported",
+    "exportPDFFailedDetail": "The PDF wasn’t saved. Try again."
   },
   "markRead": {
     "profile": "Mark as Read for {{name}}",
@@ -2146,6 +2149,9 @@
     "selected_one": "{{count}} Message Selected",
     "selected_other": "{{count}} Messages Selected",
     "hint": "⇧-click to extend · ⌘A selects all",
+    "selectMessages": "Select Messages",
+    "deselectAll": "Deselect All",
+    "count": "{{count}} Selected",
     "changed_read_one": "Marked {{count}} Message as Read",
     "changed_read_other": "Marked {{count}} Messages as Read",
     "changed_unread_one": "Marked {{count}} Message as Unread",

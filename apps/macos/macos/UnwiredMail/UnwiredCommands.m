@@ -1,6 +1,7 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTConvert.h>
 #import <React/RCTEventEmitter.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #if UNWIRED_NATIVE_TESTING
 #import <React/RCTSurfacePresenterStub.h>
@@ -107,9 +108,10 @@ BOOL UnwiredMessagePrintable(NSString *identifier)
 }
 
 // One printed message: an offscreen WebKit view lays out the page JavaScript prepared, then the
-// system print panel prints it as a sheet on the window. The page loads nothing: its own policy
-// allows only inline styles and data images, the view runs no page JavaScript, keeps no data and
-// cancels every navigation after the page itself.
+// system print panel prints it as a sheet on the window, or, for Export as PDF…, it is saved as a
+// PDF where the save panel chose. The page loads nothing: its own policy allows only inline styles
+// and data images, the view runs no page JavaScript, keeps no data and cancels every navigation
+// after the page itself.
 @interface UnwiredMessagePrint : NSObject <WKNavigationDelegate>
 @end
 
@@ -117,6 +119,8 @@ BOOL UnwiredMessagePrintable(NSString *identifier)
   WKWebView *_view;
   NSWindow *_window;
   NSString *_title;
+  // Where Export as PDF… saves the page; nil when it prints.
+  NSURL *_destination;
   RCTPromiseResolveBlock _resolve;
   RCTPromiseRejectBlock _reject;
 }
@@ -130,12 +134,13 @@ static NSMutableSet<UnwiredMessagePrint *> *openPrints(void)
   return prints;
 }
 
-+ (void)print:(NSString *)html title:(NSString *)title window:(NSWindow *)window
-     resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject
++ (void)print:(NSString *)html title:(NSString *)title destination:(NSURL *)destination
+       window:(NSWindow *)window resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject
 {
   UnwiredMessagePrint *print = [UnwiredMessagePrint new];
   print->_window = window;
   print->_title = [title copy];
+  print->_destination = destination;
   print->_resolve = resolve;
   print->_reject = reject;
   WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
@@ -162,8 +167,9 @@ static NSMutableSet<UnwiredMessagePrint *> *openPrints(void)
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation
 {
-  // The window may have closed, or opened another sheet, while the page laid out.
-  if (!_window.isVisible || _window.attachedSheet != nil) {
+  // The window may have closed, or opened another sheet, while the page laid out; a PDF needs no
+  // panel on it.
+  if (_destination == nil && (!_window.isVisible || _window.attachedSheet != nil)) {
     [self finish:nil];
     return;
   }
@@ -172,11 +178,17 @@ static NSMutableSet<UnwiredMessagePrint *> *openPrints(void)
   info.verticallyCentered = NO;
   // No header or footer with the page's internal address or a date, whatever the print settings.
   info.dictionary[NSPrintHeaderAndFooter] = @NO;
+  if (_destination != nil) {
+    info.jobDisposition = NSPrintSaveJob;
+    info.dictionary[NSPrintJobSavingURL] = _destination;
+  }
   NSPrintOperation *operation = [_view printOperationWithPrintInfo:info];
   // WebKit prints blank pages from a view that was never sized for printing.
   operation.view.frame = _view.bounds;
   // The subject names the job and a PDF saved from the panel.
   operation.jobTitle = _title;
+  operation.showsPrintPanel = _destination == nil;
+  operation.showsProgressPanel = _destination == nil;
   [operation runOperationModalForWindow:_window delegate:self
                          didRunSelector:@selector(printOperationDidRun:success:contextInfo:) contextInfo:NULL];
 }
@@ -197,9 +209,12 @@ static NSMutableSet<UnwiredMessagePrint *> *openPrints(void)
 }
 
 // WebKit prints on its own thread, where AppKit may call this.
+// A print the person cancelled succeeds; a PDF that was not written fails.
 - (void)printOperationDidRun:(NSPrintOperation *)operation success:(BOOL)success contextInfo:(void *)contextInfo
 {
-  dispatch_async(dispatch_get_main_queue(), ^{ [self finish:nil]; });
+  NSError *error = success || _destination == nil
+      ? nil : [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{ [self finish:error]; });
 }
 
 - (void)finish:(NSError *)error
@@ -589,7 +604,42 @@ RCT_EXPORT_METHOD(printMessage:(NSString *)identifier html:(NSString *)html titl
     resolve(nil);
     return;
   }
-  [UnwiredMessagePrint print:html title:title window:window resolver:resolve rejecter:reject];
+  [UnwiredMessagePrint print:html title:title destination:nil window:window resolver:resolve rejecter:reject];
+}
+
+// Export as PDF… for the reader's open message: the system save panel as a sheet on the window,
+// named after `title`, then the page JavaScript prepared saved there as a paginated PDF. Resolves
+// once the PDF is written or the panel is cancelled, and at once while another sheet is open;
+// rejects when the page could not be laid out or written.
+RCT_EXPORT_METHOD(exportMessagePDF:(NSString *)identifier html:(NSString *)html title:(NSString *)title
+                  resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSWindow *window = windowNamed(identifier);
+  if (window == nil || !window.isVisible) {
+    reject(@"unavailable", nil, nil);
+    return;
+  }
+  if (window.attachedSheet != nil) {
+    resolve(nil);
+    return;
+  }
+  NSSavePanel *panel = [NSSavePanel savePanel];
+  panel.allowedContentTypes = @[UTTypePDF];
+  // A file name cannot hold a slash or a colon, and a subject such as "Contract.docx" keeps its own
+  // ending before the PDF's.
+  NSCharacterSet *separators = [NSCharacterSet characterSetWithCharactersInString:@"/:"];
+  NSString *name = [[title componentsSeparatedByCharactersInSet:separators] componentsJoinedByString:@"-"];
+  if (name.length > 0 && [name.pathExtension caseInsensitiveCompare:@"pdf"] != NSOrderedSame) {
+    name = [name stringByAppendingString:@".pdf"];
+  }
+  panel.nameFieldStringValue = name;
+  [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    if (response != NSModalResponseOK || panel.URL == nil) {
+      resolve(nil);
+      return;
+    }
+    [UnwiredMessagePrint print:html title:title destination:panel.URL window:window resolver:resolve rejecter:reject];
+  }];
 }
 
 // Where the body shows a character, for a menu opened under it; null once it is gone.

@@ -90,6 +90,14 @@ interface WindowHost extends TurboModule {
     html: string,
     title: string,
   ) => Promise<unknown>;
+  // Opens the system save panel as a sheet on `window`, named after `title`, then saves `html` as
+  // printMessage lays it out as a PDF there. Resolves once it is written or the panel is cancelled,
+  // and at once without a panel while another sheet is open; rejects when it cannot be written.
+  readonly exportMessagePDF: (
+    window: string,
+    html: string,
+    title: string,
+  ) => Promise<unknown>;
   // Where the body shows the character at `index`, in its own coordinates from its top left;
   // null once that body or character is gone.
   readonly composerCharacterFrame: (

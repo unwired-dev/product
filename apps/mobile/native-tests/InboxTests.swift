@@ -4615,7 +4615,7 @@ final class InboxTests: XCTestCase {
     shot.lifetime = .keepAlways
     add(shot)
     var unlocatedText = 0
-    try app.performAccessibilityAudit(for: types) { issue in
+    func handle(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
       var gap = self.knownAccessibilityGap(issue, on: screen)
       if gap == nil && issue.auditType == .elementDetection && issue.element == nil
         && issue.compactDescription == "Potentially inaccessible text"
@@ -4633,6 +4633,12 @@ final class InboxTests: XCTestCase {
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
+    }
+    // A requested description audit runs first, on its own: run with every type, it reported views
+    // it could not locate on iPad Mailboxes in each of ten runs, and alone in none of ten (#2843).
+    let description = types.intersection(.sufficientElementDescription)
+    for pass in [description, types.subtracting(description)] where !pass.isEmpty {
+      try app.performAccessibilityAudit(for: pass, handle)
     }
   }
 
@@ -4668,13 +4674,6 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
       return "Mailboxes Edit button, which grows with the text size (#2769)"
-    // Some iPad runs report an unlabeled view the size of a message list row, 77.5pt tall, beside
-    // the Mailboxes sidebar (#2843).
-    case .sufficientElementDescription
-    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
-      && issue.element?.elementType == .other && label.isEmpty
-      && abs((issue.element?.frame.height ?? 0) - 77.5) < 1:
-      return "unlabeled list row view (#2843)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
@@ -4812,16 +4811,80 @@ final class InboxTests: XCTestCase {
       app.terminate()
       app.launchArguments = ["-interfaceLanguage", "de"]
       app.launch()
-      XCTAssertTrue(jordan.waitForExistence(timeout: 60))
+      // #3509: on iPhone a relaunch reopens the Thread the window showed (#3406); Back returns
+      // to the Inbox.
+      let reply = app.buttons["Antworten"]
+      waitUntil({ jordan.exists || reply.exists }, timeout: 60)
+      if !jordan.exists {
+        app.buttons["BackButton"].firstMatch.tap()
+      }
+      XCTAssertTrue(jordan.waitForExistence(timeout: 30))
+    }
+    // #2784: Search's No Results and Searching, as #2090's frames draw them, clear of the field
+    // and the keyboard. The Mock Mail Session holds the mail server search, so Searching stays.
+    // iPad's frames draw Search after editing ends, with the keyboard hidden and the field at the
+    // bottom; above the keyboard the field covers No Results (#3516), which this does not check.
+    func search() {
+      let field = app.searchFields.firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 15))
+      field.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      type("zzqx", into: field)
+      let keyboard = app.keyboards.firstMatch
+      let noResults = app.staticTexts["Keine Ergebnisse"].firstMatch
+      // On iPad, the keyboard hidden and the field at the bottom with the query, as drawn.
+      func assertDrawnBar() {
+        guard pad else { return }
+        waitUntil { !keyboard.exists }
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(settledFrame(of: field).maxY, window.maxY - 80)
+        XCTAssertEqual(field.value as? String, "zzqx")
+      }
+      if pad {
+        // The search key ends editing and keeps the query.
+        keyboard.buttons["search"].tap()
+      }
+      assertDrawnBar()
+      func clearOfKeyboard(_ element: XCUIElement) {
+        if !pad {
+          XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
+        }
+      }
+      let servers = app.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
+      let detail = text(
+        pad
+          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
+          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
+      assertLaidOut([noResults, detail, servers, field])
+      [noResults, detail, servers, field].forEach(clearOfKeyboard)
+      // In landscape, an app screenshot draws the portrait buffer; the screen's is upright.
+      let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+      attachScreen("Search No Results", of: screen, to: self)
+      servers.tap()
+      // Searching is one progress element that reads its text.
+      let searching = header(
+        "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
+      XCTAssertTrue(searching.waitForExistence(timeout: 15))
+      assertDrawnBar()
+      assertLaidOut([searching, field])
+      clearOfKeyboard(searching)
+      attachScreen("Search Searching", of: screen, to: self)
     }
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.
     if pad {
-      XCUIDevice.shared.orientation = .landscapeLeft
       launchInGerman()
+      // #3515: launched in landscape, the split view hides Mailboxes; rotating there shows it.
+      XCUIDevice.shared.orientation = .landscapeLeft
       waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+      // Search first, beside the empty reader its frames draw.
+      search()
+      app.buttons["Suche schließen"].tap()
+      waitUntil { jordan.isHittable }
       jordan.tap()
-      app.buttons["Diese Nachricht zusammenfassen"].tap()
+      let summarize = app.buttons["Diese Nachricht zusammenfassen"]
+      XCTAssertTrue(summarize.waitForExistence(timeout: 15))
+      summarize.tap()
       XCTAssertTrue(
         app.staticTexts["Synthetic summary of local mail."].waitForExistence(timeout: 15))
       // The heading names All Inboxes, so its subtitle carries the status alone, as drawn; the
@@ -4910,6 +4973,9 @@ final class InboxTests: XCTestCase {
       app.buttons["E-Mail-Accounts"], app.buttons["Datenschutz & Daten"],
     ])
     attachScreen("Settings", of: app, to: self)
+
+    launchInGerman()
+    search()
   }
 
   // #2441: New Label… after a Gmail reader's labels opens Labels, the iPhone sheet or the iPad
@@ -5298,6 +5364,53 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Rowan Hale. Garden plans for spring"].exists)
   }
 
+  // #3535: iPad's More leads with Print…, which opens the system print panel with the open
+  // message; closing the panel without printing says nothing.
+  func testMessagePrint() throws {
+    continueAfterFailure = false
+    try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPhone's frames have no Print…")
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    // Landscape, as the approved P1 frame draws the menu.
+    rotate(app, to: .landscapeLeft)
+    rowan.tap()
+    XCTAssertTrue(header("rowan@example.invalid", in: app).waitForExistence(timeout: 10))
+    // Print… waits for the body.
+    XCTAssertTrue(
+      app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "seed order"))
+        .firstMatch.waitForExistence(timeout: 15))
+    app.buttons["More"].tap()
+    let print = app.buttons["Print…"]
+    XCTAssertTrue(print.waitForExistence(timeout: 10))
+    XCTAssertTrue(print.isEnabled)
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    attachScreen("More menu with Print", of: XCUIScreen.main, to: self)
+    print.tap()
+    // The system print panel, in the app's own process, offers its Print button.
+    let panel = app.buttons.matching(NSPredicate(format: "label == %@", "Print")).firstMatch
+    XCTAssertTrue(panel.waitForExistence(timeout: 30))
+    _ = settledFrame(of: panel)
+    attachScreen("Print panel", of: XCUIScreen.main, to: self)
+    let cancel = app.buttons["Cancel"]
+    if cancel.exists {
+      cancel.tap()
+    } else {
+      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+    }
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["This message couldn’t be printed"].waitForExistence(timeout: 3))
+  }
+
   // #2907: each presenter stays shown, its controls in reach, while the device turns to Landscape
   // and back, the link confirmation too (#2909); iPad's More menu closes as the system closes
   // menus at a turn. CI covers the iPad Filters popover and `testComposerSheet` the iPhone composer.
@@ -5445,6 +5558,50 @@ final class InboxTests: XCTestCase {
     revealSwitcher(app, app.buttons["All Inboxes"])
     XCTAssertTrue(app.buttons["Outbox"].waitForNonExistence(timeout: 30))
     attachScreen("After Send Now", of: app, to: self)
+  }
+
+  // #3528: iPhone's Inbox More (…) offers Select Messages; Select All, the count and Done take the
+  // bar, a tap selects a row, and Archive in the toolbar archives both with one toast and one Undo.
+  func testSelectMessages() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "Selecting is iPhone's here")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    let ada = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Notes from Tuesday"))
+      .firstMatch
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    let more = app.navigationBars.buttons["More"]
+    XCTAssertTrue(more.waitForExistence(timeout: 15))
+    more.tap()
+    let select = app.buttons["Select Messages"]
+    XCTAssertTrue(select.waitForExistence(timeout: 10))
+    attachScreen("Inbox More menu", of: app, to: self)
+    select.tap()
+    XCTAssertTrue(app.navigationBars.buttons["Done"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars.buttons["Select All"].exists)
+    XCTAssertTrue(text("0 Selected", in: app).waitForExistence(timeout: 10))
+    XCTAssertFalse(app.toolbars.buttons["Archive"].isEnabled)
+    rowan.tap()
+    ada.tap()
+    XCTAssertTrue(text("2 Selected", in: app).waitForExistence(timeout: 10))
+    XCTAssertTrue(rowan.isSelected)
+    let archive = app.toolbars.buttons["Archive"]
+    XCTAssertTrue(archive.isEnabled)
+    attachScreen("Select Messages", of: app, to: self)
+    archive.tap()
+    XCTAssertTrue(text("Archived 2 Messages", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(rowan.waitForNonExistence(timeout: 15))
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    attachScreen("Bulk Undo", of: app, to: self)
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(rowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(ada.exists)
   }
 
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
