@@ -15,7 +15,7 @@ import { draftOf } from '@private-email/mail-core/drafts';
 import { followOpenedNotifications } from '@private-email/mail-core/notifications';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { previewInbox } from '@private-email/mail-core/registration-mode';
-import { radius, spacing } from '@private-email/mail-core/theme';
+import { ipadListScale, radius, spacing } from '@private-email/mail-core/theme';
 import { router, Slot, useGlobalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -101,11 +101,12 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   hidden: { display: 'none' },
   // The iPad Compose frame's New Message card, centred on the window.
+  // The #2071 frames draw the card as a 1.15× Mac Sheet.
   card: {
     position: 'absolute',
     overflow: 'hidden',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.window,
+    borderWidth: ipadListScale,
+    borderRadius: radius.window * ipadListScale,
     borderCurve: 'continuous',
   },
   // The iPad Compose Inline frame's reply, docked across the reading column's lower two thirds.
@@ -328,11 +329,13 @@ function floatingComposer({
     {
       width: card,
       left: (width - card) / 2,
-      top: top + 2 * spacing.xl,
-      bottom: 2 * spacing.l + keyboard,
+      // 30pt below the status bar and 36pt above the keyboard or screen edge, as the #2071 frames
+      // draw it.
+      top: top + 30,
+      bottom: 36 + keyboard,
       backgroundColor: colors.surfaceContent,
       borderColor: colors.separator,
-      boxShadow: colors.menuShadow,
+      boxShadow: colors.cardShadow,
     },
   ];
 }

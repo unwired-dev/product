@@ -295,7 +295,7 @@ const pillReserve = 44 + 2 * spacing.xs + 2 * spacing.s;
 const inset = 20;
 const fieldInset = 16;
 const fieldLabelWidth = 80;
-const padInset = 32 * ipadListScale;
+export const padInset = 32 * ipadListScale;
 export const padFieldInset = spacing.xxl * ipadListScale;
 const padBodyMenuWidth = 320 * ipadListScale;
 const padLabelWidth = 64 * ipadListScale;
@@ -806,8 +806,16 @@ export const layoutStyles = {
     },
     token: { paddingVertical: fieldSlop.regular },
     tokenButton: { marginVertical: -fieldSlop.regular },
-    tokenFill: {},
-    tokenText: {},
+    // The frames' 23.6pt token: the list's body type, 2.3pt and 9.2pt in, 6.9pt corners. A short
+    // name's token still makes a 44pt wide target.
+    tokenFill: {
+      minWidth: 44,
+      justifyContent: 'center',
+      paddingVertical: 2 * ipadListScale,
+      paddingHorizontal: spacing.s * ipadListScale,
+      borderRadius: radius.control * ipadListScale,
+    },
+    tokenText: typography.ipadList.body,
     // Cc/Bcc's 44pt target overhangs the 41.4pt row rather than growing it.
     trailing: { height: padFieldHeight, justifyContent: 'center' },
     assetChip: {},
@@ -1653,14 +1661,6 @@ export function Recipients({
                           ]}>
                           {recipient.name ?? recipient.address}
                         </Text>
-                        {/* iPhone's tokens are their name alone, as its frames draw them. */}
-                        {size === 'compact' ? null : (
-                          <SFSymbol
-                            name="xmark"
-                            size={10}
-                            color={colors.textSecondary}
-                          />
-                        )}
                       </View>
                     </View>
                   </RNHostView>
@@ -3304,7 +3304,7 @@ function useOpenPresenters({
 
 // iPhone's window-filling composer, the iPad New Message card, or an iPad reply docked beneath
 // the message it answers.
-type Presentation = 'compact' | 'card' | 'docked';
+export type Presentation = 'compact' | 'card' | 'docked';
 
 // Each presentation's header and title additions.
 const headerStyles = {
@@ -3345,7 +3345,10 @@ const sheetStyles = (sheet: boolean) =>
       }
     : { header: null, title: null, fromRow: null };
 
-const presentationOf = (regular: boolean, draft: Draft): Presentation => {
+export const presentationOf = (
+  regular: boolean,
+  draft: Draft,
+): Presentation => {
   if (!regular) {
     return 'compact';
   }
@@ -3357,7 +3360,8 @@ const presentationOf = (regular: boolean, draft: Draft): Presentation => {
 // text sizes the iPad card's From takes its own row too, so Expand and Send stay in view. The
 // Authorization Needed banner stays in view under From; at those sizes it would crowd out the
 // Draft, so it scrolls with it among the notices (`signInNotice`). A docked reply's
-// ReplyFooter places From and the banner.
+// ReplyFooter places From and the banner, except at those sizes, where its From takes the card's
+// row: beside Send it would break the address a letter or two to a line and fill the reply.
 const placeSender = ({
   sender,
   draft,
@@ -3371,7 +3375,7 @@ const placeSender = ({
   readonly large: boolean;
   readonly rowStyle: StyleProp<ViewStyle>;
 }) => {
-  if (presentation === 'docked') {
+  if (presentation === 'docked' && !large) {
     return { header: sender, row: null, signInNotice: false };
   }
   const compact = presentation === 'compact';
@@ -3493,11 +3497,14 @@ function HeaderControls({
 function ReplyFooter({
   draft,
   sender,
+  signIn,
   send,
   reason,
 }: {
   readonly draft: Draft;
   readonly sender: ReactNode;
+  // Whether the Authorization Needed banner shows here rather than among the notices.
+  readonly signIn: boolean;
   readonly send: ReactNode;
   // Why Send waits for a recipient, on one line above it as the iPad frame draws it.
   readonly reason: string | undefined;
@@ -3515,10 +3522,12 @@ function ReplyFooter({
         <View style={styles.grow} />
         {send}
       </View>
-      <SignInBanner
-        draft={draft}
-        style={styles.dockedSignIn}
-      />
+      {signIn ? (
+        <SignInBanner
+          draft={draft}
+          style={styles.dockedSignIn}
+        />
+      ) : null}
     </>
   );
 }
@@ -6885,7 +6894,8 @@ function Editor({
         {docked ? (
           <ReplyFooter
             draft={draft}
-            sender={sender}
+            sender={senderPlace.header}
+            signIn={!senderPlace.signInNotice}
             send={sendControl(true)}
             reason={blocked.line}
           />

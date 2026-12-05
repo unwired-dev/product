@@ -108,6 +108,8 @@ import {
   isSlashInsert,
   isSlashTool,
   padFieldInset,
+  padInset,
+  presentationOf,
   QuotedText,
   retires,
   savedOf,
@@ -179,12 +181,16 @@ const styles = StyleSheet.create({
   padControls: { zIndex: 1 },
 });
 
-// On iPhone the body text starts 20pt in and just below From, with body's 22pt lines at 17pt
-// in the primary text colour, as the sheet's frames draw it.
-const phoneInsets =
-  Platform.OS !== 'ios' || Platform.isPad
-    ? ''
-    : `document.documentElement.style.cssText = '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})';`;
+// The body as the sheet's frames draw it. In the compact layout the text starts 20pt in, in body's
+// 22pt lines at 17pt, and a short body of paragraphs ends its last line 122pt below the page's top,
+// so its first line moves up as lines are added until it reaches the top; in the regular layout
+// 36.8pt in and 24pt below the format bar, in 25pt lines, as the current composer's body. Both
+// draw in the primary text colour, with no space between paragraphs beyond their lines, and the
+// caret in the accent fill.
+const pageStyle = (size: 'compact' | 'regular') =>
+  Platform.OS === 'ios'
+    ? `document.documentElement.style.cssText = '${size === 'regular' ? `--draft-inset-top: 24px; --draft-inset-x: ${padInset}px; --draft-line-height: calc(25 / 17)` : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px))'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
+    : '';
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];
 
@@ -313,9 +319,6 @@ function usePageMenus(
   // fallow-ignore-end code-duplication
 }
 
-// Where the page's text starts on iPad.
-const padPageInset = 16;
-
 // A menu under the line the page reports for its query, or over it when only there is room for it,
 // staying inside the editor's `viewport` less `reserve` at its bottom, as the current composer
 // places it. The editor calls `placeRef` as it scrolls or resizes. `children` draws the menu from
@@ -427,7 +430,7 @@ function PageSlashMenu({
       {...anchor}
       // On iPad the panel keeps the native fields' inset; the page's text starts 16pt in, and the
       // menu 8pt left of it.
-      left={size === 'compact' ? 0 : padPageInset - spacing.s - padFieldInset}>
+      left={size === 'compact' ? 0 : padInset - spacing.s - padFieldInset}>
       {({ origin, maxHeight, onContentHeight }) => (
         <SlashMenuPanel
           shown={shown}
@@ -463,8 +466,8 @@ function PageRecipientMenu({
         <BodyRecipientPanel
           shown={shown}
           onAccept={onAccept}
-          textInset={padPageInset}
-          indent={left - padPageInset}
+          textInset={padInset}
+          indent={left - padInset}
           {...place}
         />
       )}
@@ -1252,8 +1255,19 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${phoneInsets} true;`,
+      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(layout.size)} true;`,
   );
+  // A resize between the iPad and iPhone layouts restyles the page's body once it is ready, and
+  // has an open menu follow its rewrapped line.
+  const styled = useRef(layout.size);
+  useEffect(() => {
+    if (ready && styled.current !== layout.size) {
+      styled.current = layout.size;
+      view.current?.injectJavaScript(
+        `${pageStyle(layout.size)} window.dispatchEvent(new Event('resize')); true;`,
+      );
+    }
+  }, [ready, layout.size]);
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
     let finished = authored.current;
@@ -1538,6 +1552,7 @@ function EvaluationEditor({
         <View style={s.fill}>
           <EditorHeader
             subject={draft.subject}
+            presentation={presentationOf(layout.size === 'regular', draft)}
             busy={closing === 'saving'}
             asks={changed(draft, shownStored, keeping)}
             closeItems={[

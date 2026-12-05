@@ -22,6 +22,9 @@ NSNotificationName const UnwiredMoveSelection = @"UnwiredMoveSelection";
 // Edit's hidden Archive, Delete and Pin tell an Inbox window's JavaScript to organize its open
 // message.
 NSNotificationName const UnwiredOrganize = @"UnwiredOrganize";
+// Edit › Select All, Command-A, outside text tells an Inbox window's JavaScript to select every
+// listed message.
+NSNotificationName const UnwiredSelectAll = @"UnwiredSelectAll";
 // Command-1, View's hidden All Inboxes, tells an Inbox window's JavaScript to show All Inboxes.
 NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
 // Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
@@ -289,7 +292,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"selectAll", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -305,6 +308,8 @@ RCT_EXPORT_MODULE()
       name:UnwiredMoveSelection object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(organize:)
       name:UnwiredOrganize object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(selectAll:)
+      name:UnwiredSelectAll object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(allInboxes:)
       name:UnwiredAllInboxes object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(search:)
@@ -364,6 +369,11 @@ RCT_EXPORT_MODULE()
 {
   [self sendEventWithName:@"organize" body:@{@"window": notification.object ?: @"",
       @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)selectAll:(NSNotification *)notification
+{
+  [self sendEventWithName:@"selectAll" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)allInboxes:(NSNotification *)notification

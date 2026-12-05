@@ -1053,6 +1053,164 @@ describe('editing a Semantic Message Document', () => {
     ]);
   });
 
+  it('keeps the block a text edit ends at the start of, and the table before it', () => {
+    expect.hasAssertions();
+    const intro = { kind: 'paragraph', spans: [{ text: 'Intro' }] } as const;
+    const alpha = { kind: 'paragraph', spans: [{ text: 'Alpha' }] } as const;
+    const headline = {
+      kind: 'heading1',
+      spans: [{ text: 'Headline' }],
+      align: 'center',
+    } as const;
+    const end = { kind: 'paragraph', spans: [{ text: 'End' }] } as const;
+    const document: SemanticDocument = [intro, alpha, headline, end];
+    const table: Table = {
+      kind: 'table',
+      rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Cell' }] }] }]],
+    };
+    const body: TableDocument = [intro, alpha, table, headline, end];
+    const selection = { start: 6, end: 12 };
+    const one = { kind: 'paragraph', spans: [{ text: 'One' }] } as const;
+    const two = { kind: 'paragraph', spans: [{ text: 'Two' }] } as const;
+
+    // Deleting `Alpha\n` keeps Headline's kind and alignment, and the table before it.
+    for (const deleted of [
+      applyText(document, 'Intro\nHeadline\nEnd', { selection }).document,
+      replaceSelection(document, selection, '').document,
+    ]) {
+      expect(deleted).toStrictEqual([intro, headline, end]);
+      expect(withText(body, deleted)).toStrictEqual([
+        intro,
+        table,
+        headline,
+        end,
+      ]);
+    }
+    // Pasting over it keeps Headline too, and the pasted lines take Alpha's kind.
+    for (const pasted of [
+      applyText(document, 'Intro\nOne\nTwo\nHeadline\nEnd', { selection })
+        .document,
+      replaceSelection(document, selection, 'One\nTwo\n').document,
+    ]) {
+      expect(pasted).toStrictEqual([intro, one, two, headline, end]);
+      expect(withText(body, pasted)).toStrictEqual([
+        intro,
+        one,
+        two,
+        table,
+        headline,
+        end,
+      ]);
+    }
+    // A replacement that repeats the selected lines keeps the table before Headline too.
+    expect(
+      withText(
+        body,
+        replaceSelection(document, selection, 'Alpha\nTwo\n').document,
+        selection,
+      ),
+    ).toStrictEqual([intro, alpha, two, table, headline, end]);
+    const notes = { kind: 'heading1', spans: [{ text: 'Notes' }] } as const;
+    const noted: SemanticDocument = [intro, alpha, notes, headline, end];
+    const both = { start: 6, end: 18 };
+    expect(
+      withText(
+        [intro, alpha, notes, table, headline, end],
+        replaceSelection(noted, both, 'Alpha\nNotes\nNotes\n').document,
+        both,
+      ),
+    ).toStrictEqual([
+      intro,
+      alpha,
+      notes,
+      { kind: 'paragraph', spans: [{ text: 'Notes' }] },
+      table,
+      headline,
+      end,
+    ]);
+    // Tables among and after the replaced lines keep their order, before the block that stays, and
+    // follow a block joined to the kept start of the first line.
+    const later: Table = {
+      kind: 'table',
+      rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Later' }] }] }]],
+    };
+    const split = {
+      kind: 'heading1',
+      spans: [{ text: 'Head' }, { text: 'line' }],
+    } as const;
+    const rewritten = replaceSelection(
+      [intro, alpha, notes, split, end],
+      both,
+      'One\n',
+    ).document;
+    expect(
+      withText(
+        [intro, alpha, table, notes, later, split, end],
+        rewritten,
+        both,
+      ),
+    ).toStrictEqual([
+      rewritten[0],
+      rewritten[1],
+      table,
+      later,
+      rewritten[2],
+      rewritten[3],
+    ]);
+    const inside = { start: 8, end: 18 };
+    const joined = replaceSelection(noted, inside, 'X').document;
+    expect(joined[1]).toStrictEqual({
+      kind: 'paragraph',
+      spans: [{ text: 'AlXHeadline' }],
+    });
+    expect(
+      withText(
+        [intro, alpha, table, notes, later, headline, end],
+        joined,
+        inside,
+      ),
+    ).toStrictEqual([intro, joined[1], table, later, end]);
+    // An edit that rebuilds a block equal to the first one it replaced keeps the tables in order.
+    const repeat = { kind: 'paragraph', spans: [{ text: 'Repeat' }] } as const;
+    const remove = { kind: 'paragraph', spans: [{ text: 'Remove' }] } as const;
+    const peat = { kind: 'paragraph', spans: [{ text: 'peat' }] } as const;
+    const lines = { start: 0, end: 14 };
+    const repeated = replaceSelection(
+      [repeat, remove, peat, end],
+      lines,
+      'Re',
+    ).document;
+    expect(repeated).toStrictEqual([repeat, end]);
+    expect(
+      withText([repeat, table, remove, later, peat, end], repeated, lines),
+    ).toStrictEqual([table, later, repeated[0], end]);
+    // An indented list item after the selection keeps its kind and indent.
+    const item = {
+      kind: 'bulleted',
+      spans: [{ text: 'Item' }],
+      indent: 1,
+    } as const;
+    const listed: SemanticDocument = [intro, alpha, item];
+    const display = displayOf(listed).text;
+    const marker = display.indexOf('Item') - 12;
+    expect(
+      applyText(listed, `Intro\n${display.slice(12)}`, { selection }).document,
+    ).toStrictEqual([intro, item]);
+    expect(
+      replaceSelection(listed, { start: 6, end: 12 + marker }, '').document,
+    ).toStrictEqual([intro, item]);
+    // Deleting the line break before Headline joins it to Alpha as Alpha's kind.
+    expect(
+      applyText(document, 'Intro\nAlphaHeadline\nEnd', {
+        selection: { start: 11, end: 12 },
+      }).document,
+    ).toStrictEqual([
+      intro,
+      { kind: 'paragraph', spans: [{ text: 'AlphaHeadline' }] },
+      end,
+    ]);
+  });
+
   it(
     'keeps long-paragraph undo history compact instead of retaining expanded character arrays',
     () => {

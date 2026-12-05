@@ -2132,7 +2132,13 @@
   "pins": {
     "pinFailed": "This Thread couldn’t be pinned",
     "unpinFailed": "This Thread couldn’t be unpinned",
-    "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again."
+    "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again.",
+    "pinFailedCount_one": "{{count}} Thread couldn’t be pinned",
+    "pinFailedCount_other": "{{count}} Threads couldn’t be pinned",
+    "unpinFailedCount_one": "{{count}} Thread couldn’t be unpinned",
+    "unpinFailedCount_other": "{{count}} Threads couldn’t be unpinned",
+    "tryAgainCount_one": "That change wasn’t saved on this device; the other Threads changed. Try again.",
+    "tryAgainCount_other": "Those changes weren’t saved on this device; the other Threads changed. Try again."
   },
   "selection": {
     "selectMessages": "Select Messages",
@@ -2142,9 +2148,11 @@
     "done": "Done",
     "count": "{{count}} Selected",
     "status": "{{selected}} of {{total}} selected",
+    "status_more": "{{selected}} of {{total}} selected · ",
     "selected_one": "{{count}} Message Selected",
     "selected_other": "{{count}} Messages Selected",
     "tapHint": "Tap a row to add or remove it",
+    "hint": "⇧-click to extend · ⌘A selects all",
     "changed_read_one": "Marked {{count}} Message as Read",
     "changed_read_other": "Marked {{count}} Messages as Read",
     "changed_unread_one": "Marked {{count}} Message as Unread",

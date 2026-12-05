@@ -63,7 +63,8 @@ type MenuEvent =
   | 'print'
   | 'sendDraft'
   | 'respond'
-  | 'organize';
+  | 'organize'
+  | 'selectAll';
 
 const PaletteContext = createContext<
   Readonly<{
@@ -368,7 +369,7 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
 // Search (Command-F), one of View's zoom items or its Next Message (J) and Previous Message (K), or
 // File's hidden Reply, Reply All and Forward, which name their `direction`: the zoom, move or
 // response kind, or Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L), which name their
-// action as `direction`.
+// action as `direction`, and Edit › Select All (Command-A) outside text.
 export function useMenuCommand(
   event: MenuEvent,
   run: (direction: string | undefined) => void,

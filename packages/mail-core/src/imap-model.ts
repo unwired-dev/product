@@ -78,6 +78,9 @@ const ImapMessageSchema = Schema.Struct({
   // Its top-level Content-Type is `multipart/mixed` (`mixedContent`), the sign the Inbox shows as an
   // attachment; absent otherwise and from rows saved before it was kept.
   attachment: Schema.optionalKey(Schema.Literal(true)),
+  // Set on the history row of a message that left its folder, moved or expunged; absent from rows
+  // saved before it was kept.
+  left: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ImapMessage = typeof ImapMessageSchema.Type;
 
@@ -549,6 +552,7 @@ export function applyFolderRead(
 export const withoutRecipients = (message: ImapMessage): ImapMessage => ({
   ...message,
   recipients: [],
+  left: true,
 });
 
 // What a read learned of the cached rows: those gone, and those whose \Draft flag changed.

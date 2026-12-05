@@ -79,6 +79,7 @@ import {
   SettingsGate,
 } from './registration-gate.tsx';
 import { native, registration } from './registration.ts';
+import { SelectionOrReader } from './selection.tsx';
 import { settingsHost, windowHost } from './settings-window-client.ts';
 import { useSettingsRequest } from './settings-window.ts';
 import { Mailboxes } from './sidebar.tsx';
@@ -797,13 +798,15 @@ function WindowContents({
                             }
                           }}>
                           <ShowOutboxContext value={showOutbox}>
-                            <MessageDetail
-                              id={selected?.id}
-                              mailbox={selected?.mailbox}
-                              folder={selected?.folder}
-                              onClose={close}
-                              onCompose={compose}
-                            />
+                            <SelectionOrReader>
+                              <MessageDetail
+                                id={selected?.id}
+                                mailbox={selected?.mailbox}
+                                folder={selected?.folder}
+                                onClose={close}
+                                onCompose={compose}
+                              />
+                            </SelectionOrReader>
                           </ShowOutboxContext>
                         </OpenMessageContext>
                       </ReaderToolbarWidthContext>

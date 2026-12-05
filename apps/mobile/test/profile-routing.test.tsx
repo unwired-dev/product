@@ -665,8 +665,8 @@ describe('profile-scoped mobile routes', () => {
       const card = {
         left: 40,
         width: 834 - 80,
-        top: insets.top + 40,
-        bottom: 32,
+        top: insets.top + 30,
+        bottom: 36,
       };
       await fireEvent(readerPane, 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 258, height: 1194 } },
@@ -680,11 +680,11 @@ describe('profile-scoped mobile routes', () => {
       await act(() => {
         keyboard('keyboardWillChangeFrame', 794, 400);
       });
-      expect(overlay()).toHaveStyle({ ...card, bottom: 432 });
+      expect(overlay()).toHaveStyle({ ...card, bottom: card.bottom + 400 });
       await act(() => {
         keyboard('keyboardWillChangeFrame', 450, 744);
       });
-      expect(overlay()).toHaveStyle({ ...card, bottom: 776 });
+      expect(overlay()).toHaveStyle({ ...card, bottom: card.bottom + 744 });
       // A regular window keeps listening, so a composer closed with its keyboard up hears its hide
       // and reopens unraised.
       const { draft: open } = route.params();
@@ -706,7 +706,7 @@ describe('profile-scoped mobile routes', () => {
       await act(() => {
         route.router.setParams({ draft: `${open}-copy` });
       });
-      expect(overlay()).toHaveStyle({ bottom: 432 });
+      expect(overlay()).toHaveStyle({ bottom: card.bottom + 400 });
       await act(() => {
         route.router.setParams({ draft: open });
       });

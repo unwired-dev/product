@@ -172,7 +172,8 @@ export const ReaderToolbarWidthContext = createContext<(width: number) => void>(
   () => undefined,
 );
 
-function ToolbarWidth({ children }: { readonly children: ReactNode }) {
+// The reader's toolbar row, as the selection pane shows it too.
+export function ReaderToolbar({ children }: { readonly children: ReactNode }) {
   const report = use(ReaderToolbarWidthContext);
   // The toolbar leaves with its message, so the input takes the whole row again.
   useLayoutEffect(
@@ -182,11 +183,13 @@ function ToolbarWidth({ children }: { readonly children: ReactNode }) {
     [report],
   );
   return (
-    <View
-      onLayout={({ nativeEvent }) => {
-        report(nativeEvent.layout.width);
-      }}>
-      {children}
+    <View style={styles.toolbar}>
+      <View
+        onLayout={({ nativeEvent }) => {
+          report(nativeEvent.layout.width);
+        }}>
+        {children}
+      </View>
     </View>
   );
 }
@@ -1154,20 +1157,18 @@ function MailboxMessage({
               }
             />
             <ZoomCommands target={commandTarget(connection, message)} />
-            <View style={styles.toolbar}>
-              <ToolbarWidth>
-                <MessageActions
-                  id={message.id}
-                  folder={folder}
-                  onClose={onClose}>
-                  <ResponseActions
-                    key={`${address}:${message.id}`}
-                    message={message}
-                    onCompose={onCompose}
-                  />
-                </MessageActions>
-              </ToolbarWidth>
-            </View>
+            <ReaderToolbar>
+              <MessageActions
+                id={message.id}
+                folder={folder}
+                onClose={onClose}>
+                <ResponseActions
+                  key={`${address}:${message.id}`}
+                  message={message}
+                  onCompose={onCompose}
+                />
+              </MessageActions>
+            </ReaderToolbar>
             <ReaderScrollView
               contentContainerStyle={styles.content}
               keepsPosition={threaded}>

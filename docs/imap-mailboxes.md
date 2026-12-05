@@ -256,6 +256,12 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   search result. Beside them the row keeps `sentAt`: the envelope's date or, where it
   names none from the years 1970 to 9999, INTERNALDATE. Any folder's row also keeps the
   `\Draft` flag, which each read of the cached folder brings up to date.
+- The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read
+  from every cached folder and every folder's history segments, by message ID. A folder whose
+  cache and history disagree about UIDVALIDITY counts only the newer. Mail of the Drafts folder
+  never counts, nor does a message whose latest saved row is flagged `\Draft`, nor one whose
+  downloaded row a read or move marked as gone (`left`). As for the latest Sent message, a
+  message no row of which was cached counts as downloaded until its folder's next expunge check.
 - The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address)
   is answered as for Gmail, from the cached Sent folder and that folder's history segments,
   asking neither the mail server nor the product backend. Messages are ordered and dated
@@ -267,8 +273,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   connection without exactly one Sent folder, or whose Sent folder is also its `\All`
   folder, answers nothing. When the cached folder and the history name different
   UIDVALIDITYs, only the rows of the higher one count. A read of the folder that finds a
-  cached row gone, or its `\Draft` flag changed, also updates the row in Sent's
-  downloaded history, as does a move or a flag change the server answers for a message
+  cached row gone, or its `\Draft` flag changed, also updates the row in the folder's
+  downloaded history, as in every folder, as does a move or a flag change the server answers for a message
   that moved or is gone. A `\Draft` flag that only the history row holds stays until
   a read finds the cached row's changed, which can only leave the message out. A missing or damaged history segment holds up none
   of these, and the lookup fails while the history names it; a locked store leaves the
@@ -378,7 +384,8 @@ failure pauses both kinds of work until the next Inbox synchronization.
   document, committed with the folder's checkpoint: its UIDVALIDITY, the UID cursor,
   the UIDNEXT the pass started from and the server's message count. An interrupted
   read or a relaunch resumes from the last committed cursor. A changed UIDVALIDITY
-  discards that folder's history and restarts only that folder.
+  discards that folder's history and restarts only that folder; a read of the cached
+  folder that finds one discards the history in the same commit.
 - When a pass reaches the oldest UID, messages that arrived since the pass started
   are read in a further pass. When the downloaded count then exceeds the server's
   message count, every segment is checked against the server, at most 500 known UIDs
@@ -770,7 +777,7 @@ presentation authorizes them, cache restoration and Never, loads ending with the
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
-is the latest. `test/imap-attachments.test.ts` lists an attachment without a server
+is the latest; `test/thread-mail.test.ts` lists the saved mail of pinned Threads. `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
 cancellation that aborts the source read and frees its load once the read ends, a new

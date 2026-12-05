@@ -128,6 +128,11 @@ it was saved before [#3227](https://github.com/unwired-dev/product/issues/3227),
 from a page of a listing begun before it, so its recipients are unknown and it is not
 listed again for them.
 
+The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read as for
+Gmail, from the saved folders and every folder's history. A Draft is mail of the Drafts folder,
+or a Sent Items row addressed to nobody, as Graph's drafts there are saved; a draft Graph lists in
+another folder counts.
+
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
 changes. Other folders' history is not read. Beside `recipients` a row keeps

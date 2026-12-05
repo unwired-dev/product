@@ -44,7 +44,9 @@ import type {
 } from './message-body.ts';
 import type { ChosenFolders } from './registration-snapshot.ts';
 import type { NativeRemoteContentCache } from './remote-content-loader.ts';
+import type { SavedMail } from './saved-mail.ts';
 import type { LatestSent } from './sent-history.ts';
+import type { ThreadMail } from './thread-mail.ts';
 
 import {
   createAttachmentDownloads,
@@ -140,7 +142,9 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
-import { latestSentIn, savedImapSent } from './sent-history.ts';
+import { answerFromSaved } from './saved-mail.ts';
+import { latestSentTo, savedImapSent } from './sent-history.ts';
+import { savedImapThreads, threadMail } from './thread-mail.ts';
 
 export { applyFolderRead, inboxFolder } from './imap-model.ts';
 export type {
@@ -1937,9 +1941,8 @@ export function createImapInbox(
         }),
       ),
     );
-  // The downloaded rows of Sent, or of a folder whose history has recipients, as `revised`: each
-  // segment that holds one, saved under a new name. A missing or damaged segment must not hold up
-  // the commit; a locked store does.
+  // The folder's downloaded rows as `revised`: each segment that holds one, saved under a new name.
+  // A missing or damaged segment must not hold up the commit; a locked store does.
   const revisedSegments = Effect.fnUntraced(function* (
     scope: Scope,
     { folder, uidValidity }: Pick<ImapMessage, 'folder' | 'uidValidity'>,
@@ -1947,12 +1950,8 @@ export function createImapInbox(
   ) {
     const names = new Map<string, string>();
     const segments: Record<string, string> = {};
-    const sent = imapOwnFolder(document?.folders ?? [], 'sent') === folder;
     const history = document?.history?.find(
-      (saved) =>
-        (sent || saved.addressed === true) &&
-        saved.folder === folder &&
-        saved.uidValidity === uidValidity,
+      (saved) => saved.folder === folder && saved.uidValidity === uidValidity,
     );
     let left = revised.size;
     for (const { name: replaced } of history?.segments ?? []) {
@@ -2037,16 +2036,27 @@ export function createImapInbox(
         synchronizedAt: started,
       },
     };
-    yield* commitRevised(
-      {
-        ...current,
-        mailboxes:
-          name === inboxFolder
-            ? [entry, ...rest]
-            : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
-      },
-      changed,
+    // A new UIDVALIDITY retires the folder's history at once, and its new history begins: an
+    // evicted cache would leave no sign that the old rows no longer name the folder's mail.
+    const history = (current.history ?? []).filter(
+      (saved) =>
+        saved.folder !== name || saved.uidValidity === read.uidValidity,
     );
+    const retired = history.length !== (current.history ?? []).length;
+    const next: ImapDocument = {
+      ...current,
+      mailboxes:
+        name === inboxFolder
+          ? [entry, ...rest]
+          : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
+      ...(retired ? { history } : {}),
+    };
+    yield* retired && changed.names.size === 0
+      ? commit(next, { segments: {}, keep: historySegmentNames(next) })
+      : commitRevised(next, changed);
+    if (retired) {
+      settled.delete(name);
+    }
     retireRestorations(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.
@@ -3038,26 +3048,32 @@ export function createImapInbox(
     );
   };
 
-  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
-  // Inbox closed or changed mailbox meanwhile, or without one Sent folder, answers nothing.
-  const latestSent = Effect.fnUntraced(function* (address: string) {
+  // Answers from this mailbox's saved mail alone what `saved` names of its document. A lookup whose
+  // Inbox closed or changed mailbox meanwhile, or that `saved` finds nothing to read in, answers
+  // nothing; one that cannot read it answers `failed`.
+  const fromSaved = Effect.fnUntraced(function* <A>(
+    saved: (document: ImapDocument) => SavedMail<ImapMessage> | undefined,
+    answer: (
+      mail: SavedMail<ImapMessage>,
+      segments: ReadonlyMap<string, readonly ImapMessage[]>,
+    ) => A,
+    lookup: string,
+  ) {
     const scope = opened;
+    const failed = { kind: 'failed' } as const;
     if (scope === undefined) {
       // The saved mail was never read.
       return state.kind === 'locked' || state.kind === 'failed'
-        ? ({ kind: 'failed' } satisfies LatestSent)
+        ? failed
         : undefined;
     }
-    const answer = yield* latestSentIn(address, {
+    const answered = yield* answerFromSaved(answer, {
       open: decoded(() => native.openCachedMailbox(), decodeCache).pipe(
         Effect.flatMap((cache) =>
           cache.document !== null && sameMailbox(cache, scope)
             ? decodeDocument(cache.document).pipe(
                 Effect.mapError(malformed),
-                Effect.map((stored) => ({
-                  cache,
-                  sent: savedImapSent(stored),
-                })),
+                Effect.map((stored) => ({ cache, saved: saved(stored) })),
               )
             : Effect.undefined,
         ),
@@ -3076,12 +3092,12 @@ export function createImapInbox(
         kind === 'invalidated' || !owns(scope)
           ? Effect.undefined
           : Effect.logError(
-              'The latest Sent message could not be looked up:',
+              `${lookup} could not be looked up:`,
               diagnostic,
-            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+            ).pipe(Effect.as(failed)),
       ),
     );
-    return owns(scope) ? answer : undefined;
+    return owns(scope) ? answered : undefined;
   });
 
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
@@ -4089,7 +4105,26 @@ export function createImapInbox(
     savedBodies,
     // The latest saved Sent message to exactly this address, without asking the server; undefined
     // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.
-    latestSentTo: (address: string) => runLogged(latestSent(address)),
+    latestSentTo: (address: string): Promise<LatestSent | undefined> =>
+      runLogged(
+        fromSaved(
+          savedImapSent,
+          latestSentTo(address),
+          'The latest Sent message',
+        ),
+      ),
+    // Every saved message of these Threads in every folder, without asking the server; undefined
+    // when the Inbox has no saved mail, or closed or changed meanwhile.
+    savedThreadMail: (
+      threads: readonly string[],
+    ): Promise<ThreadMail<ImapMessage> | undefined> =>
+      runLogged(
+        fromSaved(
+          (stored) => savedImapThreads(stored, new Set(threads)),
+          threadMail,
+          'Thread mail',
+        ),
+      ),
     readMessage,
     messageBody: (id: string, reader?: symbol) => {
       if (reader === undefined) {

@@ -330,7 +330,8 @@ content.
   rows with internal scrolling and a bottom fade.
 - Small glass controls (48pt or less) use a soft shadow: 8pt blur, 2pt down, 8%
   black in Light and 30% in Dark. Large glass (sidebar) uses 16pt blur, 4pt
-  down. Menus and sheets keep a deeper shadow so they read as floating: 8pt down
+  down. Menus and sheets (but not the iPad New Message card, under Composer)
+  keep a deeper shadow so they read as floating: 8pt down
   with 24pt blur at 16% black in Light; in Dark, 18pt down with 48pt blur at 45%,
   and 8pt down with 24pt blur at 40% under the Mac's glass menu panels, such as
   the Command Palette.
@@ -573,7 +574,10 @@ form accessories, keyboards, status bar).
   height, clamped from 420 to 720pt. On regular-width iPad a reply or forward
   docks across the reading column's lower two thirds, at most 720pt tall as the
   Portrait Compose Inline frame draws it, and a new message opens as
-  a card centred on the window, at most 874pt wide. Expand covers the app window on iPad and moves the Draft into
+  a card centred on the window, at most 874pt wide, 30pt below the status bar and
+  36pt above the screen edge or keyboard. The card is a 1.15× Mac Sheet: 18.4pt
+  corners, a 1.15pt `separator` stroke and a shadow 25.3pt down with 80.5pt blur
+  at 22% black in both appearances. Expand covers the app window on iPad and moves the Draft into
   its own New Message window on the Mac
   ([38 · #1058](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=528-66002)).
   Compact
@@ -615,6 +619,8 @@ form accessories, keyboards, status bar).
   value and recipient tokens Body 17/22 (a token is its name alone); the From
   Pop-up is 34pt of Subheadline 15/20; an Attachment Chip's name is Subheadline
   Emphasized and its size Footnote; the On device marker is Caption 1 Emphasized.
+  On regular-width iPad a recipient token is its name alone too, 23.6pt tall in
+  the list's Body 15/18 with 6.9pt corners; a compact iPad window draws iPhone's.
   A suggested subject carries the On device marker until explicit
   Use Subject acceptance makes it ordinary Draft content. A subject the person
   types is ordinary Draft content.
@@ -812,6 +818,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   in Dark than the frames' 5% and 6% overlays. The card grows by the difference;
   its inset, padding and gaps follow the frames
   ([#3281](https://github.com/unwired-dev/product/issues/3281)).
+- **Draft editor page caret:** the page's caret is WebKit's system caret, about
+  23pt tall at 17pt, where the #2071 frames draw it 22pt on iPhone and 21pt on
+  iPad. Its bottom follows the frames within 1.5pt, so its top sits up to 2.5pt
+  higher and the gap above it from the line before is that much shorter
+  ([#3540](https://github.com/unwired-dev/product/issues/3540)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
@@ -822,6 +833,16 @@ app follows under the issue named:
   waits for #810. Their **…** menu's items are defined in the approved
   [2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)
   and wait for an implementation issue.
+- **Mac bulk selection:** the approved Bulk Selection and Bulk Undo frames
+  count Threads, such as 3 Threads Selected; the Mac list shows message rows, so
+  the app counts Messages until Thread rows ship in #846. The pane's Snooze…
+  waits for #851, which brings snoozing to the Mac. The pane's hint leaves out
+  “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
+  pane, the toolbar holds only Archive and Delete, the changes every selected
+  message takes; the frame's Move, Reply and More groups act on one message.
+  The two buttons sit at the toolbar's trailing edge, where the reader toolbar
+  aligns its groups
+  ([#3527](https://github.com/unwired-dev/product/issues/3527)).
 - **Compact iPad composer:** the frames draw the sheet a compact iPad window
   opens (#2645), not a window changing width under an open composer. The app
   keeps the composer where it opened, as

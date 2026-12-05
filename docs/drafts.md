@@ -61,8 +61,8 @@ transport and known native exit gaps.
   Over, a narrow Split View or a narrow window), and a bottom-anchored overlay
   over the reader in a Mac window, docked across the reader's full width at its bottom edge, at
   70% of the window's height (420 to 720pt). On regular-width iPad a new message opens as a card
-  centred on the window (at most 874pt wide, 40pt below the status bar and 32pt above the bottom
-  edge) with Close, its title, From, **Expand** and **Send** in its header; a reply or
+  centred on the window (at most 874pt wide, 30pt below the status bar and 36pt above the bottom
+  edge or docked keyboard) with Close, its title, From, **Expand** and **Send** in its header; a reply or
   forward docks across the reading column's lower two thirds (at most 720pt), titled **Reply**,
   **Reply All** or **Forward**, with Expand and Discard in its header and From and
   **Send** beneath its fields. A docked iPad software keyboard raises either above
@@ -173,11 +173,12 @@ transport and known native exit gaps.
   field is left, it says instead that the text is not a complete address, and a
   Draft with no recipient says **Add a recipient to send.** under To; Send stays
   unavailable until then, and VoiceOver reads the reason with Send ([#2350](https://github.com/unwired-dev/product/issues/2350),
-  [#2396](https://github.com/unwired-dev/product/issues/2396)). A docked iPad reply says it on one line above its From and Send
+  [#2396](https://github.com/unwired-dev/product/issues/2396)). A docked iPad reply says it on one line above its Send
   instead. On iPhone and iPad, a sending mailbox that needs sign-in again shows
   the Authorization Needed banner under From with **Sign In…** (at the
-  accessibility text sizes it scrolls with the Draft, except under a docked
-  reply's From and Send), and the other
+  accessibility text sizes it scrolls with the Draft, and a docked reply's From
+  leaves Send for a row of its own beneath the header, as the iPad card's does
+  ([#2882](https://github.com/unwired-dev/product/issues/2882))), and the other
   reasons the Outbox finds before Send show among the composer's notices. An address
   already in To, Cc or Bcc is not added again and shows **Already added**. Once Cc
   or Bcc is shown or holds a recipient or text, both stay shown for that Draft.
@@ -246,7 +247,9 @@ transport and known native exit gaps.
   three backticks, at the start of a paragraph applies that block kind and removes
   the marker; one **Undo** restores the literal marker. Return continues a list,
   quote or code block, and deleting into a list marker turns the item into a
-  paragraph. List markers are shown, never stored. Lists nest three levels deep:
+  paragraph. Deleting or replacing whole lines up to the start of a block keeps
+  that block's kind, alignment and level ([#2869](https://github.com/unwired-dev/product/issues/2869)).
+  List markers are shown, never stored. Lists nest three levels deep:
   **Outdent** and **Indent** follow the list buttons, in the Format panel on
   iPhone and on the format bar on iPad and Mac, and a hardware keyboard's Tab
   and Shift-Tab do the same whenever the selection holds a list item, also in a
@@ -356,7 +359,8 @@ The Mac Draft editor page opens the same menu
 Each block can also be centered, right-aligned or justified; a block without an
 alignment is start-aligned, and a Draft holding any other alignment is not saved
 or synchronized. A line break keeps the alignment of the block it splits, joining
-two blocks keeps the first block's, and typing, formatting, block kinds, inline
+two blocks keeps the first block's, removing whole lines before a block keeps
+that block's, and typing, formatting, block kinds, inline
 images, replacements and Undo keep it. Sent mail aligns headings, paragraphs, list
 items and quotes; code lines share one `<pre>` and are sent without their alignment.
 Every composer shows a Draft's alignment. No composer sets one, and no Draft
