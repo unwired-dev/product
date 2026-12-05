@@ -137,15 +137,18 @@ function SelectButton({
 type Selecting = Readonly<{
   scope: string;
   chosen: ReadonlySet<string>;
-  // The row last clicked, by its place in the list, which Shift-click extends from.
-  last?: number | undefined;
+  // The row last clicked, which Shift-click extends from.
+  last?: string | undefined;
 }>;
 
-// Selecting messages in the list (#3527): `rows` are the listed rows' messages in list order, a
-// message listed twice once per row. Another view, mailbox or search, named by `scope`, ends
-// selecting, and a message that leaves the list is no longer selected.
-function useListSelection(rows: readonly string[], scope: string) {
-  const keys = [...new Set(rows)];
+// A listed row: its own ID, and the key of the message it lists.
+type Row = Readonly<{ row: string; key: string }>;
+
+// Selecting messages in the list (#3527): `rows` in list order, a message listed twice once per
+// row. Another view, mailbox or search, named by `scope`, ends selecting, and a message that leaves
+// the list is no longer selected.
+function useListSelection(rows: readonly Row[], scope: string) {
+  const keys = [...new Set(rows.map(({ key }) => key))];
   const [state, setState] = useState<Selecting>();
   if (state !== undefined && state.scope !== scope) {
     setState(undefined);
@@ -164,27 +167,39 @@ function useListSelection(rows: readonly string[], scope: string) {
       setState({ scope, chosen: new Set(keys) });
     },
     // A click selects or deselects its row; Shift-click selects every row from the last clicked.
-    toggle: (at: number, extend: boolean) => {
-      const key = rows[at];
-      if (key === undefined) {
-        return;
-      }
+    toggle: (row: string, extend: boolean) => {
       setState((current) => {
         const chosen = new Set(current?.chosen);
-        const from = current?.last;
-        if (extend && from !== undefined && from < rows.length) {
-          for (const each of rows.slice(
+        const at = rows.findIndex((each) => each.row === row);
+        const from = rows.findIndex((each) => each.row === current?.last);
+        if (extend && from !== -1 && at !== -1) {
+          for (const { key } of rows.slice(
             Math.min(from, at),
             Math.max(from, at) + 1,
           )) {
-            chosen.add(each);
+            chosen.add(key);
           }
-        } else if (!chosen.delete(key)) {
-          chosen.add(key);
+        } else {
+          const key = rows[at]?.key;
+          if (key !== undefined && !chosen.delete(key)) {
+            chosen.add(key);
+          }
         }
-        return { scope, chosen, last: at };
+        return { scope, chosen, last: row };
       });
     },
+    // Keeps `kept` selected, or ends selecting when it is empty, while the selection is `from`.
+    narrow: (from: ReadonlySet<string>, kept: readonly string[]) => {
+      setState((current) => {
+        if (current?.chosen !== from) {
+          return current;
+        }
+        return kept.length === 0
+          ? undefined
+          : { ...current, chosen: new Set(kept) };
+      });
+    },
+    state,
   };
 }
 
@@ -392,6 +407,9 @@ export type Selectable = Readonly<{
 }>;
 
 const keyOf = (mailbox: string, message: string) => `${mailbox}\n${message}`;
+// A listed row: the message's saved listing, or its result from the mail server when `server`.
+const listingOf = (mailbox: string, message: string, server: boolean) =>
+  `${keyOf(mailbox, message)}${server ? '\nserver' : ''}`;
 const noConnections: ReadonlySet<string> = new Set();
 
 // Selecting the Inbox's listed messages (#3527), in list order, within `scope`: the pane shown in the
@@ -429,7 +447,10 @@ export function useInboxSelection({
     }
   }
   const selection = useListSelection(
-    listed.map(({ mailbox, message }) => keyOf(mailbox.id, message.id)),
+    listed.map(({ mailbox, message, server }) => ({
+      row: listingOf(mailbox.id, message.id, server),
+      key: keyOf(mailbox.id, message.id),
+    })),
     scope,
   );
   const [made, setMade] =
@@ -488,17 +509,22 @@ export function useInboxSelection({
   const allPinned = chosen.every(({ mailbox, message }) =>
     pinned(mailbox.id, message),
   );
-  // Like a change, Pin and Unpin end selecting, once storage keeps them.
+  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
+  // whose Threads it refused stay selected, unless the selection changed meanwhile.
   const pin = async () => {
-    const kept = await pinMessages(
+    const from = selection.state?.chosen;
+    const refused = await pinMessages(
       chosen.map(({ mailbox, message }) => ({
         connection: mailbox.id,
         message,
       })),
       allPinned,
     );
-    if (kept) {
-      selection.end();
+    if (from !== undefined) {
+      selection.narrow(
+        from,
+        refused.map(({ connection, message }) => keyOf(connection, message.id)),
+      );
     }
   };
   const checked = new Set(selection.chosen);
@@ -527,20 +553,11 @@ export function useInboxSelection({
     // Whether a row shows a checked circle, while selecting.
     checked: (mailbox: string, message: string) =>
       selection.selecting ? checked.has(keyOf(mailbox, message)) : undefined,
-    // A row: the message's saved listing, or its result from the mail server when `server`.
     toggle: (
       row: Readonly<{ mailbox: string; message: string; server: boolean }>,
       extend: boolean,
     ) => {
-      selection.toggle(
-        listed.findIndex(
-          (item) =>
-            item.mailbox.id === row.mailbox &&
-            item.message.id === row.message &&
-            item.server === row.server,
-        ),
-        extend,
-      );
+      selection.toggle(listingOf(row.mailbox, row.message, row.server), extend);
     },
     // Select, and Edit › Select All (Command-A), start selecting in place of reading.
     start: (all: boolean) => {

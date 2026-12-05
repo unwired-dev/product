@@ -1032,14 +1032,14 @@ const countedCopy = (t: Translate, notice: Moved) => {
     : undefined;
 };
 
-// Whether a status speaks `notice` now: once, however many windows show it. A selection's toast
-// speaks the change it reports; a failure it hides waits until its connection shows it.
+// Whether a status speaks `notice` now: once, however many windows show it. While a selection's
+// toast reports a connection's part, the part waits until its connection shows it.
 const speaks = (notice: Moved, reported: boolean) => {
-  if (announced.has(notice) || (reported && notice.kind !== 'done')) {
+  if (reported || announced.has(notice)) {
     return false;
   }
   announced.add(notice);
-  return !reported;
+  return true;
 };
 
 // The latest move, for the toast, with its Undo when it has one. An IMAP move's Undo is also

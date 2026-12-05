@@ -826,7 +826,10 @@ app follows under the issue named:
   count Threads, such as 3 Threads Selected; the Mac list shows message rows, so
   the app counts Messages until Thread rows ship in #846. The pane's Snooze…
   waits for #851, which brings snoozing to the Mac. The pane's hint leaves out
-  “Every action can be undone”, since Pin and Unpin offer no Undo
+  “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
+  pane, the toolbar holds only Archive and Delete, the changes every selected
+  message takes; the frame's Commands, Move, Reply and More groups act on one
+  message
   ([#3527](https://github.com/unwired-dev/product/issues/3527)).
 - **Compact iPad composer:** the frames draw the sheet a compact iPad window
   opens (#2645), not a window changing width under an open composer. The app
