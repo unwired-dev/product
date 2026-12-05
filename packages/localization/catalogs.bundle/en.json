@@ -132,7 +132,10 @@
     "zoomAll": "Use {{value}}% for All Messages",
     "print": "Print…",
     "printFailed": "This message couldn’t be printed",
-    "printFailedDetail": "The print panel didn’t open. Try again."
+    "printFailedDetail": "The print panel didn’t open. Try again.",
+    "exportPDF": "Export as PDF…",
+    "exportPDFFailed": "This message couldn’t be exported",
+    "exportPDFFailedDetail": "The PDF wasn’t saved. Try again."
   },
   "markRead": {
     "profile": "Mark as Read for {{name}}",

@@ -521,6 +521,13 @@ both panels, whose preview shows the reader's header above the body, are kept as
 attachments. The journey does not print. It sets Light; `testMessagePrintDark` runs it
 in Dark.
 
+`testMessageExportPDF` uses the same build and sign-in
+([#3530](https://github.com/unwired-dev/product/issues/3530)). In formatted Gmail update
+002, **More › Export as PDF…** opens the system save panel as a sheet on the Inbox window,
+named after the subject. The journey goes to a folder of the runner's own and saves; the
+PDF there must hold the subject. The More menu, the save panel and the PDF's first page are
+kept as attachments. It sets Light; `testMessageExportPDFDark` runs it in Dark.
+
 `testThreadReader` needs a `registration-thread` build
 ([#3322](https://github.com/unwired-dev/product/issues/3322)). It connects the
 synthetic Google mailbox and sizes the window to the frames' 1280×800. Opening

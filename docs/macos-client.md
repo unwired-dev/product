@@ -614,8 +614,15 @@ address and the full date, then the body as the reader shows it: formatted mail 
 sanitized document, with only the remote images the reader has already loaded, and plain text as
 text. An offscreen WebKit view lays the page out with no page JavaScript, no stored data and
 no navigation; the page's own policy loads nothing, and the print settings add no header or
-footer. A page that cannot be laid out is explained in a sheet. Printing other messages of a
-Thread, Export as PDF and Share are later slices of
+footer. A page that cannot be laid out is explained in a sheet.
+
+**More › Export as PDF…**, after Print… in the same group, saves that page as a PDF
+([#3530](https://github.com/unwired-dev/product/issues/3530)). It is dimmed exactly when
+More's Print… is. The system save panel opens as a sheet on the window, named after the
+subject; **Save** lays the page out as Print… does and writes it there, paginated for the
+person's paper, and **Cancel** writes nothing. While either panel is open, neither item
+starts another. A PDF that cannot be written is explained in a sheet. Printing other messages
+of a Thread and Share are later slices of
 [#854](https://github.com/unwired-dev/product/issues/854).
 
 ## Settings
