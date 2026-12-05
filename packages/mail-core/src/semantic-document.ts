@@ -242,23 +242,8 @@ export const withText = (
     return text;
   }
   const { prefix, suffix } = sharedEnds(before, text);
-  // The last replaced block. A replacement ending at the start of a later block's text leaves that
-  // block, and the tables before it, after the edit, unless it joins that block to the kept start
-  // of the first one in one line.
-  let last = before.length;
-  if (replaced) {
-    // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
-    const end = locate(before, replaced.end);
-    // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
-    const start = locate(before, replaced.start);
-    const lines = text.length - before.length + end.line - start.line + 1;
-    last =
-      end.line > start.line &&
-      end.column <= end.marker &&
-      (lines > 1 || start.column <= start.marker)
-        ? end.line - 1
-        : end.line;
-  }
+  // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
+  const last = replaced ? lastReplaced(before, text, replaced) : before.length;
   // Where the block after the replaced ones now is: a table among them goes no further.
   const next = last + 1 + text.length - before.length;
   // Where each table goes: before the text block at that index, or at the end.
@@ -270,11 +255,12 @@ export const withText = (
       // Otherwise a table after the edit keeps its place from the end, and one among the
       // replaced blocks follows the edit.
       const moved = blocks + text.length - before.length;
-      let at = Math.max(moved, text.length - suffix);
-      if (blocks <= prefix || text.length === before.length) {
+      let at = Math.min(Math.max(moved, text.length - suffix), next);
+      if (blocks > last) {
+        at = moved;
+      } else if (blocks <= prefix || text.length === before.length) {
         at = blocks;
       }
-      at = blocks > last ? moved : Math.min(at, next);
       tables.set(at, [...(tables.get(at) ?? []), part]);
     } else {
       blocks += 1;
@@ -522,6 +508,24 @@ const locate = (lines: readonly Block[], offset: number) => {
     start = end + 1;
   }
   return { line: 0, column: 0, marker: 0 };
+};
+
+// The last block of `before` that the edit to `after` replacing `replaced` rebuilt. A replacement
+// ending at the start of a later block's text leaves that block, and the tables before it, after
+// the edit, unless it joins that block to the kept start of the first one in one line.
+const lastReplaced = (
+  before: SemanticDocument,
+  after: SemanticDocument,
+  replaced: Selection,
+) => {
+  const start = locate(before, replaced.start);
+  const end = locate(before, replaced.end);
+  const lines = after.length - before.length + end.line - start.line + 1;
+  return end.line > start.line &&
+    end.column <= end.marker &&
+    (lines > 1 || start.column <= start.marker)
+    ? end.line - 1
+    : end.line;
 };
 
 const offsetOf = (lines: readonly Block[], line: number, column: number) => {
