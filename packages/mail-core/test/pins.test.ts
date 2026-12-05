@@ -402,28 +402,30 @@ describe('synchronized Pins', () => {
     },
   );
 
-  it('keeps an Unpin made at the same instant as a Pin on every device', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.store.pin('gmail', 'thread-1');
-    await mac.store.synchronize();
-    await phone.store.synchronize();
-    // The phone's clock is behind: its Pin of the same Thread lands on the Mac's Unpin.
-    vi.setSystemTime(november8 + 1);
-    await mac.store.unpin('gmail', 'thread-1');
-    await phone.store.unpin('gmail', 'thread-1');
-    vi.setSystemTime(november8);
-    await phone.store.pin('gmail', 'thread-1');
-    await expect(phone.store.pins(['gmail'])).resolves.toStrictEqual([
-      { connection: 'gmail', thread: 'thread-1', pinnedAt: november8 + 2 },
-    ]);
-    await mac.store.synchronize();
-    await phone.store.synchronize();
-    await mac.store.synchronize();
-    await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual([
-      { connection: 'gmail', thread: 'thread-1', pinnedAt: november8 + 2 },
-    ]);
-  });
+  it.each([
+    ['the Mac', ['mac', 'phone', 'mac']],
+    ['the phone', ['phone', 'mac', 'phone']],
+  ] as const)(
+    'keeps an Unpin made at the same instant as a Pin on every device when %s synchronizes first',
+    async (_first, order) => {
+      expect.hasAssertions();
+      const { mac, phone } = devices();
+      await mac.store.pin('gmail', 'thread-1');
+      await mac.store.synchronize();
+      await phone.store.synchronize();
+      vi.setSystemTime(november8 + 3);
+      await mac.store.unpin('gmail', 'thread-1');
+      vi.setSystemTime(november8 + 5);
+      await mac.store.pin('gmail', 'thread-1');
+      await phone.store.unpin('gmail', 'thread-1');
+      const named = { mac, phone };
+      for (const device of order) {
+        await named[device].store.synchronize();
+      }
+      await expect(mac.store.pins(['gmail'])).resolves.toStrictEqual([]);
+      await expect(phone.store.pins(['gmail'])).resolves.toStrictEqual([]);
+    },
+  );
 
   it('carries an IMAP Pin that followed its message to another UID, with its date', async () => {
     expect.hasAssertions();
