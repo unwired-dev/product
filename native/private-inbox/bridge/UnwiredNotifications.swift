@@ -49,14 +49,18 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   ) async -> UNNotificationPresentationOptions {
     // An Outbox notification posted as the application became active stays silent: its toast tells.
     // One arriving while it is only inactive, such as under Control Center, shows.
-    #if os(iOS)
-      if notification.request.identifier.hasPrefix("outbox-notice."),
-        await MainActor.run(body: { UIApplication.shared.applicationState == .active })
-      {
-        Self.logger.info("Outbox notification silenced while the application is active")
-        return []
-      }
-    #endif
+    if notification.request.identifier.hasPrefix("outbox-notice."),
+      await MainActor.run(body: {
+        #if os(iOS)
+          return UIApplication.shared.applicationState == .active
+        #else
+          return NSApp.isActive
+        #endif
+      })
+    {
+      Self.logger.info("Outbox notification silenced while the application is active")
+      return []
+    }
     Self.logger.info("Notification presented while the application is in use")
     return [.banner, .list, .sound]
   }
@@ -69,20 +73,26 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
     let info = response.notification.request.content.userInfo
     // A Send Reminder's tap opens its Draft through JavaScript. On the Mac it also brings an Inbox
     // window forward, or opens one after a launch that started without a window.
-    // An Outbox notification's tap opens its Mail Profile's Outbox through JavaScript.
+    // An Outbox notification's tap opens its Mail Profile's Outbox through JavaScript. On the Mac it
+    // reaches an Inbox window, brought forward or opened, as a tapped message does.
     if response.notification.request.identifier.hasPrefix("outbox-notice.") {
       guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
         let account = info["account"] as? String, !account.isEmpty,
         let profile = info["profile"] as? String, !profile.isEmpty
       else { return }
-      await NotificationActions.shared.perform(
-        ["action": "open-outbox", "account": account, "profile": profile])
+      let tap = ["action": "open-outbox", "account": account, "profile": profile]
+      #if os(macOS)
+        await NotificationTaps.shared.receive(tap)
+      #else
+        await NotificationActions.shared.perform(tap)
+      #endif
       return
     }
     if response.notification.request.identifier.hasPrefix("send-reminder.") {
       guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
       #if os(macOS)
-        await NotificationTaps.shared.show()
+        // The Inbox comes forward before the Draft opens over it.
+        await NotificationTaps.shared.showUnhidden()
       #endif
       guard let account = info["account"] as? String, !account.isEmpty,
         let draft = info["draft"] as? String, !draft.isEmpty
@@ -222,6 +232,36 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   private var readers: [String: (id: String, continuation: CheckedContinuation<[String: String]?, Never>)] = [:]
 
   #if os(macOS)
+    private var unhiding: [@MainActor () -> Void] = []
+
+    private init() {
+      NotificationCenter.default.addObserver(
+        forName: NSApplication.didUnhideNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated {
+          let waiting = NotificationTaps.shared.unhiding
+          NotificationTaps.shared.unhiding = []
+          waiting.forEach { $0() }
+        }
+      }
+    }
+
+    // A hidden application's windows return only once it has unhidden, so `then` waits for that.
+    func whenUnhidden(_ then: @escaping @MainActor () -> Void) {
+      guard NSApp.isHidden else { return then() }
+      unhiding.append(then)
+      NSApp.unhideWithoutActivation()
+    }
+
+    func showUnhidden() async {
+      await withCheckedContinuation { shown in
+        whenUnhidden {
+          self.show()
+          shown.resume()
+        }
+      }
+    }
+
     // Brings the key window's reader, or another one, forward, or opens an Inbox window when none is
     // open; resolves the reading window.
     @discardableResult func show() -> String? {
@@ -230,14 +270,19 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
         readers.removeValue(forKey: window)?.continuation.resume(returning: nil)
       }
       let key = NSApp.keyWindow?.identifier?.rawValue
-      let window = readers.keys.first { "inbox-window-\($0)" == key } ?? readers.keys.sorted().first
+      let sorted = readers.keys.sorted()
+      let window = readers.keys.first { "inbox-window-\($0)" == key }
+        ?? sorted.first { Self.window($0)?.isVisible == true } ?? sorted.first
       NSApp.activate()
-      if let window {
-        Self.window(window)?.makeKeyAndOrderFront(nil)
-      } else if !NSApp.windows.contains(where: {
-        $0.isVisible && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true
-      }) {
-        // An open window that has not started reading yet reads the queued notification.
+      // With no reader waiting, an open Inbox comes forward now; the window that reads the queued
+      // notification comes forward when it does.
+      if let open = window.flatMap(Self.window)
+        ?? NSApp.windows.first(where: {
+          Self.isOpen($0) && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true
+        })
+      {
+        Self.front(open)
+      } else {
         NSApp.sendAction(Selector(("newWindow:")), to: nil, from: nil)
       }
       return window
@@ -246,6 +291,7 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
 
   func receive(_ tap: [String: String]) {
     #if os(macOS)
+      guard !NSApp.isHidden else { return whenUnhidden { self.receive(tap) } }
       let window = show()
     #else
       let window = readers.keys.first
@@ -261,7 +307,12 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   // window's earlier reader, which reads null.
   func next(_ window: String, reader: String) async -> [String: String]? {
     readers.removeValue(forKey: window)?.continuation.resume(returning: nil)
-    if !queued.isEmpty { return queued.removeFirst() }
+    if !queued.isEmpty {
+      #if os(macOS)
+        if let open = Self.window(window) { Self.front(open) }
+      #endif
+      return queued.removeFirst()
+    }
     return await withCheckedContinuation { readers[window] = (reader, $0) }
   }
 
@@ -273,7 +324,16 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
 
   #if os(macOS)
     private static func window(_ id: String) -> NSWindow? {
-      NSApp.windows.first { $0.identifier?.rawValue == "inbox-window-\(id)" && $0.isVisible }
+      NSApp.windows.first { $0.identifier?.rawValue == "inbox-window-\(id)" && isOpen($0) }
+    }
+
+    private static func front(_ window: NSWindow) {
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      window.makeKeyAndOrderFront(nil)
+    }
+
+    private static func isOpen(_ window: NSWindow) -> Bool {
+      window.isVisible || window.isMiniaturized
     }
   #endif
 }

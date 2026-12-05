@@ -1,6 +1,10 @@
 import { ok } from 'node:assert/strict';
 
 import type {
+  Outbox,
+  OutboxSnapshotEntry,
+} from '@private-email/mail-core/outbox';
+import type {
   MailboxConnection,
   Registration,
 } from '@private-email/mail-core/registration';
@@ -29,6 +33,7 @@ import {
   profilesOf,
 } from '@private-email/mail-core/registration';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { emptyDocument } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
   createSyntheticGmail,
@@ -5302,6 +5307,103 @@ describe('mac windows of different Mail Profiles', () => {
     } finally {
       prompt.mockRestore();
       read.mockRestore();
+      replaced.restore();
+    }
+  });
+
+  it('shows a clicked Outbox notification’s Profile Outbox in the window it reaches (#3550)', async () => {
+    expect.hasAssertions();
+    const { vault, work } = await createTwoProfileRegistration();
+    const store = createRegistration(vault);
+    await store.restore();
+    const owner = signedInAccount(store);
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      outbox: Outbox;
+    }>('../src/registration.ts');
+    const replaced = jest.replaceProperty(
+      registrationModule,
+      'registration',
+      store,
+    );
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    showMailboxes(singleMailbox(inbox, alex));
+    // A refused send in each Profile, so each lists its Outbox.
+    const refused = mailboxesOf(store.getSnapshot().snapshot).map(
+      ({ id: connection }): OutboxSnapshotEntry => ({
+        id: `refused-${connection}`,
+        draft: {
+          id: `refused-${connection}`,
+          connection,
+          from: 'alex@example.invalid',
+          to: [{ address: 'sam@example.invalid' }],
+          cc: [],
+          bcc: [],
+          subject: 'Refused',
+          body: emptyDocument,
+          updatedAt: 0,
+        },
+        message: { segments: [], size: 0 },
+        sendAt: 0,
+        state: 'failed',
+        problem: 'refused',
+        check: 'idle',
+      }),
+    );
+    const outbox = jest.replaceProperty(registrationModule, 'outbox', {
+      ...registrationModule.outbox,
+      getSnapshot: () => refused,
+      subscribe: () => () => undefined,
+    });
+    // Native code hands each clicked notification to the window reading it.
+    const taps: Array<(tap: unknown) => void> = [];
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      nextOpenedNotification: () =>
+        // oxlint-disable-next-line promise/avoid-new -- A tap arrives when the test clicks.
+        new Promise((resolve) => {
+          taps.push(resolve);
+        }),
+      stopOpenedNotifications: () => Promise.resolve(null),
+      restoreOpenedNotification: () => Promise.resolve(null),
+    });
+    const click = async (profile: string) => {
+      await waitFor(() => {
+        expect(taps).toHaveLength(1);
+      });
+      await act(async () => {
+        taps.shift()?.({ account: owner, action: 'open-outbox', profile });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const app = await render(<RegisteredWindow windowId="tapped" />);
+      await expect(
+        app.findByLabelText('Profile, Primary Profile'),
+      ).resolves.toBeVisible();
+      expect(app.queryByRole('header', { name: 'Outbox' })).toBeNull();
+
+      // The window's own Profile shows its Outbox in place.
+      await click(defaultProfile);
+      await expect(
+        app.findByRole('header', { name: 'Outbox' }),
+      ).resolves.toBeVisible();
+
+      // Another Profile's notification switches the window to that Profile's Outbox.
+      await click(work);
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      expect(app.getByRole('header', { name: 'Outbox' })).toBeVisible();
+    } finally {
+      for (const name of [
+        'nextOpenedNotification',
+        'stopOpenedNotifications',
+        'restoreOpenedNotification',
+      ]) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
+      outbox.restore();
       replaced.restore();
     }
   });
