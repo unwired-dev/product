@@ -1567,9 +1567,7 @@ and Return submits it. On iPad each audit permits the Mailboxes sidebar's
 SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
 grows with the text size: after the Mailboxes audit the journey relaunches at the largest
 accessibility size, checks that the button is more than two and a half times as tall and still
-in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). Its Mailboxes
-audit permits the unlabeled message-list-row view that some runs report
-([#2843](https://github.com/unwired-dev/product/issues/2843)). The expanded
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
 ([#3484](https://github.com/unwired-dev/product/issues/3484)), whose
@@ -1622,7 +1620,10 @@ These gaps belong to [#849](https://github.com/unwired-dev/product/issues/849).
 
 It runs XCTest's accessibility audit on the Inbox, Mailboxes, Command Palette,
 Settings, reader, composer and Link Editor, and prints each issue as an `ACCESSIBILITY` JSON
-line in the test log, with a screenshot of each audited screen.
+line in the test log, with a screenshot of each audited screen. An audit that includes the
+description audit runs it first, on its own, then the other types: run with every type, it
+reported views it could not locate on iPad Mailboxes in each of ten runs, and alone in none of ten
+([#2843](https://github.com/unwired-dev/product/issues/2843)).
 The audit handler permits these known findings:
 
 - the software keyboard's suggestion cells;

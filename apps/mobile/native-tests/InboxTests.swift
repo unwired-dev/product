@@ -4615,7 +4615,7 @@ final class InboxTests: XCTestCase {
     shot.lifetime = .keepAlways
     add(shot)
     var unlocatedText = 0
-    try app.performAccessibilityAudit(for: types) { issue in
+    func handle(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
       var gap = self.knownAccessibilityGap(issue, on: screen)
       if gap == nil && issue.auditType == .elementDetection && issue.element == nil
         && issue.compactDescription == "Potentially inaccessible text"
@@ -4633,6 +4633,12 @@ final class InboxTests: XCTestCase {
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
+    }
+    // A requested description audit runs first, on its own: run with every type, it reported views
+    // it could not locate on iPad Mailboxes in each of ten runs, and alone in none of ten (#2843).
+    let description = types.intersection(.sufficientElementDescription)
+    for pass in [description, types.subtracting(description)] where !pass.isEmpty {
+      try app.performAccessibilityAudit(for: pass, handle)
     }
   }
 
@@ -4668,13 +4674,6 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
       return "Mailboxes Edit button, which grows with the text size (#2769)"
-    // Some iPad runs report an unlabeled view the size of a message list row, 77.5pt tall, beside
-    // the Mailboxes sidebar (#2843).
-    case .sufficientElementDescription
-    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
-      && issue.element?.elementType == .other && label.isEmpty
-      && abs((issue.element?.frame.height ?? 0) - 77.5) < 1:
-      return "unlabeled list row view (#2843)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
