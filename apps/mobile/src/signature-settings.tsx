@@ -94,15 +94,21 @@ function SignatureEditor({
   const documentNow = useRef(document);
   const selectionNow = useRef(selection);
   const focused = useRef(false);
+  // Saves this editor has made that have not finished.
+  const saving = useRef(0);
   const show = (next: SemanticDocument) => {
     documentNow.current = next;
     setDocument(next);
   };
   // A signature another device stores shows here while it is not being edited, as restore()
-  // below does.
+  // below does. An earlier save finishing does not replace text a later save still holds.
   useEffect(() => {
     const next = signature ?? emptyDocument;
-    if (!focused.current && stored(next) !== stored(documentNow.current)) {
+    if (
+      !focused.current &&
+      saving.current === 0 &&
+      stored(next) !== stored(documentNow.current)
+    ) {
       documentNow.current = next;
       setDocument(next);
       showLinkEditor(false);
@@ -140,7 +146,9 @@ function SignatureEditor({
     if (ownerOf() !== owner.current) {
       return;
     }
+    saving.current += 1;
     await store.chooseSignature(id, chosen);
+    saving.current -= 1;
     // A refused save, or one that stored nothing, as when authentication is cancelled. Text typed
     // since the save stays, and leaving stores it.
     if (

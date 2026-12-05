@@ -4953,6 +4953,32 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'Pat' });
     });
+
+    // An earlier save finishing leaves the text a later save still holds in the editor.
+    const earlier = hold();
+    await enter('Pat Example');
+    const later = Promise.withResolvers<undefined>();
+    const choose = store.chooseSignature.bind(store);
+    jest
+      .spyOn(store, 'chooseSignature')
+      .mockImplementationOnce(async (...save) => {
+        await later.promise;
+        return choose(...save);
+      });
+    await enter('Pat Example Ltd');
+    await act(async () => {
+      earlier.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example' });
+    });
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await act(async () => {
+      later.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd' });
+    });
   });
 
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {
