@@ -3992,7 +3992,7 @@ function bodySuggestions(
 // The Body Recipient Shortcut in an editor's body. Typing @ at a paragraph start or after
 // whitespace opens Recipient Suggestions under it; a space, a caret move, leaving the body or a choice closes
 // them, keeping the typed text.
-function useBodyRecipients(
+export function useBodyRecipients(
   draft: Draft,
   selection: Selection,
   {
@@ -4404,7 +4404,6 @@ function BodyRecipientMenu({
   readonly shown: ReturnType<typeof useBodyRecipients>['shown'];
   readonly onAccept: (recipient: Recipient) => void;
 }) {
-  const { size } = use(ComposerLayoutContext);
   if (shown === undefined) {
     return null;
   }
@@ -4413,35 +4412,67 @@ function BodyRecipientMenu({
       start={shown.sections.query.start}
       end={shown.sections.query.end}
       {...anchor}>
-      {({ origin, maxHeight, onContentHeight, indent, width }) => (
-        <SuggestionMenu
-          {...shown}
+      {(place) => (
+        <BodyRecipientPanel
+          shown={shown}
           onAccept={onAccept}
-          origin={origin}
-          monograms={size === 'compact'}
-          style={[
-            layoutStyles[size].bodySuggestions,
-            // On iPad under the @, kept inside the editor near its trailing edge.
-            size === 'regular' && {
-              marginLeft:
-                padFieldInset +
-                Math.max(
-                  0,
-                  Math.min(
-                    indent,
-                    (width ?? 0) - 2 * padFieldInset - padBodyMenuWidth,
-                  ),
-                ),
-            },
-          ]}
-          scroll={{
-            query: shown.sections.query.text,
-            maxHeight,
-            onContentHeight,
-          }}
+          textInset={padInset}
+          {...place}
         />
       )}
     </BodyMenuAnchor>
+  );
+}
+
+// The body's Recipient Suggestions, growing from `origin`. On iPad they start under the @ `indent`
+// from the start of the text, which starts `textInset` into a line `width` wide, and stay inside
+// that line with the same margin at both edges.
+export function BodyRecipientPanel({
+  shown,
+  onAccept,
+  origin,
+  maxHeight,
+  onContentHeight,
+  indent,
+  textInset,
+  width,
+}: {
+  readonly shown: NonNullable<ReturnType<typeof useBodyRecipients>['shown']>;
+  readonly onAccept: (recipient: Recipient) => void;
+  readonly origin: string;
+  readonly maxHeight: number | undefined;
+  readonly onContentHeight: (height: number) => void;
+  readonly indent: number;
+  readonly textInset: number;
+  readonly width: number | undefined;
+}) {
+  const { size } = use(ComposerLayoutContext);
+  // The menu's rows line up with the text, so its edge sits this far before the text's.
+  const margin = textInset - (padInset - padFieldInset);
+  return (
+    <SuggestionMenu
+      {...shown}
+      onAccept={onAccept}
+      origin={origin}
+      monograms={size === 'compact'}
+      style={[
+        layoutStyles[size].bodySuggestions,
+        // On iPad under the @, kept inside the editor near its trailing edge.
+        size === 'regular' && {
+          marginLeft:
+            margin +
+            Math.max(
+              0,
+              Math.min(indent, (width ?? 0) - 2 * margin - padBodyMenuWidth),
+            ),
+        },
+      ]}
+      scroll={{
+        query: shown.sections.query.text,
+        maxHeight,
+        onContentHeight,
+      }}
+    />
   );
 }
 

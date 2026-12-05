@@ -112,10 +112,13 @@ export function simulatedPage(
       marks?: readonly string[];
       kind?: string;
       indents?: Readonly<{ outdent: boolean; indent: boolean }>;
-      // The caret's line, which the page reports while it starts with a slash.
+      // The caret's line, which the page reports while it starts with a slash, or the line of the
+      // @ the text before the caret ends in a query of.
       caret?: Readonly<{ top: number; bottom: number; left: number }>;
       // An Undo or Redo made the edit, or the host's replacement from this revision did.
       restored?: true;
+      // With an Undo or Redo, the revisions the host's replacements in effect were computed from.
+      replacements?: readonly number[];
       replaced?: number;
     }>,
   ) => {
