@@ -130,12 +130,12 @@ listed again for them.
 
 The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read as for
 Gmail, from the saved folders and every folder's history. A Draft is mail of the Drafts folder,
-or a message Graph reports as a draft (`isDraft`), which every listing, delta round and search asks
-for ([#3556](https://github.com/unwired-dev/product/issues/3556)). A row saved before then, or
-read through a delta link issued before then, which keeps the fields its round began with, carries
-no such mark; in Sent Items such a draft is still known by its empty recipients. A saved folder's
-row whose latest change that folder's history recorded is leaving it does not count, though the
-folder shows it until its own next read; the message counts where it went.
+or a message Graph reports as a draft (`isDraft`), which every listing, search and read of a
+message a delta round names asks for ([#3556](https://github.com/unwired-dev/product/issues/3556)).
+A row saved before then, or listed from a page link issued before then, carries no such mark; in
+Sent Items such a draft is still known by its empty recipients. A saved folder's row does not
+count when that folder's history last recorded it leaving the folder, or as a draft, though the
+folder shows it until its own next read; a moved message counts where it went.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting

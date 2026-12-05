@@ -133,28 +133,34 @@ describe('the saved Gmail mail of some Threads', () => {
   });
 });
 
+type Native = Parameters<typeof createInboxStore>[0];
+
 // Graph answers the first request for `path` after `refuse()` with a 503.
-const refusingOnce = (
-  graph: ReturnType<typeof createSyntheticGraph>,
-  path: string,
-) => {
+const refusingOnce = (native: Native, path: string) => {
   let armed = false;
   return {
     refuse: () => {
       armed = true;
     },
     native: {
-      ...graph.native,
+      ...native,
       graphRequest: (url, owner) => {
         const refused = armed && url.includes(path);
         armed &&= !refused;
         return refused
           ? Promise.resolve({ status: 503, body: '{}' })
-          : graph.native.graphRequest(url, owner);
+          : native.graphRequest(url, owner);
       },
-    } satisfies Parameters<typeof createInboxStore>[0],
+    } satisfies Native,
   };
 };
+
+// Graph is asked no `isDraft` until `asked()`, as before #3556.
+const unmarked = (native: Native, asked: () => boolean): Native => ({
+  ...native,
+  graphRequest: (url, owner) =>
+    native.graphRequest(asked() ? url : url.replace(',isDraft', ''), owner),
+});
 
 describe('the saved Microsoft mail of some Threads', () => {
   it('lists a conversation across folders, without drafts or other conversations', async () => {
@@ -223,7 +229,7 @@ describe('the saved Microsoft mail of some Threads', () => {
     });
     // Archive's next delta read fails once; its history's own read after it does not.
     const archive = refusingOnce(
-      graph,
+      graph.native,
       "mailfolders('archive')/messages/delta",
     );
     const inbox = await synchronized(
@@ -244,6 +250,42 @@ describe('the saved Microsoft mail of some Threads', () => {
       moved,
       deleted,
     ]);
+  });
+
+  it('counts no cached row its folder history last saw as a draft', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const kept = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const draft = graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+      isDraft: true,
+    });
+    // Rows saved before Graph was asked `isDraft` carry no mark; the Archive view keeps its row
+    // while its next read fails, and its history records the draft's change with the mark.
+    let asked = false;
+    const archive = refusingOnce(
+      unmarked(graph.native, () => asked),
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    asked = true;
+    graph.markRead(draft);
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+        kept,
+      ]);
+    });
   });
 });
 

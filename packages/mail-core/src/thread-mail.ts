@@ -43,7 +43,8 @@ const latest = <M extends Row>(
   );
 
 // A Microsoft folder's cached rows, without those whose latest change its history recorded is
-// leaving the folder: the cache keeps them until its own next read.
+// leaving the folder or a draft: the cache keeps them until its own next read. A message stays a
+// draft while it stays in its folder, as sending one moves it to Sent Items.
 const cachedIn = (
   { graphHistory }: MailboxDocument,
   folder: string,
@@ -54,9 +55,10 @@ const cachedIn = (
       .find((entry) => entry.folder === folder)
       ?.history.changes.map(({ id, message }) => [id, message]),
   );
-  return rows.filter(
-    ({ id }) => !changes.has(id) || changes.get(id) !== undefined,
-  );
+  return rows.filter(({ id }) => {
+    const change = changes.get(id);
+    return !changes.has(id) || (change !== undefined && change.draft !== true);
+  });
 };
 
 // The messages of `threads` a Gmail or Microsoft mailbox saved: Gmail's history of All Mail, or
