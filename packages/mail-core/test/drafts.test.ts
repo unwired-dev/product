@@ -1128,6 +1128,48 @@ describe('editing a Semantic Message Document', () => {
       headline,
       end,
     ]);
+    // Tables among and after the replaced lines keep their order, before the block that stays, and
+    // follow a block joined to the kept start of the first line.
+    const later: Table = {
+      kind: 'table',
+      rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Later' }] }] }]],
+    };
+    const split = {
+      kind: 'heading1',
+      spans: [{ text: 'Head' }, { text: 'line' }],
+    } as const;
+    const rewritten = replaceSelection(
+      [intro, alpha, notes, split, end],
+      both,
+      'One\n',
+    ).document;
+    expect(
+      withText(
+        [intro, alpha, table, notes, later, split, end],
+        rewritten,
+        both,
+      ),
+    ).toStrictEqual([
+      rewritten[0],
+      rewritten[1],
+      table,
+      later,
+      rewritten[2],
+      rewritten[3],
+    ]);
+    const inside = { start: 8, end: 18 };
+    const joined = replaceSelection(noted, inside, 'X').document;
+    expect(joined[1]).toStrictEqual({
+      kind: 'paragraph',
+      spans: [{ text: 'AlXHeadline' }],
+    });
+    expect(
+      withText(
+        [intro, alpha, table, notes, later, headline, end],
+        joined,
+        inside,
+      ),
+    ).toStrictEqual([intro, joined[1], table, later, end]);
     // An indented list item after the selection keeps its kind and indent.
     const item = {
       kind: 'bulleted',

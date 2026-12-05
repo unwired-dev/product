@@ -243,18 +243,24 @@ export const withText = (
   }
   const { prefix, suffix } = sharedEnds(before, text);
   // The last replaced block. A replacement ending at the start of a later block's text leaves that
-  // block, and the tables before it, after the edit.
+  // block, and the tables before it, after the edit, unless it joins that block to the kept start
+  // of the first one in one line.
   let last = before.length;
   if (replaced) {
     // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
     const end = locate(before, replaced.end);
     // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
     const start = locate(before, replaced.start);
+    const lines = text.length - before.length + end.line - start.line + 1;
     last =
-      end.line > start.line && end.column <= end.marker
+      end.line > start.line &&
+      end.column <= end.marker &&
+      (lines > 1 || start.column <= start.marker)
         ? end.line - 1
         : end.line;
   }
+  // Where the block after the replaced ones now is: a table among them goes no further.
+  const next = last + 1 + text.length - before.length;
   // Where each table goes: before the text block at that index, or at the end.
   const tables = new Map<number, Table[]>();
   let blocks = 0;
@@ -265,11 +271,10 @@ export const withText = (
       // replaced blocks follows the edit.
       const moved = blocks + text.length - before.length;
       let at = Math.max(moved, text.length - suffix);
-      if (blocks > last) {
-        at = moved;
-      } else if (blocks <= prefix || text.length === before.length) {
+      if (blocks <= prefix || text.length === before.length) {
         at = blocks;
       }
+      at = blocks > last ? moved : Math.min(at, next);
       tables.set(at, [...(tables.get(at) ?? []), part]);
     } else {
       blocks += 1;
