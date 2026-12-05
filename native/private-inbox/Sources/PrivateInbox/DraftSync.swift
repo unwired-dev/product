@@ -102,6 +102,23 @@ struct ReadingPreferencesRecord: SyncedRecord, Equatable {
   }
 }
 
+// One Mailbox Connection's Pins record: each Thread's latest Pin or Unpin, as JSON naming the
+// connection, whose identifier is the record's.
+struct PinsRecord: SyncedRecord, Equatable {
+  static let kind = "mailbox-pins"
+  static let field = "pins"
+  static let schemaVersion = 1
+  let id: String
+  let version: Int
+  let pins: String?
+  var content: String? { pins }
+  init(id: String, version: Int, content: String?) {
+    self.id = id
+    self.version = version
+    pins = content
+  }
+}
+
 // One Draft's Send Reminder record: the reminder, naming the Draft and its Mail Profile, or its
 // removal, as JSON. It holds none of the Draft's content.
 struct SendReminderRecord: SyncedRecord, Equatable {
@@ -120,9 +137,9 @@ struct SendReminderRecord: SyncedRecord, Equatable {
 }
 
 // The signed-in Trusted Device's Product Sync of its Drafts, Mail Templates, Send Reminders,
-// Blocked Senders and Inbox preferences: everything it needs, read once under the registration gate, so network work
-// runs without holding Draft storage or Gmail. TypeScript merges them; this only seals, opens and
-// moves records and asset chunks.
+// Blocked Senders, Inbox preferences and Pins: everything it needs, read once under the
+// registration gate, so network work runs without holding Draft storage or Gmail. TypeScript merges
+// them; this only seals, opens and moves records and asset chunks.
 @MainActor struct DraftSync {
   // Chunks stay well within a Convex document once sealed and base64-encoded.
   static let chunkSize = 512 * 1024
