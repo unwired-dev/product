@@ -196,7 +196,7 @@ function SelectionPaneView({
               )}
               <PaneButton
                 item={pin}
-                symbolSize={8}
+                symbolSize={11}
                 onItem={onPin}
               />
             </HStack>
@@ -282,7 +282,12 @@ function PaneButton({
         spacing={8 * s}
         modifiers={[
           padding({ horizontal: 14 * s }),
-          frame({ minWidth: 130 * s, minHeight: markHeight }),
+          // The frames start each button's symbol and label at its leading edge.
+          frame({
+            minWidth: 130 * s,
+            minHeight: markHeight,
+            alignment: 'leading',
+          }),
           background(
             item.enabled ? colors.fillQuiet : colors.fillDisabled,
             markShape,
