@@ -126,6 +126,7 @@ export function InboxProvider({
       void readingPreferences.synchronize();
       void pins.synchronize();
     };
+    // fallow-ignore-next-line code-duplication -- iPhone and iPad's Inbox keeps its own copy: the apps share no UI package.
     void drafts.load();
     void mailTemplates.synchronize();
     void blockedSenders.synchronize();

@@ -244,13 +244,12 @@ const connectionsOf = (stored: Stored) => [
   ),
 ];
 
-// `stored` with `connection`'s Thread `thread` unpinned at `at` or after its Pin, even when the
-// clock went back.
+// `stored` with `connection`'s Thread `thread` unpinned now or after its Pin, even when the clock
+// went back.
 const unpinning = (
   stored: Stored,
   connection: string,
   thread: string,
-  at: number,
 ): Stored => {
   const pin = stored.pins.find(isPin(connection, thread));
   return pin === undefined
@@ -262,7 +261,7 @@ const unpinning = (
           {
             connection,
             thread,
-            unpinnedAt: Math.max(at, pin.pinnedAt + 1),
+            unpinnedAt: Math.max(Date.now(), pin.pinnedAt + 1),
           },
         ],
       };
@@ -437,7 +436,6 @@ export function createPins(
         return true;
       }).pipe(
         semaphore.withPermit,
-        // oxlint-disable-next-line promise/prefer-await-to-callbacks -- Effect's typed error channel.
         Effect.catchTag('DraftStorageFailure', (error) =>
           report(error).pipe(Effect.as(false)),
         ),
@@ -489,7 +487,7 @@ export function createPins(
     // Unpins `connection`'s Thread `thread` alone, keeping the Unpin for Private Sync.
     unpin: (connection: string, thread: string) =>
       changing(connection, thread, (stored) =>
-        unpinning(stored, connection, thread, Date.now()),
+        unpinning(stored, connection, thread),
       ),
     // Carries `connection`'s Pin of Thread `from` to `to`, keeping its date, also where `to` was
     // pinned again since, as an IMAP message's to the ID a move gave it; without `to`, the Pin is
@@ -500,7 +498,7 @@ export function createPins(
         if (moved === undefined) {
           return stored;
         }
-        const left = unpinning(stored, connection, from, Date.now());
+        const left = unpinning(stored, connection, from);
         return to === undefined
           ? left
           : {
