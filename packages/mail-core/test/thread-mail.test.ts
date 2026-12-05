@@ -135,8 +135,15 @@ describe('the saved Microsoft mail of some Threads', () => {
       at: day(2),
       conversation: 'pinned',
       folder: 'sentitems',
+      recipients: { to: ['maya@example.invalid'] },
     });
     graph.deliver({ at: day(3), conversation: 'pinned', folder: 'drafts' });
+    graph.deliver({
+      at: day(5),
+      conversation: 'pinned',
+      folder: 'sentitems',
+      isDraft: true,
+    });
     graph.deliver({ at: day(4) });
     const inbox = await synchronized(
       createInbox(graph.native, 'microsoft-graph'),
@@ -206,6 +213,22 @@ describe('the saved IMAP mail of some Threads', () => {
     await inbox.openFolder('Sent');
     expect(
       ids(await inbox.savedThreadMail([`3.${uid}.Sent`, kept, unflagged])),
+    ).toStrictEqual([kept]);
+  });
+
+  it('leaves out a downloaded message a read of its folder found gone', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    const uid = imap.deliver('Archive', { subject: 'Gone', received: day(1) });
+    const kept = `3.${imap.deliver('Archive', { subject: 'Kept', received: day(2) })}.Archive`;
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Archive');
+    imap.expunge('Archive', uid);
+    imap.server.historyFailure = 'offline';
+    await inbox.openFolder('Archive');
+    expect(
+      ids(await inbox.savedThreadMail([`3.${uid}.Archive`, kept])),
     ).toStrictEqual([kept]);
   });
 

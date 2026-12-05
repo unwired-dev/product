@@ -283,18 +283,17 @@ describe('the recipients IMAP mail keeps on the device', () => {
     expect(saved(imap)).toStrictEqual([['Sent/Moved', []]]);
   });
 
-  it('reads no saved history for a move out of a folder that never kept recipients', async () => {
+  it('marks the downloaded row of a message moved out of any folder as gone', async () => {
     expect.hasAssertions();
     const imap = createServer();
     imap.deliver('INBOX', { subject: 'Received', recipients });
     const inbox = await opened(imap);
     await downloaded(imap, inbox);
-    const reading = vi.spyOn(imap.native, 'openMailboxSegment');
     await inbox.organize(first(ready(inbox.getSnapshot()).messages), {
       kind: 'move',
       destination: 'Archive',
     });
-    expect(reading).not.toHaveBeenCalled();
+    expect([...imap.segments.values()].join('\n')).toContain('"left":true');
   });
 
   it('settles a move whose saved history cannot be read', async () => {

@@ -49,6 +49,8 @@ export const savedThreads = (
   threads: ReadonlySet<string>,
 ): SavedMail<GmailMessage> => {
   const { history, graphHistory, views = [], messages } = document;
+  // Graph saves a draft it lists in Sent Items as addressed to nobody, which sent mail never is.
+  const microsoft = document.checkpoint.kind.startsWith('graph-');
   const histories = [
     ...(history === undefined ? [] : [history]),
     ...(graphHistory?.folders ?? []).map((entry) => entry.history),
@@ -62,7 +64,11 @@ export const savedThreads = (
           ...views.flatMap((view) => view.messages),
           ...messages,
         ],
-        (message) => labelsOf(message).includes('DRAFT'),
+        (message) =>
+          labelsOf(message).includes('DRAFT') ||
+          (microsoft &&
+            labelsOf(message).includes('SENT') &&
+            message.recipients?.length === 0),
       ),
     keeps: (message) => threads.has(pinnedThread(message)),
   };
