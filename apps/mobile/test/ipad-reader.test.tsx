@@ -684,6 +684,104 @@ describe('iPad reader', () => {
     }
   });
 
+  it('drops an Export as PDF… whose message the reader left while it rendered', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const saveMessagePDF = jest
+      .fn<Promise<unknown>, [string, string]>()
+      .mockResolvedValue('saved');
+    const discardMessagePDF = jest.fn<undefined, [string]>();
+    const getEnforcing =
+      TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
+    const module = jest
+      .spyOn(TurboModuleRegistry, 'getEnforcing')
+      .mockImplementation((name) => ({
+        ...getEnforcing(name),
+        saveMessagePDF,
+        discardMessagePDF,
+      }));
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const first = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: { text: 'Total 48 000 CZK.' },
+    });
+    const second = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan',
+      content: { text: 'Saturday at ten.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const reader = (id: string) => (
+      <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox={alex}
+            id={id}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>
+    );
+    const choose = async (item: string) => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: item },
+        });
+      });
+    };
+    const offered = async () => {
+      await waitFor(() => {
+        expect(
+          screen.getByLabelText('More').props.sections[0].items[1],
+        ).toMatchObject({ disabled: false });
+      });
+    };
+    const rendering = Promise.withResolvers<undefined>();
+    printPanel.rendered = () => rendering.promise;
+    try {
+      await render(reader(first));
+      await offered();
+      await choose('pdf');
+      // Another message opens while the PDF renders; its Export as PDF… and Print… wait for it.
+      await screen.rerender(reader(second));
+      await offered();
+      await choose('pdf');
+      await choose('print');
+      const pages = printPanel.pages.length;
+      await act(async () => {
+        rendering.resolve(undefined);
+        await rendering.promise;
+      });
+      const dropped = {
+        discarded: [...discardMessagePDF.mock.calls],
+        saved: [...saveMessagePDF.mock.calls],
+      };
+      // Then the open message exports.
+      await choose('pdf');
+      await waitFor(() => {
+        expect(saveMessagePDF).toHaveBeenCalledWith(printPanel.pdf, 'Plan');
+      });
+      expect({
+        pages,
+        dropped,
+        saved: saveMessagePDF.mock.calls,
+        alerts: alert.mock.calls.length,
+      }).toStrictEqual({
+        pages: 1,
+        dropped: { discarded: [[printPanel.pdf]], saved: [] },
+        saved: [[printPanel.pdf, 'Plan']],
+        alerts: 0,
+      });
+    } finally {
+      rendering.resolve(undefined);
+      printPanel.rendered = () => Promise.resolve();
+      module.mockRestore();
+      alert.mockRestore();
+    }
+  });
+
   it('zooms one message from More until another opens, and keeps a level for all messages', async () => {
     expect.hasAssertions();
     Settings.set({ UnwiredMessageZoom: 100 });

@@ -52,17 +52,24 @@ const printPage = async (html: string) => {
   }
 };
 
-// Saves `html` as a PDF named `name` where Save to Files chose: the failure to explain, if any;
-// cancelling explains nothing.
-const savePage = async (html: string, name: string) => {
+// Saves `html` as a PDF named `name` where Save to Files chose, unless the reader moved on while it
+// rendered: the failure to explain, if any; cancelling explains nothing.
+const savePage = async (html: string, name: string, current: () => boolean) => {
   try {
     const { uri } = await printToFileAsync({ html });
+    if (!current()) {
+      native().discardMessagePDF(uri);
+      return undefined;
+    }
     await native().saveMessagePDF(uri, name);
     return undefined;
   } catch {
     return 'exportPDFFailed';
   }
 };
+
+// Whether Print… or Export as PDF… is under way; outside the reader, which another message remounts.
+let printing = false;
 
 // Prints the reader's open message from More's Print…, offered once its body has loaded: the page
 // the Mac prints, in the system print panel; Export as PDF… saves that page with Save to Files. A
@@ -83,13 +90,12 @@ export function MessagePrintScope({
   const { t } = useLocalization();
   const dates = useMessageDateFormats();
   const [shown, setShown] = useState<Shown>();
-  const printing = useRef(false);
   const print = useCallback(
     (output: Output) => {
-      if (shown === undefined || !shown.current() || printing.current) {
+      if (shown === undefined || !shown.current() || printing) {
         return;
       }
-      printing.current = true;
+      printing = true;
       const html = printedMessageDocument(
         {
           subject,
@@ -103,8 +109,12 @@ export function MessagePrintScope({
       void (async () => {
         const failed = await (output === 'print'
           ? printPage(html)
-          : savePage(html, subject.trim() || t('drafts.noSubject')));
-        printing.current = false;
+          : savePage(
+              html,
+              subject.trim() || t('drafts.noSubject'),
+              shown.current,
+            ));
+        printing = false;
         if (failed !== undefined) {
           Alert.alert(t(`reading.${failed}`), t(`reading.${failed}Detail`));
         }

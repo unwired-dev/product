@@ -2892,9 +2892,12 @@ extension UnwiredRegistration {
         // "Contract.docx" keeps its own ending before the PDF's. A name holds at most 255 bytes.
         var title = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
           .joined(separator: "-")
-        while title.utf8.count > 251 { title.removeLast() }
-        if (title as NSString).pathExtension.caseInsensitiveCompare("pdf") != .orderedSame {
-          title += ".pdf"
+        let pdfEnding =
+          (title as NSString).pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
+        if !pdfEnding || title.utf8.count > 255 {
+          var stem = pdfEnding ? (title as NSString).deletingPathExtension : title
+          while stem.utf8.count > 251 { stem.removeLast() }
+          title = stem + ".pdf"
         }
         let file = folder.appendingPathComponent(title)
         try Data(contentsOf: rendered).write(
@@ -2914,6 +2917,15 @@ extension UnwiredRegistration {
         discard()
         reject("unavailable", nil, nil)
       }
+    }
+  }
+
+  // Deletes the PDF rendered at the file URL `pdf` that Export as PDF… no longer saves, because the
+  // reader moved on while it rendered.
+  @objc(discardMessagePDF:)
+  func discardMessagePDF(_ pdf: String) {
+    if let rendered = URL(string: pdf), rendered.isFileURL {
+      try? FileManager.default.removeItem(at: rendered)
     }
   }
 
