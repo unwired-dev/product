@@ -1,6 +1,10 @@
 import { setImmediate } from 'node:timers/promises';
 
-import type { Draft, DraftsState } from '@private-email/mail-core/drafts';
+import type {
+  Draft,
+  Drafts,
+  DraftsState,
+} from '@private-email/mail-core/drafts';
 import type { NotificationSettings } from '@private-email/mail-core/notifications';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type {
@@ -26,6 +30,7 @@ import {
   createSyntheticProductSync,
   syntheticSendReminderSync,
 } from '../src/testing/drafts.ts';
+import { alex, device, present } from './draft-sync-fixture.ts';
 
 // Tomorrow, 09:00 in Prague, as the approved banner shows it.
 const tomorrowMorning = Date.UTC(2026, 10, 13, 8);
@@ -765,6 +770,7 @@ describe('due Send Reminder notifications', () => {
         reminders: store,
         drafts: {
           getSnapshot: () => drafts,
+          removed: () => false,
           subscribe: subscribe(draftListeners),
         },
         settings: {
@@ -953,32 +959,17 @@ describe('due Send Reminder notifications', () => {
 });
 
 describe('a reminder whose Draft is gone', () => {
-  // Follows `store`'s reminders over Drafts listed as `drafts`, as each host does from launch,
-  // before notification settings load; resolves once the first pass settled.
+  // Follows `reminders` over `drafts`, as each host does from launch, before notification settings
+  // load; resolves once the first pass settled.
   const following = async (
-    store: ReturnType<typeof storage>['store'],
-    ...drafts: string[]
+    reminders: ReturnType<typeof storage>['store'],
+    drafts: Drafts,
   ) => {
-    const listed: DraftsState = {
-      kind: 'ready',
-      drafts: drafts.map((id) => ({
-        id,
-        connection: 'gmail-1',
-        from: 'mara@example.com',
-        to: [],
-        cc: [],
-        bcc: [],
-        subject: '',
-        body: emptyDocument,
-        updatedAt: 0,
-      })),
-      save: 'saved',
-    };
     followReminderNotifications(
       { scheduleReminderNotifications: () => Promise.resolve(null) },
       {
-        reminders: store,
-        drafts: { getSnapshot: () => listed, subscribe: () => () => true },
+        reminders,
+        drafts,
         settings: {
           getSnapshot: () => undefined,
           subscribe: () => () => true,
@@ -989,28 +980,45 @@ describe('a reminder whose Draft is gone', () => {
     await setImmediate();
   };
 
-  it('is removed after Send stopped before removing it, on the device that set it and then the others', async () => {
+  it('is removed after a Discard on another device stopped before removing it, there and on the device that set it', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
-    const mac = storage(server);
-    const phone = storage(server).store;
-    await mac.store.remind('work', keys);
-    await mac.store.synchronize();
-    await phone.synchronize();
-    // The phone takes the Mac's reminder before the Draft reaches it, and keeps it.
-    await following(phone);
-    await expect(phone.reminders('work')).resolves.toStrictEqual([
+    const mac = await device(server, 'account-1', 'mac');
+    const phone = await device(server, 'account-1', 'phone');
+    const macReminders = storage(server).store;
+    const phoneReminders = storage(server);
+    const id = present(await mac.drafts.create(alex), 'a new Draft');
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    await macReminders.remind('work', { ...keys, draft: id });
+    await macReminders.synchronize();
+    await phoneReminders.store.synchronize();
+
+    // The phone stores the Discard and stops before removing the reminder.
+    await expect(phone.drafts.discard(id)).resolves.toBe(true);
+    await phone.relaunch();
+    const relaunched = phoneReminders.relaunch();
+    await following(relaunched, phone.drafts);
+    await expect(relaunched.reminders('work')).resolves.toStrictEqual([]);
+
+    await relaunched.synchronize();
+    await macReminders.synchronize();
+    await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
+  });
+
+  it('is kept on a device its Draft has not reached yet', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const mac = storage(server).store;
+    const phone = await device(server, 'account-1', 'phone');
+    const phoneReminders = storage(server).store;
+    await mac.remind('work', keys);
+    await mac.synchronize();
+    await phoneReminders.synchronize();
+    await following(phoneReminders, phone.drafts);
+    await expect(phoneReminders.reminders('work')).resolves.toStrictEqual([
       { ...keys, profile: 'work' },
     ]);
-
-    // Send stored the Draft's removal, and the Mac stopped before removing the reminder: once
-    // relaunched, its Drafts no longer list the Draft.
-    const relaunched = mac.relaunch();
-    await following(relaunched, 'another-draft');
-    await expect(relaunched.reminders('work')).resolves.toStrictEqual([]);
-    await relaunched.synchronize();
-    await phone.synchronize();
-    await expect(phone.reminders('work')).resolves.toStrictEqual([]);
   });
 });
 

@@ -3540,6 +3540,12 @@ export function createDrafts(
 
   return {
     getSnapshot: () => state,
+    // Whether Draft `id` was removed: Product Sync knew it, and the open Drafts no longer list it,
+    // as after Send or Discard on this device or another.
+    removed: (id: string) =>
+      state.kind === 'ready' &&
+      synced.some((each) => each.id === id) &&
+      !state.drafts.some((draft) => draft.id === id),
     // The Outbox of the open Product Account, oldest Send first.
     getOutbox: () => outbox,
     // The latest sends confirmed for the open Product Account.
