@@ -4320,7 +4320,7 @@ final class InboxTests: XCTestCase {
   {
     // An audit leaves the app at the system's text size, with its inputs still at the largest
     // (#2231), so each audited screen starts from a fresh launch.
-    func reopen() {
+    func reopen(docked: (() -> Void)? = nil) {
       app.terminate()
       app.launch()
       XCTAssertTrue(draft.waitForExistence(timeout: 30))
@@ -4329,15 +4329,28 @@ final class InboxTests: XCTestCase {
       }
       draft.tap()
       if pad {
-        // At this size iPad's docked reply shows its fields only once expanded (#2882).
         XCTAssertTrue(app.buttons["Expand"].waitForExistence(timeout: 15))
+        docked?()
         app.buttons["Expand"].tap()
         XCTAssertTrue(app.buttons["Collapse"].waitForExistence(timeout: 10))
       } else {
         XCTAssertTrue(app.textFields["Subject"].waitForExistence(timeout: 15))
       }
     }
-    reopen()
+    // #2882: the docked reply's From takes a row of its own, its address not broken into a column
+    // of letters running off the screen, and the body and Subject stay in the reply.
+    reopen {
+      let from = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
+        .firstMatch
+      XCTAssertTrue(from.waitForExistence(timeout: 10))
+      XCTAssertGreaterThan(from.frame.width, from.frame.height)
+      XCTAssertLessThanOrEqual(from.frame.maxY, app.frame.maxY)
+      XCTAssertTrue(
+        app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+          .firstMatch.exists)
+      XCTAssertTrue(app.textFields["Subject"].exists)
+      attachScreen("Docked reply at the largest text size", of: app, to: self)
+    }
     try audit(app, "Composer at the largest text size", for: [.textClipped, .dynamicType])
     // The fields beneath the body scroll into view, with Cc/Bcc beside the recipients.
     reopen()
