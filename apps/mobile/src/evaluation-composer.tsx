@@ -172,13 +172,13 @@ const styles = StyleSheet.create({
   padControls: { zIndex: 1 },
 });
 
-// The body as the sheet's frames draw it. On iPhone the text starts 20pt in and just below From,
-// in body's 22pt lines at 17pt; on iPad 36.8pt in and 23pt below the format bar, in 25pt lines, as
-// the current composer's body. Both draw in the primary text colour, with no space between
-// paragraphs beyond their lines, and the caret in the accent fill.
-const pageStyle =
+// The body as the sheet's frames draw it. In the compact layout the text starts 20pt in and just
+// below From, in body's 22pt lines at 17pt; in the regular layout 36.8pt in and 23pt below the
+// format bar, in 25pt lines, as the current composer's body. Both draw in the primary text colour,
+// with no space between paragraphs beyond their lines, and the caret in the accent fill.
+const pageStyle = (size: 'compact' | 'regular') =>
   Platform.OS === 'ios'
-    ? `document.documentElement.style.cssText = '${Platform.isPad ? '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17)' : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17)'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
+    ? `document.documentElement.style.cssText = '${size === 'regular' ? '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17)' : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17)'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
     : '';
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];
@@ -996,8 +996,16 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle} true;`,
+      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(layout.size)} true;`,
   );
+  // A resize between the iPad and iPhone layouts restyles the loaded page's body.
+  const styled = useRef(layout.size);
+  useEffect(() => {
+    if (styled.current !== layout.size) {
+      styled.current = layout.size;
+      view.current?.injectJavaScript(`${pageStyle(layout.size)} true;`);
+    }
+  }, [layout.size]);
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
     let finished = authored.current;

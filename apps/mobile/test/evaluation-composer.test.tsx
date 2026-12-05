@@ -1128,6 +1128,30 @@ describe('the Tiptap evaluation composer', () => {
     );
   });
 
+  it('restyles the body when the composer resizes between layouts', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const ui = (size: 'compact' | 'regular') => (
+      <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
+        <App drafts={drafts} />
+      </ComposerLayoutContext>
+    );
+    await render(ui('compact'));
+    await press('New Message');
+    const page = await screen.findByTestId('message-webview');
+    expect(page.props.injectedJavaScriptBeforeContentLoaded).toContain(
+      '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17);',
+    );
+    await act(async () => {
+      await screen.rerender(ui('regular'));
+    });
+    expect(injectedScripts.at(-1)).toContain(
+      "cssText = '--draft-inset-top: 23px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);",
+    );
+  });
+
   it.each([
     {
       size: 'compact',

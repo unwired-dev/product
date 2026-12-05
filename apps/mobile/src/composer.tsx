@@ -806,8 +806,11 @@ export const layoutStyles = {
     },
     token: { paddingVertical: fieldSlop.regular },
     tokenButton: { marginVertical: -fieldSlop.regular },
-    // The frames' 23.6pt token: the list's body type, 2.3pt and 9.2pt in, 6.9pt corners.
+    // The frames' 23.6pt token: the list's body type, 2.3pt and 9.2pt in, 6.9pt corners. A short
+    // name's token still makes a 44pt wide target.
     tokenFill: {
+      minWidth: 44,
+      justifyContent: 'center',
       paddingVertical: 2 * ipadListScale,
       paddingHorizontal: spacing.s * ipadListScale,
       borderRadius: radius.control * ipadListScale,

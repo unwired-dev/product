@@ -49,7 +49,8 @@ regular composer adopts the same design in
 
 On iPhone and iPad the page's body is drawn as the current composer's: on iPhone
 20pt in and just below **From**, in Body's 22pt lines at 17pt; on iPad 36.8pt in
-and 23pt below the format bar, in 25pt lines. Its text takes `text/primary`, its
+and 23pt below the format bar, in 25pt lines. A compact iPad window takes
+iPhone's body, and a resize between the layouts restyles the open page. Its text takes `text/primary`, its
 caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
 an empty line and the caret sit on three consecutive lines, as the
 [#2071 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2216-14274)
