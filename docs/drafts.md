@@ -1228,8 +1228,9 @@ Removing a reminder on Send, Discard or an empty Close reaches the other devices
 when they synchronize. A composer already open shows a reminder another device set,
 changed or removed as soon as this device synchronizes
 ([#2897](https://github.com/unwired-dev/product/issues/2897)). A reminder whose
-removal storage refused after Send or Discard stays stored; a later #658 slice
-removes it.
+removal storage refused after Send or Discard, or that the app stopped before
+removing, is removed by the device that sent or discarded its Draft, and then on the
+others when they synchronize ([#2899](https://github.com/unwired-dev/product/issues/2899)).
 
 A due reminder posts a notification on the device that set its current value
 ([#2990](https://github.com/unwired-dev/product/issues/2990)), scheduled for its

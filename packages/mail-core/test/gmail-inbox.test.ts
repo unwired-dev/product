@@ -52,6 +52,8 @@ describe('synchronizing a Gmail Inbox', () => {
       labels: ['INBOX', 'UNREAD'],
       // The synthetic message attaches notes.txt, so its top-level type is multipart/mixed.
       attachment: true,
+      // It names no mailing list.
+      list: '',
     });
     // Each page reached the interface as it was committed, before the listing finished.
     expect(listRequests(gmail)).toHaveLength(3);
@@ -119,14 +121,15 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.requests.length = 0;
     await inbox.load();
     expect(gmail.requests.map(({ path }) => path)).toContain('history');
-    // Listing and history ask for no more than the envelope and the top-level Content-Type.
+    // Listing and history ask for no more than the envelope, the top-level Content-Type and the
+    // List-Id.
     expect(
       new Set(
         gmail.requests
           .filter(({ path }) => path.startsWith('messages/'))
           .map(({ query }) => query.getAll('metadataHeaders').join(',')),
       ),
-    ).toStrictEqual(new Set(['From,Subject,To,Cc,Bcc,Content-Type']));
+    ).toStrictEqual(new Set(['From,Subject,To,Cc,Bcc,Content-Type,List-Id']));
     const flags = (messages: readonly GmailMessage[]) =>
       messages.map(({ id, attachment }) => [id, attachment]);
     expect(flags(ready(inbox.getSnapshot()).messages)).toStrictEqual([

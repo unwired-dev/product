@@ -33,6 +33,7 @@ import {
   Modal,
   Settings,
   StyleSheet,
+  TurboModuleRegistry,
   View,
 } from 'react-native';
 
@@ -399,16 +400,17 @@ describe('iPad reader', () => {
       </InboxProvider>
     );
     await render(reader(`7.${uid}.INBOX`));
-    // The approved iPad More Menu frame: Print…, then Mark as Unread, Move to Spam, Move to….
+    // The approved iPad More Menu frame: Print… and Export as PDF…, then Mark as Unread, Move to
+    // Spam, Move to….
     expect(titles()).toStrictEqual([
-      ['Print…'],
+      ['Print…', 'Export as PDF…'],
       ['Mark as Unread', 'Move to Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
     await act(() => inbox.openFolder('Junk'));
     await screen.rerender(reader(`3.${junk}.Junk`));
     expect(titles()).toStrictEqual([
-      ['Print…'],
+      ['Print…', 'Export as PDF…'],
       ['Mark as Unread', 'Not Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
@@ -556,6 +558,237 @@ describe('iPad reader', () => {
       gmail.native.gmailRequest = request;
       alert.mockRestore();
       printPanel.answer = () => Promise.resolve();
+    }
+  });
+
+  it('exports the open message as a PDF from More, and explains only a failure', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const picker = Promise.withResolvers<string>();
+    const saveMessagePDF = jest
+      .fn<Promise<unknown>, [string, string]>()
+      .mockReturnValueOnce(picker.promise)
+      .mockRejectedValueOnce(new Error('unavailable'));
+    const getEnforcing =
+      TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
+    const module = jest
+      .spyOn(TurboModuleRegistry, 'getEnforcing')
+      .mockImplementation((name) => ({
+        ...getEnforcing(name),
+        saveMessagePDF,
+      }));
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const id = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const pdfItem = () =>
+      screen.getByLabelText('More').props.sections[0].items[1];
+    const choose = async (item: string) => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: item },
+        });
+      });
+    };
+    // Gmail answers the body only once the test has seen Export as PDF… dimmed.
+    const request = gmail.native.gmailRequest;
+    const body = Promise.withResolvers<undefined>();
+    gmail.native.gmailRequest = async (...args) => {
+      await body.promise;
+      return request(...args);
+    };
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+          <CommandPaletteProvider>
+            <MessageDetail
+              mailbox={alex}
+              id={id}
+            />
+          </CommandPaletteProvider>
+        </InboxProvider>,
+      );
+      const dimmed = pdfItem().disabled;
+      await act(async () => {
+        body.resolve(undefined);
+        await Promise.resolve();
+      });
+      await screen.findByTestId('message-webview');
+      await waitFor(() => {
+        expect(pdfItem()).toMatchObject({ disabled: false });
+      });
+      const item = pdfItem();
+      // Save to Files stays open until the person saves or cancels; a second Export as PDF… or a
+      // Print… meanwhile starts nothing.
+      await choose('pdf');
+      await choose('pdf');
+      await choose('print');
+      const calls = [...saveMessagePDF.mock.calls];
+      const pages = printPanel.pages.length;
+      const page = String(printPanel.pages.at(-1));
+      // Cancelling says nothing.
+      await act(async () => {
+        picker.resolve('cancelled');
+        await picker.promise;
+      });
+      const alertsAfterCancel = alert.mock.calls.length;
+      // A PDF that could not be saved is explained.
+      await choose('pdf');
+      await waitFor(() => {
+        expect(alert).toHaveBeenCalledWith(
+          'This message couldn’t be exported',
+          'The PDF wasn’t saved. Try again.',
+        );
+      });
+      expect({
+        dimmed,
+        item: {
+          title: item.title,
+          symbol: item.symbol,
+          disabled: item.disabled,
+        },
+        calls,
+        pages,
+        // The page Print… prints, its unloaded remote image left a placeholder.
+        page: [
+          page.includes('>Invoice 2026-114</h1>'),
+          page.includes('48 000 CZK'),
+          page.includes('https://images.example.invalid'),
+        ],
+        alertsAfterCancel,
+      }).toStrictEqual({
+        dimmed: true,
+        item: {
+          title: 'Export as PDF…',
+          symbol: 'doc.richtext',
+          disabled: false,
+        },
+        calls: [[printPanel.pdf, 'Invoice 2026-114']],
+        pages: 1,
+        page: [true, true, false],
+        alertsAfterCancel: 0,
+      });
+    } finally {
+      body.resolve(undefined);
+      gmail.native.gmailRequest = request;
+      picker.resolve('cancelled');
+      module.mockRestore();
+      alert.mockRestore();
+    }
+  });
+
+  it('drops an Export as PDF… whose message the reader left while it rendered', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const saveMessagePDF = jest
+      .fn<Promise<unknown>, [string, string]>()
+      .mockResolvedValue('saved');
+    const deleting = Promise.withResolvers<undefined>();
+    const discardMessagePDF = jest
+      .fn<Promise<unknown>, [string]>()
+      .mockReturnValue(deleting.promise);
+    const getEnforcing =
+      TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
+    const module = jest
+      .spyOn(TurboModuleRegistry, 'getEnforcing')
+      .mockImplementation((name) => ({
+        ...getEnforcing(name),
+        saveMessagePDF,
+        discardMessagePDF,
+      }));
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const first = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: { text: 'Total 48 000 CZK.' },
+    });
+    const second = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan',
+      content: { text: 'Saturday at ten.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const reader = (id: string) => (
+      <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox={alex}
+            id={id}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>
+    );
+    const choose = async (item: string) => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: item },
+        });
+      });
+    };
+    const offered = async () => {
+      await waitFor(() => {
+        expect(
+          screen.getByLabelText('More').props.sections[0].items[1],
+        ).toMatchObject({ disabled: false });
+      });
+    };
+    const rendering = Promise.withResolvers<undefined>();
+    printPanel.rendered = () => rendering.promise;
+    try {
+      await render(reader(first));
+      await offered();
+      await choose('pdf');
+      // Another message opens while the PDF renders; its Export as PDF… and Print… wait for it.
+      await screen.rerender(reader(second));
+      await offered();
+      await choose('pdf');
+      await choose('print');
+      await act(async () => {
+        rendering.resolve(undefined);
+        await rendering.promise;
+      });
+      // The dropped PDF is deleted before another starts.
+      await choose('pdf');
+      const pages = printPanel.pages.length;
+      const dropped = {
+        discarded: [...discardMessagePDF.mock.calls],
+        saved: [...saveMessagePDF.mock.calls],
+      };
+      await act(async () => {
+        deleting.resolve(undefined);
+        await deleting.promise;
+      });
+      // Then the open message exports.
+      await choose('pdf');
+      await waitFor(() => {
+        expect(saveMessagePDF).toHaveBeenCalledWith(printPanel.pdf, 'Plan');
+      });
+      expect({
+        pages,
+        dropped,
+        saved: saveMessagePDF.mock.calls,
+        alerts: alert.mock.calls.length,
+      }).toStrictEqual({
+        pages: 1,
+        dropped: { discarded: [[printPanel.pdf]], saved: [] },
+        saved: [[printPanel.pdf, 'Plan']],
+        alerts: 0,
+      });
+    } finally {
+      rendering.resolve(undefined);
+      deleting.resolve(undefined);
+      printPanel.rendered = () => Promise.resolve();
+      module.mockRestore();
+      alert.mockRestore();
     }
   });
 
