@@ -1,5 +1,9 @@
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
+import {
+  gmailAction,
+  restoreAfter,
+} from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
@@ -31,6 +35,16 @@ const createInbox = (
 };
 const historyOf = (state: GmailInboxState) =>
   state.kind === 'ready' ? state.history : undefined;
+// The IDs the shown Inbox lists.
+const inboxIds = (state: GmailInboxState) =>
+  state.kind === 'ready' ? state.messages.map(({ id }) => id) : undefined;
+// The row a shown view lists for `id`.
+const rowOf = (state: GmailInboxState, label: string, id: string) =>
+  state.kind === 'ready'
+    ? state.views
+        ?.find((view) => view.label === label)
+        ?.messages.find((message) => message.id === id)
+    : undefined;
 // The IDs a shown view lists.
 const viewOf = (state: GmailInboxState, label: string) =>
   state.kind === 'ready'
@@ -169,7 +183,7 @@ const actingBefore = (native: Native, path: string, act: () => void) => {
       ...native,
       graphRequest: (url, owner) => {
         seen = seen === undefined || !url.includes(path) ? seen : seen + 1;
-        if (seen === 2) {
+        if (seen === 2 && url.includes(path)) {
           act();
         }
         return native.graphRequest(url, owner);
@@ -336,6 +350,35 @@ describe('the saved Microsoft mail of some Threads', () => {
       expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
     });
     expect(viewOf(inbox.getSnapshot(), projects)).toStrictEqual([filed]);
+  });
+
+  it('counts a message moved back where its folder history last saw it leave', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const pinned = graph.deliver({ at: day(1), conversation: 'pinned' });
+    // The Inbox's next delta read after the move back fails, so its history reads no round.
+    const inboxReads = refusingOnce(
+      graph.native,
+      "mailfolders('inbox')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(inboxReads.native, 'microsoft-graph'),
+    );
+    graph.move(pinned, 'deleteditems');
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    });
+    await inbox.openView('TRASH');
+    const trashed = rowOf(inbox.getSnapshot(), 'TRASH', pinned);
+    expect(trashed).toBeDefined();
+    inboxReads.refuse();
+    await inbox.organize(trashed!, restoreAfter(gmailAction.trash)!);
+    expect(graph.folderOf(pinned)).toBe('inbox');
+    expect(inboxIds(inbox.getSnapshot())).toStrictEqual([pinned]);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+      pinned,
+    ]);
   });
 
   it('counts no cached row its folder history listed as a draft', async () => {

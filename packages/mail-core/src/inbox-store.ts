@@ -720,6 +720,25 @@ const settled = (
             [head.message.id, withLabels(head.message, confirmed)],
           ]),
         }),
+    // A Microsoft message's folder history records it, as Gmail's All Mail does, so an older
+    // removal there no longer hides it.
+    ...(document.graphHistory === undefined
+      ? {}
+      : {
+          graphHistory: {
+            ...document.graphHistory,
+            folders: document.graphHistory.folders.map((entry) =>
+              confirmed.includes(entry.folder)
+                ? {
+                    ...entry,
+                    history: recorded(entry.history, [
+                      [head.message.id, withLabels(head.message, confirmed)],
+                    ]),
+                  }
+                : entry,
+            ),
+          },
+        }),
     pending: rest,
   });
 };
