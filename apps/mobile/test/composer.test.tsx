@@ -1638,12 +1638,24 @@ describe('composing Drafts', () => {
     },
   );
 
+  const from = 'alex@example.invalid, cannot send';
+
   it.each([
-    ['beside Send at the default text size', 1, false],
-    ['above the fields at an accessibility text size', 2, true],
+    {
+      place: 'beside Send at the default text size',
+      fontScale: 1,
+      large: false,
+      order: ['Message body', from, 'Send'],
+    },
+    {
+      place: 'above the fields at an accessibility text size',
+      fontScale: 2,
+      large: true,
+      order: [from, 'Message body', 'Send'],
+    },
   ])(
-    'asks for sign-in with a docked iPad reply’s From %s',
-    async (_, fontScale, large) => {
+    'asks for sign-in with a docked iPad reply’s From $place',
+    async ({ fontScale, large, order }) => {
       expect.hasAssertions();
       const window = Dimensions.get('window');
       Dimensions.set({ window: { ...window, fontScale } });
@@ -1654,16 +1666,12 @@ describe('composing Drafts', () => {
           to: [{ address: 'sam@example.invalid' }],
         });
         try {
-          const from = 'alex@example.invalid, cannot send';
           // Queries list matches in the order they render.
-          const order = screen
-            .getAllByLabelText(/^(.*, cannot send|Message body|Send)$/u)
-            .map(({ props }) => props.accessibilityLabel as string);
-          expect(order).toStrictEqual(
-            large
-              ? [from, 'Message body', 'Send']
-              : ['Message body', from, 'Send'],
-          );
+          expect(
+            screen
+              .getAllByLabelText(/^(?:.*, cannot send|Message body|Send)$/u)
+              .map(({ props }) => String(props.accessibilityLabel)),
+          ).toStrictEqual(order);
           // The banner stays under From and Send, and at that size scrolls among the notices.
           const reason =
             'Gmail needs you to sign in again before this address can send.';
