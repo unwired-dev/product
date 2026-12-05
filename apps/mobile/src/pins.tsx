@@ -54,6 +54,7 @@ export function usePinned(connections: readonly string[]) {
     pinned.has(key(connection, pinnedThread(message)));
 }
 
+// fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pin a selection's Threads the same way.
 // Pins, or unpins when `pinned`, each listed message's Thread once, as iPad's selection pane does,
 // and resolves to the messages whose Threads storage refused. The changes it refuses are explained in
 // one system alert, which counts them when more than one Thread changed.
@@ -114,3 +115,4 @@ export function usePinAction() {
     } as const;
   };
 }
+// fallow-ignore-end code-duplication

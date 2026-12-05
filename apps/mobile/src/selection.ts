@@ -78,6 +78,7 @@ function useListSelection(keys: readonly string[], scope: string) {
     },
     // The latest Pin or Unpin of the selection, while the person has not changed it since.
     requested: state?.request,
+    // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pin a selection's Threads the same way.
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
     request: () => {
       const request = {};
@@ -97,6 +98,7 @@ function useListSelection(keys: readonly string[], scope: string) {
           : { ...current, chosen: new Set(left) };
       });
     },
+    // fallow-ignore-end code-duplication
   };
 }
 
@@ -219,12 +221,83 @@ function besideReader<Pane>(
   return { select, selectAll: undefined, pane: undefined };
 }
 
+// Pin, or Unpin when every chosen message's Thread is pinned, of the chosen messages' Threads, as
+// the selection pane's item.
+function useSelectionPin<Item extends Listed>({
+  chosen,
+  pinned,
+  selection,
+}: Readonly<{
+  chosen: readonly Item[];
+  pinned: (connection: string, message: Item['message']) => boolean;
+  selection: Readonly<{
+    requested: object | undefined;
+    request: () => object;
+    narrow: (request: object, kept: readonly string[]) => void;
+  }>;
+}>) {
+  const { t } = useLocalization();
+  const pinMessages = usePinMessages();
+  // The Pin or Unpin being written, and whether it unpins; until it settles the pane keeps its label
+  // and another press does nothing, while its selection stands.
+  const [pinning, setPinning] =
+    useState<Readonly<{ request: object; unpins: boolean }>>();
+  const allPinned =
+    chosen.length > 0 &&
+    chosen.every(({ mailbox, message }) => pinned(mailbox.id, message));
+  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
+  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
+  // started meanwhile. Storage skips the Threads it already holds as asked, after any earlier Pin or
+  // Unpin, so the ones left selected still offer Pin.
+  const pending =
+    pinning?.request === selection.requested ? pinning : undefined;
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pin a selection's Threads the same way.
+  const write = async () => {
+    if (pending !== undefined) {
+      return;
+    }
+    const request = selection.request();
+    setPinning({ request, unpins: allPinned });
+    const refused = await pinMessages(
+      chosen.map(({ mailbox, message }) => ({
+        connection: mailbox.id,
+        message,
+      })),
+      allPinned,
+    ).finally(() => {
+      setPinning((current) =>
+        current?.request === request ? undefined : current,
+      );
+    });
+    selection.narrow(
+      request,
+      refused.map(({ connection, message }) =>
+        keyOf({ mailbox: { id: connection }, message }),
+      ),
+    );
+  };
+  // fallow-ignore-end code-duplication
+  const unpins = pending?.unpins ?? allPinned;
+  return {
+    item: {
+      id: unpins ? 'unpin' : 'pin',
+      symbol: unpins ? ('pin.slash' as const) : ('pin' as const),
+      label: t(unpins ? 'contextMenu.unpin' : 'contextMenu.pin'),
+      enabled: chosen.length > 0,
+    },
+    pin: () => {
+      void write();
+    },
+  };
+}
+
 // The Inbox selection on iPhone and beside iPad's reader: the listed messages, Drafts and the Outbox
 // left out, and each one as its connection takes a change (`rowOf`). Gives iPhone's navigation bar
 // More menu or Select All and Done and its count as the title; iPad's Select or Done, Select All
 // and its "N of M selected" subtitle, and the reader's selection pane; each row's selection circle,
 // the changes and the one outcome of the last change, whose connections' own reports its toast
 // replaces while every part stands; until every part settles, one that reported first waits.
+// fallow-ignore-next-line complexity -- Its one Pin hook adds the point over the limit; the iPhone and iPad selection suites cover each branch.
 export function useInboxSelection<Item extends Listed>({
   listed,
   scope,
@@ -256,11 +329,6 @@ export function useInboxSelection<Item extends Listed>({
   const byKey = new Map(listed.map((item) => [keyOf(item), item]));
   const selection = useListSelection([...byKey.keys()], scope);
   const { made, setMade, reported } = useMade();
-  const pinMessages = usePinMessages();
-  // The Pin or Unpin being written, and whether it unpins; until it settles the pane keeps its label
-  // and another press does nothing, while its selection stands.
-  const [pinning, setPinning] =
-    useState<Readonly<{ request: object; unpins: boolean }>>();
   useEndOnOpen(opened, selection);
   // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
   if (selection.selecting && !toolbar && !beside) {
@@ -289,40 +357,7 @@ export function useInboxSelection<Item extends Listed>({
       selection.end();
     }
   };
-  const allPinned =
-    chosen.length > 0 &&
-    chosen.every(({ mailbox, message }) => pinned(mailbox.id, message));
-  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
-  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
-  // started meanwhile. Storage skips the Threads it already holds as asked, after any earlier Pin or
-  // Unpin, so the ones left selected still offer Pin.
-  const pending =
-    pinning?.request === selection.requested ? pinning : undefined;
-  const unpins = pending?.unpins ?? allPinned;
-  const pin = async () => {
-    if (pending !== undefined) {
-      return;
-    }
-    const request = selection.request();
-    setPinning({ request, unpins: allPinned });
-    const refused = await pinMessages(
-      chosen.map(({ mailbox, message }) => ({
-        connection: mailbox.id,
-        message,
-      })),
-      allPinned,
-    ).finally(() => {
-      setPinning((current) =>
-        current?.request === request ? undefined : current,
-      );
-    });
-    selection.narrow(
-      request,
-      refused.map(({ connection, message }) =>
-        keyOf({ mailbox: { id: connection }, message }),
-      ),
-    );
-  };
+  const pinning = useSelectionPin({ chosen, pinned, selection });
   // Mark keeps the Select Messages frames' envelope with its dot, whichever way it marks.
   const changes = [markOf(chosen), 'archive', 'trash'] as const;
   const symbols = {
@@ -347,8 +382,6 @@ export function useInboxSelection<Item extends Listed>({
     const asked = changes.find((each) => each === id);
     if (asked !== undefined) {
       change(asked);
-    } else if (id === 'pin' || id === 'unpin') {
-      void pin();
     }
   };
   const items = changes.map((id) => ({
@@ -390,12 +423,8 @@ export function useInboxSelection<Item extends Listed>({
         count: chosen.length,
         senders: [...new Set(chosen.map(({ message }) => message.sender))],
         items,
-        pin: {
-          id: unpins ? 'unpin' : 'pin',
-          symbol: unpins ? ('pin.slash' as const) : ('pin' as const),
-          label: t(unpins ? 'contextMenu.unpin' : 'contextMenu.pin'),
-          enabled: chosen.length > 0,
-        },
+        pin: pinning.item,
+        onPin: pinning.pin,
         onItem: run,
       },
     }),

@@ -53,6 +53,7 @@ export type SelectionPane = Readonly<{
   // Pin, or Unpin when every selected message's Thread is pinned.
   pin: Item;
   onItem: (id: string) => void;
+  onPin: () => void;
 }>;
 
 const s = ipadListScale;
@@ -145,6 +146,7 @@ function SelectionPaneView({
   items,
   pin,
   onItem,
+  onPin,
 }: SelectionPane) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -195,7 +197,7 @@ function SelectionPaneView({
               <PaneButton
                 item={pin}
                 symbolSize={8}
-                onItem={onItem}
+                onItem={onPin}
               />
             </HStack>
           </Host>
