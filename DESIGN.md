@@ -330,7 +330,8 @@ content.
   rows with internal scrolling and a bottom fade.
 - Small glass controls (48pt or less) use a soft shadow: 8pt blur, 2pt down, 8%
   black in Light and 30% in Dark. Large glass (sidebar) uses 16pt blur, 4pt
-  down. Menus and sheets keep a deeper shadow so they read as floating: 8pt down
+  down. Menus and sheets (but not the iPad New Message card, under Composer)
+  keep a deeper shadow so they read as floating: 8pt down
   with 24pt blur at 16% black in Light; in Dark, 18pt down with 48pt blur at 45%,
   and 8pt down with 24pt blur at 40% under the Mac's glass menu panels, such as
   the Command Palette.
@@ -574,7 +575,9 @@ form accessories, keyboards, status bar).
   docks across the reading column's lower two thirds, at most 720pt tall as the
   Portrait Compose Inline frame draws it, and a new message opens as
   a card centred on the window, at most 874pt wide, 30pt below the status bar and
-  36pt above the screen edge or keyboard. Expand covers the app window on iPad and moves the Draft into
+  36pt above the screen edge or keyboard. The card is a 1.15× Mac Sheet: 18.4pt
+  corners, a 1.15pt `separator` stroke and a shadow 25.3pt down with 80.5pt blur
+  at 22% black in both appearances. Expand covers the app window on iPad and moves the Draft into
   its own New Message window on the Mac
   ([38 · #1058](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=528-66002)).
   Compact
