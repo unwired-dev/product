@@ -1,10 +1,18 @@
+import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  accessibilityIdentifier,
+  buttonStyle,
+  controlSize,
+  disabled,
+  tint,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   ipadListScale,
   spacing,
   typography,
 } from '@private-email/mail-core/theme';
 import { use, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
 import type { createWindowBar } from './inbox-bar.tsx';
@@ -52,19 +60,7 @@ const styles = StyleSheet.create({
   },
   title: { ...typography.ipadList.title2, textAlign: 'center' },
   senders: { ...typography.ipadList.body, textAlign: 'center' },
-  // At least the frames' 130 × 32pt, growing with a longer label or a larger text size.
-  action: {
-    marginTop: spacing.m * s,
-    minWidth: 130 * s,
-    minHeight: 32 * s,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8 * s,
-    paddingHorizontal: 14 * s,
-    borderRadius: spacing.s * s,
-    borderCurve: 'continuous',
-  },
-  label: { ...typography.ipadList.body },
+  action: { marginTop: spacing.m * s },
   hint: { ...typography.ipadList.subheadline, textAlign: 'center' },
   // Where the reader's toolbar stands, at the pane's trailing edge.
   toolbar: {
@@ -146,34 +142,27 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
             </Text>
           )}
           {mark === undefined ? null : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !mark.enabled }}
-              disabled={!mark.enabled}
-              hitSlop={(44 - styles.action.minHeight) / 2}
-              onPress={() => {
-                onItem(mark.id);
-              }}
-              testID={`selection-${mark.id}`}
-              style={({ pressed }) => [
-                styles.action,
-                {
-                  backgroundColor: pressed
-                    ? colors.accentSelectionSubtle
-                    : colors.fillQuiet,
-                  opacity: mark.enabled ? 1 : 0.4,
-                },
-              ]}>
-              <SFSymbol
+            <Host
+              matchContents
+              style={styles.action}>
+              <SwiftUIButton
+                label={mark.label}
                 // The frames' Mark as Read shows an open envelope.
-                name={mark.id === 'read' ? 'envelope.open' : mark.symbol}
-                size={10}
-                color={colors.textPrimary}
+                systemImage={
+                  mark.id === 'read' ? 'envelope.open' : 'envelope.badge'
+                }
+                modifiers={[
+                  accessibilityIdentifier(`selection-${mark.id}`),
+                  buttonStyle('bordered'),
+                  controlSize('large'),
+                  tint(colors.textPrimary),
+                  disabled(!mark.enabled),
+                ]}
+                onPress={() => {
+                  onItem(mark.id);
+                }}
               />
-              <Text style={[styles.label, { color: colors.textPrimary }]}>
-                {mark.label}
-              </Text>
-            </Pressable>
+            </Host>
           )}
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             {t('selection.tapHint')}
