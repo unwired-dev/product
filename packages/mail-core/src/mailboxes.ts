@@ -502,13 +502,14 @@ type OpenMailbox = Readonly<{
   state: MailboxConnection['state'];
 }>;
 
-// The connections listed while an Inbox can open, each owned by its Product Account, connection
-// and address.
+// The connections the signed-in account lists, also while registration needs a mailbox, each owned
+// by its Product Account, connection and address.
 const listedMailboxes = (
   account: RegistrationSnapshot,
 ): readonly OpenMailbox[] =>
-  canOpenInbox(account) && account.kind !== 'signed-out'
-    ? mailboxesOf(account).map(
+  account.kind === 'signed-out'
+    ? []
+    : mailboxesOf(account).map(
         ({ id, provider, address, profile, epoch, folders, state }) => ({
           account: account.productAccountId,
           epoch: epoch ?? 'legacy',
@@ -525,11 +526,12 @@ const listedMailboxes = (
             epoch ?? 'legacy',
           ].join('\n'),
         }),
-      )
-    : [];
+      );
 // The connections whose Inbox can open.
 const openMailboxes = (account: RegistrationSnapshot) =>
-  listedMailboxes(account).filter(({ state }) => state !== 'authorization');
+  canOpenInbox(account)
+    ? listedMailboxes(account).filter(({ state }) => state !== 'authorization')
+    : [];
 
 // The Inbox open for one connection; an IMAP one is read through its folders.
 type Opened = Readonly<

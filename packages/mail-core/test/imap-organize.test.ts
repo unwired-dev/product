@@ -211,17 +211,21 @@ const interruptIdle = (native: NativeImapMailbox) => {
 };
 
 // One IMAP connection through `createMailboxes`, whose registration can close its Inbox for
-// authorization and reopen it, with Pins following moves. The first move the server applies
+// authorization, as a single mailbox does by needing a mailbox, and reopen it, with Pins following moves. The first move the server applies
 // waits to answer until `release`.
 const reauthorizedMailboxes = (
   imap: ReturnType<typeof createSyntheticImap>,
   pin: ReturnType<typeof pinFollower>,
 ) => {
+  const registeredKinds = {
+    connected: 'connected',
+    authorization: 'mailbox-needed',
+  } as const;
   const registered = (state: 'connected' | 'authorization') => ({
     busy: false,
     failed: false,
     snapshot: {
-      kind: 'connected' as const,
+      kind: registeredKinds[state],
       productAccountId: 'account',
       signInProvider: 'apple' as const,
       mailboxes: JSON.stringify([
