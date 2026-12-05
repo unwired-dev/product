@@ -123,8 +123,10 @@ and keep one accessibility element per control (#1508). Reanimated's
 rebuild the native app after changing it. Both composers
 use that library's `KeyboardAvoidingView`, which follows the keyboard frame by
 frame. The pinned keyboard-controller patch clears its padding when avoidance
-is disabled, preserving the iPad composer's collapsed layout. Remove the patch
-when the supported upstream version clears that padding itself.
+is disabled, preserving the iPad composer's collapsed layout, and keeps the
+keyboard's progress between 0 and 1, so a keyboard reported without height no
+longer collapses the expanded iPad composer (#2885). Remove the patch when the
+supported upstream version does both itself.
 
 The composer body shows a Draft's stored fonts through React Native's iOS font
 lookup, which already falls back to the system font at the stored size, weight
