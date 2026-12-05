@@ -8,6 +8,7 @@ import type {
   UnsubscribeOffer,
   UnsubscribeOutcome,
 } from '@private-email/mail-core/unsubscribe';
+import type { StyleProp, TextStyle } from 'react-native';
 
 import { imapPresetOf } from '@private-email/mail-core/imap-setup';
 import {
@@ -46,15 +47,6 @@ import { unsubscribe } from './registration.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 export const UnsubscribeContext = createContext<Unsubscribe>(unsubscribe);
-
-// How many messages in the opened message's Inbox the list with Mailing List Identity `identity`
-// sent in the last 30 days, while the Inbox listing covers them.
-function useListCount(inbox: Source, identity: string | undefined) {
-  const [now] = useState(Date.now);
-  return useSyncExternalStore(inbox.subscribe, () =>
-    identity === undefined ? undefined : inbox.listCount?.(identity, now),
-  );
-}
 
 // The Mac Unsubscribe frames: a 12pt banner with 4pt between its lines and 8pt between buttons,
 // and the confirmation popover's 20pt inset and 10pt rhythm.
@@ -598,7 +590,6 @@ const wordsOf = (
     receiving,
     seconds,
     date,
-    count,
   }: Readonly<{
     offer: UnsubscribeOffer;
     outcome: ReturnType<typeof useOffer>['outcome'];
@@ -609,8 +600,6 @@ const wordsOf = (
     address: string;
     receiving: MailboxConnection | undefined;
     date: (at: number) => string;
-    // How many messages in this Inbox the list sent in the last 30 days, when that is known.
-    count: number | undefined;
   }>,
 ) => {
   if (outcome?.kind === 'sent') {
@@ -658,11 +647,42 @@ const wordsOf = (
     summary:
       blocked === 'receive-only'
         ? t('unsubscribe.receiveOnlyDetail', { sender, address })
-        : count === undefined
-          ? undefined
-          : t('unsubscribe.listCount', { count }),
+        : undefined,
   };
 };
+
+// The banner's `summary`, or while it says nothing else, how many messages the offer's list sent to
+// this Inbox in the last 30 days, while the Inbox listing covers them.
+// fallow-ignore-start code-duplication -- iPhone and iPad keep their own copy: the apps share no UI package.
+function Summary({
+  inbox,
+  offer,
+  summary,
+  style,
+}: Readonly<{
+  inbox: Source;
+  offer: UnsubscribeOffer;
+  summary: string | undefined;
+  style: StyleProp<TextStyle>;
+}>) {
+  const { t } = useLocalization();
+  const count = useSyncExternalStore(inbox.subscribe, () =>
+    offer.identity === undefined
+      ? undefined
+      : inbox.listCount?.(offer.identity, Date.now()),
+  );
+  const text =
+    summary ??
+    (count === undefined ? undefined : t('unsubscribe.listCount', { count }));
+  return text === undefined ? null : (
+    <Label
+      accessibilityLiveRegion="polite"
+      style={style}>
+      {text}
+    </Label>
+  );
+}
+// fallow-ignore-end code-duplication
 
 // Sign In… asks the provider again; an IMAP password and a missing outgoing server are repaired in
 // the mailbox's settings, from Mailbox Settings….
@@ -768,7 +788,6 @@ export function UnsubscribeBanner({
   const seconds = useSecondsUntil(
     outcome?.kind === 'waiting' ? outcome.sendAt : undefined,
   );
-  const count = useListCount(inbox, offer?.identity);
   useEffect(() => {
     if (offer === undefined) {
       return;
@@ -829,7 +848,6 @@ export function UnsubscribeBanner({
     receiving,
     seconds,
     date: (at) => day.format(at),
-    count,
   });
   let actions = null;
   if (outcome === undefined && blocked !== undefined) {
@@ -892,13 +910,12 @@ export function UnsubscribeBanner({
       collapsable={false}
       style={[styles.banner, { backgroundColor: colors.fillBanner }]}>
       <Label style={[styles.marker, primary]}>{marker}</Label>
-      {summary === undefined ? null : (
-        <Label
-          accessibilityLiveRegion="polite"
-          style={[styles.summary, primary]}>
-          {summary}
-        </Label>
-      )}
+      <Summary
+        inbox={inbox}
+        offer={offer}
+        summary={summary}
+        style={[styles.summary, primary]}
+      />
       {actions === null ? null : <View style={styles.actions}>{actions}</View>}
       <WaitingToast id={waiting} />
     </View>

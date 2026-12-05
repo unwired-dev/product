@@ -18,6 +18,7 @@ import {
   unsubscribeOf,
   unsubscribeOfferReturnsAfter,
 } from '@private-email/mail-core/unsubscribe';
+import * as Schema from 'effect/Schema';
 
 import { present } from './draft-sync-fixture.ts';
 
@@ -541,9 +542,13 @@ describe("a list's messages in the Inbox", () => {
     const earlier = createInboxStore(gmail.native);
     await earlier.load();
     expect(earlier.listCount('a.example', now)).toBe(1);
-    const saved = JSON.parse(String(gmail.commits.at(-1))) as Readonly<{
-      messages: ReadonlyArray<Readonly<Record<string, unknown>>>;
-    }>;
+    const saved = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          messages: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+        }),
+      ),
+    )(String(gmail.commits.at(-1)));
     await gmail.native.commitMailbox(
       { address: 'alex@example.invalid', generation: '0' },
       gmail.commits.length,

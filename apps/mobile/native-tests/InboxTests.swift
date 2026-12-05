@@ -2331,6 +2331,8 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(offer.waitForExistence(timeout: 20), list)
       // The button stays disabled until the saved-request lookup answers.
       waitUntil { offer.isEnabled && offer.isHittable }
+      // #3555: each list's one newsletter arrived a day before the session started.
+      XCTAssertTrue(labelled(app, "1 message in this Inbox in the last 30 days.").exists, list)
       if name == "sent" { capture("banner") }
       offer.tap()
       let alert = app.alerts["Unsubscribe from \(list)?"]

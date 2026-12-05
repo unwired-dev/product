@@ -1122,7 +1122,9 @@ Build it as in [Mock Mail Sessions](mock-mail-sessions.md) with
 `UNWIRED_MOCK_SCENARIO=registration-unsubscribe` and run it once per appearance
 (`UNWIRED_APPEARANCE=light`, then `dark`), as the
 [IMAP folder journey](#iphone-and-ipad-imap-spam-and-trash-folder-journey) does.
-It opens each newsletter, presses the banner's **Unsubscribe…**, confirms in the
+It opens each newsletter, checks that the banner counts its one message in this Inbox
+in the last 30 days ([#3555](https://github.com/unwired-dev/product/issues/3555)),
+presses the banner's **Unsubscribe…**, confirms in the
 system alert and waits for the outcome: sent for Trail Notes, failed for Market
 Weekly and uncertain for City Bulletin. On iPad it runs in landscape, as the frames
 are drawn. It captures the banner, the confirmation and each outcome, named with

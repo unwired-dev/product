@@ -637,8 +637,6 @@ const graphRefills = (
   };
 };
 
-// History and delta cannot name the older message that now fits after a settlement removes one, so a
-// full Inbox or view it shortened is listed again from the history already applied.
 // The period the Unsubscribe banner counts a list's messages over.
 const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 
@@ -649,8 +647,7 @@ const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 const listCount = (
   document: MailboxDocument | undefined,
   messages: readonly GmailMessage[],
-  identity: string,
-  now: number,
+  { identity, now }: Readonly<{ identity: string; now: number }>,
 ) => {
   const since = now - listCountPeriod;
   const listed = document?.messages ?? [];
@@ -666,6 +663,8 @@ const listCount = (
     : undefined;
 };
 
+// History and delta cannot name the older message that now fits after a settlement removes one, so a
+// full Inbox or view it shortened is listed again from the history already applied.
 const withRefills = (
   before: MailboxDocument,
   after: MailboxDocument,
@@ -4715,7 +4714,7 @@ export function createInboxStore(
     // that period.
     listCount: (identity: string, now: number) =>
       state.kind === 'ready'
-        ? listCount(shown?.document, state.messages, identity, now)
+        ? listCount(shown?.document, state.messages, { identity, now })
         : undefined,
     // An opened message's body and headers, which Reply, Reply All and Forward start from;
     // undefined until both are read.
