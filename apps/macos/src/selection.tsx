@@ -289,6 +289,7 @@ function SelectedMessages({
             style={styles.action}
             icon={pinned ? 'pin.slash' : 'pin'}
             iconSize={8}
+            iconWidth={10}
             label={t(pinned ? 'contextMenu.unpin' : 'contextMenu.pin')}
             onPress={onPin}
           />

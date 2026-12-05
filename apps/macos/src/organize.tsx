@@ -135,12 +135,15 @@ export function ActionButton({
   label,
   icon,
   iconSize = 11,
+  iconWidth,
   style,
   onPress,
 }: {
   readonly label: string;
   readonly icon?: string;
   readonly iconSize?: number;
+  // A slot wider than the symbol's point size, the symbol centred in it.
+  readonly iconWidth?: number;
   readonly style?: ViewStyle;
   readonly onPress: () => void;
 }) {
@@ -169,6 +172,7 @@ export function ActionButton({
           name={icon}
           size={iconSize}
           color={colors.textPrimary}
+          style={iconWidth === undefined ? undefined : { width: iconWidth }}
         />
       )}
       <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
