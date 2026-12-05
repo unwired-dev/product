@@ -2,7 +2,11 @@ import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 
 import type { ImapDocument, ImapMessage } from './imap-model.ts';
-import type { GmailMessage, MailboxDocument } from './mailbox-document.ts';
+import type {
+  GmailMessage,
+  MailboxDocument,
+  MailboxHistory,
+} from './mailbox-document.ts';
 import type { SavedMail } from './saved-mail.ts';
 
 import { labelsOf } from './gmail-actions.ts';
@@ -42,23 +46,26 @@ const latest = <M extends Row>(
     (message) => !drops(message),
   );
 
-// A Microsoft folder's cached rows, without those whose latest change its history recorded is
-// leaving the folder or a draft: the cache keeps them until its own next read. A message stays a
-// draft while it stays in its folder, as sending one moves it to Sent Items.
+// A Microsoft folder's cached rows, without those its history last saw leaving the folder or as a
+// draft: the cache keeps them until its own next read. A message stays a draft while it stays in
+// its folder, as sending one moves it to Sent Items.
 const cachedIn = (
-  { graphHistory }: MailboxDocument,
-  folder: string,
+  history: MailboxHistory | undefined,
+  segments: ReadonlyMap<string, readonly GmailMessage[]>,
   rows: readonly GmailMessage[],
 ) => {
-  const changes = new Map(
-    graphHistory?.folders
-      .find((entry) => entry.folder === folder)
-      ?.history.changes.map(({ id, message }) => [id, message]),
+  if (history === undefined) {
+    return rows;
+  }
+  const removed = new Map(
+    history.changes.map(({ id, message }) => [id, message === undefined]),
   );
-  return rows.filter(({ id }) => {
-    const change = changes.get(id);
-    return !changes.has(id) || (change !== undefined && change.draft !== true);
-  });
+  const drafts = new Set(
+    latest(stored(history, segments), () => false)
+      .filter((message) => message.draft === true)
+      .map(({ id }) => id),
+  );
+  return rows.filter(({ id }) => removed.get(id) !== true && !drafts.has(id));
 };
 
 // The messages of `threads` a Gmail or Microsoft mailbox saved: Gmail's history of All Mail, or
@@ -70,6 +77,8 @@ export const savedThreads = (
   const { history, graphHistory, views = [], messages } = document;
   // Graph saves a draft it lists in Sent Items as addressed to nobody, which sent mail never is.
   const microsoft = document.checkpoint.kind.startsWith('graph-');
+  const historyOf = (folder: string) =>
+    graphHistory?.folders.find((entry) => entry.folder === folder)?.history;
   const histories = [
     ...(history === undefined ? [] : [history]),
     ...(graphHistory?.folders ?? []).map((entry) => entry.history),
@@ -81,9 +90,9 @@ export const savedThreads = (
         [
           ...histories.flatMap((each) => stored(each, segments)),
           ...views.flatMap((view) =>
-            cachedIn(document, view.label, view.messages),
+            cachedIn(historyOf(view.label), segments, view.messages),
           ),
-          ...cachedIn(document, 'INBOX', messages),
+          ...cachedIn(historyOf('INBOX'), segments, messages),
         ],
         (message) =>
           labelsOf(message).includes('DRAFT') ||

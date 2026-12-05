@@ -155,11 +155,11 @@ const refusingOnce = (native: Native, path: string) => {
   };
 };
 
-// Graph is asked no `isDraft` until `asked()`, as before #3556.
-const unmarked = (native: Native, asked: () => boolean): Native => ({
+// Graph is asked `isDraft` only by the requests `asks`, as by none before #3556.
+const unmarked = (native: Native, asks: (url: string) => boolean): Native => ({
   ...native,
   graphRequest: (url, owner) =>
-    native.graphRequest(asked() ? url : url.replace(',isDraft', ''), owner),
+    native.graphRequest(asks(url) ? url : url.replace(',isDraft', ''), owner),
 });
 
 describe('the saved Microsoft mail of some Threads', () => {
@@ -250,6 +250,31 @@ describe('the saved Microsoft mail of some Threads', () => {
       moved,
       deleted,
     ]);
+  });
+
+  it('counts no cached row its folder history listed as a draft', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const kept = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+      isDraft: true,
+    });
+    // Only the history's pages ask; the Archive view lists and reads its rows unmarked.
+    const inbox = await synchronized(
+      createInbox(
+        unmarked(graph.native, (url) => url.includes('$top=50')),
+        'microsoft-graph',
+      ),
+    );
+    await inbox.openView('ARCHIVE');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
   });
 
   it('counts no cached row its folder history last saw as a draft', async () => {
