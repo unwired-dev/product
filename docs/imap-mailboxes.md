@@ -258,8 +258,10 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   `\Draft` flag, which each read of the cached folder brings up to date.
 - The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read
   from every cached folder and every folder's history segments, by message ID. A folder whose
-  cache and history disagree about UIDVALIDITY counts only the newer, and a message flagged
-  `\Draft` never counts.
+  cache and history disagree about UIDVALIDITY counts only the newer. Mail of the Drafts folder
+  never counts, nor does a message whose latest saved row is flagged `\Draft`, nor a Sent
+  message whose downloaded row a read or move marked as gone (`left`). Another folder's
+  downloaded row of a message gone since counts until that folder's next expunge check.
 - The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address)
   is answered as for Gmail, from the cached Sent folder and that folder's history segments,
   asking neither the mail server nor the product backend. Messages are ordered and dated

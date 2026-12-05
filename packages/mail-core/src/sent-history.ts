@@ -8,7 +8,7 @@ import type { SavedMail } from './saved-mail.ts';
 import { inView, labelsOf } from './gmail-actions.ts';
 import { segmentNames } from './gmail-history.ts';
 import { imapOwnFolder } from './imap-actions.ts';
-import { imapFolderMail, stored, withoutImapDrafts } from './saved-mail.ts';
+import { imapFolderMail, stored } from './saved-mail.ts';
 
 // Which saved Sent message to one address is the latest, if any; `failed` when the saved mail could
 // not be read, which is not the same as no match.
@@ -126,6 +126,12 @@ export const savedSent = (
     ],
     keeps: isSent,
   };
+};
+
+// `rows` without any message one of whose rows was read since it was flagged \Draft.
+const withoutImapDrafts = (rows: readonly ImapMessage[]) => {
+  const drafts = new Set(rows.filter(({ draft }) => draft).map(({ id }) => id));
+  return rows.filter(({ id }) => !drafts.has(id));
 };
 
 // IMAP's Sent folder; undefined without exactly one.

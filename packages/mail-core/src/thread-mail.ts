@@ -8,7 +8,7 @@ import type { SavedMail } from './saved-mail.ts';
 import { labelsOf } from './gmail-actions.ts';
 import { segmentNames } from './gmail-history.ts';
 import { pinnedThread } from './pins.ts';
-import { imapFolderMail, stored, withoutImapDrafts } from './saved-mail.ts';
+import { imapFolderMail, stored } from './saved-mail.ts';
 
 // The saved messages of some of a mailbox's Threads, newest first; `failed` when the saved mail
 // could not be read, which is not the same as none.
@@ -24,21 +24,23 @@ const newest = Order.flip(
   ),
 );
 
-// Each message of the saved mail once, in its latest saved state, where the lookup keeps that.
+// The saved messages the lookup keeps, newest first.
 export const threadMail = <M extends Row>(
   saved: SavedMail<M>,
   segments: ReadonlyMap<string, readonly M[]>,
 ): ThreadMail<M> => ({
   kind: 'read',
-  messages: Arr.sort(
-    [
-      ...new Map(
-        saved.rows(segments).map((message) => [message.id, message]),
-      ).values(),
-    ].filter(saved.keeps),
-    newest,
-  ),
+  messages: Arr.sort(saved.rows(segments).filter(saved.keeps), newest),
 });
+
+// Each message once, in its latest state, unless `drops` that state, as a Draft's.
+const latest = <M extends Row>(
+  rows: readonly M[],
+  drops: (message: M) => boolean,
+) =>
+  [...new Map(rows.map((message) => [message.id, message])).values()].filter(
+    (message) => !drops(message),
+  );
 
 // The messages of `threads` a Gmail or Microsoft mailbox saved: Gmail's history of All Mail, or
 // Microsoft's of each folder, and the cached views after them. Drafts never count.
@@ -53,32 +55,45 @@ export const savedThreads = (
   ];
   return {
     names: histories.flatMap(segmentNames),
-    rows: (segments) => [
-      ...histories.flatMap((each) => stored(each, segments)),
-      ...views.flatMap((view) => view.messages),
-      ...messages,
-    ],
-    keeps: (message) =>
-      threads.has(pinnedThread(message)) &&
-      !labelsOf(message).includes('DRAFT'),
+    rows: (segments) =>
+      latest(
+        [
+          ...histories.flatMap((each) => stored(each, segments)),
+          ...views.flatMap((view) => view.messages),
+          ...messages,
+        ],
+        (message) => labelsOf(message).includes('DRAFT'),
+      ),
+    keeps: (message) => threads.has(pinnedThread(message)),
   };
 };
 
-// The messages of `threads` an IMAP mailbox saved, in every folder: each IMAP Thread is one message.
+// The messages of `threads` an IMAP mailbox saved, in every folder but Drafts: each IMAP Thread is
+// one message. A history row of a message that left its folder never counts.
 export const savedImapThreads = (
   document: ImapDocument,
   threads: ReadonlySet<string>,
 ): SavedMail<ImapMessage> => {
+  const drafts = new Set(
+    document.folders
+      .filter(({ roles }) => roles.includes('drafts'))
+      .map(({ name }) => name),
+  );
   const folders = [
     ...new Set([
       ...document.mailboxes.map(({ name }) => name),
       ...(document.history ?? []).map(({ folder }) => folder),
     ]),
-  ].map((folder) => imapFolderMail(document, folder));
+  ]
+    .filter((folder) => !drafts.has(folder))
+    .map((folder) => imapFolderMail(document, folder));
   return {
     names: folders.flatMap(({ names }) => names),
     rows: (segments) =>
-      withoutImapDrafts(folders.flatMap(({ rows }) => rows(segments))),
+      latest(
+        folders.flatMap(({ rows }) => rows(segments)),
+        ({ draft, left }) => draft === true || left === true,
+      ),
     keeps: (message) => threads.has(pinnedThread(message)),
   };
 };

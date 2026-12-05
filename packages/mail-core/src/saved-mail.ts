@@ -61,12 +61,6 @@ export const imapFolderMail = (
   };
 };
 
-// `rows` without any message one of whose rows was read since it was flagged \Draft.
-export const withoutImapDrafts = (rows: readonly ImapMessage[]) => {
-  const drafts = new Set(rows.filter(({ draft }) => draft).map(({ id }) => id));
-  return rows.filter(({ id }) => !drafts.has(id));
-};
-
 // Adds the kept rows of each segment not read yet; false once one is missing.
 const readInto = Effect.fnUntraced(function* <M, E>(
   segments: Map<string, readonly M[]>,

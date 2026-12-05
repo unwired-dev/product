@@ -190,6 +190,43 @@ describe('the saved IMAP mail of some Threads', () => {
     expect(answers.flat()).not.toContain(other);
   });
 
+  it('leaves out a Sent message found gone since it was downloaded, and the mail of Drafts', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Drafts', ['drafts']);
+    const uid = imap.deliver('Sent', { subject: 'Gone', received: day(1) });
+    const kept = `3.${imap.deliver('Sent', { subject: 'Kept', received: day(2) })}.Sent`;
+    const unflagged = `3.${imap.deliver('Drafts', { subject: 'Unsent', received: day(3) })}.Drafts`;
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Drafts');
+    await inbox.openFolder('Sent');
+    imap.expunge('Sent', uid);
+    imap.server.historyFailure = 'offline';
+    await inbox.openFolder('Sent');
+    expect(
+      ids(await inbox.savedThreadMail([`3.${uid}.Sent`, kept, unflagged])),
+    ).toStrictEqual([kept]);
+  });
+
+  it('counts a draft once a read clears its Draft flag', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    const uid = imap.deliver('Archive', {
+      subject: 'Draft',
+      received: day(1),
+      flags: [String.raw`\Draft`],
+    });
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Archive');
+    imap.setFlags('Archive', uid, []);
+    await inbox.openFolder('Archive');
+    expect(
+      ids(await inbox.savedThreadMail([`3.${uid}.Archive`])),
+    ).toStrictEqual([`3.${uid}.Archive`]);
+  });
+
   it('counts no row of a folder made anew', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
