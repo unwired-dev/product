@@ -433,6 +433,22 @@ function useSelectionMade(mailboxes: readonly string[]) {
 
 // Selecting the Inbox's listed messages (#3527), in list order, within `scope`: the pane shown in the
 // reader's place, the subtitle's count, and the change made last.
+// Selecting closes the reader, so a message `selected` since, as by a tapped notification, `end`s it.
+export function useEndedByOpening(
+  selected: Readonly<{ mailbox: string; id: string }> | undefined,
+  end: () => void,
+) {
+  const opened =
+    selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`;
+  const [shown, setShown] = useState(opened);
+  if (opened !== shown) {
+    setShown(opened);
+    if (opened !== '') {
+      end();
+    }
+  }
+}
+
 export function useInboxSelection({
   listed,
   mailboxes,

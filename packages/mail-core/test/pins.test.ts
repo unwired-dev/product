@@ -185,6 +185,25 @@ describe('stored Pins', () => {
     await expect(store.pins(['gmail'])).resolves.toStrictEqual([]);
   });
 
+  it('refuses the rest of a selection once another account signs in while it changes (#3527)', async () => {
+    expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue();
+    const { state, store } = storage();
+    // The second account signs in as the first Thread's Pin is written.
+    state.before = () => {
+      state.account = 'account-2';
+    };
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+    ];
+    await expect(store.changeEach(threads, false)).resolves.toStrictEqual(
+      threads,
+    );
+    expect(state.commits).toBe(0);
+    await expect(store.pins(['gmail'])).resolves.toStrictEqual([]);
+  });
+
   it('lists nothing from a stored document that does not decode', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue();

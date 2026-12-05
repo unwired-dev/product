@@ -2736,6 +2736,82 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    // Taps are followed for the Product Account signed in, whose mailbox the window lists.
+    const host = jest.requireMock<{ registration: object }>(
+      '../src/registration.ts',
+    );
+    const signedIn = jest.replaceProperty(host, 'registration', {
+      ...host.registration,
+      getSnapshot: () => ({
+        snapshot: {
+          kind: 'connected',
+          productAccountId: 'synthetic-product-account',
+          signInProvider: 'google',
+          mailboxes: connectedMailboxes,
+        },
+        busy: false,
+        failed: false,
+      }),
+    });
+    // The native host hands the window one tap, then waits.
+    let tap: (opened: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the native tap until the test taps.
+    const tapped = new Promise<unknown>((resolve) => {
+      tap = resolve;
+    });
+    const native = TurboModuleRegistry.getEnforcing<TurboModule>(
+      'UnwiredRegistration',
+    );
+    // A null after the tap ends the window's reader.
+    Object.assign(native, {
+      nextOpenedNotification: jest
+        .fn()
+        .mockReturnValueOnce(tapped)
+        .mockResolvedValue(null),
+    });
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      await act(async () => {
+        tap({
+          account: 'synthetic-product-account',
+          connection: alex,
+          epoch: 'legacy',
+          message: lunch,
+        });
+        await Promise.resolve();
+      });
+      await expect(
+        app.findByRole('header', { name: 'Lunch on Friday' }),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+    } finally {
+      await app.unmount();
+      Reflect.deleteProperty(native, 'nextOpenedNotification');
+      signedIn.restore();
+    }
+  });
+
   it('counts a selection’s change in another window, whose Undo returns every message, and drops its Undo when the mailbox leaves the Profile (#3527)', async () => {
     expect.hasAssertions();
     const host: TurboModule &

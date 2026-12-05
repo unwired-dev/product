@@ -114,6 +114,7 @@ import {
   SelectAllLink,
   SelectToggle,
   SelectionPaneContext,
+  useEndedByOpening,
   useInboxSelection,
 } from './selection.tsx';
 import {
@@ -1237,6 +1238,7 @@ export function Inbox({
     pinAnchor,
     onClose,
   });
+  useEndedByOpening(selected, selection.end);
   // Rows an organizing outcome takes away keep leaving, and rows it brings back return.
   const motion = useRowMotion({
     sections,

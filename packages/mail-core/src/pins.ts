@@ -69,6 +69,17 @@ const isPin = (connection: string, thread: string) => (pin: Pin) =>
 
 // Each pinned Thread, stored on this device without network access. Pins are not synchronized
 // yet.
+const pinning =
+  (connection: string, thread: string) => (pins: readonly Pin[]) =>
+    pins.some(isPin(connection, thread))
+      ? pins
+      : [...pins, { connection, thread, pinnedAt: Date.now() }];
+const unpinning =
+  (connection: string, thread: string) => (pins: readonly Pin[]) =>
+    pins.some(isPin(connection, thread))
+      ? pins.filter((pin) => !isPin(connection, thread)(pin))
+      : pins;
+
 export function createPins(
   storage: NativePins,
   registration: Pick<Registration, 'getSnapshot'>,
@@ -93,17 +104,17 @@ export function createPins(
       return { owner, revision, pins: document?.pins ?? [] };
     });
 
-  // Resolves whether storage holds what `change` makes of the stored Pins; returning them unchanged
-  // writes nothing. No connection or Thread is refused.
+  // Resolves whether storage holds what `change` makes of `account`'s stored Pins; returning them
+  // unchanged writes nothing. No connection or Thread is refused.
   const changing = (
     connection: string,
     thread: string,
     change: (pins: readonly Pin[]) => readonly Pin[],
+    account = signedIn(),
   ) => {
     if (connection === '' || thread === '') {
       return Promise.resolve(false);
     }
-    const account = signedIn();
     return runLogged(
       Effect.gen(function* () {
         const { owner, revision, pins } = yield* opened(account);
@@ -153,18 +164,32 @@ export function createPins(
       ),
     // Pins `connection`'s Thread `thread`; one already pinned keeps its first date.
     pin: (connection: string, thread: string) =>
-      changing(connection, thread, (pins) =>
-        pins.some(isPin(connection, thread))
-          ? pins
-          : [...pins, { connection, thread, pinnedAt: Date.now() }],
-      ),
+      changing(connection, thread, pinning(connection, thread)),
     // Unpins `connection`'s Thread `thread` alone.
     unpin: (connection: string, thread: string) =>
-      changing(connection, thread, (pins) =>
-        pins.some(isPin(connection, thread))
-          ? pins.filter((pin) => !isPin(connection, thread)(pin))
-          : pins,
-      ),
+      changing(connection, thread, unpinning(connection, thread)),
+    // Pins, or unpins when `pinned`, each of `threads` in turn for the Product Account signed in
+    // now, and resolves those storage refused; once another account signs in, it refuses the rest.
+    changeEach: async (
+      threads: ReadonlyArray<Readonly<{ connection: string; thread: string }>>,
+      pinned: boolean,
+    ) => {
+      const account = signedIn();
+      const refused: (typeof threads)[number][] = [];
+      for (const each of threads) {
+        const { connection, thread } = each;
+        const kept = await changing(
+          connection,
+          thread,
+          (pinned ? unpinning : pinning)(connection, thread),
+          account,
+        );
+        if (!kept) {
+          refused.push(each);
+        }
+      }
+      return refused;
+    },
     // Carries `connection`'s Pin of Thread `from` to `to`, keeping its date, also where `to` was
     // pinned again since, as an IMAP message's to the ID a move gave it; without `to`, the Pin is
     // removed.

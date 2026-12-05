@@ -65,15 +65,11 @@ export function usePinMessages(anchor: RefObject<View | null>) {
         return [key(connection, thread), { connection, thread }] as const;
       }),
     );
-    const refused = new Set<string>();
-    for (const [each, { connection, thread }] of threads) {
-      const kept = await (pinned
-        ? store.unpin(connection, thread)
-        : store.pin(connection, thread));
-      if (!kept) {
-        refused.add(each);
-      }
-    }
+    const refused = new Set(
+      (await store.changeEach([...threads.values()], pinned)).map(
+        ({ connection, thread }) => key(connection, thread),
+      ),
+    );
     const failed = refused.size;
     if (failed === 0) {
       return [];
