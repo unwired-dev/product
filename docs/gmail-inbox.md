@@ -410,6 +410,24 @@ which for Gmail is the time its Sent row is dated and ordered by.
 - An Inbox with no saved mail, or one that closed or changed its mailbox meanwhile, answers
   nothing.
 
+### Saved mail of pinned Threads
+
+`savedThreadMail` answers which saved messages belong to a list of Threads, for the unified Pins
+mailbox of [#2084](https://github.com/unwired-dev/product/issues/2084) ([#3554](https://github.com/unwired-dev/product/issues/3554)).
+A Thread is named as a [Pin](product/organization.md#pins) names it (`pinnedThread`): Gmail's
+`threadId`, Microsoft's conversation, or for IMAP one message. Like the
+[latest Sent message](#latest-sent-message-to-an-address) it reads only the encrypted
+device-local cache, offline too and asking neither the provider nor the product backend: the cached
+views and the Inbox, every history segment and the changes waiting over them, whether or not a
+window has revealed them. Each message counts once, in its latest saved state, newest first.
+
+- A message whose latest saved state is a Draft never counts, nor does one a recorded change removed.
+  Microsoft knows a Draft only as [its documentation](microsoft-mail.md) says.
+- Without a match the answer is read but empty, which says nothing of mail not downloaded yet.
+- A cache or segment that cannot be read is a failure, told apart from no match; a segment a
+  concurrent commit replaced is looked for again in the newer document. An Inbox with no saved
+  mail, or one that closed or changed its mailbox meanwhile, answers nothing.
+
 ### Historical Metadata Backfill
 
 Once a synchronization has made the Inbox current, the device downloads the

@@ -62,7 +62,9 @@ import type {
   NativeRemoteContentCache,
   RetainedRemote,
 } from './remote-content-loader.ts';
+import type { SavedMail } from './saved-mail.ts';
 import type { LatestSent } from './sent-history.ts';
+import type { ThreadMail } from './thread-mail.ts';
 
 import {
   AttachmentDamaged,
@@ -150,7 +152,9 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
-import { latestSentIn, savedSent } from './sent-history.ts';
+import { answerFromSaved } from './saved-mail.ts';
+import { latestSentTo, savedSent } from './sent-history.ts';
+import { savedThreads, threadMail } from './thread-mail.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -3958,26 +3962,35 @@ export function createInboxStore(
     ),
   );
 
-  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
-  // Inbox closed or changed owner meanwhile, or that has no saved mail to read, answers nothing.
-  const latestSent = Effect.fnUntraced(function* (address: string) {
+  // Answers from this mailbox's saved mail alone what `saved` names of its document. A lookup whose
+  // Inbox closed or changed owner meanwhile, or that has no saved mail to read, answers nothing; one
+  // that cannot read it answers `failed`.
+  const fromSaved = Effect.fnUntraced(function* <A>(
+    saved: (document: MailboxDocument) => SavedMail<GmailMessage>,
+    answer: (
+      mail: SavedMail<GmailMessage>,
+      segments: ReadonlyMap<string, readonly GmailMessage[]>,
+    ) => A,
+    lookup: string,
+  ) {
     const scope = shown?.scope;
     const reading = owner;
+    const failed = { kind: 'failed' } as const;
     if (scope === undefined) {
       // The saved mail was never read.
       return state.kind === 'locked' || state.kind === 'failed'
-        ? ({ kind: 'failed' } satisfies LatestSent)
+        ? failed
         : undefined;
     }
-    const answer = yield* latestSentIn(address, {
+    const answered = yield* answerFromSaved(answer, {
       open: storage(native.openCachedMailbox).pipe(
         Effect.flatMap((cache) =>
           sameMailbox(cache, scope)
             ? documentOf(cache).pipe(
                 Effect.map((document) => ({
                   cache,
-                  sent: document.pipe(
-                    Option.map(savedSent),
+                  saved: document.pipe(
+                    Option.map(saved),
                     Option.getOrUndefined,
                   ),
                 })),
@@ -4003,12 +4016,12 @@ export function createInboxStore(
         kind === 'invalidated' || owner !== reading
           ? Effect.undefined
           : Effect.logError(
-              'The latest Sent message could not be looked up:',
+              `${lookup} could not be looked up:`,
               diagnostic,
-            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+            ).pipe(Effect.as(failed)),
       ),
     );
-    return owner === reading ? answer : undefined;
+    return owner === reading ? answered : undefined;
   });
 
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
@@ -4695,7 +4708,22 @@ export function createInboxStore(
     savedBodies: (ids: readonly string[]) => runLogged(savedBodies(ids)),
     // The latest saved Sent message to exactly this address, without asking the provider; undefined
     // when the Inbox has no saved mail to read, or closed or changed meanwhile.
-    latestSentTo: (address: string) => runLogged(latestSent(address)),
+    latestSentTo: (address: string): Promise<LatestSent | undefined> =>
+      runLogged(
+        fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
+      ),
+    // Every saved message of these Threads, without asking the provider; undefined when the Inbox
+    // has no saved mail to read, or closed or changed meanwhile.
+    savedThreadMail: (
+      threads: readonly string[],
+    ): Promise<ThreadMail<GmailMessage> | undefined> =>
+      runLogged(
+        fromSaved(
+          (document) => savedThreads(document, new Set(threads)),
+          threadMail,
+          'Thread mail',
+        ),
+      ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.
     searchGmail: (query: string, pageToken?: string) =>
       runLogged(searchGmail(query, pageToken)),
