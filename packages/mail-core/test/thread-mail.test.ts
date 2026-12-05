@@ -409,6 +409,7 @@ describe('the saved Microsoft mail of some Threads', () => {
   it('counts no cached row its folder history last saw as a draft', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
+    const projects = graph.createFolder('Projects');
     const kept = graph.deliver({
       at: day(1),
       conversation: 'pinned',
@@ -427,8 +428,12 @@ describe('the saved Microsoft mail of some Threads', () => {
       unmarked(graph.native, () => asked),
       "mailfolders('archive')/messages/delta",
     );
+    const inboxReads = refusingOnce(
+      archive.native,
+      "mailfolders('inbox')/messages/delta",
+    );
     const inbox = await synchronized(
-      createInbox(archive.native, 'microsoft-graph'),
+      createInbox(inboxReads.native, 'microsoft-graph'),
     );
     await inbox.openView('ARCHIVE');
     asked = true;
@@ -446,6 +451,14 @@ describe('the saved Microsoft mail of some Threads', () => {
     archive.refuse();
     await inbox.organize(row!, gmailAction.unread);
     expect(rowOf(inbox.getSnapshot(), 'ARCHIVE', draft)?.unread).toBe(true);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
+    // Nor does a confirmed move, which records the draft in the folder it moved into.
+    inboxReads.refuse();
+    await inbox.organize(
+      rowOf(inbox.getSnapshot(), 'ARCHIVE', draft)!,
+      gmailAction.move(projects, 'ARCHIVE', 'microsoft-graph'),
+    );
+    expect(graph.folderOf(draft)).toBe(projects);
     expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
   });
 });

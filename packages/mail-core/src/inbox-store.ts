@@ -25,6 +25,7 @@ import type {
 import type {
   Cache,
   GmailMessage,
+  GraphHistory,
   InvitationResponse,
   MailboxDocument,
   MailboxScope,
@@ -690,6 +691,37 @@ const withRefills = (
   };
 };
 
+// Microsoft's folder histories once Graph confirmed `message` in `labels`: a folder it moved into
+// records it, so an older removal there no longer hides it, with the draft mark its folder's
+// history last read, which a row saved before Graph was asked `isDraft` lacks.
+const movedInto = (
+  history: GraphHistory,
+  message: GmailMessage,
+  labels: readonly string[],
+): GraphHistory => {
+  const read = new Map(
+    history.folders
+      .filter(({ folder }) => labelsOf(message).includes(folder))
+      .flatMap((entry) =>
+        entry.history.changes.map(({ id, message: state }) => [id, state]),
+      ),
+  ).get(message.id);
+  const state = withLabels(message, labels);
+  const known =
+    read?.draft === true ? { ...state, draft: true as const } : state;
+  return {
+    ...history,
+    folders: history.folders.map((entry) =>
+      labels.includes(entry.folder) && !labelsOf(message).includes(entry.folder)
+        ? {
+            ...entry,
+            history: recorded(entry.history, [[message.id, known]]),
+          }
+        : entry,
+    ),
+  };
+};
+
 // The document after Gmail answered its oldest pending change: confirmed labels replace the
 // cached ones, and a refused change only leaves the queue.
 const settled = (
@@ -720,25 +752,14 @@ const settled = (
             [head.message.id, withLabels(head.message, confirmed)],
           ]),
         }),
-    // A Microsoft message moved into a folder joins its history, so an older removal there no
-    // longer hides it; a flag change leaves the state the history read, its draft mark too.
     ...(document.graphHistory === undefined
       ? {}
       : {
-          graphHistory: {
-            ...document.graphHistory,
-            folders: document.graphHistory.folders.map((entry) =>
-              confirmed.includes(entry.folder) &&
-              !head.message.labels.includes(entry.folder)
-                ? {
-                    ...entry,
-                    history: recorded(entry.history, [
-                      [head.message.id, withLabels(head.message, confirmed)],
-                    ]),
-                  }
-                : entry,
-            ),
-          },
+          graphHistory: movedInto(
+            document.graphHistory,
+            head.message,
+            confirmed,
+          ),
         }),
     pending: rest,
   });

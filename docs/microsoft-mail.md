@@ -138,9 +138,9 @@ row does not count once that folder's history recorded it leaving the folder, wh
 when a fold or a new pass writes that record, so neither brings it back; nor when that history last
 saw it as a draft, nor once the history drops the folder because the mailbox no longer has it. The
 folder shows the row until its own next read replaces or drops it; a moved message counts where it
-went. A move Graph confirms is recorded in its destination folder's history, so an older removal
-there no longer hides it; a confirmed flag change, such as Mark as Read, leaves the folder's history
-as its last read found it.
+went. A move Graph confirms is recorded in its destination folder's history, with the draft mark
+its source folder's history last read, so an older removal there no longer hides it; a confirmed
+flag change, such as Mark as Read, leaves the folder's history as its last read found it.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
