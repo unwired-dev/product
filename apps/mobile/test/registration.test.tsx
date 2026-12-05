@@ -4796,6 +4796,66 @@ describe('product registration', () => {
     expect(choose).not.toHaveBeenCalled();
   }); /* oxlint-enable vitest/max-expects */
 
+  // #2934: verification that starts while a signature is typed, as on activation, keeps the
+  // editor's focus and keys.
+  it('keeps typing a signature while the account is verified', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Signatures');
+    const editor = () =>
+      screen.getByLabelText('Signature for alex@example.invalid');
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    const entered = Promise.withResolvers<undefined>();
+    const held = Promise.withResolvers<undefined>();
+    beforeRead = () => {
+      entered.resolve(undefined);
+      return held.promise;
+    };
+    let resuming = Promise.resolve();
+    await act(async () => {
+      resuming = store.resume();
+      await entered.promise;
+    });
+    try {
+      expect(store.getSnapshot().busy).toBe(true);
+      await fireEvent.changeText(editor(), 'Alex Example');
+      expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    } finally {
+      await act(async () => {
+        held.resolve(undefined);
+        await resuming;
+      });
+    }
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'alex@example.invalid' }),
+      ).toHaveAccessibilityValue({ text: 'Alex Example' });
+    });
+  });
+
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {
     expect.hasAssertions();
     const { synthetic } = await connectedAccount();

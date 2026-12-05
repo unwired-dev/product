@@ -71,6 +71,8 @@ const stored = (signature: SemanticDocument | undefined) =>
 
 // One identity's signature editor: leaving it, or a format or link change, stores the signature
 // through Product Sync, and empty text clears it. A refused edit shows the stored signature again.
+// The body stays editable while registration work runs: a non-editable field gives up focus, so
+// verification starting mid-word would end typing (#2934). The store queues the save on leaving.
 function SignatureEditor({
   mailbox: { id, address, signature },
   store,
@@ -225,7 +227,6 @@ function SignatureEditor({
         </View>
         <TextInput
           accessibilityLabel={t('signatures.signature', { address })}
-          editable={!busy}
           multiline
           onBlur={() => {
             focused.current = false;
