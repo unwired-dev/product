@@ -211,6 +211,12 @@ final class UnwiredRegistration: RCTEventEmitter {
     super.init()
     try? FileManager.default.removeItem(at: Self.recoveryKeyExports)
     try? FileManager.default.removeItem(at: Self.messagePDFExports)
+    #if os(iOS)
+      // expo-print's rendered PDFs, which Export as PDF… alone makes and removes once staged.
+      try? FileManager.default.removeItem(
+        at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+          .appendingPathComponent("Print", isDirectory: true))
+    #endif
   }
 
   @MainActor private func store() async throws -> RegistrationStore {
@@ -2862,8 +2868,9 @@ extension UnwiredRegistration {
   }
 
   // Export as PDF… in the iPad reader's More: the system picker saves a copy of the PDF rendered at
-  // the file URL `pdf`, named after the message's subject, where the person chooses; the app's
-  // files are deleted once the picker closes. Resolves "saved" or "cancelled".
+  // the file URL `pdf`, named after the message's subject, where the person chooses; the rendered
+  // PDF is deleted once staged and the staged copy once the picker closes. Resolves "saved" or
+  // "cancelled".
   @objc(saveMessagePDF:name:resolver:rejecter:)
   func saveMessagePDF(
     _ pdf: String, name: String, resolve: @escaping RCTPromiseResolveBlock,
@@ -2874,17 +2881,18 @@ extension UnwiredRegistration {
       let rendered = URL(string: pdf)
       let folder = Self.messagePDFExports
         .appendingPathComponent(UUID().uuidString, isDirectory: true)
-      let discard = {
+      let discard = { _ = try? FileManager.default.removeItem(at: folder) }
+      defer {
         if let rendered, rendered.isFileURL { _ = try? FileManager.default.removeItem(at: rendered) }
-        _ = try? FileManager.default.removeItem(at: folder)
       }
       do {
         guard let rendered, rendered.isFileURL else { throw RegistrationError.unavailable }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // As on the Mac: a file name cannot hold a slash or a colon, and a subject such as
-        // "Contract.docx" keeps its own ending before the PDF's.
+        // "Contract.docx" keeps its own ending before the PDF's. A name holds at most 255 bytes.
         var title = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
           .joined(separator: "-")
+        while title.utf8.count > 251 { title.removeLast() }
         if (title as NSString).pathExtension.caseInsensitiveCompare("pdf") != .orderedSame {
           title += ".pdf"
         }
