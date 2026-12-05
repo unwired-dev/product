@@ -861,7 +861,8 @@ app follows under the issue named:
   (#2979).
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131.
 - **Reader More menu:** on iPad More lists Move to Spam after Mark as Unread
-  (#2662), after the Print… group the P1 frame draws first (#3535), and the iPhone
+  (#2662), after the Print… and Export as PDF… group the P1 frame draws first (#3535,
+  #3553), and the iPhone
   Reply sheet lists it; on Mac More lists it first,
   before Labels (#2814), after the Print… and Export as PDF… group the M1
   frame draws first (#3449, #3530); in Spam it reads Not Spam. The Mac frames

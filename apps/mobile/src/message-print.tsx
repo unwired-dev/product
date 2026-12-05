@@ -3,7 +3,7 @@ import type { MessagePresentation } from '@private-email/mail-core/message-body'
 import type { ReactNode } from 'react';
 
 import { printedMessageDocument } from '@private-email/mail-core/message-body';
-import { printAsync } from 'expo-print';
+import { printAsync, printToFileAsync } from 'expo-print';
 import {
   createContext,
   use,
@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { Alert, Platform } from 'react-native';
 
+import { native } from './host.ts';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 
 // The open message's loaded body, and whether the reader still shows it.
@@ -24,33 +25,56 @@ type Shown = Readonly<{
   current: () => boolean;
 }>;
 
+// Print… opens the print panel; Export as PDF… saves the same page where Save to Files chose.
+type Output = 'print' | 'pdf';
+
 const OneMessagePrint = createContext<
   | Readonly<{
       printable: boolean;
-      print: () => void;
+      print: (output: Output) => void;
       setShown: (shown: Shown | undefined) => void;
     }>
   | undefined
 >(undefined);
 
-// Prints `html` in the system print panel: false when it failed, not when the person closed the
-// panel without printing, which rejects too.
+// Prints `html` in the system print panel: the failure to explain, if any; closing the panel
+// without printing rejects too but explains nothing.
 const printPage = async (html: string) => {
   try {
     await printAsync({ html });
-    return true;
+    return undefined;
   } catch (error) {
-    return (
-      error instanceof Error &&
+    return error instanceof Error &&
       'code' in error &&
       error.code === 'ERR_PRINT_INCOMPLETE'
-    );
+      ? undefined
+      : 'printFailed';
   }
 };
 
+// Saves `html` as a PDF named `name` where Save to Files chose, unless the reader moved on while it
+// rendered: the failure to explain, if any; cancelling explains nothing.
+const savePage = async (html: string, name: string, current: () => boolean) => {
+  try {
+    const { uri } = await printToFileAsync({ html });
+    if (!current()) {
+      await native().discardMessagePDF(uri);
+      return undefined;
+    }
+    await native().saveMessagePDF(uri, name);
+    return undefined;
+  } catch {
+    return 'exportPDFFailed';
+  }
+};
+
+// Whether Print… or Export as PDF… is under way; outside the reader, which another message remounts.
+let printing = false;
+
 // Prints the reader's open message from More's Print…, offered once its body has loaded: the page
-// the Mac prints, in the system print panel. A second Print… while the panel is open starts
-// nothing, closing the panel without printing says nothing, and a failure is explained.
+// the Mac prints, in the system print panel; Export as PDF… saves that page with Save to Files. A
+// second Print… or Export as PDF… while either is open starts nothing, cancelling says nothing,
+// and a failure is explained.
 export function MessagePrintScope({
   message: { subject, sender, address, receivedAt },
   children,
@@ -66,30 +90,38 @@ export function MessagePrintScope({
   const { t } = useLocalization();
   const dates = useMessageDateFormats();
   const [shown, setShown] = useState<Shown>();
-  const printing = useRef(false);
-  const print = useCallback(() => {
-    if (shown === undefined || !shown.current() || printing.current) {
-      return;
-    }
-    printing.current = true;
-    const html = printedMessageDocument(
-      {
-        subject,
-        sender,
-        address,
-        date: dates.full.format(new Date(receivedAt)),
-        presentation: shown.presentation,
-      },
-      t('messageBody.imageNotLoaded'),
-    );
-    void (async () => {
-      const printed = await printPage(html);
-      printing.current = false;
-      if (!printed) {
-        Alert.alert(t('reading.printFailed'), t('reading.printFailedDetail'));
+  const print = useCallback(
+    (output: Output) => {
+      if (shown === undefined || !shown.current() || printing) {
+        return;
       }
-    })();
-  }, [shown, subject, sender, address, receivedAt, dates, t]);
+      printing = true;
+      const html = printedMessageDocument(
+        {
+          subject,
+          sender,
+          address,
+          date: dates.full.format(new Date(receivedAt)),
+          presentation: shown.presentation,
+        },
+        t('messageBody.imageNotLoaded'),
+      );
+      void (async () => {
+        const failed = await (output === 'print'
+          ? printPage(html)
+          : savePage(
+              html,
+              subject.trim() || t('drafts.noSubject'),
+              shown.current,
+            ));
+        printing = false;
+        if (failed !== undefined) {
+          Alert.alert(t(`reading.${failed}`), t(`reading.${failed}Detail`));
+        }
+      })();
+    },
+    [shown, subject, sender, address, receivedAt, dates, t],
+  );
   const value = useMemo(
     () => ({ printable: shown !== undefined, print, setShown }),
     [shown, print],
@@ -131,19 +163,25 @@ export function useOffersPrint(
 
 const ipad = Platform.OS === 'ios' && Platform.isPad;
 
-// iPad More's Print…, dimmed until the open message's body has loaded; iPhone's frames have none.
+const outputs = [
+  ['print', 'reading.print', 'printer'],
+  ['pdf', 'reading.exportPDF', 'doc.richtext'],
+] as const;
+
+// iPad More's Print… and Export as PDF…, dimmed until the open message's body has loaded; iPhone's
+// frames have neither.
 export function usePrintMenu(): readonly MenuItem[] {
   const { t } = useLocalization();
   const scope = use(OneMessagePrint);
   return scope === undefined || !ipad
     ? []
-    : [
-        {
-          key: 'print',
-          title: t('reading.print'),
-          symbol: 'printer',
-          disabled: !scope.printable,
-          run: scope.print,
+    : outputs.map(([key, title, symbol]) => ({
+        key,
+        title: t(title),
+        symbol,
+        disabled: !scope.printable,
+        run: () => {
+          scope.print(key);
         },
-      ];
+      }));
 }
