@@ -173,13 +173,14 @@ const styles = StyleSheet.create({
   padControls: { zIndex: 1 },
 });
 
-// The body as the sheet's frames draw it. In the compact layout the text starts 20pt in and just
-// below From, in body's 22pt lines at 17pt; in the regular layout 36.8pt in and 23pt below the
+// The body as the sheet's frames draw it. In the compact layout the text starts 20pt in, in body's
+// 22pt lines at 17pt, and a short body ends its last line 122pt below From, so its first line moves
+// up as lines are added until it reaches the top; in the regular layout 36.8pt in and 23pt below the
 // format bar, in 25pt lines, as the current composer's body. Both draw in the primary text colour,
 // with no space between paragraphs beyond their lines, and the caret in the accent fill.
 const pageStyle = (size: 'compact' | 'regular') =>
   Platform.OS === 'ios'
-    ? `document.documentElement.style.cssText = '${size === 'regular' ? `--draft-inset-top: 23px; --draft-inset-x: ${padInset}px; --draft-line-height: calc(25 / 17)` : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17)'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
+    ? `document.documentElement.style.cssText = '${size === 'regular' ? `--draft-inset-top: 23px; --draft-inset-x: ${padInset}px; --draft-line-height: calc(25 / 17)` : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px))'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
     : '';
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];

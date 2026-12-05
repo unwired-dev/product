@@ -186,7 +186,7 @@ describe('the Tiptap evaluation composer', () => {
       }),
     ]).toStrictEqual([false]);
     expect(page.props.injectedJavaScriptBeforeContentLoaded).toBe(
-      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85)); --draft-caret: light-dark(#3A3D44, #6A6E78)\'; true;',
+      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px)); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85)); --draft-caret: light-dark(#3A3D44, #6A6E78)\'; true;',
     );
 
     // Edits stay in the editor: nothing is saved, and no saving status is shown.

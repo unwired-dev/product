@@ -48,7 +48,8 @@ regular composer adopts the same design in
 [#991](https://github.com/unwired-dev/product/issues/991).
 
 On iPhone and iPad the page's body is drawn as the current composer's: on iPhone
-20pt in and just below **From**, in Body's 22pt lines at 17pt; on iPad 36.8pt in
+20pt in, in Body's 22pt lines at 17pt, with a short body's last line ending
+122pt below **From**, so its first line moves up as lines are added; on iPad 36.8pt in
 and 23pt below the format bar, in 25pt lines. A compact iPad window takes
 iPhone's body, and a resize between the layouts restyles the open page. Its text takes `text/primary`, its
 caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
