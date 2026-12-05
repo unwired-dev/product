@@ -2239,7 +2239,20 @@ export function createDrafts(
       if (!live(current) || state.kind !== 'ready') {
         return undefined;
       }
-      const { latest, skipped } = readRecords(synced, pulled);
+      const { latest: pulledLatest, skipped } = readRecords(synced, pulled);
+      // The record after one this device removed but had not published is its removal, as when the
+      // push's reply was lost: it keeps the evidence `removed` reads.
+      const listed = new Set(state.drafts.map(({ id }) => id));
+      const latest = pulledLatest.map((entry) => {
+        const prior = synced.find(({ id }) => id === entry.id);
+        return entry.draft === null &&
+          prior !== undefined &&
+          prior.draft !== null &&
+          entry.version === prior.version + 1 &&
+          !listed.has(entry.id)
+          ? { ...entry, removedHere: true as const }
+          : entry;
+      });
       const merged = yield* mergeSyncedDrafts(synced, state.drafts, latest);
       const moved = !sameDrafts(merged.drafts, state.drafts);
       if (!moved && equivalentSynced(latest, synced)) {
