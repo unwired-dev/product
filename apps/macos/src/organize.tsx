@@ -1081,6 +1081,7 @@ const speaks = (notice: Moved, reported: boolean) => {
 // The latest move, for the toast, with its Undo when it has one. An IMAP move's Undo is also
 // offered while the move is under way, and then waits (`ready`) for where the server put it.
 function useMoved() {
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad read the latest move the same way.
   const state = useInbox();
   const store = useInboxActions();
   const { t } = useLocalization();
@@ -1090,6 +1091,7 @@ function useMoved() {
   if (state.kind !== 'ready' || reported) {
     return undefined;
   }
+  // fallow-ignore-end code-duplication
   const shown = (notice: Moved) =>
     notice.kind === 'done' && moving.has(notice.action.kind)
       ? {
@@ -1219,6 +1221,7 @@ export function SelectionToast({
 }) {
   const { t } = useLocalization();
   const shown = selectionToastOf(t, made);
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad show a selection's toast the same way.
   // The words outlast the toast so it can fade out.
   const [said, setSaid] = useState(shown);
   if (
@@ -1269,6 +1272,7 @@ export function SelectionToast({
       onAction={undo}
     />
   );
+  // fallow-ignore-end code-duplication
 }
 
 // The latest organizing outcome for the mailbox's provider, unless the toast shows it, and changes

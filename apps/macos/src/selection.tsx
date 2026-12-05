@@ -525,6 +525,7 @@ export function useInboxSelection({
     const row = server ? undefined : rowOf(mailbox, message);
     return row === undefined ? [] : [row];
   });
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad ask for a selection's change the same way.
   // Asks each connection once for its part, and ends selecting.
   const change = (asked: SelectionChange) => {
     const outcome = organizeSelection(offerable, asked);
@@ -540,6 +541,7 @@ export function useInboxSelection({
       selection.end();
     }
   };
+  // fallow-ignore-end code-duplication
   const allPinned = chosen.every(({ mailbox, message }) =>
     pinned(mailbox.id, message),
   );
