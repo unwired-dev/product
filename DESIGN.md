@@ -822,6 +822,16 @@ app follows under the issue named:
   waits for #810. Their **…** menu's items are defined in the approved
   [2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)
   and wait for an implementation issue.
+- **Mac bulk selection:** the approved Bulk Selection and Bulk Undo frames
+  count Threads, such as 3 Threads Selected; the Mac list shows message rows, so
+  the app counts Messages until Thread rows ship in #846. The pane's Snooze…
+  waits for #851, which brings snoozing to the Mac. The pane's hint leaves out
+  “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
+  pane, the toolbar holds only Archive and Delete, the changes every selected
+  message takes; the frame's Move, Reply and More groups act on one message.
+  The two buttons sit at the toolbar's trailing edge, where the reader toolbar
+  aligns its groups
+  ([#3527](https://github.com/unwired-dev/product/issues/3527)).
 - **Compact iPad composer:** the frames draw the sheet a compact iPad window
   opens (#2645), not a window changing width under an open composer. The app
   keeps the composer where it opened, as

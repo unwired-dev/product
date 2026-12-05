@@ -267,6 +267,32 @@ const unpinning = (
       };
 };
 
+// `stored` with `connection`'s Thread `thread` pinned; one already pinned keeps its first date.
+const pinning =
+  (connection: string, thread: string) =>
+  (stored: Stored): Stored => {
+    if (stored.pins.some(isPin(connection, thread))) {
+      return stored;
+    }
+    const unpinned = stored.unpinned.find(isPin(connection, thread));
+    return {
+      pins: [
+        ...stored.pins,
+        {
+          connection,
+          thread,
+          // After the Unpin it ends, even when the clock went back.
+          pinnedAt: Math.max(Date.now(), (unpinned?.unpinnedAt ?? 0) + 1),
+        },
+      ],
+      unpinned: stored.unpinned.filter((kept) => kept !== unpinned),
+    };
+  };
+const unpinningOf =
+  (connection: string, thread: string) =>
+  (stored: Stored): Stored =>
+    unpinning(stored, connection, thread);
+
 // Each pinned Thread, stored on this device without network access. With `sync`, Pins also
 // synchronize through Private Sync: after each Pin or Unpin and on `synchronize`.
 export function createPins(
@@ -466,29 +492,36 @@ export function createPins(
       ),
     // Pins `connection`'s Thread `thread`; one already pinned keeps its first date.
     pin: (connection: string, thread: string) =>
-      changing(connection, thread, (stored) => {
-        if (stored.pins.some(isPin(connection, thread))) {
-          return stored;
-        }
-        const unpinned = stored.unpinned.find(isPin(connection, thread));
-        return {
-          pins: [
-            ...stored.pins,
-            {
-              connection,
-              thread,
-              // After the Unpin it ends, even when the clock went back.
-              pinnedAt: Math.max(Date.now(), (unpinned?.unpinnedAt ?? 0) + 1),
-            },
-          ],
-          unpinned: stored.unpinned.filter((kept) => kept !== unpinned),
-        };
-      }),
+      changing(connection, thread, pinning(connection, thread)),
     // Unpins `connection`'s Thread `thread` alone, keeping the Unpin for Private Sync.
     unpin: (connection: string, thread: string) =>
-      changing(connection, thread, (stored) =>
-        unpinning(stored, connection, thread),
-      ),
+      changing(connection, thread, unpinningOf(connection, thread)),
+    // Pins, or unpins when `pinned`, each of `threads` in turn for the Product Account signed in
+    // now, and resolves those storage refused; it stops, resolving undefined, when no account is
+    // signed in or another one signs in meanwhile.
+    changeEach: async (
+      threads: ReadonlyArray<Readonly<{ connection: string; thread: string }>>,
+      pinned: boolean,
+    ) => {
+      const account = signedIn();
+      const refused: Array<(typeof threads)[number]> = [];
+      for (const each of threads) {
+        // Checked in the same turn `changing` reads the account it writes.
+        if (account === undefined || signedIn() !== account) {
+          return undefined;
+        }
+        const { connection, thread } = each;
+        const kept = await changing(
+          connection,
+          thread,
+          (pinned ? unpinningOf : pinning)(connection, thread),
+        );
+        if (!kept) {
+          refused.push(each);
+        }
+      }
+      return signedIn() === account ? refused : undefined;
+    },
     // Carries `connection`'s Pin of Thread `from` to `to`, keeping its date, also where `to` was
     // pinned again since, as an IMAP message's to the ID a move gave it; without `to`, the Pin is
     // removed. Private Sync carries it as an Unpin of `from` and a Pin of `to`.

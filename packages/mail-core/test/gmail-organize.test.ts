@@ -2316,6 +2316,19 @@ describe('organizing several Gmail messages at once', () => {
     expect(gmail.labelsOf(plain)).not.toContain(travel);
   });
 
+  it('undoes only the change a toast showed, not one made since (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 2 });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const [first = '', second = ''] = ids(inbox);
+    await inbox.organizeAll([message(inbox, first)], gmailAction.archive);
+    const shown = required(ready(inbox.getSnapshot()).notice, 'a notice');
+    await inbox.organizeAll([message(inbox, second)], gmailAction.archive);
+    await inbox.undo(shown);
+    expect(ids(inbox)).toStrictEqual([]);
+  });
+
   it('moves a batch back to Spam on Undo of Not Spam', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 0 });

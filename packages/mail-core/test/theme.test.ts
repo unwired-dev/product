@@ -97,6 +97,8 @@ const codeOnly = new Set([
   'radiusTouchMenu',
   'radiusTouchMenuItem',
   'radiusSearchField',
+  // The Mac selection pane's symbol tile, an unbound 16 in the Bulk Selection frame.
+  'radiusPaneTile',
 ]);
 
 // `transparent`, `#RRGGBB` or `rgba(r, g, b, a)`; any other format never matches.

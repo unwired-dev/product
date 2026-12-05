@@ -32,6 +32,7 @@ export const styles = StyleSheet.create({
   title: { ...textStyles.title3Emphasized },
   subtitle: { flexDirection: 'row' },
   subtitleText: { ...textStyles.subheadline, flexShrink: 1 },
+  subtitleLabel: { flexShrink: 1 },
   // Rows scroll under the floating bar.
   list: {
     paddingHorizontal: 6,
@@ -50,6 +51,13 @@ export const styles = StyleSheet.create({
     borderRadius: radius.row,
     borderCurve: 'continuous',
   },
+  // While selecting, each message row's selection circle in the 24pt before it, centred on the row,
+  // as the Bulk Selection frame draws it; date dividers keep the rows' leading edge.
+  selecting: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  selectingRow: { flex: 1 },
+  // The frame's 15pt circle in its 18pt slot.
+  selectCircle: { width: 18, height: 18 },
+  selectingDivider: { paddingLeft: 24 },
   separator: {
     position: 'absolute',
     left: 0,

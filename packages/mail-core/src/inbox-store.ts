@@ -4382,10 +4382,10 @@ export function createInboxStore(
       await organize(messages.map((message) => ({ message, action })));
     },
     // Reverses the latest notice's change, for each of its messages, as one change that offers no
-    // Undo of its own.
-    undo: async () => {
+    // Undo of its own; given the notice a toast showed, only while that is still the latest.
+    undo: async (toasted?: OrganizeNotice) => {
       const done = notice;
-      if (done === undefined) {
+      if (done === undefined || (toasted !== undefined && toasted !== done)) {
         return;
       }
       const changes = [];

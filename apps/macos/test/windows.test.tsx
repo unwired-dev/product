@@ -173,6 +173,39 @@ const bothMailboxes = (lists: readonly MailboxList[]) => {
   };
 };
 
+// A mailbox list whose mailboxes `move` to another Mail Profile, as the Settings window does.
+const movableMailboxes = (list: MailboxList) => {
+  const listeners = new Set<() => void>();
+  let profile = defaultProfile;
+  let source: ReturnType<MailboxList['getSnapshot']> | undefined = undefined;
+  let shown: ReturnType<MailboxList['getSnapshot']> = [];
+  return {
+    getSnapshot: () => {
+      const next = list.getSnapshot();
+      if (next !== source || shown[0]?.profile !== profile) {
+        source = next;
+        shown = next.map((mailbox) => ({ ...mailbox, profile }));
+      }
+      return shown;
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      const stop = list.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    },
+    load: list.load,
+    move: (to: string) => {
+      profile = to;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+};
+
 // Substitute only the native menu boundary; other native lookups keep their host behavior.
 const commandModule = (menu: TurboModule) => {
   const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
@@ -2617,6 +2650,396 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  /* oxlint-disable vitest/max-expects -- One journey proves selecting, the pane, the change and its one Undo. */
+  it('selects messages by click, Shift-click and Select All, and archives them with one toast and one Undo (#3527)', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({
+      subject: 'Invoice 42',
+      from: 'Ana Ruiz <ana@example.invalid>',
+    });
+    gmail.deliver({ subject: 'Trip plans' });
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      const lunch = /Lunch on Friday/u;
+      await fireEvent.press(await app.findByRole('button', { name: lunch }));
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      // Selecting replaces the reader, and a click selects a row in place of opening it.
+      expect(app.queryByRole('header', { name: 'Lunch on Friday' })).toBeNull();
+      expect(app.getByText('0 of 3 selected ·')).toBeVisible();
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      // Newer mail listed above the clicked row leaves Shift-click extending from that row.
+      gmail.deliver({ subject: 'Weekend hike' });
+      await act(() => list.load());
+      await app.findByRole('button', { name: /Weekend hike/u });
+      await fireEvent.press(app.getByRole('button', { name: /Invoice 42/u }), {
+        nativeEvent: { shiftKey: true },
+      });
+      expect(app.getByText('2 of 4 selected ·')).toBeVisible();
+      expect(
+        app.getByRole('header', { name: '2 Messages Selected' }),
+      ).toBeVisible();
+      expect(app.getByText('Maya Chen, Ana Ruiz')).toBeVisible();
+      expect(app.getByRole('button', { name: 'Mark as Read' })).toBeVisible();
+      // Edit › Select All selects every listed message.
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '4 Messages Selected' }),
+      ).toBeVisible();
+      expect(app.queryByRole('button', { name: 'Select All' })).toBeNull();
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      await fireEvent.press(app.getByRole('button', { name: 'Archive' }));
+      await expect(
+        app.findByText('Archived 3 Messages'),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+      expect(app.getByRole('button', { name: /Trip plans/u })).toBeVisible();
+      await waitFor(() => {
+        expect(app.queryByRole('button', { name: lunch })).toBeNull();
+      });
+      // Opening Lunch on Friday read it; the selection archived all three in one batch.
+      expect(gmail.modifies.slice(1).map(({ remove }) => remove)).toStrictEqual(
+        [['INBOX'], ['INBOX'], ['INBOX']],
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Undo' }));
+      await expect(
+        app.findByRole('button', { name: lunch }),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: /Invoice 42/u })).toBeVisible();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  it('forgets a selected message that leaves the list, so it returns unselected (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      expect(app.getByText(/^2 of 2 selected/u)).toBeVisible();
+      gmail.setLabel(lunch, 'INBOX', false);
+      await act(() => list.load());
+      expect(app.getByText(/^1 of 1 selected/u)).toBeVisible();
+      gmail.setLabel(lunch, 'INBOX', true);
+      await act(() => list.load());
+      await app.findByRole('button', { name: /Lunch on Friday/u });
+      expect(app.getByText('1 of 2 selected ·')).toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('ends selecting once storage keeps a Pin, also when a selected message left the list meanwhile (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      await app.findByRole('button', { name: /Trip plans/u });
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until a message leaves.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      commitPins.mockImplementationOnce(async (owner, revision) => {
+        await held;
+        return { owner, revision: revision + 1 };
+      });
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      gmail.setLabel(lunch, 'INBOX', false);
+      await act(() => list.load());
+      expect(app.getByText(/^1 of 1 selected/u)).toBeVisible();
+      await act(async () => {
+        release();
+        await held;
+      });
+      await expect(
+        app.findByRole('button', { name: 'Select' }),
+      ).resolves.toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('lets only the latest Pin of a selection narrow it (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      await app.findByRole('button', { name: /Trip plans/u });
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until Pin is pressed again.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      // Storage holds the first Pin's first Thread and refuses the second Pin's, pressed meanwhile;
+      // the first Pin then succeeds, but the second's refused Thread stays selected.
+      commitPins
+        .mockImplementationOnce(async (owner, revision) => {
+          await held;
+          return { owner, revision: revision + 1 };
+        })
+        .mockRejectedValueOnce(
+          Object.assign(new Error('conflict'), { code: 'conflict' }),
+        );
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: '1 Thread couldn’t be pinned',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      await waitFor(() => {
+        expect(app.getByText(/^1 of 2 selected/u)).toBeVisible();
+      });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    // Taps are followed for the Product Account signed in, whose mailbox the window lists.
+    const host = jest.requireMock<{ registration: object }>(
+      '../src/registration.ts',
+    );
+    const signedIn = jest.replaceProperty(host, 'registration', {
+      ...host.registration,
+      getSnapshot: () => ({
+        snapshot: {
+          kind: 'connected',
+          productAccountId: 'synthetic-product-account',
+          signInProvider: 'google',
+          mailboxes: connectedMailboxes,
+        },
+        busy: false,
+        failed: false,
+      }),
+    });
+    // The native host hands the window one tap, then waits.
+    let tap: (opened: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the native tap until the test taps.
+    const tapped = new Promise<unknown>((resolve) => {
+      tap = resolve;
+    });
+    const native = TurboModuleRegistry.getEnforcing<TurboModule>(
+      'UnwiredRegistration',
+    );
+    // A null after the tap ends the window's reader.
+    Object.assign(native, {
+      nextOpenedNotification: jest
+        .fn()
+        .mockReturnValueOnce(tapped)
+        .mockResolvedValue(null),
+    });
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      await act(async () => {
+        tap({
+          account: 'synthetic-product-account',
+          connection: alex,
+          epoch: 'legacy',
+          message: lunch,
+        });
+        await Promise.resolve();
+      });
+      await expect(
+        app.findByRole('header', { name: 'Lunch on Friday' }),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+    } finally {
+      await app.unmount();
+      Reflect.deleteProperty(native, 'nextOpenedNotification');
+      signedIn.restore();
+    }
+  });
+
+  it('counts a selection’s change in another window, whose Undo returns every message, and drops its Undo when the mailbox leaves the Profile (#3527)', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    // The mailbox list, whose only mailbox can move to the Work Profile.
+    const list = movableMailboxes(
+      singleMailbox(createInboxStore(gmail.native), alex),
+    );
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second
+      />,
+    );
+    try {
+      const first = within(app.getByTestId('inbox-window-first'));
+      const second = within(app.getByTestId('inbox-window-second'));
+      const archiveBoth = async () => {
+        await fireEvent.press(first.getByRole('button', { name: 'Select' }));
+        await fireEvent.press(
+          first.getByRole('button', { name: /Lunch on Friday/u }),
+          { nativeEvent: {} },
+        );
+        await fireEvent.press(
+          first.getByRole('button', { name: /Trip plans/u }),
+          { nativeEvent: {} },
+        );
+        await fireEvent.press(first.getByRole('button', { name: 'Archive' }));
+        await first.findByText('Archived 2 Messages');
+      };
+      await first.findByRole('button', { name: /Trip plans/u });
+      await archiveBoth();
+      expect(second.getByText('Archived 2 Messages')).toBeVisible();
+      await fireEvent.press(second.getByRole('button', { name: 'Undo' }));
+      await expect(
+        first.findByRole('button', { name: /Lunch on Friday/u }),
+      ).resolves.toBeVisible();
+      expect(first.getByRole('button', { name: /Trip plans/u })).toBeVisible();
+      await archiveBoth();
+      const archived = gmail.modifies.length;
+      await act(async () => {
+        list.move('work');
+        await Promise.resolve();
+      });
+      expect(first.queryByRole('button', { name: 'Undo' })).toBeNull();
+      await act(async () => {
+        DeviceEventEmitter.emit('undo', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      expect(gmail.modifies).toHaveLength(archived);
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  /* oxlint-enable vitest/max-expects */
+
   it('undoes the latest organizing action when Edit › Undo is chosen in a window', async () => {
     expect.hasAssertions();
     const host: TurboModule &
@@ -3843,6 +4266,130 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await expect(
         window.findByRole('button', { name: `${row}. Pinned` }),
       ).resolves.toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('pins and unpins a selection’s Threads, keeping selected only those storage refuses (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <PinsContext value={pins}>
+        <RegistrationGate
+          store={started(registration)}
+          preview={false}>
+          <InboxWindow windowId="first" />
+        </RegistrationGate>
+      </PinsContext>,
+    );
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await window.findByRole('button', { name: /Trip plans/u });
+      // Storage refuses one Thread's change; only its message stays selected, to try again.
+      const change = async (
+        name: string,
+        refused: string,
+        detail = 'That change wasn’t saved on this device; the other Threads changed. Try again.',
+      ) => {
+        await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+        for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+          await fireEvent.press(window.getByRole('button', { name: subject }), {
+            nativeEvent: {},
+          });
+        }
+        commitPins.mockRejectedValueOnce(
+          Object.assign(new Error('conflict'), { code: 'conflict' }),
+        );
+        await act(async () => {
+          await fireEvent.press(window.getByRole('button', { name }));
+        });
+        await waitFor(() => {
+          expect(sheetShown()).toMatchObject({ title: refused, detail });
+        });
+        await act(async () => {
+          chooseSheetButton('OK');
+        });
+        expect(
+          window.getByRole('header', { name: '1 Message Selected' }),
+        ).toBeVisible();
+        await act(async () => {
+          await fireEvent.press(window.getByRole('button', { name }));
+        });
+        await expect(
+          window.findByRole('button', { name: 'Select' }),
+        ).resolves.toBeVisible();
+      };
+      await change('Pin', '1 Thread couldn’t be pinned');
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
+      await change('Unpin', '1 Thread couldn’t be unpinned');
+      await expect(pins.pins([alex])).resolves.toStrictEqual([]);
+      // A Pin storage answers late leaves the selection made meanwhile alone.
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until a new selection is made.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      commitPins.mockImplementationOnce(async () => {
+        await held;
+        throw Object.assign(new Error('conflict'), { code: 'conflict' });
+      });
+      await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(
+        window.getByRole('button', { name: /Trip plans/u }),
+        { nativeEvent: {} },
+      );
+      await fireEvent.press(window.getByRole('button', { name: 'Pin' }));
+      await fireEvent.press(window.getByRole('button', { name: 'Done' }));
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This Thread couldn’t be pinned',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      expect(
+        window.getByRole('header', { name: '2 Messages Selected' }),
+      ).toBeVisible();
+      // Pin writes only the Threads not yet pinned: with Lunch pinned, Trip plans alone, which stays
+      // selected and offers Pin when storage refuses it.
+      await fireEvent.press(window.getByRole('button', { name: 'Done' }));
+      await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(
+        window.getByRole('button', { name: /Lunch on Friday/u }),
+        { nativeEvent: {} },
+      );
+      await act(async () => {
+        await fireEvent.press(window.getByRole('button', { name: 'Pin' }));
+      });
+      await window.findByRole('button', { name: 'Select' });
+      await change(
+        'Pin',
+        'This Thread couldn’t be pinned',
+        'The change wasn’t saved on this device, so nothing changed. Try again.',
+      );
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
     } finally {
       await app.unmount();
     }

@@ -83,7 +83,7 @@ const storage = (server?: SyntheticProductSync) => {
   const state: {
     account: string;
     // `cached` while registration has not verified again, as offline after a relaunch.
-    kind: 'connected' | 'cached';
+    kind: 'connected' | 'cached' | 'signed-out';
     locked: boolean;
     revision: number;
     owner?: string;
@@ -256,6 +256,41 @@ describe('stored Pins', () => {
     await expect(store.unpin('gmail', 'thread-1')).resolves.toBe(false);
     expect(state.document).toBe(document);
     await expect(store.pins(['gmail'])).resolves.toStrictEqual([]);
+  });
+
+  it('stops a selection once another account signs in while it changes (#3527)', async () => {
+    expect.hasAssertions();
+    const error = vi.spyOn(console, 'error').mockReturnValue();
+    const { state, store } = storage();
+    // The second account signs in as the first Thread's Pin is written.
+    state.before = () => {
+      state.account = 'account-2';
+    };
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+      { connection: 'gmail', thread: 'thread-3' },
+    ];
+    await expect(store.changeEach(threads, false)).resolves.toBeUndefined();
+    // Nothing is written, and the switch is logged once, not once per Thread.
+    expect([state.commits, error.mock.calls.length]).toStrictEqual([0, 1]);
+    await expect(store.pins(['gmail'])).resolves.toStrictEqual([]);
+  });
+
+  it('writes nothing of a selection started with no account signed in, also once one signs in (#3527)', async () => {
+    expect.hasAssertions();
+    const { state, store } = storage();
+    state.kind = 'signed-out';
+    // The account signs in as the first Thread's refusal is logged.
+    vi.spyOn(console, 'error').mockImplementation(() => {
+      state.kind = 'connected';
+    });
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+    ];
+    await expect(store.changeEach(threads, false)).resolves.toBeUndefined();
+    expect(state.commits).toBe(0);
   });
 
   it('lists nothing from a stored document that does not decode', async () => {
