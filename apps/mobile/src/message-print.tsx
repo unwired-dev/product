@@ -123,11 +123,13 @@ export function useOffersPrint(
   }, [setShown, presentation]);
 }
 
+const ipad = Platform.OS === 'ios' && Platform.isPad;
+
 // iPad More's Print…, dimmed until the open message's body has loaded; iPhone's frames have none.
 export function usePrintMenu(): readonly MenuItem[] {
   const { t } = useLocalization();
   const scope = use(OneMessagePrint);
-  return scope === undefined || Platform.OS !== 'ios' || !Platform.isPad
+  return scope === undefined || !ipad
     ? []
     : [
         {
