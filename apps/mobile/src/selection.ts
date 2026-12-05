@@ -102,8 +102,14 @@ function useMade() {
     };
   }, [made]);
   const outcome = made === undefined ? undefined : selectionOutcome(made.made);
+  // Once its one outcome has been shown and is gone, the connections report their own at once.
+  const [shown, setShown] = useState<SelectionMade>();
+  if (made !== undefined && outcome !== undefined && shown !== made.made) {
+    setShown(made.made);
+  }
   const standing =
-    made !== undefined && (settled !== made.made || outcome !== undefined);
+    made !== undefined &&
+    (outcome !== undefined || (settled !== made.made && shown !== made.made));
   return {
     made: made?.made,
     setMade,

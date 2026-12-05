@@ -129,11 +129,21 @@ function useUndoable() {
     : {
         ...shown(notice),
         ready: true,
-        // Several messages changed at once come back together.
+        // Several messages changed at once come back together, while theirs is still the latest
+        // change.
         undo: () => {
-          void (notice.batch === undefined
-            ? store.organize(notice.message, undo)
-            : store.undo());
+          if (notice.batch === undefined) {
+            void store.organize(notice.message, undo);
+            return;
+          }
+          const latest = store.getSnapshot();
+          if (
+            latest.kind === 'ready' &&
+            'sync' in latest &&
+            latest.notice === notice
+          ) {
+            void store.undo();
+          }
         },
       };
 }
