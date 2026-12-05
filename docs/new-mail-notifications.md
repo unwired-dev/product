@@ -217,8 +217,10 @@ expires, the reply stays queued with its deadline until the next opportunity.
 
 On iPhone and iPad a tap opens the message in its connection's current Mail Profile
 once Registration admits the mail shell. On the Mac the key Inbox window, or another
-open one, comes forward and selects the message in its current Profile. With no window open, a
-new one opens. Both hosts honor the open Draft's Save/Discard/Cancel exit before
+open one, comes forward and selects the message in its current Profile. A hidden application
+unhides first and a minimized window returns from the Dock, so neither opens another window;
+the window that reads the click is the one that comes forward. With no window open, a new one
+opens. Both hosts honor the open Draft's Save/Discard/Cancel exit before
 navigating and recheck the destination afterwards. A connection that is gone,
 belongs to another account, has been recreated, or whose Profile is unknown, opens nothing.
 Native code queues a tap that launches the app until JavaScript reads it.

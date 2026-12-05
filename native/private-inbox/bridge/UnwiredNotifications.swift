@@ -231,11 +231,23 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   private var readers: [String: (id: String, continuation: CheckedContinuation<[String: String]?, Never>)] = [:]
 
   #if os(macOS)
+    private var hidden: [[String: String]] = []
+
+    private init() {
+      NotificationCenter.default.addObserver(
+        forName: NSApplication.didUnhideNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated {
+          let taps = NotificationTaps.shared.hidden
+          NotificationTaps.shared.hidden = []
+          taps.forEach(NotificationTaps.shared.receive)
+        }
+      }
+    }
+
     // Brings the key window's reader, or another one, forward, or opens an Inbox window when none is
     // open; resolves the reading window.
     @discardableResult func show() -> String? {
-      // A hidden application's windows are not visible until it unhides; a minimized one is open.
-      if NSApp.isHidden { NSApp.unhideWithoutActivation() }
       // A closed window's reader never reads again.
       for window in readers.keys where Self.window(window) == nil {
         readers.removeValue(forKey: window)?.continuation.resume(returning: nil)
@@ -260,6 +272,12 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
 
   func receive(_ tap: [String: String]) {
     #if os(macOS)
+      // A hidden application's windows return only once it has unhidden, so the click waits.
+      if NSApp.isHidden {
+        hidden.append(tap)
+        NSApp.unhideWithoutActivation()
+        return
+      }
       let window = show()
     #else
       let window = readers.keys.first
