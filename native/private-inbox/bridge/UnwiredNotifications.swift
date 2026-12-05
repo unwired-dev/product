@@ -91,7 +91,7 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
     if response.notification.request.identifier.hasPrefix("send-reminder.") {
       guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
       #if os(macOS)
-        await NotificationTaps.shared.show()
+        await NotificationTaps.shared.whenUnhidden { NotificationTaps.shared.show() }
       #endif
       guard let account = info["account"] as? String, !account.isEmpty,
         let draft = info["draft"] as? String, !draft.isEmpty
@@ -231,18 +231,25 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   private var readers: [String: (id: String, continuation: CheckedContinuation<[String: String]?, Never>)] = [:]
 
   #if os(macOS)
-    private var hidden: [[String: String]] = []
+    private var unhiding: [@MainActor () -> Void] = []
 
     private init() {
       NotificationCenter.default.addObserver(
         forName: NSApplication.didUnhideNotification, object: nil, queue: .main
       ) { _ in
         MainActor.assumeIsolated {
-          let taps = NotificationTaps.shared.hidden
-          NotificationTaps.shared.hidden = []
-          taps.forEach(NotificationTaps.shared.receive)
+          let waiting = NotificationTaps.shared.unhiding
+          NotificationTaps.shared.unhiding = []
+          waiting.forEach { $0() }
         }
       }
+    }
+
+    // A hidden application's windows return only once it has unhidden, so `then` waits for that.
+    func whenUnhidden(_ then: @escaping @MainActor () -> Void) {
+      guard NSApp.isHidden else { return then() }
+      unhiding.append(then)
+      NSApp.unhideWithoutActivation()
     }
 
     // Brings the key window's reader, or another one, forward, or opens an Inbox window when none is
@@ -272,12 +279,7 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
 
   func receive(_ tap: [String: String]) {
     #if os(macOS)
-      // A hidden application's windows return only once it has unhidden, so the click waits.
-      if NSApp.isHidden {
-        hidden.append(tap)
-        NSApp.unhideWithoutActivation()
-        return
-      }
+      guard !NSApp.isHidden else { return whenUnhidden { self.receive(tap) } }
       let window = show()
     #else
       let window = readers.keys.first
