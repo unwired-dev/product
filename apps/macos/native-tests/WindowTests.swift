@@ -5569,8 +5569,9 @@ final class WindowTests: XCTestCase {
       window.buttons["Befehlspalette öffnen"], window.buttons["Archivieren"],
       window.buttons["Löschen"], window.menuButtons["Ordner"], window.buttons["Antworten"],
       window.buttons["Allen antworten"], window.buttons["Weiterleiten"],
+      // Move to Spam is in More (#3222).
       window.buttons["Anheften"], window.buttons["Als ungelesen markieren"],
-      window.buttons["In Spam bewegen"], window.menuButtons["Mehr"],
+      window.menuButtons["Mehr"],
     ]
     assertLaidOut(toolbar, in: window)
     // One toolbar row, as drawn.
@@ -5593,6 +5594,32 @@ final class WindowTests: XCTestCase {
     attach(window, "Command Palette")
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+
+    // #2784: Search's No Results and Searching, as #2090's frames draw them. The Mock Mail
+    // Session holds the mail server search, so Searching stays.
+    let search = window.textFields["Absender und Betreffe durchsuchen"]
+    app.typeKey("f", modifierFlags: .command)
+    waitForFocus(search)
+    app.typeText("zzqx")
+    let noResults = window.staticTexts["Keine Ergebnisse"]
+    XCTAssertTrue(noResults.waitForExistence(timeout: 15))
+    let servers = window.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
+    let searchHeading = text("Keine Ergebnisse · Alle Postfächer", in: window)
+    let detail = text("Prüfe die Schreibweise oder suche nach weniger Wörtern.", in: window)
+    assertLaidOut([searchHeading, noResults, detail, servers, search], in: window)
+    XCTAssertLessThanOrEqual(searchHeading.frame.maxX, toolbar[0].frame.minX)
+    attach(window, "Search No Results")
+    servers.click()
+    let searching = text("Alle Postfächer wird durchsucht …", in: window)
+    XCTAssertTrue(searching.waitForExistence(timeout: 15))
+    assertLaidOut(
+      [searching, window.progressIndicators["Mail-Server werden durchsucht"], search], in: window)
+    XCTAssertLessThanOrEqual(searching.frame.maxX, toolbar[0].frame.minX)
+    attach(window, "Search Searching")
+    // Clearing the query shows the Inbox again.
+    app.typeKey("a", modifierFlags: .command)
+    app.typeKey(.delete, modifierFlags: [])
+    waitUntil { (search.value as? String ?? "").isEmpty }
 
     window.buttons["Neue Nachricht"].click()
     XCTAssertTrue(window.buttons["Erweitern"].waitForExistence(timeout: 15))
