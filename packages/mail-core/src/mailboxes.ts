@@ -600,17 +600,19 @@ export function createMailboxes(
   // A usage limit's automatic resume verifies its connection first, as a push wake does.
   const { refreshInbox } = registration;
   const inboxes = new Map<string, Opened>();
-  // Each IMAP connection's moves, shared by the Inboxes it opens here; see createImapReceipts.
+  // Each IMAP connection's moves, shared by the Inboxes its owner opens here, also one that
+  // replaces a closed Inbox while that one's move still waits for its answer; see
+  // createImapReceipts.
   const receipts = new Map<string, ReturnType<typeof createImapReceipts>>();
-  const receiptsOf = (id: string) => {
-    const known = receipts.get(id);
+  const receiptsOf = (owner: string, id: string) => {
+    const known = receipts.get(owner);
     if (known !== undefined) {
       return known;
     }
     const created = createImapReceipts(
       relocated && ((from, to) => relocated(id, from, to)),
     );
-    receipts.set(id, created);
+    receipts.set(owner, created);
     return created;
   };
   // The time Gmail named for a connection whose Inbox closed while waiting for it, such as when
@@ -838,7 +840,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 chosen: folders,
-                receipts: receiptsOf(id),
+                receipts: receiptsOf(owner, id),
               }),
             }
           : {

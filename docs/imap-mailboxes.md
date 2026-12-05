@@ -532,11 +532,12 @@ then loses it. Each later opening of the Inbox repeats those moves in order unti
 storage keeps them, also after relaunch; until then the Pin stays under the old UID and
 the moved message shows unpinned, and once storage keeps the move no Pin stays under the
 old UID ([#2340](https://github.com/unwired-dev/product/issues/2340)).
-Inboxes of one connection in the same process can share those held moves
-(`createImapReceipts`): each hands a move only after the earlier move that brought its
+Inboxes of one connection in the same process share those held moves
+(`createImapReceipts`), and so does the Inbox that replaces one closed while its move
+waited for the answer: each hands a move only after the earlier move that brought its
 message, also one another Inbox answered while its cache was locked, and none hands a
 move while a move of the connection still waits for the server's answer, which may come
-before it. A later move another Inbox made first therefore no longer finds no Pin and drops
+before it. An answer that arrives after its Inbox closed still counts. A later move another Inbox made first therefore no longer finds no Pin and drops
 it ([#2385](https://github.com/unwired-dev/product/issues/2385)).
 The folder listing keeps the server's hierarchy delimiter, so the Move picker nests
 `Parent/Child` folders and shows a container that holds only folders (`\Noselect`) as

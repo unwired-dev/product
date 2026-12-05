@@ -724,17 +724,24 @@ export const createImapReceipts = (
   let handing = false;
   // A request that arrived while handing, which runs once it ends.
   let requested = false;
+  // A rejection keeps the move for the next handing.
+  const kept = async (
+    keeps: NonNullable<typeof relocated>,
+    { from, to }: ImapRelocation,
+  ) => {
+    try {
+      return await keeps(from, to);
+    } catch {
+      return false;
+    }
+  };
   // Hands each held move to `relocated` in order, until one it does not keep or while a move
   // waits for its answer. The last Inbox's leaving empties `held`.
   const handHeld = async (
     keeps: NonNullable<typeof relocated>,
   ): Promise<void> => {
     const [head] = held;
-    if (
-      head !== undefined &&
-      answering === 0 &&
-      (await keeps(head.from, head.to))
-    ) {
+    if (head !== undefined && answering === 0 && (await kept(keeps, head))) {
       held = held.filter(({ from }) => from !== head.from);
       return handHeld(keeps);
     }
@@ -2387,12 +2394,7 @@ export function createImapInbox(
     rest: readonly ImapPending[],
     answer: Answer,
   ) {
-    if (forgotten) {
-      return undefined;
-    }
-    // The server moved the message even when access closed meanwhile or saving that fails.
-    reportMoved(head, answer);
-    if (document === undefined) {
+    if (forgotten || document === undefined) {
       return undefined;
     }
     if (answer.outcome === 'copied') {
@@ -2447,14 +2449,16 @@ export function createImapInbox(
             failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
           } as const)
         : yield* send(scope, head, rest);
-      return yield* acceptAnswer(head, rest, answer);
+      // The server moved the message even when the Inbox closed meanwhile or saving that fails.
+      reportMoved(head, answer);
+      return answer;
     });
-    if (!moves(head.action)) {
-      return yield* answered;
-    }
     // No Inbox of the connection hands a receipt until this move's answer says where it left its
     // message.
-    return yield* receipts.answer(answered);
+    const answer = yield* moves(head.action)
+      ? receipts.answer(answered)
+      : answered;
+    return yield* acceptAnswer(head, rest, answer);
   });
 
   // Sends saved changes in order until none remain or the server cannot be reached. Cached
