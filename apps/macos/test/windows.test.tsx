@@ -3962,10 +3962,11 @@ describe('mac windows over a connected Gmail mailbox', () => {
       const more = await window.findByRole('button', { name: 'More' });
       expect(window.queryByRole('button', { name: 'Labels' })).toBeNull();
       await fireEvent.press(more);
-      // Mark as Read and Move to are the toolbar's own buttons, so More holds Print…, Move to Spam,
-      // Labels and Message Zoom…, which a plain-text message dims.
+      // Mark as Read and Move to are the toolbar's own buttons, so More holds Print…, Export as
+      // PDF…, Move to Spam, Labels and Message Zoom…, which a plain-text message dims.
       expect(menuItems()).toMatchObject([
         { title: 'Print…' },
+        { title: 'Export as PDF…' },
         { title: 'Move to Spam' },
         {
           title: 'Labels',
@@ -4385,6 +4386,149 @@ describe('mac windows over a connected Gmail mailbox', () => {
         'inbox-window-first',
         false,
       );
+    } finally {
+      await app.unmount();
+      commands.mockRestore();
+    }
+  });
+
+  it('exports the open message as a PDF from More, one panel at a time', async () => {
+    expect.hasAssertions();
+    const printMessage = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockResolvedValue(null);
+    let saved: (value: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The save panel stays open until the test saves.
+    const panel = new Promise((resolve) => {
+      saved = resolve;
+    });
+    let unwritten: (reason: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The PDF is written after the test opens another message.
+    const writing = new Promise((_resolve, reject) => {
+      unwritten = reject;
+    });
+    const exportMessagePDF = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockReturnValueOnce(panel)
+      .mockReturnValueOnce(writing);
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessageZoomable: () => void;
+        setMessagePrintable: () => void;
+        printMessage: typeof printMessage;
+        exportMessagePDF: typeof exportMessagePDF;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessageZoomable: () => undefined,
+      setMessagePrintable: () => undefined,
+      printMessage,
+      exportMessagePDF,
+    };
+    const commands = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan for Saturday',
+      content: { text: 'Saturday at ten.' },
+    });
+    gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const { registration } = await connectedRegistration();
+    const list = createMailboxes(
+      syntheticConnections({ [alex]: { native: gmail.native } }),
+      registration,
+    );
+    showMailboxes(list);
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const more = async () => {
+      await fireEvent.press(
+        await within(await app.findByTestId('inbox-window-first')).findByRole(
+          'button',
+          { name: 'More' },
+        ),
+      );
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', {
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
+        }),
+      );
+      await app.findByTestId('message-webview');
+      // Export as PDF… follows Print… in More's first group.
+      await more();
+      expect(menuItems()[1]).toMatchObject({
+        title: 'Export as PDF…',
+        symbol: 'doc.richtext',
+        disabled: false,
+      });
+      await chooseMenuItem('Export as PDF…');
+      await waitFor(() => {
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(exportMessagePDF).toHaveBeenCalledTimes(1);
+      });
+      // It saves the page Print… prints, named after the subject, and fetches nothing.
+      const html = String(exportMessagePDF.mock.lastCall?.[1]);
+      expect(exportMessagePDF.mock.lastCall?.[0]).toBe('inbox-window-first');
+      expect(exportMessagePDF.mock.lastCall?.[2]).toBe('Invoice 2026-114');
+      expect(html).toContain('>Invoice 2026-114</h1>');
+      expect(html).toContain('<strong>Mara Novak</strong>');
+      expect(html).toContain('48 000 CZK');
+      expect(html).not.toContain('https://images.example.invalid');
+
+      // While its save panel is open, neither Print… nor another export starts.
+      await act(async () => {
+        DeviceEventEmitter.emit('print', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      await more();
+      await chooseMenuItem('Export as PDF…');
+      expect(printMessage).not.toHaveBeenCalled();
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(exportMessagePDF).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        saved(null);
+        await Promise.resolve();
+      });
+
+      // A PDF the Mac cannot write is explained, also once the message has left the reader.
+      await more();
+      await chooseMenuItem('Export as PDF…');
+      await fireEvent.press(window.getByRole('button', { name: 'Archive' }));
+      await expect(
+        window.findByRole('header', { name: 'No Thread Selected' }),
+      ).resolves.toBeVisible();
+      await act(async () => {
+        unwritten(new Error('Synthetic'));
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This message couldn’t be exported',
+          detail: 'The PDF wasn’t saved. Try again.',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      expect(exportMessagePDF).toHaveBeenCalledTimes(2);
     } finally {
       await app.unmount();
       commands.mockRestore();

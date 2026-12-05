@@ -206,7 +206,8 @@ the body from the document, and editor HTML is never sent.
    ([#2791](https://github.com/unwired-dev/product/issues/2791)). **Outdent** and
    **Indent** are met by [#3261](https://github.com/unwired-dev/product/issues/3261),
    and the Body Recipient Shortcut on Mac by
-   [#3451](https://github.com/unwired-dev/product/issues/3451);
+   [#3451](https://github.com/unwired-dev/product/issues/3451) and on iPhone and
+   iPad by [#3537](https://github.com/unwired-dev/product/issues/3537);
    startup and physical devices remain. Typing and formatting feedback in Mac
    `Testing` builds is measured by
    [#2962](https://github.com/unwired-dev/product/issues/2962): the page's p95

@@ -433,9 +433,13 @@ static void *UnwiredBarTitleContentBounds = &UnwiredBarTitleContentBounds;
 }
 @end
 
+static UIMenu *UnwiredMenu(NSArray<NSDictionary *> *sections, void (^select)(NSString *identifier));
+
 // Hides the native navigation bar while a compact screen shows its own header. A screen that names
 // its Back in backLabel keeps the system bar instead, with backCount beside the chevron, surface
-// behind the bar and its React Native child as the bar's title.
+// behind the bar, its React Native child as the bar's title and, given menuSections, More (…)
+// beside Back. Given doneLabel, the screen is selecting: Select All takes Back's place and Done,
+// filled with accent, the trailing end.
 @interface UnwiredNavigationChromeView : UIView
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UINavigationController *stack;
@@ -447,6 +451,17 @@ static void *UnwiredBarTitleContentBounds = &UnwiredBarTitleContentBounds;
 @property (nonatomic, copy) NSString *backLabel;
 @property (nonatomic, copy) NSString *backCount;
 @property (nonatomic, strong) UIColor *surface;
+@property (nonatomic, copy) NSArray<NSDictionary *> *menuSections;
+@property (nonatomic, copy) NSString *menuLabel;
+@property (nonatomic, copy) RCTDirectEventBlock onMenuSelect;
+@property (nonatomic, copy) NSString *selectAllLabel;
+@property (nonatomic, copy) NSString *doneLabel;
+@property (nonatomic, strong) UIColor *accent;
+@property (nonatomic, copy) RCTDirectEventBlock onSelectAll;
+@property (nonatomic, copy) RCTDirectEventBlock onDone;
+// What the bar's items last showed, since the legacy interop sets every prop on each update and a
+// new More would close its open menu.
+@property (nonatomic, copy) NSArray *itemsKey;
 - (void)updateHidden:(BOOL)animated;
 @end
 
@@ -545,7 +560,13 @@ static UIImage *UnwiredCountDisk(NSString *count)
     if (self.navigation.navigationItem.titleView == self.title) {
       self.navigation.navigationItem.titleView = nil;
     }
+    if (self.itemsKey != nil) {
+      self.navigation.navigationItem.leftBarButtonItems = nil;
+      self.navigation.navigationItem.rightBarButtonItems = nil;
+      self.navigation.navigationItem.hidesBackButton = NO;
+    }
   }
+  self.itemsKey = nil;
   self.navigation = nil;
 }
 
@@ -592,6 +613,55 @@ static UIImage *UnwiredCountDisk(NSString *count)
                                         action:nil];
   back.accessibilityLabel = self.backLabel;
   screens[index - 1].navigationItem.backBarButtonItem = back;
+  [self updateItems];
+}
+
+// More (…) follows Back, as the Inbox's menu frames draw it; while selecting, Select All and Done
+// take their places, as the Select Messages frames draw them.
+- (void)updateItems
+{
+  UINavigationItem *item = self.navigation.navigationItem;
+  if (item == nil) return;
+  NSArray *itemsKey = @[
+    [NSValue valueWithNonretainedObject:item], self.menuSections ?: @[], self.menuLabel ?: @"",
+    self.selectAllLabel ?: @"", self.doneLabel ?: @"", self.accent ?: NSNull.null
+  ];
+  if ([itemsKey isEqualToArray:self.itemsKey]) return;
+  self.itemsKey = itemsKey;
+  __weak UnwiredNavigationChromeView *weakSelf = self;
+  BOOL selecting = self.doneLabel.length > 0;
+  [item setHidesBackButton:selecting animated:YES];
+  if (selecting) {
+    UIBarButtonItem *all = [[UIBarButtonItem alloc]
+        initWithPrimaryAction:[UIAction actionWithTitle:self.selectAllLabel ?: @"" image:nil identifier:nil
+                                                handler:^(__kindof UIAction *action) {
+                                                  if (weakSelf.onSelectAll) weakSelf.onSelectAll(@{});
+                                                }]];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc]
+        initWithPrimaryAction:[UIAction actionWithTitle:self.doneLabel image:nil identifier:nil
+                                                handler:^(__kindof UIAction *action) {
+                                                  if (weakSelf.onDone) weakSelf.onDone(@{});
+                                                }]];
+    done.style = UIBarButtonItemStyleProminent;
+    done.tintColor = self.accent;
+    item.leftItemsSupplementBackButton = NO;
+    item.leftBarButtonItems = self.selectAllLabel.length > 0 ? @[ all ] : nil;
+    item.rightBarButtonItems = @[ done ];
+    return;
+  }
+  item.rightBarButtonItems = nil;
+  if (self.menuSections.count == 0) {
+    item.leftBarButtonItems = nil;
+    return;
+  }
+  UIBarButtonItem *more = [[UIBarButtonItem alloc]
+      initWithImage:[UIImage systemImageNamed:@"ellipsis"]
+               menu:UnwiredMenu(self.menuSections, ^(NSString *identifier) {
+                 if (weakSelf.onMenuSelect) weakSelf.onMenuSelect(@{@"id" : identifier});
+               })];
+  more.accessibilityLabel = self.menuLabel;
+  item.leftItemsSupplementBackButton = YES;
+  item.leftBarButtonItems = @[ more ];
 }
 @end
 
@@ -617,12 +687,22 @@ RCT_EXPORT_MODULE(UnwiredNavigationChrome)
 RCT_EXPORT_VIEW_PROPERTY(backLabel, NSString)
 RCT_EXPORT_VIEW_PROPERTY(backCount, NSString)
 RCT_EXPORT_VIEW_PROPERTY(surface, UIColor)
+RCT_EXPORT_VIEW_PROPERTY(menuSections, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(menuLabel, NSString)
+RCT_EXPORT_VIEW_PROPERTY(onMenuSelect, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(selectAllLabel, NSString)
+RCT_EXPORT_VIEW_PROPERTY(doneLabel, NSString)
+RCT_EXPORT_VIEW_PROPERTY(accent, UIColor)
+RCT_EXPORT_VIEW_PROPERTY(onSelectAll, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredNavigationChromeView new]; }
 @end
 
 // The compact Inbox's bottom toolbar: Filter, the system search field and New Message, as Mail
 // places them on iPhone. UIKit integrates the screen's search controller into its column's toolbar,
-// shows a filtered Inbox's search as a button and gives active search its Close.
+// shows a filtered Inbox's search as a button and gives active search its Close. While messages are
+// selected, selectionItems take the toolbar instead, in one glass, as the Select Messages frames
+// draw them.
 // react-native-screens 4.26.2's split columns offer no header or toolbar options, so this view sets
 // them on the column's screen; remove it when Split.Column takes header search and toolbar options.
 @interface UnwiredSearchToolbarView : UIView <UISearchControllerDelegate, UISearchResultsUpdating>
@@ -669,6 +749,11 @@ RCT_EXPORT_VIEW_PROPERTY(surface, UIColor)
 @property (nonatomic, copy) RCTDirectEventBlock onFilterOpen;
 @property (nonatomic, copy) RCTDirectEventBlock onPausedOpen;
 @property (nonatomic, copy) RCTDirectEventBlock onCompose;
+// Each item's `id`, SF Symbol `symbol`, spoken `label`, `enabled` and `destructive`, which draws in
+// destructiveTint.
+@property (nonatomic, copy) NSArray<NSDictionary *> *selectionItems;
+@property (nonatomic, strong) UIColor *destructiveTint;
+@property (nonatomic, copy) RCTDirectEventBlock onSelectionItem;
 @end
 
 @implementation UnwiredSearchToolbarView
@@ -765,7 +850,7 @@ RCT_EXPORT_VIEW_PROPERTY(surface, UIColor)
     self.filterSummaryLabel ?: @"", self.filterHint ?: @"", self.composeLabel ?: @"", @(self.composeEnabled),
     self.accent ?: NSNull.null, self.accentOnFill ?: NSNull.null, self.accentInk ?: NSNull.null,
     self.pausedCaption ?: @"", self.pausedDetail ?: @"", self.pausedLabel ?: @"", self.pausedHint ?: @"",
-    self.pausedTint ?: NSNull.null
+    self.pausedTint ?: NSNull.null, self.selectionItems ?: @[], self.destructiveTint ?: NSNull.null
   ];
   BOOL mounting = self.itemsKey == nil;
   if (![itemsKey isEqualToArray:self.itemsKey]) {
@@ -795,6 +880,30 @@ RCT_EXPORT_VIEW_PROPERTY(surface, UIColor)
 {
   UINavigationItem *item = self.screen.navigationItem;
   if (item == nil) return;
+  // Selecting leaves search out, which the selection's items replace.
+  UISearchController *search = self.selectionItems.count > 0 ? nil : self.search;
+  if (item.searchController != search) item.searchController = search;
+  if (self.selectionItems.count > 0) {
+    NSMutableArray<UIBarButtonItem *> *items = [NSMutableArray arrayWithObject:[UIBarButtonItem flexibleSpaceItem]];
+    __weak UnwiredSearchToolbarView *weakSelf = self;
+    for (NSDictionary *selection in self.selectionItems) {
+      NSString *identifier = selection[@"id"];
+      UIBarButtonItem *button = [[UIBarButtonItem alloc]
+          initWithPrimaryAction:[UIAction actionWithTitle:@""
+                                                    image:[UIImage systemImageNamed:selection[@"symbol"]]
+                                               identifier:nil
+                                                  handler:^(__kindof UIAction *action) {
+                                                    if (weakSelf.onSelectionItem) weakSelf.onSelectionItem(@{@"id" : identifier});
+                                                  }]];
+      button.accessibilityLabel = selection[@"label"];
+      button.enabled = [selection[@"enabled"] boolValue];
+      if ([selection[@"destructive"] boolValue]) button.tintColor = self.destructiveTint;
+      [items addObject:button];
+    }
+    [items addObject:[UIBarButtonItem flexibleSpaceItem]];
+    self.screen.toolbarItems = items;
+    return;
+  }
   BOOL paused = self.pausedCaption.length > 0;
   // A filtered or paused Inbox gives its toolbar to the filter or the capsule, so search waits
   // behind its button.
@@ -998,6 +1107,9 @@ RCT_EXPORT_VIEW_PROPERTY(onFilterToggle, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(onFilterOpen, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(onPausedOpen, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(onCompose, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(selectionItems, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(destructiveTint, UIColor)
+RCT_EXPORT_VIEW_PROPERTY(onSelectionItem, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredSearchToolbarView new]; }
 @end
 #endif

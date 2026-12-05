@@ -11,6 +11,7 @@ import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { imagesOf, textOf } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import {
   createMockMailSession,
   syntheticReply,
@@ -25,12 +26,18 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
-import { Alert, DeviceEventEmitter, Keyboard } from 'react-native';
+import {
+  AccessibilityInfo,
+  Alert,
+  DeviceEventEmitter,
+  Keyboard,
+} from 'react-native';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
 import { MailAssistanceProfileContext } from '../src/mail-assistance-lifetime.ts';
 import { AssistanceContext } from '../src/message-summary.tsx';
 import { TranslationContext } from '../src/translation.tsx';
+import { appleContacts } from './contacts.ts';
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
   lastAdded,
@@ -1161,6 +1168,349 @@ describe('the Tiptap evaluation composer', () => {
     ).toStrictEqual([
       expect.stringContaining("window.dispatchEvent(new Event('resize'))"),
     ]);
+  });
+
+  it('opens Recipient Suggestions for @ from the page’s report and adds the chosen person with one page edit', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    gmail.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    appleContacts.granted = true;
+    appleContacts.contacts = [
+      {
+        id: 'ana',
+        fullName: 'Ana Kovač',
+        givenName: 'Ana',
+        emails: [{ id: 'ana-home', address: 'ana@example.invalid' }],
+      },
+      {
+        id: 'andrea',
+        fullName: 'Andrea Novak',
+        givenName: 'Andrea',
+        emails: [{ id: 'andrea-work', address: 'andrea@northwind.invalid' }],
+      },
+    ];
+    const { requests } = appleContacts;
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      await render(
+        <App
+          drafts={createDrafts(storage.native, registration)}
+          gmail={gmail}
+        />,
+      );
+      await press('New Message');
+      const { report, revision } = simulatedPage();
+      const sent = (command: Command) => commandScript(command);
+      await report({});
+      const paragraph = (text: string) => ({
+        kind: 'paragraph' as const,
+        spans: [{ text }].filter((span) => span.text !== ''),
+      });
+      const caret = { top: 30, bottom: 52, left: 20 };
+      // The page reports each typed character with the caret after it, and the @'s line.
+      const typeEach = async (before: string, typed: string) => {
+        for (let end = 1; end <= typed.length; end += 1) {
+          const text = before + typed.slice(0, end);
+          await report({
+            document: [paragraph(text)],
+            selection: { start: text.length, end: text.length },
+            caret,
+          });
+        }
+      };
+      const key = async (name: string) => {
+        await act(async () => {
+          await fireEvent(screen.getByTestId('message-webview'), 'message', {
+            nativeEvent: { data: JSON.stringify({ type: 'key', key: name }) },
+          });
+        });
+      };
+      const clear = async () => {
+        await report({
+          document: [paragraph('')],
+          selection: { start: 0, end: 0 },
+        });
+      };
+      const menu = () => screen.queryByLabelText('Recipient suggestions');
+      const row = (name: string) => screen.getByRole('button', { name });
+      const to = () =>
+        screen.queryByRole('button', {
+          name: 'To: Ana Kovač <ana@example.invalid>',
+        });
+
+      // A bare @ lists recent correspondents under it, as in the current composer, without asking
+      // for Contacts access, and the page hands the suggestions its keys.
+      await typeEach('', '@');
+      await expect(
+        screen.findByRole('button', {
+          name: 'Anders Berg, anders@example.invalid',
+        }),
+      ).resolves.toBeOnTheScreen();
+      expect(screen.queryByText('Contacts')).toBeNull();
+      expect(lastCommand()).toBe(sent({ type: 'menu', open: true }));
+      expect(appleContacts.requests).toBe(requests);
+
+      // Typed text adds readable contacts; No Matches takes Escape alone, so Return and Tab still
+      // edit. Escape closes them, keeping the text, and typing on does not reopen them.
+      await typeEach('@', 'an');
+      await expect(screen.findByText('Contacts')).resolves.toBeOnTheScreen();
+      expect(row('Andrea Novak, andrea@northwind.invalid')).toBeOnTheScreen();
+      await typeEach('@an', 'z');
+      expect(screen.getByText('No Matches')).toBeOnTheScreen();
+      expect(lastCommand()).toBe(sent({ type: 'menu', open: 'escape' }));
+      await key('Escape');
+      expect(menu()).toBeNull();
+      expect(lastCommand()).toBe(sent({ type: 'menu', open: false }));
+      await typeEach('@anz', 'a');
+      expect(menu()).toBeNull();
+
+      // An @ inside a word opens nothing, a space closes them, and moving the caret closes them.
+      await clear();
+      await typeEach('', 'Hi@');
+      expect(menu()).toBeNull();
+      await clear();
+      await typeEach('', '@an ');
+      expect(menu()).toBeNull();
+      await clear();
+      await typeEach('', '@');
+      await expect(
+        screen.findByLabelText('Recipient suggestions'),
+      ).resolves.toBeOnTheScreen();
+      await report({ selection: { start: 0, end: 0 } });
+      expect(menu()).toBeNull();
+
+      // A hardware keyboard's Down and Up move the highlight, and Return chooses: the query becomes
+      // the greeting, an empty paragraph and the caret, as one replacement of the reported
+      // revision, and the person joins To once the page reports that edit.
+      await clear();
+      await typeEach('', '@an');
+      await key('ArrowDown');
+      await key('ArrowDown');
+      await key('ArrowUp');
+      expect(row('Ana Kovač, ana@example.invalid')).toHaveProp(
+        'accessibilityState',
+        expect.objectContaining({ selected: true }),
+      );
+      const typed: SemanticDocument = [paragraph('@an')];
+      const greeted: SemanticDocument = [
+        paragraph('Hi Ana,'),
+        paragraph(''),
+        paragraph(''),
+      ];
+      const ana = revision();
+      await key('Enter');
+      expect(injectedScripts.slice(-2)).toStrictEqual([
+        sent({
+          type: 'replace',
+          revision: ana,
+          document: greeted,
+          selection: { start: 9, end: 9 },
+        }),
+        sent({ type: 'menu', open: false }),
+      ]);
+      expect(menu()).toBeNull();
+      expect(to()).toBeNull();
+      await report({
+        document: greeted,
+        selection: { start: 9, end: 9 },
+        replaced: ana,
+      });
+      expect(to()).toBeOnTheScreen();
+      expect(announce).toHaveBeenLastCalledWith('Ana Kovač added to To');
+
+      // The page's Undo of that replacement restores the query and removes the person, without
+      // reopening the suggestions; its Redo adds them again.
+      await report({
+        document: typed,
+        selection: { start: 3, end: 3 },
+        caret,
+        restored: true,
+        replacements: [],
+      });
+      expect(to()).toBeNull();
+      expect(menu()).toBeNull();
+      await report({
+        document: greeted,
+        selection: { start: 9, end: 9 },
+        restored: true,
+        replacements: [ana],
+      });
+      expect(to()).toBeOnTheScreen();
+
+      // A tap chooses in written text: the query becomes the given name, else the display name,
+      // and its Undo removes only that person.
+      const anders = () =>
+        screen.queryByRole('button', {
+          name: 'To: Anders Berg <anders@example.invalid>',
+        });
+      await typeEach('', 'Thanks @and');
+      const chosen = revision();
+      await press('Anders Berg, anders@example.invalid');
+      expect(injectedScripts.at(-2)).toBe(
+        sent({
+          type: 'replace',
+          revision: chosen,
+          document: [paragraph('Thanks Anders Berg')],
+          selection: { start: 18, end: 18 },
+        }),
+      );
+      await report({
+        document: [paragraph('Thanks Anders Berg')],
+        selection: { start: 18, end: 18 },
+        replaced: chosen,
+      });
+      expect(anders()).toBeOnTheScreen();
+      await report({
+        document: [paragraph('Thanks @and')],
+        selection: { start: 11, end: 11 },
+        restored: true,
+        replacements: [ana],
+      });
+      expect(anders()).toBeNull();
+      expect(to()).toBeOnTheScreen();
+
+      // Tab chooses too; choosing a person already on the Draft keeps their role and adds nobody.
+      await typeEach('', 'Hi @an');
+      const present = revision();
+      await key('ArrowDown');
+      await key('Tab');
+      await report({
+        document: [paragraph('Hi Ana')],
+        selection: { start: 6, end: 6 },
+        replaced: present,
+      });
+      expect(announce).toHaveBeenLastCalledWith('Inserted Ana');
+      expect(
+        screen.getAllByRole('button', { name: /^To: Ana Kovač/u }),
+      ).toHaveLength(1);
+
+      // A choice the page refused as stale changes nothing.
+      await typeEach('', 'Hi Ana, @');
+      await press('Anders Berg, anders@example.invalid');
+      expect(injectedScripts.at(-2)).toContain('"type":"replace"');
+      await typeEach('Hi Ana, @', 'x');
+      expect(anders()).toBeNull();
+    } finally {
+      appleContacts.granted = false;
+      appleContacts.contacts = [];
+    }
+  });
+
+  it('inserts no template while a recipient choice waits, and a template’s or link’s @ opens no suggestions', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    const templates = templateStore();
+    await templates.save(defaultProfile, {
+      id: 'at',
+      name: 'At',
+      subject: 'Hello',
+      body: [{ kind: 'paragraph', spans: [{ text: '@' }] }],
+    });
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        gmail={gmail}
+        mailTemplates={templates}
+      />,
+    );
+    await press('New Message');
+    const { report, revision } = simulatedPage();
+    const paragraph = (text: string) => ({
+      kind: 'paragraph' as const,
+      spans: [{ text }].filter((span) => span.text !== ''),
+    });
+    const caret = { top: 30, bottom: 52, left: 20 };
+    const typed = async (text: string) => {
+      await report({
+        document: [paragraph(text)],
+        selection: { start: text.length, end: text.length },
+        caret,
+      });
+    };
+    const menu = () => screen.queryByLabelText('Recipient suggestions');
+    await typed('');
+    await waitFor(() => {
+      expect(templateGroups()?.[0]?.at(-1)).toStrictEqual([
+        'At',
+        'Subject: Hello',
+        false,
+      ]);
+    });
+
+    // A template chosen while a recipient choice waits for the page's report is not sent, so that
+    // report fills no Subject.
+    await typed('@');
+    await typed('@a');
+    await press('Ana Kovač, ana@example.invalid');
+    const chosen = revision();
+    const pending = lastCommand();
+    await chooseTemplateItem('At');
+    expect(lastCommand()).toBe(pending);
+    await report({
+      document: [paragraph('Hi Ana,'), paragraph(''), paragraph('')],
+      selection: { start: 9, end: 9 },
+      replaced: chosen,
+    });
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+
+    // A template's @ is not typed, so its insertion opens no Recipient Suggestions.
+    await typed('');
+    const inserted = revision();
+    await chooseTemplateItem('At');
+    expect(lastCommand()).toBe(
+      commandScript({
+        type: 'replace',
+        revision: inserted,
+        document: [paragraph('@')],
+        selection: { start: 1, end: 1 },
+      }),
+    );
+    await report({
+      document: [paragraph('@')],
+      selection: { start: 1, end: 1 },
+      caret,
+      replaced: inserted,
+    });
+    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Hello');
+    expect(menu()).toBeNull();
+
+    // Nor does a link's @.
+    await report({
+      document: [paragraph('Read today')],
+      selection: { start: 5, end: 10 },
+    });
+    // iPhone keeps the Link control in the Format panel.
+    await press('Format');
+    await press('Add Link');
+    await fireEvent.changeText(screen.getByLabelText('Text'), '@');
+    await fireEvent.changeText(
+      screen.getByLabelText('Link'),
+      'https://docs.example.invalid',
+    );
+    const linked = revision();
+    await press('Apply');
+    expect(lastCommand()).toContain(`"revision":${linked}`);
+    await report({
+      document: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Read ' },
+            { text: '@', link: 'https://docs.example.invalid' },
+          ],
+        },
+      ],
+      selection: { start: 6, end: 6 },
+      caret,
+      replaced: linked,
+    });
+    expect(menu()).toBeNull();
   });
 
   it.each([

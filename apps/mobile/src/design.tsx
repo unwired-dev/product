@@ -114,18 +114,43 @@ interface NavigationChromeProps extends Pick<ViewProps, 'testID'> {
   readonly surface?: ColorValue | undefined;
   // The kept bar's title view, sized by its own layout.
   readonly children?: ReactNode;
+  // The kept bar's More (…) beside Back, and its menu; none shows no More.
+  readonly menuLabel?: string | undefined;
+  readonly menu?: readonly MenuSection[] | undefined;
+  // While selecting, Select All in Back's place and Done, filled with accent, in place of More.
+  readonly selectAllLabel?: string | undefined;
+  readonly doneLabel?: string | undefined;
+  readonly accent?: ColorValue | undefined;
+  readonly onSelectAll?: (() => void) | undefined;
+  readonly onDone?: (() => void) | undefined;
 }
 
 const NativeNavigationChrome = requireNativeComponent<
-  ViewProps & NavigationChromeProps
+  ViewProps &
+    Omit<NavigationChromeProps, 'menu'> & {
+      readonly menuSections: ReturnType<typeof menuState>['sections'];
+      readonly onMenuSelect: (
+        event: NativeSyntheticEvent<{ id: string }>,
+      ) => void;
+    }
 >('UnwiredNavigationChrome');
+
+const noMenu: readonly MenuSection[] = [];
 
 // Hides the native navigation bar while a compact screen shows its own header, unless the screen
 // names its system Back, whose bar shows the children as its title.
-export function NavigationChrome(props: NavigationChromeProps) {
+export function NavigationChrome({
+  menu: sections = noMenu,
+  ...props
+}: NavigationChromeProps) {
+  const menu = menuState(sections);
   return (
     <NativeNavigationChrome
       {...props}
+      menuSections={menu.sections}
+      onMenuSelect={({ nativeEvent }) => {
+        void menu.runs.get(nativeEvent.id)?.();
+      }}
       style={{ position: 'absolute', width: 0, height: 0 }}
     />
   );
@@ -169,6 +194,22 @@ interface SearchToolbarProps {
   readonly onFilterOpen: () => void;
   readonly onPausedOpen: () => void;
   readonly onCompose: () => void;
+  // While messages are selected, their changes in place of Filter, search and New Message.
+  readonly selectionItems?:
+    | ReadonlyArray<
+        Readonly<{
+          id: string;
+          symbol: string;
+          label: string;
+          enabled: boolean;
+          destructive: boolean;
+        }>
+      >
+    | undefined;
+  readonly destructiveTint?: ColorValue | undefined;
+  readonly onSelectionItem?:
+    | ((event: { nativeEvent: { id: string } }) => void)
+    | undefined;
 }
 
 const NativeSearchToolbar = requireNativeComponent<
@@ -946,10 +987,11 @@ export function Toast({
   // What VoiceOver reads for the message, when the toast shows a shorter one.
   readonly messageLabel?: string | undefined;
   readonly detail?: string | undefined;
-  readonly action: string;
+  // None shows the message alone.
+  readonly action?: string | undefined;
   // The action's spoken name, when its label alone does not say what it acts on.
   readonly accessibilityLabel?: string | undefined;
-  readonly onAction: () => void;
+  readonly onAction?: (() => void) | undefined;
 }) {
   const colors = usePalette();
   const appearance = useAppearance();
@@ -984,35 +1026,39 @@ export function Toast({
         )}
       </View>
       {/* The system button, with the action's text as its label (#3182). */}
-      <Host
-        matchContents
-        style={styles.toastAction}>
-        <SwiftUIButton
-          // A press the system delivers once the toast starts to close does nothing.
-          onPress={() => {
-            if (open) {
-              onAction();
-            }
-          }}
-          modifiers={[
-            buttonStyle('plain'),
-            ...(accessibilityLabel === undefined
-              ? []
-              : [spokenLabel(accessibilityLabel)]),
-          ]}>
-          <SwiftUIText
+      {action === undefined ? null : (
+        <Host
+          matchContents
+          style={styles.toastAction}>
+          <SwiftUIButton
+            // A press the system delivers once the toast starts to close does nothing.
+            onPress={() => {
+              if (open) {
+                onAction?.();
+              }
+            }}
             modifiers={[
-              font({ textStyle: 'headline' }),
-              foregroundStyle(
-                appearance === 'light' ? colors.accentInk : colors.textPrimary,
-              ),
-              sized({ minHeight: 44 }),
-              contentShape(shapes.rectangle()),
+              buttonStyle('plain'),
+              ...(accessibilityLabel === undefined
+                ? []
+                : [spokenLabel(accessibilityLabel)]),
             ]}>
-            {action}
-          </SwiftUIText>
-        </SwiftUIButton>
-      </Host>
+            <SwiftUIText
+              modifiers={[
+                font({ textStyle: 'headline' }),
+                foregroundStyle(
+                  appearance === 'light'
+                    ? colors.accentInk
+                    : colors.textPrimary,
+                ),
+                sized({ minHeight: 44 }),
+                contentShape(shapes.rectangle()),
+              ]}>
+              {action}
+            </SwiftUIText>
+          </SwiftUIButton>
+        </Host>
+      )}
     </Animated.View>
   );
 }

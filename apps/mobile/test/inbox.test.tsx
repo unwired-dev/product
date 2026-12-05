@@ -1992,6 +1992,83 @@ describe('connected Gmail Inbox', () => {
     store.forget();
   });
 
+  it('selects messages from iPhone’s Inbox More menu and archives them with one toast and one Undo', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    const lisbon = gmail.deliver({ subject: 'Tickets for Lisbon' });
+    gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+    await renderConnected(gmail.native, 'gmail', { toolbar: true });
+    await screen.findByRole('button', { name: /Lunch on Friday/u });
+    // The Inbox's kept bar, which names its Back.
+    const chrome = screen.container
+      .queryAll(({ type }) => type === 'UnwiredNavigationChrome')
+      .find(({ props }) => props.backLabel !== undefined);
+    const [toolbar] = screen.container.queryAll(
+      ({ type }) => type === 'UnwiredSearchToolbar',
+    );
+    ok(chrome);
+    ok(toolbar);
+    expect(chrome.props.menuSections).toMatchObject([
+      { items: [{ title: 'Select Messages' }] },
+    ]);
+    await act(async () => {
+      await fireEvent(chrome, 'menuSelect', { nativeEvent: { id: 'select' } });
+    });
+
+    // Select All and Done take Back and More; the toolbar offers nothing until a message is chosen.
+    expect(chrome.props).toMatchObject({
+      selectAllLabel: 'Select All',
+      doneLabel: 'Done',
+    });
+    expect(screen.getByText('0 Selected')).toBeVisible();
+    expect(toolbar.props.selectionItems).toStrictEqual([
+      expect.objectContaining({ label: 'Mark as Read', enabled: false }),
+      expect.objectContaining({ label: 'Archive', enabled: false }),
+      expect.objectContaining({ label: 'Delete', enabled: false }),
+    ]);
+
+    // A tap selects a row instead of opening it.
+    for (const subject of [/Lunch on Friday/u, /Tickets for Lisbon/u]) {
+      await fireEvent.press(screen.getByRole('button', { name: subject }));
+    }
+    expect(screen.getByText('2 Selected')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /Lunch on Friday/u }),
+    ).toBeSelected();
+    expect(screen.getByText('No Thread Selected')).toBeVisible();
+    expect(
+      toolbar.props.selectionItems.map(
+        ({ enabled }: { enabled: boolean }) => enabled,
+      ),
+    ).toStrictEqual([true, true, true]);
+
+    // Archive asks Gmail once, ends selecting, and one toast reports both with one Undo.
+    await act(async () => {
+      await fireEvent(toolbar, 'selectionItem', {
+        nativeEvent: { id: 'archive' },
+      });
+    });
+    expect(chrome.props.doneLabel).toBeUndefined();
+    await waitFor(() => {
+      expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
+    });
+    expect(gmail.labelsOf(lisbon)).not.toContain('INBOX');
+    const notice = within(screen.getByTestId('list-notice'));
+    expect(notice.getByText('Archived 2 Messages')).toBeVisible();
+    expect(notice.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    await act(async () => {
+      await fireEvent.press(notice.getByRole('button', { name: 'Undo' }));
+    });
+    await waitFor(() => {
+      expect(gmail.labelsOf(lunch)).toContain('INBOX');
+    });
+    expect(gmail.labelsOf(lisbon)).toContain('INBOX');
+    await expect(
+      screen.findByRole('button', { name: /Tickets for Lisbon/u }),
+    ).resolves.toBeOnTheScreen();
+  });
+
   it('opens the sync status details in a popover on the capsule in a regular-width window', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

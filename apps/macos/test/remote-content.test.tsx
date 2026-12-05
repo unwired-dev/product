@@ -607,8 +607,8 @@ describe('remote message content in the reader', () => {
     await inbox.load();
     const app = await render(
       <RemoteContentContext value={settings}>
-        <MessagePrintScope>
-          <ReaderScrollView>
+        <ReaderScrollView>
+          <MessagePrintScope>
             <MessageBody
               inbox={inbox}
               id={id}
@@ -620,8 +620,8 @@ describe('remote message content in the reader', () => {
               }}
               connection="connection-a"
             />
-          </ReaderScrollView>
-        </MessagePrintScope>
+          </MessagePrintScope>
+        </ReaderScrollView>
       </RemoteContentContext>,
     );
     try {
