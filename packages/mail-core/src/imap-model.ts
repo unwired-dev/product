@@ -536,9 +536,15 @@ export function applyFolderRead(
   cached: FolderCache | undefined,
   read: FolderRead,
 ): FolderCache {
-  const fresh = read.messages.map((message) =>
-    listedMessage(folder, read.uidValidity, message),
-  );
+  // A message the server reported twice, as with an unsolicited FETCH, counts once.
+  const fresh = [
+    ...new Map(
+      read.messages.map((message) => [
+        message.uid,
+        listedMessage(folder, read.uidValidity, message),
+      ]),
+    ).values(),
+  ];
   const replaced =
     read.reset ||
     cached === undefined ||

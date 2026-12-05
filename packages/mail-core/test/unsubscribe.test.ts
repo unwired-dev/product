@@ -848,6 +848,31 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('a.example', now)).toBe(2);
   });
 
+  it('counts nothing when the IMAP server reports a message twice', async () => {
+    expect.hasAssertions();
+    // A message reported twice doesn't stand in for one the server left out.
+    const repeated = createSyntheticImap();
+    repeated.deliver('INBOX', { subject: 'Old' });
+    deliverList(repeated, 'a.example', now - day);
+    const listed = repeated.native.imapEnvelopes;
+    vi.spyOn(repeated.native, 'imapEnvelopes').mockImplementation(
+      async (...request) => {
+        const reply = Schema.decodeUnknownSync(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+          }),
+        )(await listed(...request));
+        const old = reply.messages.filter(({ subject }) => subject === 'Old');
+        return { messages: [...old, ...old] };
+      },
+    );
+    const repeatedInbox = createImapInbox(repeated.native);
+    await repeatedInbox.load();
+    expect(repeatedInbox.listCount('a.example', now)).toBeUndefined();
+  });
+
   it('counts nothing after a failed IMAP synchronization', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
