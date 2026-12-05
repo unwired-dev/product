@@ -6172,6 +6172,81 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
   }
 
+  // #2885: the expanded iPad composer keeps its body and fields laid out while the software
+  // keyboard comes and goes: its Hide Keyboard key hides it and a tap in the body or the Link
+  // Editor's Link field raises it, pinches land on it, and the Link Editor's popover takes focus and
+  // gives it back to the body. Before the keyboard-controller patch, the composer's padding could
+  // grow without bound and take the body out of the layout.
+  func testExpandedComposerKeyboard() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "Expand is iPad's")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    app.buttons["New Message"].tap()
+    let subject = app.textFields["Subject"]
+    let to = app.textFields["To"]
+    let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+      .firstMatch
+    XCTAssertTrue(subject.waitForExistence(timeout: 15))
+    app.buttons["Expand"].tap()
+    XCTAssertTrue(app.buttons["Collapse"].waitForExistence(timeout: 10))
+    let keyboard = app.keyboards.firstMatch
+    // The fields and the body stay on screen above whatever keyboard shows, once it settles.
+    let laidOut = { (step: String) in
+      sleep(2)
+      let window = app.windows.firstMatch.frame
+      for field in [to, subject, body] {
+        XCTAssertTrue(field.exists, "\(step): \(field) left the composer")
+        XCTAssertTrue(window.contains(field.frame), "\(step): \(field) at \(field.frame)")
+        XCTAssertGreaterThanOrEqual(field.frame.height, 20, "\(step): \(field) at \(field.frame)")
+      }
+      if keyboard.exists && keyboard.frame.width == window.width {
+        XCTAssertLessThanOrEqual(body.frame.minY, self.keyboardTop(app), step)
+      }
+    }
+    focus(body) { keyboard.exists }
+    laidOut("Body with the software keyboard")
+    // XCUITest finds no key in the iPad keyboard, so its Hide Keyboard key, at the bottom right, is
+    // tapped where it lies; the keyboard leaves, and a tap in `field` raises it again.
+    let toggleKeyboard = { (field: XCUIElement, step: String) in
+      keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.89)).tap()
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10), "\(step): the keyboard stayed")
+      laidOut("\(step): the keyboard hidden")
+      field.tap()
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "\(step): no keyboard came back")
+      laidOut("\(step): the keyboard raised")
+    }
+    // Before the keyboard-controller patch the collapse came in some runs only, never in the first
+    // round; five rounds give it room.
+    for round in 1...5 {
+      toggleKeyboard(body, "Round \(round), body")
+      keyboard.pinch(withScale: 0.5, velocity: -1)
+      laidOut("Round \(round): a pinch on the keyboard")
+      press("w", in: app)
+      app.typeKey(.leftArrow, modifierFlags: [.shift, .option])
+      let addLink = formatControl("Add Link", in: app)
+      XCTAssertTrue(addLink.waitForExistence(timeout: 20))
+      addLink.tap()
+      let destination = app.textFields["Link"]
+      waitForFocus(destination)
+      press("example", in: app)
+      toggleKeyboard(destination, "Round \(round), Link Editor")
+      XCTAssertTrue(destination.exists, "Round \(round): the Link Editor closed")
+      keyboard.pinch(withScale: 2, velocity: 1)
+      laidOut("Round \(round): a pinch on the keyboard in the Link Editor")
+      dismissLinkEditor(app, field: destination, pad: true)
+      laidOut("Round \(round): the Link Editor closed")
+    }
+    attachScreen("Expanded composer after keyboard transitions", of: app, to: self)
+  }
+
   // #2465: in a list, Tab and Shift-Tab nest its items up to three levels, and Outdent and Indent,
   // iPhone's in the Format panel and iPad's on the format bar, do the same; each is one Undo step.
   func testListIndent() throws {

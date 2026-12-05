@@ -1463,6 +1463,19 @@ then asks, and **Delete Draft** closes it. The captures "Composer card above the
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
 
+## iPad expanded composer keyboard journey
+
+`testExpandedComposerKeyboard` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testExpandedComposerKeyboard` on iPad; iPhone skips it
+([#2885](https://github.com/unwired-dev/product/issues/2885)). It connects the synthetic Gmail
+mailbox, opens New Message and presses **Expand**. In each of five rounds the software keyboard's
+Hide Keyboard key hides the keyboard and a tap in the body raises it again, a pinch lands on the
+keyboard, and the Link Editor opens for a selected word; with its Link field typed in, the
+keyboard is hidden and raised again and pinched while the popover stays open, and then the popover
+closes. After every step To, Subject and the `Message body` text view stay in the accessibility
+tree, inside the window and at least 20 pt tall, with the body starting above a docked keyboard.
+The capture "Expanded composer after keyboard transitions" is named with the appearance.
+
 ## iPhone and iPad Apple registration journey
 
 The Expo native journey for a `registration-apple` Release build signs in with
