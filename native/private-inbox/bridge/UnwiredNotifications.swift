@@ -270,7 +270,9 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
         readers.removeValue(forKey: window)?.continuation.resume(returning: nil)
       }
       let key = NSApp.keyWindow?.identifier?.rawValue
-      let window = readers.keys.first { "inbox-window-\($0)" == key } ?? readers.keys.sorted().first
+      let sorted = readers.keys.sorted()
+      let window = readers.keys.first { "inbox-window-\($0)" == key }
+        ?? sorted.first { Self.window($0)?.isVisible == true } ?? sorted.first
       NSApp.activate()
       // With no reader waiting, an open Inbox comes forward now; the window that reads the queued
       // notification comes forward when it does.
