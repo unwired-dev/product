@@ -140,17 +140,20 @@ final class WindowTests: XCTestCase {
     window.buttons["Done"].click()
     XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
 
+    // Archive asks the Gmail and Microsoft mailboxes for their parts, and Command-Z undoes both.
     window.buttons["Select"].click()
     row("Gmail update 001").click()
-    row("Gmail update 002").click()
-    XCTAssertTrue(text("2 Messages Selected", in: window).waitForExistence(timeout: 10))
+    XCUIElement.perform(withKeyModifiers: .shift) { row("Gmail update 002").click() }
+    XCTAssertTrue(text("3 Messages Selected", in: window).waitForExistence(timeout: 10))
     window.buttons["Archive"].click()
-    XCTAssertTrue(text("Archived 2 Messages", in: window).waitForExistence(timeout: 15))
-    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    XCTAssertTrue(text("Archived 3 Messages", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Outlook update 001").waitForNonExistence(timeout: 10))
+    XCTAssertFalse(row("Gmail update 001").exists)
     XCTAssertFalse(row("Gmail update 002").exists)
     attach("Bulk Undo")
-    window.buttons["Undo"].click()
+    app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(row("Gmail update 001").waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Outlook update 001").waitForExistence(timeout: 15))
     XCTAssertTrue(row("Gmail update 002").waitForExistence(timeout: 15))
   }
 

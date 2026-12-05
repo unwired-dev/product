@@ -224,6 +224,7 @@ export function MessageRow({
       {/* The circle belongs to the row, which VoiceOver reads as checked. */}
       <Pressable
         accessible={false}
+        focusable={false}
         onPress={({ nativeEvent }) => {
           onSelect(shifted(nativeEvent));
         }}>

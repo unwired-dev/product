@@ -137,14 +137,15 @@ function SelectButton({
 type Selecting = Readonly<{
   scope: string;
   chosen: ReadonlySet<string>;
-  // The row last clicked, which Shift-click extends from.
-  last?: string | undefined;
+  // The row last clicked, by its place in the list, which Shift-click extends from.
+  last?: number | undefined;
 }>;
 
-// Selecting messages in the list (#3527): `keys` are the listed messages in list order. Another
-// view, mailbox or search, named by `scope`, ends selecting, and a message that leaves the list is
-// no longer selected.
-function useListSelection(keys: readonly string[], scope: string) {
+// Selecting messages in the list (#3527): `rows` are the listed rows' messages in list order, a
+// message listed twice once per row. Another view, mailbox or search, named by `scope`, ends
+// selecting, and a message that leaves the list is no longer selected.
+function useListSelection(rows: readonly string[], scope: string) {
+  const keys = [...new Set(rows)];
   const [state, setState] = useState<Selecting>();
   if (state !== undefined && state.scope !== scope) {
     setState(undefined);
@@ -163,23 +164,25 @@ function useListSelection(keys: readonly string[], scope: string) {
       setState({ scope, chosen: new Set(keys) });
     },
     // A click selects or deselects its row; Shift-click selects every row from the last clicked.
-    toggle: (key: string, extend: boolean) => {
+    toggle: (at: number, extend: boolean) => {
+      const key = rows[at];
+      if (key === undefined) {
+        return;
+      }
       setState((current) => {
         const chosen = new Set(current?.chosen);
-        const from =
-          current?.last === undefined ? -1 : keys.indexOf(current.last);
-        const to = keys.indexOf(key);
-        if (extend && from !== -1 && to !== -1) {
-          for (const each of keys.slice(
-            Math.min(from, to),
-            Math.max(from, to) + 1,
+        const from = current?.last;
+        if (extend && from !== undefined && from < rows.length) {
+          for (const each of rows.slice(
+            Math.min(from, at),
+            Math.max(from, at) + 1,
           )) {
             chosen.add(each);
           }
         } else if (!chosen.delete(key)) {
           chosen.add(key);
         }
-        return { scope, chosen, last: key };
+        return { scope, chosen, last: at };
       });
     },
   };
@@ -396,6 +399,7 @@ const noConnections: ReadonlySet<string> = new Set();
 // connections it asked until every part settles, and while every part stands.
 export function useInboxSelection({
   listed,
+  mailboxes,
   scope,
   rowOf,
   pinned,
@@ -403,6 +407,8 @@ export function useInboxSelection({
   onClose,
 }: {
   readonly listed: readonly Selectable[];
+  // The window's Mailbox Connections.
+  readonly mailboxes: readonly string[];
   readonly scope: string;
   // The listed message as a change takes it at its connection, when that connection can change it.
   readonly rowOf: (
@@ -422,7 +428,10 @@ export function useInboxSelection({
       selectable.set(key, item);
     }
   }
-  const selection = useListSelection([...selectable.keys()], scope);
+  const selection = useListSelection(
+    listed.map(({ mailbox, message }) => keyOf(mailbox.id, message.id)),
+    scope,
+  );
   const [made, setMade] =
     useState<
       Readonly<{ made: SelectionMade; connections: ReadonlySet<string> }>
@@ -432,12 +441,26 @@ export function useInboxSelection({
     if (made === undefined) {
       return;
     }
+    // A newer change replaces this one, so it no longer settles.
+    let current = true;
     const settle = async () => {
       await made.made.settled;
-      setSettled(made.made);
+      if (current) {
+        setSettled(made.made);
+      }
     };
     void settle();
+    return () => {
+      current = false;
+    };
   }, [made]);
+  // A connection that leaves the window's Mail Profile takes the change's toast and Undo with it.
+  if (
+    made !== undefined &&
+    ![...made.connections].every((id) => mailboxes.includes(id))
+  ) {
+    setMade(undefined);
+  }
   const pinMessages = usePinMessages(pinAnchor);
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
@@ -465,6 +488,19 @@ export function useInboxSelection({
   const allPinned = chosen.every(({ mailbox, message }) =>
     pinned(mailbox.id, message),
   );
+  // Like a change, Pin and Unpin end selecting, once storage keeps them.
+  const pin = async () => {
+    const kept = await pinMessages(
+      chosen.map(({ mailbox, message }) => ({
+        connection: mailbox.id,
+        message,
+      })),
+      allPinned,
+    );
+    if (kept) {
+      selection.end();
+    }
+  };
   const checked = new Set(selection.chosen);
   const total = selectable.size;
   // While selecting, the subtitle counts the selection and offers Select All until all are.
@@ -491,8 +527,20 @@ export function useInboxSelection({
     // Whether a row shows a checked circle, while selecting.
     checked: (mailbox: string, message: string) =>
       selection.selecting ? checked.has(keyOf(mailbox, message)) : undefined,
-    toggle: (mailbox: string, message: string, extend: boolean) => {
-      selection.toggle(keyOf(mailbox, message), extend);
+    // A row: the message's saved listing, or its result from the mail server when `server`.
+    toggle: (
+      row: Readonly<{ mailbox: string; message: string; server: boolean }>,
+      extend: boolean,
+    ) => {
+      selection.toggle(
+        listed.findIndex(
+          (item) =>
+            item.mailbox.id === row.mailbox &&
+            item.message.id === row.message &&
+            item.server === row.server,
+        ),
+        extend,
+      );
     },
     // Select, and Edit › Select All (Command-A), start selecting in place of reading.
     start: (all: boolean) => {
@@ -519,13 +567,7 @@ export function useInboxSelection({
           pinned={allPinned}
           onChange={change}
           onPin={() => {
-            void pinMessages(
-              chosen.map(({ mailbox, message }) => ({
-                connection: mailbox.id,
-                message,
-              })),
-              allPinned,
-            );
+            void pin();
           }}
         />
       ),

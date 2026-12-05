@@ -1017,6 +1017,31 @@ const moving: ReadonlySet<string> = new Set([
   'restore',
 ]);
 
+type Moved = Parameters<typeof gmailActionCopy>[1] &
+  Readonly<{ batch?: readonly object[] }>;
+
+// A selection's part of several messages counts them, as the selection's own toast does, in
+// another window or after another part failed.
+const countedCopy = (t: Translate, notice: Moved) => {
+  const count = notice.batch?.length ?? 1;
+  const { kind } = notice.action;
+  return notice.kind === 'done' &&
+    count > 1 &&
+    (kind === 'archive' || kind === 'trash')
+    ? t('selection.changed', { context: kind, count })
+    : undefined;
+};
+
+// Whether a status speaks `notice` now: once, however many windows show it. A selection's toast
+// speaks the change it reports; a failure it hides waits until its connection shows it.
+const speaks = (notice: Moved, reported: boolean) => {
+  if (announced.has(notice) || (reported && notice.kind !== 'done')) {
+    return false;
+  }
+  announced.add(notice);
+  return !reported;
+};
+
 // The latest move, for the toast, with its Undo when it has one. An IMAP move's Undo is also
 // offered while the move is under way, and then waits (`ready`) for where the server put it.
 function useMoved() {
@@ -1029,12 +1054,13 @@ function useMoved() {
   if (state.kind !== 'ready' || reported) {
     return undefined;
   }
-  const shown = (notice: Parameters<typeof gmailActionCopy>[1]) =>
+  const shown = (notice: Moved) =>
     notice.kind === 'done' && moving.has(notice.action.kind)
       ? {
           notice,
           symbol: icons[notice.action.kind] ?? 'folder',
-          message: gmailActionCopy(t, notice, provider),
+          message:
+            countedCopy(t, notice) ?? gmailActionCopy(t, notice, provider),
         }
       : undefined;
   if ('imap' in state && 'openFolder' in store) {
@@ -1057,13 +1083,17 @@ function useMoved() {
   }
   const { notice } = state;
   const moved = notice && shown(notice);
-  const undo = notice && undoOf(notice);
-  return moved !== undefined && notice !== undefined && undo !== undefined
+  // Undo returns every message of the notice, so only when it can tell where each one was.
+  return moved !== undefined &&
+    notice !== undefined &&
+    (notice.batch ?? [notice.message]).every(
+      (message) => undoOf({ ...notice, message }) !== undefined,
+    )
     ? {
         ...moved,
         ready: true,
         undo: () => {
-          void store.organize(notice.message, undo, { undoing: true });
+          void store.undo();
         },
       }
     : moved;
@@ -1227,13 +1257,10 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
-    if (notice !== undefined && !announced.has(notice)) {
-      announced.add(notice);
-      if (!reported) {
-        AccessibilityInfo.announceForAccessibility(
-          imapActionCopy(t, notice, provider),
-        );
-      }
+    if (notice !== undefined && speaks(notice, reported)) {
+      AccessibilityInfo.announceForAccessibility(
+        countedCopy(t, notice) ?? imapActionCopy(t, notice, provider),
+      );
     }
   }, [notice, provider, t, reported]);
   if (imap === undefined) {
@@ -1287,13 +1314,10 @@ function GmailOrganizeStatus() {
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it
   // may have closed the reader. A selection's toast announces its own.
   useEffect(() => {
-    if (notice !== undefined && !announced.has(notice)) {
-      announced.add(notice);
-      if (!reported) {
-        AccessibilityInfo.announceForAccessibility(
-          gmailActionCopy(t, notice, provider),
-        );
-      }
+    if (notice !== undefined && speaks(notice, reported)) {
+      AccessibilityInfo.announceForAccessibility(
+        countedCopy(t, notice) ?? gmailActionCopy(t, notice, provider),
+      );
     }
   }, [notice, provider, t, reported]);
   if (

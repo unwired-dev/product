@@ -49,8 +49,9 @@ export function usePinned(connections: readonly string[]) {
     pinned.has(key(connection, pinnedThread(message)));
 }
 
-// Pins, or unpins when `pinned`, each listed message's Thread once, as the selection pane does. The
-// changes storage refuses are explained in one sheet on `anchor`'s window.
+// Pins, or unpins when `pinned`, each listed message's Thread once, as the selection pane does, and
+// resolves whether storage kept every change. The changes it refuses are explained in one sheet on
+// `anchor`'s window, which counts them when more than one Thread changed.
 export function usePinMessages(anchor: RefObject<View | null>) {
   const store = use(PinsContext);
   const { t } = useLocalization();
@@ -64,20 +65,29 @@ export function usePinMessages(anchor: RefObject<View | null>) {
         return [key(connection, thread), { connection, thread }] as const;
       }),
     );
-    let kept = true;
+    let failed = 0;
     for (const { connection, thread } of threads.values()) {
-      kept =
-        (await (pinned
-          ? store.unpin(connection, thread)
-          : store.pin(connection, thread))) && kept;
+      const kept = await (pinned
+        ? store.unpin(connection, thread)
+        : store.pin(connection, thread));
+      failed += kept ? 0 : 1;
     }
-    if (!kept) {
-      await askInSheet(anchor.current, {
-        title: t(`pins.${pinned ? 'unpin' : 'pin'}Failed`),
-        detail: t('pins.tryAgain'),
-        buttons: [t('common.ok')],
-      }).answer;
+    if (failed === 0) {
+      return true;
     }
+    const name = pinned ? 'unpin' : 'pin';
+    await askInSheet(anchor.current, {
+      title:
+        threads.size === 1
+          ? t(`pins.${name}Failed`)
+          : t(`pins.${name}FailedCount`, { count: failed }),
+      detail:
+        failed === threads.size
+          ? t('pins.tryAgain')
+          : t('pins.tryAgainCount', { count: failed }),
+      buttons: [t('common.ok')],
+    }).answer;
+    return false;
   };
 }
 

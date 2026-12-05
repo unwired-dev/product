@@ -1048,7 +1048,8 @@ export function Inbox({
   const [readerToast, showReaderToast] = useReaderToastPlace();
   // The view a Pin or Unpin that storage refused explains itself on.
   const pinAnchor = useRef<View>(null);
-  const pinned = usePinned(mailboxes.map(({ id }) => id));
+  const mailboxIds = mailboxes.map(({ id }) => id);
+  const pinned = usePinned(mailboxIds);
   const pinAction = usePinAction(pinAnchor);
   const leave = useLeaveComposer();
   const select = async (selection: Selection) => {
@@ -1229,6 +1230,7 @@ export function Inbox({
   };
   const selection = useInboxSelection({
     listed: selectableRows,
+    mailboxes: mailboxIds,
     scope: JSON.stringify([profile, scope, folder, view, searched]),
     rowOf: selectedRowOf,
     pinned,
@@ -1798,8 +1800,11 @@ export function Inbox({
                   onSelect={(extend) => {
                     if (selection.selecting) {
                       selection.toggle(
-                        item.mailbox.id,
-                        item.message.id,
+                        {
+                          mailbox: item.mailbox.id,
+                          message: item.message.id,
+                          server: section.key === 'gmail',
+                        },
                         extend,
                       );
                     } else {

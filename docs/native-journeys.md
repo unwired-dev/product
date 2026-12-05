@@ -993,11 +993,14 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 In All Inboxes, Select starts selecting. A click selects Gmail update 001 and
 Shift-click on Gmail update 002 selects the three rows from one to the other,
 Outlook update 001 between them. Command-A selects every listed message, so
-Select All leaves the subtitle, and Done ends selecting. Selecting only the two
-Gmail updates and choosing the toolbar's Archive shows Archived 2 Messages, both
-rows leave the list, and Undo returns them. The captures "Bulk Selection",
-with three selected, and "Bulk Undo" are named with the appearance. Mark as
-Read, Pin and selections a connection cannot take are covered by Jest.
+Select All leaves the subtitle, and Done ends selecting. Selecting the same three
+again and choosing the toolbar's Archive asks both mailboxes for their parts:
+Archived 3 Messages shows, the rows leave the list, and Command-Z returns all
+three. The captures "Bulk Selection", with three selected, and "Bulk Undo" are
+named with the appearance. Jest covers the toast's Undo button, the count and
+Undo another window shows, and a mailbox leaving the Profile withdrawing that
+Undo. Mark as Read, Pin and a change a connection cannot take are not covered by
+a journey.
 
 ## Mac All Inboxes and Search shortcuts journey
 
