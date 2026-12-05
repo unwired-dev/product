@@ -1294,6 +1294,7 @@ function EvaluationEditor({
         <View style={s.fill}>
           <EditorHeader
             subject={draft.subject}
+            docked={draft.response !== undefined}
             busy={closing === 'saving'}
             asks={changed(draft, shownStored, keeping)}
             closeItems={[

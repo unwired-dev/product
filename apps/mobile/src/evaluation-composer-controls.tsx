@@ -523,6 +523,7 @@ export function EditorHeader({
   sender,
   send,
   expanded = false,
+  docked,
   onExpand,
   onClose,
 }: {
@@ -536,6 +537,8 @@ export function EditorHeader({
   // The Send control.
   readonly send: ReactNode;
   readonly expanded?: boolean | undefined;
+  // An iPad reply docked beneath its message, whose header is tighter than the New Message card's.
+  readonly docked: boolean;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
 }) {
@@ -559,7 +562,7 @@ export function EditorHeader({
           style={[
             s.header,
             styles.headerRow,
-            regular ? [styles.header, s.cardHeader] : null,
+            regular ? [styles.header, docked ? null : s.cardHeader] : null,
             sheet ? s.sheetHeader : null,
           ]}>
           <View
