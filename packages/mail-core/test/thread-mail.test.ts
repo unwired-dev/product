@@ -158,6 +158,26 @@ const refusingOnce = (native: Native, path: string) => {
   };
 };
 
+// Runs `act` before the second request for `path` after `arm()`.
+const actingBefore = (native: Native, path: string, act: () => void) => {
+  let seen: number | undefined = undefined;
+  return {
+    arm: () => {
+      seen = 0;
+    },
+    native: {
+      ...native,
+      graphRequest: (url, owner) => {
+        seen = seen === undefined || !url.includes(path) ? seen : seen + 1;
+        if (seen === 2) {
+          act();
+        }
+        return native.graphRequest(url, owner);
+      },
+    } satisfies Native,
+  };
+};
+
 // Graph is asked `isDraft` only by the requests `asks`, as by none before #3556.
 const unmarked = (native: Native, asks: (url: string) => boolean): Native => ({
   ...native,
@@ -287,6 +307,35 @@ describe('the saved Microsoft mail of some Threads', () => {
     );
     expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
     expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toContain(deleted);
+  });
+
+  it('counts no cached row of a folder the mailbox no longer has', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const projects = graph.createFolder('Projects');
+    const filed = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: projects,
+    });
+    // Outlook deletes the folder after its view's read and before its history's.
+    const deleting = actingBefore(
+      graph.native,
+      `mailfolders('${projects}')/messages/delta`,
+      () => {
+        graph.deleteFolder(projects);
+      },
+    );
+    const inbox = await synchronized(
+      createInbox(deleting.native, 'microsoft-graph'),
+    );
+    await inbox.openView(projects);
+    deleting.arm();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    });
+    expect(viewOf(inbox.getSnapshot(), projects)).toStrictEqual([filed]);
   });
 
   it('counts no cached row its folder history listed as a draft', async () => {

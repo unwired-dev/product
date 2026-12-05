@@ -536,11 +536,12 @@ export function threadMessages(state: GmailInboxState, id: string) {
 }
 
 // The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
+// The provider confirmed where the message is, so a cached row's `left` mark ends.
 const withLabels = (
   { recipients, ...message }: GmailMessage,
   labels: readonly string[],
 ): GmailMessage => ({
-  ...message,
+  ...Struct.omit(message, ['left']),
   labels,
   unread: labels.includes('UNREAD'),
   ...(recipients !== undefined && labels.includes('SENT')

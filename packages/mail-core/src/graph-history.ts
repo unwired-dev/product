@@ -205,16 +205,17 @@ export const graphProgress = (document: MailboxDocument) => {
 export const graphSegmentNames = ({ folders }: GraphHistory) =>
   folders.flatMap(({ history }) => segmentNames(history));
 
-// Each message's latest change a folder's history recorded; undefined once it left the folder.
-const latestChanges = (from: GraphHistory | undefined, folder: string) =>
-  new Map(
-    from?.folders
-      .find((entry) => entry.folder === folder)
-      ?.history.changes.map(({ id, message }) => [id, message]),
-  );
+// Each message's latest change a folder's history recorded, absent while the history has no folder.
+const latestChanges = (from: GraphHistory | undefined, folder: string) => {
+  const entry = from?.folders.find((each) => each.folder === folder);
+  return entry === undefined
+    ? undefined
+    : new Map(entry.history.changes.map((change) => [change.id, change]));
+};
 
-// `document` with `history`, its cached rows of each folder that history newly recorded leaving the
-// folder marked `left`.
+// `document` with `history`, marking `left` the cached rows of each folder whose recorded removal
+// leaves its history's changes, as a fold or a new pass writes them, and every row of a folder that
+// leaves the history. While a removal is among the changes, the lookups read it there.
 export const withLeftRows = (
   document: MailboxDocument,
   history: GraphHistory,
@@ -222,10 +223,14 @@ export const withLeftRows = (
   const marked = (folder: string, rows: readonly GmailMessage[]) => {
     const before = latestChanges(document.graphHistory, folder);
     const after = latestChanges(history, folder);
+    if (before === undefined) {
+      return rows;
+    }
     const left = (id: string) =>
-      after.has(id) &&
-      after.get(id) === undefined &&
-      !(before.has(id) && before.get(id) === undefined);
+      after === undefined ||
+      (!after.has(id) &&
+        before.has(id) &&
+        before.get(id)?.message === undefined);
     return rows.map((message) =>
       left(message.id) ? { ...message, left: true as const } : message,
     );
