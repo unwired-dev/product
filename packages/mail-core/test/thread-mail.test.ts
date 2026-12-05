@@ -1,5 +1,9 @@
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
+import {
+  gmailAction,
+  restoreAfter,
+} from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
@@ -31,6 +35,26 @@ const createInbox = (
 };
 const historyOf = (state: GmailInboxState) =>
   state.kind === 'ready' ? state.history : undefined;
+// The IDs the shown Inbox lists.
+const inboxIds = (state: GmailInboxState) =>
+  state.kind === 'ready' ? state.messages.map(({ id }) => id) : undefined;
+// The row a shown view lists for `id`.
+const rowOf = (state: GmailInboxState, label: string, id: string) =>
+  state.kind === 'ready'
+    ? state.views
+        ?.find((view) => view.label === label)
+        ?.messages.find((message) => message.id === id)
+    : undefined;
+// The IDs a shown view lists.
+const viewOf = (state: GmailInboxState, label: string) =>
+  state.kind === 'ready'
+    ? state.views
+        ?.find((view) => view.label === label)
+        ?.messages.map(({ id }) => id)
+    : undefined;
+// The rows the history's segments hold.
+const historyRows = (inbox: Inbox) =>
+  historyOf(inbox.getSnapshot())?.downloaded ?? 0;
 const synchronized = async (inbox: Inbox) => {
   await inbox.load();
   await vi.waitFor(
@@ -126,6 +150,55 @@ describe('the saved Gmail mail of some Threads', () => {
   });
 });
 
+type Native = Parameters<typeof createInboxStore>[0];
+
+// Graph answers the first request for `path` after `refuse()` with a 503.
+const refusingOnce = (native: Native, path: string) => {
+  let armed = false;
+  return {
+    refuse: () => {
+      armed = true;
+    },
+    native: {
+      ...native,
+      graphRequest: (url, owner) => {
+        const refused = armed && url.includes(path);
+        armed &&= !refused;
+        return refused
+          ? Promise.resolve({ status: 503, body: '{}' })
+          : native.graphRequest(url, owner);
+      },
+    } satisfies Native,
+  };
+};
+
+// Runs `act` before the second request for `path` after `arm()`.
+const actingBefore = (native: Native, path: string, act: () => void) => {
+  let seen: number | undefined = undefined;
+  return {
+    arm: () => {
+      seen = 0;
+    },
+    native: {
+      ...native,
+      graphRequest: (url, owner) => {
+        seen = seen === undefined || !url.includes(path) ? seen : seen + 1;
+        if (seen === 2 && url.includes(path)) {
+          act();
+        }
+        return native.graphRequest(url, owner);
+      },
+    } satisfies Native,
+  };
+};
+
+// Graph is asked `isDraft` only by the requests `asks`, as by none before #3556.
+const unmarked = (native: Native, asks: (url: string) => boolean): Native => ({
+  ...native,
+  graphRequest: (url, owner) =>
+    native.graphRequest(asks(url) ? url : url.replace(',isDraft', ''), owner),
+});
+
 describe('the saved Microsoft mail of some Threads', () => {
   it('lists a conversation across folders, without drafts or other conversations', async () => {
     expect.hasAssertions();
@@ -154,6 +227,239 @@ describe('the saved Microsoft mail of some Threads', () => {
       received,
     ]);
     expect(graph.requests).toHaveLength(requests);
+  });
+
+  it('counts no message Graph reports as a draft, in any folder', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const kept = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+      isDraft: true,
+    });
+    graph.deliver({ at: day(3), conversation: 'pinned', isDraft: true });
+    const inbox = await synchronized(
+      createInbox(graph.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
+  });
+
+  it('counts no cached row its folder history found gone, and the copy where it moved', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const deleted = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const moved = graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    // Archive's next delta read fails once; its history's own read after it does not.
+    const archive = refusingOnce(
+      graph.native,
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    graph.move(deleted, 'deleteditems');
+    graph.move(moved, 'inbox');
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+        moved,
+      ]);
+    });
+    // The view still shows both until its next read.
+    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toStrictEqual([
+      moved,
+      deleted,
+    ]);
+  });
+
+  it('counts no cached row whose recorded removal its folder history folded in', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const deleted = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const archive = refusingOnce(
+      graph.native,
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    const before = historyRows(inbox);
+    graph.move(deleted, 'deleteditems');
+    // Enough recorded changes that the history folds them, the removal too, into its segments.
+    Array.from({ length: 200 }, (_, index) =>
+      graph.deliver({ at: day(3) + index * 1000, folder: 'archive' }),
+    );
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(historyRows(inbox)).toBe(before + 199);
+      },
+      { timeout: 60_000 },
+    );
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toContain(deleted);
+  });
+
+  it('counts no cached row of a folder the mailbox no longer has', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const projects = graph.createFolder('Projects');
+    const filed = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: projects,
+    });
+    // Outlook deletes the folder after its view's read and before its history's.
+    const deleting = actingBefore(
+      graph.native,
+      `mailfolders('${projects}')/messages/delta`,
+      () => {
+        graph.deleteFolder(projects);
+      },
+    );
+    const inbox = await synchronized(
+      createInbox(deleting.native, 'microsoft-graph'),
+    );
+    await inbox.openView(projects);
+    deleting.arm();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    });
+    expect(viewOf(inbox.getSnapshot(), projects)).toStrictEqual([filed]);
+  });
+
+  it('counts a message moved back where its folder history last saw it leave', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const pinned = graph.deliver({ at: day(1), conversation: 'pinned' });
+    // The Inbox's next delta read after the move back fails, so its history reads no round.
+    const inboxReads = refusingOnce(
+      graph.native,
+      "mailfolders('inbox')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(inboxReads.native, 'microsoft-graph'),
+    );
+    graph.move(pinned, 'deleteditems');
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    });
+    await inbox.openView('TRASH');
+    const trashed = rowOf(inbox.getSnapshot(), 'TRASH', pinned);
+    expect(trashed).toBeDefined();
+    inboxReads.refuse();
+    await inbox.organize(trashed!, restoreAfter(gmailAction.trash)!);
+    expect(graph.folderOf(pinned)).toBe('inbox');
+    expect(inboxIds(inbox.getSnapshot())).toStrictEqual([pinned]);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+      pinned,
+    ]);
+  });
+
+  it('counts no cached row its folder history listed as a draft', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const kept = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+      isDraft: true,
+    });
+    // Only the history's pages ask; the Archive view lists and reads its rows unmarked.
+    const inbox = await synchronized(
+      createInbox(
+        unmarked(graph.native, (url) => url.includes('$top=50')),
+        'microsoft-graph',
+      ),
+    );
+    await inbox.openView('ARCHIVE');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
+  });
+
+  it('counts no cached row its folder history last saw as a draft', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const projects = graph.createFolder('Projects');
+    const kept = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const draft = graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+      isDraft: true,
+    });
+    // Rows saved before Graph was asked `isDraft` carry no mark; the Archive view keeps its row
+    // while its next read fails, and its history records the draft's change with the mark.
+    let asked = false;
+    const archive = refusingOnce(
+      unmarked(graph.native, () => asked),
+      "mailfolders('archive')/messages/delta",
+    );
+    const inboxReads = refusingOnce(
+      archive.native,
+      "mailfolders('inbox')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(inboxReads.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    asked = true;
+    graph.markRead(draft);
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+        kept,
+      ]);
+    });
+    // A confirmed flag change leaves the history's draft mark while the next read fails.
+    const row = rowOf(inbox.getSnapshot(), 'ARCHIVE', draft);
+    expect(row).toBeDefined();
+    archive.refuse();
+    await inbox.organize(row!, gmailAction.unread);
+    expect(rowOf(inbox.getSnapshot(), 'ARCHIVE', draft)?.unread).toBe(true);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
+    // Nor does a confirmed move, which records the draft in the folder it moved into.
+    inboxReads.refuse();
+    await inbox.organize(
+      rowOf(inbox.getSnapshot(), 'ARCHIVE', draft)!,
+      gmailAction.move(projects, 'ARCHIVE', 'microsoft-graph'),
+    );
+    expect(graph.folderOf(draft)).toBe(projects);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
   });
 });
 
