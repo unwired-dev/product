@@ -49,14 +49,18 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   ) async -> UNNotificationPresentationOptions {
     // An Outbox notification posted as the application became active stays silent: its toast tells.
     // One arriving while it is only inactive, such as under Control Center, shows.
-    #if os(iOS)
-      if notification.request.identifier.hasPrefix("outbox-notice."),
-        await MainActor.run(body: { UIApplication.shared.applicationState == .active })
-      {
-        Self.logger.info("Outbox notification silenced while the application is active")
-        return []
-      }
-    #endif
+    if notification.request.identifier.hasPrefix("outbox-notice."),
+      await MainActor.run(body: {
+        #if os(iOS)
+          return UIApplication.shared.applicationState == .active
+        #else
+          return NSApp.isActive
+        #endif
+      })
+    {
+      Self.logger.info("Outbox notification silenced while the application is active")
+      return []
+    }
     Self.logger.info("Notification presented while the application is in use")
     return [.banner, .list, .sound]
   }
@@ -69,14 +73,19 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
     let info = response.notification.request.content.userInfo
     // A Send Reminder's tap opens its Draft through JavaScript. On the Mac it also brings an Inbox
     // window forward, or opens one after a launch that started without a window.
-    // An Outbox notification's tap opens its Mail Profile's Outbox through JavaScript.
+    // An Outbox notification's tap opens its Mail Profile's Outbox through JavaScript. On the Mac it
+    // reaches an Inbox window, brought forward or opened, as a tapped message does.
     if response.notification.request.identifier.hasPrefix("outbox-notice.") {
       guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
         let account = info["account"] as? String, !account.isEmpty,
         let profile = info["profile"] as? String, !profile.isEmpty
       else { return }
-      await NotificationActions.shared.perform(
-        ["action": "open-outbox", "account": account, "profile": profile])
+      let tap = ["action": "open-outbox", "account": account, "profile": profile]
+      #if os(macOS)
+        await NotificationTaps.shared.receive(tap)
+      #else
+        await NotificationActions.shared.perform(tap)
+      #endif
       return
     }
     if response.notification.request.identifier.hasPrefix("send-reminder.") {

@@ -103,6 +103,17 @@ const Opened = Schema.Struct({
   action: Schema.optional(Schema.Literal('reply')),
 });
 export type OpenedNotification = typeof Opened.Type;
+// On the Mac a tapped Outbox notification reaches a window like a tapped message: it names its
+// Mail Profile and the Product Account that owns it.
+const OpenedOutbox = Schema.Struct({
+  account: Schema.NonEmptyString,
+  action: Schema.Literal('open-outbox'),
+  profile: Schema.NonEmptyString,
+});
+type OpenedOutboxNotification = typeof OpenedOutbox.Type;
+const decodeOpened = Schema.decodeUnknownOption(
+  Schema.Union([Opened, OpenedOutbox]),
+);
 
 // Archive or Mark as Read, a reply typed into the Reply field, Undo or Open Draft on that reply's
 // own notification, chosen without opening the application, a tap on a Send Reminder, which
@@ -211,7 +222,7 @@ export interface NativeNotifications {
     reader: string,
   ) => Promise<unknown>;
   readonly restoreOpenedNotification: (
-    opened: OpenedNotification,
+    opened: OpenedNotification | OpenedOutboxNotification,
   ) => Promise<unknown>;
   // The next action chosen on a notification, or null once a reloaded JavaScript context replaced
   // this reader.
@@ -632,9 +643,20 @@ export const openedTarget = (
     : { id: message, mailbox: connection, profile: mailbox.profile };
 };
 
+// Whether the Product Account `owner` is signed in and still has the Mail Profile `profile`.
+const holdsProfile = (
+  account: RegistrationSnapshot,
+  { account: owner, profile }: Readonly<{ account: string; profile: string }>,
+) =>
+  account.kind !== 'signed-out' &&
+  account.productAccountId === owner &&
+  (profile === defaultProfile ||
+    profilesOf(account).some(({ id }) => id === profile));
+
 // Hands each tapped notification to `open`, one at a time, until a reloaded JavaScript context
-// replaces this reader; `reply` asks the opened message for a reply. A malformed reply ends
-// nothing: it is skipped.
+// replaces this reader; `reply` asks the opened message for a reply. A tapped Outbox notification
+// goes to `openOutbox` while its Product Account still has the Mail Profile. A malformed reply
+// ends nothing: it is skipped.
 let nextReader = 0;
 export function followOpenedNotifications(
   native: Pick<
@@ -648,6 +670,7 @@ export function followOpenedNotifications(
     snapshot,
     leave,
     open,
+    openOutbox = () => undefined,
   }: Readonly<{
     snapshot: () => RegistrationSnapshot;
     leave: () => Promise<boolean>;
@@ -656,6 +679,7 @@ export function followOpenedNotifications(
       reply: boolean,
       current: () => boolean,
     ) => void;
+    openOutbox?: (profile: string, current: () => boolean) => void;
   }>,
 ) {
   nextReader += 1;
@@ -663,17 +687,23 @@ export function followOpenedNotifications(
   let stopped = false;
   // One tap: a retired reader hands it back; otherwise the composer may leave first, and the
   // target must still be valid afterwards.
-  const handle = async (opened: OpenedNotification) => {
-    if (!stopped && openedTarget(snapshot(), opened) !== undefined) {
-      const allowed = await leave();
-      const target =
-        allowed && !stopped ? openedTarget(snapshot(), opened) : undefined;
-      if (target !== undefined) {
-        open(
-          target,
-          opened.action === 'reply',
-          () => openedTarget(snapshot(), opened) !== undefined,
-        );
+  const handle = async (
+    opened: OpenedNotification | OpenedOutboxNotification,
+  ) => {
+    const current = () =>
+      opened.action === 'open-outbox'
+        ? holdsProfile(snapshot(), opened)
+        : openedTarget(snapshot(), opened) !== undefined;
+    if (!stopped && current() && (await leave()) && !stopped) {
+      if (opened.action === 'open-outbox') {
+        if (current()) {
+          openOutbox(opened.profile, current);
+        }
+      } else {
+        const target = openedTarget(snapshot(), opened);
+        if (target !== undefined) {
+          open(target, opened.action === 'reply', current);
+        }
       }
     }
     if (stopped) {
@@ -695,7 +725,7 @@ export function followOpenedNotifications(
       if (received === null) {
         return;
       }
-      const decoded = Schema.decodeUnknownOption(Opened)(received);
+      const decoded = decodeOpened(received);
       if (Option.isSome(decoded)) {
         // A tap that fails is logged; the taps after it still open.
         await handle(decoded.value).catch((error: unknown) =>
@@ -1196,16 +1226,6 @@ const reminderProfile = (
     ? undefined
     : mailbox.profile;
 };
-
-// Whether the Product Account `owner` is signed in and still has the Mail Profile `profile`.
-const holdsProfile = (
-  account: RegistrationSnapshot,
-  { account: owner, profile }: Readonly<{ account: string; profile: string }>,
-) =>
-  account.kind !== 'signed-out' &&
-  account.productAccountId === owner &&
-  (profile === defaultProfile ||
-    profilesOf(account).some(({ id }) => id === profile));
 
 // Acts on one action chosen on a notification while the connection is still the one it named.
 // Undo and Open Draft change only this device's Drafts and Outbox, so they need no open Inbox.
