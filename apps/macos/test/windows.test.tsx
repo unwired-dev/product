@@ -4065,7 +4065,11 @@ describe('mac windows over a connected Gmail mailbox', () => {
       const window = within(await app.findByTestId('inbox-window-first'));
       await window.findByRole('button', { name: /Trip plans/u });
       // Storage refuses one Thread's change; only its message stays selected, to try again.
-      const change = async (name: string, refused: string) => {
+      const change = async (
+        name: string,
+        refused: string,
+        detail = 'That change wasn’t saved on this device; the other Threads changed. Try again.',
+      ) => {
         await fireEvent.press(window.getByRole('button', { name: 'Select' }));
         for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
           await fireEvent.press(window.getByRole('button', { name: subject }), {
@@ -4079,11 +4083,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
           await fireEvent.press(window.getByRole('button', { name }));
         });
         await waitFor(() => {
-          expect(sheetShown()).toMatchObject({
-            title: refused,
-            detail:
-              'That change wasn’t saved on this device; the other Threads changed. Try again.',
-          });
+          expect(sheetShown()).toMatchObject({ title: refused, detail });
         });
         await act(async () => {
           chooseSheetButton('OK');
@@ -4102,6 +4102,62 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await expect(pins.pins([alex])).resolves.toHaveLength(2);
       await change('Unpin', '1 Thread couldn’t be unpinned');
       await expect(pins.pins([alex])).resolves.toStrictEqual([]);
+      // A Pin storage answers late leaves the selection made meanwhile alone.
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until a new selection is made.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      commitPins.mockImplementationOnce(async () => {
+        await held;
+        throw Object.assign(new Error('conflict'), { code: 'conflict' });
+      });
+      await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(
+        window.getByRole('button', { name: /Trip plans/u }),
+        { nativeEvent: {} },
+      );
+      await fireEvent.press(window.getByRole('button', { name: 'Pin' }));
+      await fireEvent.press(window.getByRole('button', { name: 'Done' }));
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This Thread couldn’t be pinned',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      expect(
+        window.getByRole('header', { name: '2 Messages Selected' }),
+      ).toBeVisible();
+      // Pin writes only the Threads not yet pinned: with Lunch pinned, Trip plans alone, which stays
+      // selected and offers Pin when storage refuses it.
+      await fireEvent.press(window.getByRole('button', { name: 'Done' }));
+      await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(
+        window.getByRole('button', { name: /Lunch on Friday/u }),
+        { nativeEvent: {} },
+      );
+      await act(async () => {
+        await fireEvent.press(window.getByRole('button', { name: 'Pin' }));
+      });
+      await window.findByRole('button', { name: 'Select' });
+      await change(
+        'Pin',
+        'This Thread couldn’t be pinned',
+        'The change wasn’t saved on this device, so nothing changed. Try again.',
+      );
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
     } finally {
       await app.unmount();
     }
