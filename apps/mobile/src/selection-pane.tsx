@@ -279,7 +279,8 @@ function PaneButton({
         onItem(item.id);
       }}>
       <HStack
-        spacing={8 * s}
+        // With the symbols' side bearings, the frames' 9–11pt gap between symbol and label.
+        spacing={6 * s}
         modifiers={[
           padding({ horizontal: 14 * s }),
           // The frames start each button's symbol and label at its leading edge.
