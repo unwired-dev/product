@@ -250,7 +250,7 @@ describe('the saved IMAP mail of some Threads', () => {
     ).toStrictEqual([`3.${uid}.Archive`]);
   });
 
-  it('counts no row of a folder made anew', async () => {
+  it('counts no row of a folder made anew, also once its cache is evicted', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Archive', ['archive']);
@@ -258,9 +258,16 @@ describe('the saved IMAP mail of some Threads', () => {
     const inbox = await downloaded(imap);
     imap.renumber('Archive');
     await inbox.openFolder('Archive');
-    await expect(inbox.savedThreadMail([before])).resolves.toStrictEqual({
-      kind: 'read',
-      messages: [],
-    });
+    const answers = [ids(await inbox.savedThreadMail([before]))];
+    // Eight other folders evict Archive's cache.
+    for (const index of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      imap.addFolder(`Other ${index}`);
+    }
+    await inbox.load();
+    for (const index of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      await inbox.openFolder(`Other ${index}`);
+    }
+    answers.push(ids(await inbox.savedThreadMail([before])));
+    expect(answers).toStrictEqual([[], []]);
   });
 });

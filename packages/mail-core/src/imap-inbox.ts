@@ -2036,16 +2036,27 @@ export function createImapInbox(
         synchronizedAt: started,
       },
     };
-    yield* commitRevised(
-      {
-        ...current,
-        mailboxes:
-          name === inboxFolder
-            ? [entry, ...rest]
-            : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
-      },
-      changed,
+    // A new UIDVALIDITY retires the folder's history at once, and its new history begins: an
+    // evicted cache would leave no sign that the old rows no longer name the folder's mail.
+    const history = (current.history ?? []).filter(
+      (saved) =>
+        saved.folder !== name || saved.uidValidity === read.uidValidity,
     );
+    const retired = history.length !== (current.history ?? []).length;
+    const next: ImapDocument = {
+      ...current,
+      mailboxes:
+        name === inboxFolder
+          ? [entry, ...rest]
+          : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
+      ...(retired ? { history } : {}),
+    };
+    yield* retired && changed.names.size === 0
+      ? commit(next, { segments: {}, keep: historySegmentNames(next) })
+      : commitRevised(next, changed);
+    if (retired) {
+      settled.delete(name);
+    }
     retireRestorations(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.

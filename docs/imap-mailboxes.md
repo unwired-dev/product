@@ -384,7 +384,8 @@ failure pauses both kinds of work until the next Inbox synchronization.
   document, committed with the folder's checkpoint: its UIDVALIDITY, the UID cursor,
   the UIDNEXT the pass started from and the server's message count. An interrupted
   read or a relaunch resumes from the last committed cursor. A changed UIDVALIDITY
-  discards that folder's history and restarts only that folder.
+  discards that folder's history and restarts only that folder; a read of the cached
+  folder that finds one discards the history in the same commit.
 - When a pass reaches the oldest UID, messages that arrived since the pass started
   are read in a further pass. When the downloaded count then exceeds the server's
   message count, every segment is checked against the server, at most 500 known UIDs
