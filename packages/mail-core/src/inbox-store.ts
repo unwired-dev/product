@@ -4712,11 +4712,9 @@ export function createInboxStore(
     ) => runLogged(persistence.withPermit(recordResponse(revision, response))),
     // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
     // days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
-    // that period and its last synchronization did not fail.
+    // that period and is current: a synchronization under way or failed may have missed newer mail.
     listCount: (identity: string, now: number) =>
-      state.kind === 'ready' &&
-      state.sync !== 'retry' &&
-      state.sync !== 'authentication'
+      state.kind === 'ready' && state.sync === 'current'
         ? listCount(shown?.document, state.messages, { identity, now })
         : undefined,
     // An opened message's body and headers, which Reply, Reply All and Forward start from;

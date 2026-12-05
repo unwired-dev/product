@@ -592,5 +592,21 @@ describe("a list's messages in the Inbox", () => {
     failing.fail({ status: 500 });
     await failingInbox.load();
     expect(failingInbox.listCount('a.example', now)).toBeUndefined();
+
+    // Nor while the next synchronization is under way.
+    const request = failing.native.gmailRequest;
+    const requesting = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<undefined>();
+    failing.native.gmailRequest = async (path, query, scope) => {
+      requesting.resolve(undefined);
+      await answer.promise;
+      return request(path, query, scope);
+    };
+    const retrying = failingInbox.load();
+    await requesting.promise;
+    expect(failingInbox.listCount('a.example', now)).toBeUndefined();
+    answer.resolve(undefined);
+    await retrying;
+    expect(failingInbox.listCount('a.example', now)).toBe(2);
   });
 });
