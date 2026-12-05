@@ -35,7 +35,7 @@ interface RegistrationModule
   // `name`; resolves 'saved' or 'cancelled'.
   readonly saveMessagePDF: (pdf: string, name: string) => Promise<unknown>;
   // Deletes that PDF when the reader moved on before Save to Files opened.
-  readonly discardMessagePDF: (pdf: string) => void;
+  readonly discardMessagePDF: (pdf: string) => Promise<unknown>;
 }
 
 interface ReportingModule extends TurboModule, NativeErrorReporting {

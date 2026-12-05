@@ -58,7 +58,7 @@ const savePage = async (html: string, name: string, current: () => boolean) => {
   try {
     const { uri } = await printToFileAsync({ html });
     if (!current()) {
-      native().discardMessagePDF(uri);
+      await native().discardMessagePDF(uri);
       return undefined;
     }
     await native().saveMessagePDF(uri, name);

@@ -2922,11 +2922,15 @@ extension UnwiredRegistration {
 
   // Deletes the PDF rendered at the file URL `pdf` that Export as PDF… no longer saves, because the
   // reader moved on while it rendered.
-  @objc(discardMessagePDF:)
-  func discardMessagePDF(_ pdf: String) {
+  @objc(discardMessagePDF:resolver:rejecter:)
+  func discardMessagePDF(
+    _ pdf: String, resolve: @escaping RCTPromiseResolveBlock,
+    reject _: @escaping RCTPromiseRejectBlock
+  ) {
     if let rendered = URL(string: pdf), rendered.isFileURL {
       try? FileManager.default.removeItem(at: rendered)
     }
+    resolve(nil)
   }
 
   // Native Draft sync's Product Sync calls; each carries the device proof, and Convex sees only

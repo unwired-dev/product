@@ -691,7 +691,10 @@ describe('iPad reader', () => {
     const saveMessagePDF = jest
       .fn<Promise<unknown>, [string, string]>()
       .mockResolvedValue('saved');
-    const discardMessagePDF = jest.fn<undefined, [string]>();
+    const deleting = Promise.withResolvers<undefined>();
+    const discardMessagePDF = jest
+      .fn<Promise<unknown>, [string]>()
+      .mockReturnValue(deleting.promise);
     const getEnforcing =
       TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
     const module = jest
@@ -749,15 +752,21 @@ describe('iPad reader', () => {
       await offered();
       await choose('pdf');
       await choose('print');
-      const pages = printPanel.pages.length;
       await act(async () => {
         rendering.resolve(undefined);
         await rendering.promise;
       });
+      // The dropped PDF is deleted before another starts.
+      await choose('pdf');
+      const pages = printPanel.pages.length;
       const dropped = {
         discarded: [...discardMessagePDF.mock.calls],
         saved: [...saveMessagePDF.mock.calls],
       };
+      await act(async () => {
+        deleting.resolve(undefined);
+        await deleting.promise;
+      });
       // Then the open message exports.
       await choose('pdf');
       await waitFor(() => {
@@ -776,6 +785,7 @@ describe('iPad reader', () => {
       });
     } finally {
       rendering.resolve(undefined);
+      deleting.resolve(undefined);
       printPanel.rendered = () => Promise.resolve();
       module.mockRestore();
       alert.mockRestore();
