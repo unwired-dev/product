@@ -625,7 +625,11 @@ reader's place shows the selection: the count ("2 Messages Selected"), the selec
 **Mark as Read** (or **Mark as Unread**) and the hint "Tap a row to add or remove it", with
 **Archive** and **Delete** in the reader's toolbar, each enabled only when the selection offers
 it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
-Opening a message, as from a notification, ends selecting.
+Opening a message, as from a notification, ends selecting, and so does anything that hides the
+selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
+list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
+**Select**. On iPhone and iPad, a selected message that a filter hides leaves the selection and
+does not return selected.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
