@@ -1801,9 +1801,7 @@ export function Inbox({
                     }
                     query={searching ? searched : undefined}
                     checked={selection.checked(item)}
-                    joined={
-                      selection.joined(item) && index < section.data.length - 1
-                    }
+                    joined={selection.joined(item, section.data[index + 1])}
                     onSelect={() => {
                       if (selection.toggled(item)) {
                         return;

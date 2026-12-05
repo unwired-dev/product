@@ -136,7 +136,7 @@ function SelectButton({
   return (
     <Host
       matchContents
-      style={styles.select}>
+      style={[styles.select, control.done === true && styles.selectDone]}>
       <SwiftUIButton
         label={label}
         modifiers={[
@@ -303,7 +303,7 @@ export function InboxHeading({
         ) : null}
         {ipad ? (
           // While Mailboxes hides, its toggle leads the list's command row.
-          <View style={commandRowStyle(select)}>
+          <View style={styles.commandRow}>
             {sidebar?.shown === false ? <SidebarToggle /> : null}
             <CommandInput style={styles.commands} />
             <SelectButton
@@ -316,9 +316,4 @@ export function InboxHeading({
       </View>
     </>
   );
-}
-
-// iPad's command row, with Done closer to the command input than Select.
-function commandRowStyle(select: SelectControl | undefined) {
-  return [styles.commandRow, select?.done === true && styles.commandRowDone];
 }

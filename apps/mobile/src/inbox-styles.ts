@@ -51,11 +51,11 @@ export const styles = StyleSheet.create({
     marginHorizontal: 14 * scale,
     marginTop: spacing.l * scale,
   },
-  // The Bulk Selection frames set Done 3pt from the command input.
-  commandRowDone: { gap: 3 },
   commands: { flex: 1 },
   // iPad's Select, Done and Select All centre on their row.
   select: { alignSelf: 'center' },
+  // The Bulk Selection frames set Done 3pt from the command input.
+  selectDone: { marginLeft: 3 - spacing.s },
   title: {
     ...(ipad ? typography.ipadList.title3Emphasized : textStyles.headline),
   },

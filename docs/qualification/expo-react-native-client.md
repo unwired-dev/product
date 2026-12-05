@@ -17,8 +17,8 @@ deferral still applies to unavailable release checks. Mac host evidence follows.
 [#849](https://github.com/unwired-dev/product/issues/849), adds the `testIPadSelectMessages`
 journey. It ran on a `registration-declined` Release Simulator build of `58f52198b` with Xcode
 27.2 (`27B52`) and macOS 27.2.1, on iPad Pro 11-inch (M5) in landscape, once in Dark and once in
-Light. Both passed on the first attempt (the test case took 54 s and 64 s), at a 1-minute host
-load of 11–33.
+Light. Both passed on the first attempt (the test case took 54 s and 64 s), starting at a
+1-minute host load of 11–33.
 
 - **Select** stands beside the Command Input; it starts selecting, and **Done**, **Select All**
   and the hint "Tap a row to add or remove it" appear, with the pane's Archive dimmed.
