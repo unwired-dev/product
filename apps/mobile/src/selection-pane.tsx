@@ -55,6 +55,8 @@ export type SelectionPane = Readonly<{
 
 const s = ipadListScale;
 const markShape = shapes.roundedRectangle({ cornerRadius: spacing.s * s });
+const markHeight = 32 * s;
+const markOverhang = (44 - markHeight) / 2;
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   // The frames centre the pane's content above a 46pt bottom inset.
@@ -76,8 +78,13 @@ const styles = StyleSheet.create({
   },
   title: { ...typography.ipadList.title2, textAlign: 'center' },
   senders: { ...typography.ipadList.body, textAlign: 'center' },
-  // The pane's width, so a long label or a large text size wraps inside it.
-  action: { alignSelf: 'stretch', marginTop: spacing.m * s },
+  // The pane's width, so a long label or a large text size wraps inside it. The 44pt touch target
+  // overhangs the frames' 32pt fill, so the margins take the overhang back to keep the frames' layout.
+  action: {
+    alignSelf: 'stretch',
+    marginTop: spacing.m * s - markOverhang,
+    marginBottom: -markOverhang,
+  },
   hint: { ...typography.ipadList.subheadline, textAlign: 'center' },
   // Where the reader's toolbar stands, at the pane's trailing edge.
   toolbar: {
@@ -179,7 +186,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
                   spacing={8 * s}
                   modifiers={[
                     padding({ horizontal: 14 * s }),
-                    frame({ minWidth: 130 * s, minHeight: 32 * s }),
+                    frame({ minWidth: 130 * s, minHeight: markHeight }),
                     background(
                       mark.enabled ? colors.fillQuiet : colors.fillDisabled,
                       markShape,
