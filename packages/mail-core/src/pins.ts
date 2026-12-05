@@ -104,17 +104,17 @@ export function createPins(
       return { owner, revision, pins: document?.pins ?? [] };
     });
 
-  // Resolves whether storage holds what `change` makes of `account`'s stored Pins; returning them
-  // unchanged writes nothing. No connection or Thread is refused.
+  // Resolves whether storage holds what `change` makes of the stored Pins of the account signed in
+  // when called; returning them unchanged writes nothing. No connection or Thread is refused.
   const changing = (
     connection: string,
     thread: string,
     change: (pins: readonly Pin[]) => readonly Pin[],
-    account = signedIn(),
   ) => {
     if (connection === '' || thread === '') {
       return Promise.resolve(false);
     }
+    const account = signedIn();
     return runLogged(
       Effect.gen(function* () {
         const { owner, revision, pins } = yield* opened(account);
@@ -169,26 +169,30 @@ export function createPins(
     unpin: (connection: string, thread: string) =>
       changing(connection, thread, unpinning(connection, thread)),
     // Pins, or unpins when `pinned`, each of `threads` in turn for the Product Account signed in
-    // now, and resolves those storage refused; once another account signs in, it refuses the rest.
+    // now, and resolves those storage refused; it stops, resolving undefined, when no account is
+    // signed in or another one signs in meanwhile.
     changeEach: async (
       threads: ReadonlyArray<Readonly<{ connection: string; thread: string }>>,
       pinned: boolean,
     ) => {
       const account = signedIn();
-      const refused: (typeof threads)[number][] = [];
+      const refused: Array<(typeof threads)[number]> = [];
       for (const each of threads) {
+        // Checked in the same turn `changing` reads the account it writes.
+        if (account === undefined || signedIn() !== account) {
+          return undefined;
+        }
         const { connection, thread } = each;
         const kept = await changing(
           connection,
           thread,
           (pinned ? unpinning : pinning)(connection, thread),
-          account,
         );
         if (!kept) {
           refused.push(each);
         }
       }
-      return refused;
+      return signedIn() === account ? refused : undefined;
     },
     // Carries `connection`'s Pin of Thread `from` to `to`, keeping its date, also where `to` was
     // pinned again since, as an IMAP message's to the ID a move gave it; without `to`, the Pin is

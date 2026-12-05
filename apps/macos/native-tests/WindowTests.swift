@@ -160,11 +160,14 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(row("Outlook update 001").waitForNonExistence(timeout: 10))
     XCTAssertFalse(row("Gmail update 001").exists)
     XCTAssertFalse(row("Gmail update 002").exists)
+    // Gmail confirms its part; this scenario's Microsoft mailbox is offline, so its part waits.
+    assertProviderActionsSettled(window)
     attach("Bulk Undo")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(row("Gmail update 001").waitForExistence(timeout: 15))
     XCTAssertTrue(row("Outlook update 001").waitForExistence(timeout: 15))
     XCTAssertTrue(row("Gmail update 002").waitForExistence(timeout: 15))
+    assertProviderActionsSettled(window)
   }
 
   // #3446: V opens the Command Palette at Move to…'s folder choice for the open message, Escape

@@ -1129,7 +1129,7 @@ function useMoved() {
         ...moved,
         ready: true,
         undo: () => {
-          void store.undo();
+          void store.undo(notice);
         },
       }
     : moved;

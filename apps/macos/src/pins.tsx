@@ -65,10 +65,13 @@ export function usePinMessages(anchor: RefObject<View | null>) {
         return [key(connection, thread), { connection, thread }] as const;
       }),
     );
+    const changed = await store.changeEach([...threads.values()], pinned);
+    // Another account signed in, so the change was stopped, not refused.
+    if (changed === undefined) {
+      return [];
+    }
     const refused = new Set(
-      (await store.changeEach([...threads.values()], pinned)).map(
-        ({ connection, thread }) => key(connection, thread),
-      ),
+      changed.map(({ connection, thread }) => key(connection, thread)),
     );
     const failed = refused.size;
     if (failed === 0) {

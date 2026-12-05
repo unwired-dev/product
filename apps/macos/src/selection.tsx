@@ -159,19 +159,37 @@ type Selecting = Readonly<{
 // A listed row: its own ID, and the key of the message it lists.
 type Row = Readonly<{ row: string; key: string }>;
 
+// The selection still made in `scope`, without the messages `keys` no longer lists; unchanged when
+// it lists every one, so a pending Pin can still narrow it.
+function keptIn(
+  state: Selecting | undefined,
+  scope: string,
+  keys: readonly string[],
+) {
+  if (state?.scope !== scope) {
+    return undefined;
+  }
+  const listed = new Set(keys);
+  const chosen = [...state.chosen].filter((key) => listed.has(key));
+  return chosen.length === state.chosen.size
+    ? state
+    : { ...state, chosen: new Set(chosen) };
+}
+
 // Selecting messages in the list (#3527): `rows` in list order, a message listed twice once per
 // row. Another view, mailbox or search, named by `scope`, ends selecting, and a message that leaves
 // the list is no longer selected.
 function useListSelection(rows: readonly Row[], scope: string) {
   const keys = [...new Set(rows.map(({ key }) => key))];
   const [state, setState] = useState<Selecting>();
-  if (state !== undefined && state.scope !== scope) {
-    setState(undefined);
+  const made = keptIn(state, scope, keys);
+  if (made !== state) {
+    setState(made);
   }
-  const selecting = state?.scope === scope;
+  const selecting = made !== undefined;
   return {
     selecting,
-    chosen: selecting ? keys.filter((key) => state.chosen.has(key)) : [],
+    chosen: selecting ? keys.filter((key) => made.chosen.has(key)) : [],
     start: () => {
       setState({ scope, chosen: new Set() });
     },
@@ -214,7 +232,7 @@ function useListSelection(rows: readonly Row[], scope: string) {
           : { ...current, chosen: new Set(kept) };
       });
     },
-    state,
+    state: made,
   };
 }
 

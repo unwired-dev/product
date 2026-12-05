@@ -2736,6 +2736,42 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('forgets a selected message that leaves the list, so it returns unselected (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      expect(app.getByText(/^2 of 2 selected/u)).toBeVisible();
+      gmail.setLabel(lunch, 'INBOX', false);
+      await act(() => list.load());
+      expect(app.getByText(/^1 of 1 selected/u)).toBeVisible();
+      gmail.setLabel(lunch, 'INBOX', true);
+      await act(() => list.load());
+      await app.findByRole('button', { name: /Lunch on Friday/u });
+      expect(app.getByText('1 of 2 selected ·')).toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
