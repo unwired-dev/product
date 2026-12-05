@@ -540,9 +540,10 @@ export function createSendReminders(
 
   // Removes each reminder whose Draft `drafts` no longer lists, as one left by a Send or Discard that
   // stopped before removing it, or whose removal storage refused: one this device set, as its Draft
-  // was listed here; any, without Private Sync; and one whose Draft `drafts` knows was removed. A
-  // reminder another device set may arrive before its Draft, so not being listed alone removes
-  // nothing. `drafts` is read once the reminders are, while the account that owns them is signed in.
+  // was listed here; any, without Private Sync; and one whose Draft this device removed. A reminder
+  // another device set may arrive before its Draft, so not being listed alone removes nothing; the
+  // other devices take the removal through Private Sync. `drafts` is read once the reminders are,
+  // while the account that owns them is signed in.
   const forgetRemoved = async (
     drafts: Readonly<{
       getSnapshot: () => DraftsState;

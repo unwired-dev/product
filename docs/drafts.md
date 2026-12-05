@@ -1226,7 +1226,7 @@ changed or removed as soon as this device synchronizes
 ([#2897](https://github.com/unwired-dev/product/issues/2897)). A reminder whose
 removal storage refused after Send or Discard, or that the app stopped before
 removing, is removed once a device no longer lists its Draft and either set the
-reminder or holds the Draft's removal, and then on the others when they
+reminder or removed the Draft, and then on the others when they
 synchronize ([#2899](https://github.com/unwired-dev/product/issues/2899)).
 
 A due reminder posts a notification on the device that set its current value

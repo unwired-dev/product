@@ -1006,6 +1006,45 @@ describe('a reminder whose Draft is gone', () => {
     await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
   });
 
+  it('is kept when Undo Send returns its Draft, on a device that took the Send first', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const mac = await device(server, 'account-1', 'mac');
+    const phone = await device(server, 'account-1', 'phone');
+    const macReminders = storage(server).store;
+    const phoneReminders = storage(server).store;
+    const id = present(await mac.drafts.create(alex), 'a new Draft');
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    await expect(
+      mac.drafts.admit(
+        id,
+        () => mac.draft(id),
+        (draft) => ({
+          id: draft.id,
+          draft,
+          message: { segments: [], size: 0 },
+          sendAt: 0,
+          state: 'waiting',
+        }),
+      ),
+    ).resolves.toBe(true);
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    await expect(mac.drafts.restore(id)).resolves.toBe(id);
+
+    // The new reminder reaches the phone before the returned Draft does.
+    await macReminders.remind('work', { ...keys, draft: id });
+    await macReminders.synchronize();
+    await phoneReminders.synchronize();
+    await following(phoneReminders, phone.drafts);
+    await phoneReminders.synchronize();
+    await macReminders.synchronize();
+    await expect(macReminders.reminders('work')).resolves.toStrictEqual([
+      { ...keys, draft: id, profile: 'work' },
+    ]);
+  });
+
   it('is kept on a device its Draft has not reached yet', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();

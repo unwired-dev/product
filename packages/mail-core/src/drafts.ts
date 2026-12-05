@@ -1782,6 +1782,8 @@ export function createDrafts(
   // Records a forget kept for such a copy, by the forget call that removes them once it is safe.
   const withheld = new Map<string, number>();
   let state: DraftsState = { kind: 'closed' };
+  // Drafts whose removal this device published since the account opened.
+  let published = new Set<string>();
   let started = false;
   // Every open editor by the version it edits, saved or not, so a version that synchronization
   // moves to a conflicting copy takes its editor along.
@@ -2288,6 +2290,9 @@ export function createDrafts(
           return false;
         }
         synced = [...synced.filter(({ id }) => id !== written.id), written];
+        if (written.draft === null) {
+          published.add(written.id);
+        }
         dirty = true;
         yield* flush(current, account);
         // A storage CAS rebase can replace this entry with another writer's base.
@@ -3405,6 +3410,7 @@ export function createDrafts(
     revision = 0;
     base = [];
     synced = [];
+    published = new Set();
     outbox = [];
     outboxBase = [];
     sent = [];
@@ -3540,11 +3546,14 @@ export function createDrafts(
 
   return {
     getSnapshot: () => state,
-    // Whether Draft `id` was removed: Product Sync knew it, and the open Drafts no longer list it,
-    // as after Send or Discard on this device or another.
+    // Whether this device removed Draft `id`, as Send or Discard does, and the open Drafts no longer
+    // list it: Product Sync still holds its record, or this device published the removal since the
+    // account opened. A removal adopted from another device is no evidence, as Undo Send returns
+    // the same Draft there.
     removed: (id: string) =>
       state.kind === 'ready' &&
-      synced.some((each) => each.id === id) &&
+      (published.has(id) ||
+        synced.some((each) => each.id === id && each.draft !== null)) &&
       !state.drafts.some((draft) => draft.id === id),
     // The Outbox of the open Product Account, oldest Send first.
     getOutbox: () => outbox,
