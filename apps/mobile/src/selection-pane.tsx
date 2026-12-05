@@ -1,9 +1,21 @@
-import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import type { ImageProps } from '@expo/ui/swift-ui';
+
+import {
+  HStack,
+  Host,
+  Image,
+  Button as SwiftUIButton,
+} from '@expo/ui/swift-ui';
 import {
   accessibilityIdentifier,
+  accessibilityLabel,
   buttonStyle,
+  contentShape,
   controlSize,
   disabled,
+  frame,
+  glassEffect,
+  shapes,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import {
@@ -17,7 +29,7 @@ import { SafeAreaView } from 'react-native-screens/experimental';
 
 import type { createWindowBar } from './inbox-bar.tsx';
 
-import { GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
+import { SFSymbol, scaledToolbar } from './design.tsx';
 import { WindowBarContext } from './inbox-bar.tsx';
 import { useLocalization } from './localization.ts';
 import { readerToolbarInset } from './organize.tsx';
@@ -25,7 +37,7 @@ import { usePalette } from './theme.ts';
 
 type Item = Readonly<{
   id: string;
-  symbol: string;
+  symbol: NonNullable<ImageProps['systemName']>;
   label: string;
   enabled: boolean;
 }>;
@@ -60,7 +72,8 @@ const styles = StyleSheet.create({
   },
   title: { ...typography.ipadList.title2, textAlign: 'center' },
   senders: { ...typography.ipadList.body, textAlign: 'center' },
-  action: { marginTop: spacing.m * s },
+  // The pane's width, so a long label or a large text size wraps inside it.
+  action: { alignSelf: 'stretch', marginTop: spacing.m * s },
   hint: { ...typography.ipadList.subheadline, textAlign: 'center' },
   // Where the reader's toolbar stands, at the pane's trailing edge.
   toolbar: {
@@ -143,7 +156,8 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
           )}
           {mark === undefined ? null : (
             <Host
-              matchContents
+              matchContents={{ vertical: true }}
+              alignment="center"
               style={styles.action}>
               <SwiftUIButton
                 label={mark.label}
@@ -171,21 +185,43 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
         <View
           pointerEvents="box-none"
           style={styles.toolbar}>
-          <GlassGroup
-            scaled
-            pointerEvents="box-none">
-            {organize.map((item) => (
-              <ToolbarButton
-                key={item.id}
-                icon={item.symbol}
-                label={item.label}
-                disabled={!item.enabled}
-                onPress={() => {
-                  onItem(item.id);
-                }}
-              />
-            ))}
-          </GlassGroup>
+          <Host matchContents>
+            <HStack
+              spacing={0}
+              modifiers={[
+                glassEffect({
+                  glass: { variant: 'regular', interactive: true },
+                  shape: 'capsule',
+                }),
+              ]}>
+              {organize.map((item) => (
+                <SwiftUIButton
+                  key={item.id}
+                  onPress={() => {
+                    onItem(item.id);
+                  }}
+                  modifiers={[
+                    accessibilityLabel(item.label),
+                    accessibilityIdentifier(`selection-${item.id}`),
+                    buttonStyle('plain'),
+                    disabled(!item.enabled),
+                  ]}>
+                  <Image
+                    systemName={item.symbol}
+                    size={scaledToolbar.symbol}
+                    modifiers={[
+                      // The frame's 32 × 28pt button and its inset, 44pt tall to keep the touch target.
+                      frame({
+                        width: scaledToolbar.width + scaledToolbar.inset,
+                        height: 44,
+                      }),
+                      contentShape(shapes.rectangle()),
+                    ]}
+                  />
+                </SwiftUIButton>
+              ))}
+            </HStack>
+          </Host>
         </View>
       </View>
     </SafeAreaView>
