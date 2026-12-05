@@ -1170,6 +1170,20 @@ describe('editing a Semantic Message Document', () => {
         inside,
       ),
     ).toStrictEqual([intro, joined[1], table, later, end]);
+    // An edit that rebuilds a block equal to the first one it replaced keeps the tables in order.
+    const repeat = { kind: 'paragraph', spans: [{ text: 'Repeat' }] } as const;
+    const remove = { kind: 'paragraph', spans: [{ text: 'Remove' }] } as const;
+    const peat = { kind: 'paragraph', spans: [{ text: 'peat' }] } as const;
+    const lines = { start: 0, end: 14 };
+    const repeated = replaceSelection(
+      [repeat, remove, peat, end],
+      lines,
+      'Re',
+    ).document;
+    expect(repeated).toStrictEqual([repeat, end]);
+    expect(
+      withText([repeat, table, remove, later, peat, end], repeated, lines),
+    ).toStrictEqual([table, later, repeated[0], end]);
     // An indented list item after the selection keeps its kind and indent.
     const item = {
       kind: 'bulleted',

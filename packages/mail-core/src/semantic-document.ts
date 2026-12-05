@@ -259,7 +259,7 @@ export const withText = (
       if (blocks > last) {
         at = moved;
       } else if (blocks <= prefix || text.length === before.length) {
-        at = blocks;
+        at = Math.min(blocks, next);
       }
       tables.set(at, [...(tables.get(at) ?? []), part]);
     } else {
