@@ -164,7 +164,11 @@ function besideReader<Pane>(
 ) {
   if (beside && selection.selecting) {
     return {
-      select: { label: t('selection.done'), onPress: selection.end },
+      select: {
+        label: t('selection.done'),
+        onPress: selection.end,
+        done: true,
+      },
       selectAll,
       pane,
     };
@@ -214,7 +218,9 @@ export function useInboxSelection<Item extends Listed>({
   const { t } = useLocalization();
   const colors = usePalette();
   const byKey = new Map(listed.map((item) => [keyOf(item), item]));
-  const selection = useListSelection([...byKey.keys()], scope);
+  const keys = [...byKey.keys()];
+  const next = new Map(keys.map((key, index) => [key, keys[index + 1]]));
+  const selection = useListSelection(keys, scope);
   const { made, setMade, reported } = useMade();
   useEndOnOpen(opened, selection);
   // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
@@ -316,6 +322,13 @@ export function useInboxSelection<Item extends Listed>({
     // A row's selection circle while selecting: whether it is selected.
     checked: (item: Item) =>
       selection.selecting ? selection.chosen.has(keyOf(item)) : undefined,
+    // Whether this row and the next listed one are both selected, which iPad's seam joins.
+    joined: (item: Item) => {
+      const key = keyOf(item);
+      return (
+        selection.chosen.has(key) && selection.chosen.has(next.get(key) ?? '')
+      );
+    },
     // While selecting, a tap selects or deselects the row instead of opening it.
     toggled: (item: Item) => {
       if (selection.selecting) {

@@ -51,6 +51,8 @@ export const styles = StyleSheet.create({
     marginHorizontal: 14 * scale,
     marginTop: spacing.l * scale,
   },
+  // The Bulk Selection frames set Done 3pt from the command input.
+  commandRowDone: { gap: 3 },
   commands: { flex: 1 },
   // iPad's Select, Done and Select All centre on their row.
   select: { alignSelf: 'center' },
@@ -114,11 +116,10 @@ export const styles = StyleSheet.create({
   rowSelecting: ipad
     ? { marginLeft: selectionGutter }
     : { paddingLeft: 50, borderRadius: 14 },
-  // A selected row's 1pt edge takes a point of its bottom inset.
-  rowChecked: {
-    borderBottomWidth: scale,
-    paddingBottom: ipad ? 8 * scale : 11,
-  },
+  // A selected row's 1pt edge takes a point of its bottom inset; on iPad only above another
+  // selected row.
+  rowChecked: ipad ? {} : { borderBottomWidth: 1, paddingBottom: 11 },
+  rowJoined: ipad ? { borderBottomWidth: scale, paddingBottom: 8 * scale } : {},
   selectionCircle: ipad
     ? {
         position: 'absolute',

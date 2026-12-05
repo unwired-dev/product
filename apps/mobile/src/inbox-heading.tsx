@@ -112,7 +112,12 @@ export function HeadingTitle({
 }
 
 // iPad's Select, Done or Select All.
-type SelectControl = Readonly<{ label: string; onPress: () => void }>;
+type SelectControl = Readonly<{
+  label: string;
+  onPress: () => void;
+  // Done, which ends selecting.
+  done?: boolean;
+}>;
 
 // The system's glass capsule, as the iPad Bulk Selection frames draw Select, Done and Select All;
 // nothing without a control.
@@ -298,7 +303,7 @@ export function InboxHeading({
         ) : null}
         {ipad ? (
           // While Mailboxes hides, its toggle leads the list's command row.
-          <View style={styles.commandRow}>
+          <View style={commandRowStyle(select)}>
             {sidebar?.shown === false ? <SidebarToggle /> : null}
             <CommandInput style={styles.commands} />
             <SelectButton
@@ -311,4 +316,9 @@ export function InboxHeading({
       </View>
     </>
   );
+}
+
+// iPad's command row, with Done closer to the command input than Select.
+function commandRowStyle(select: SelectControl | undefined) {
+  return [styles.commandRow, select?.done === true && styles.commandRowDone];
 }

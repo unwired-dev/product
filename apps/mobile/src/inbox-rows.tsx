@@ -78,6 +78,7 @@ export function MessageRow({
   query,
   reader,
   checked,
+  joined,
 }: {
   readonly message: Message | GmailMessage | ImapMessage;
   // Shown when the Inbox holds more than one mailbox.
@@ -103,6 +104,9 @@ export function MessageRow({
   // selects or deselects it, and a selected row takes the quiet fill on iPhone and the pressed fill
   // on iPad (#3528, #3547).
   readonly checked?: boolean | undefined;
+  // Whether the row below, under the same date, is selected too: iPad draws the seam between
+  // selected rows.
+  readonly joined?: boolean | undefined;
 }) {
   const selecting = checked !== undefined;
   const unread = [styles.unread, selecting && styles.unreadSelecting];
@@ -170,7 +174,7 @@ export function MessageRow({
               : 'transparent',
           },
           selected && { backgroundColor: colors.accentFill },
-          selectingStyle(checked, colors),
+          selectingStyle(checked, joined, colors),
           previewing && styles.rowPreview,
         ]}>
         {({ pressed }) => (
@@ -285,9 +289,11 @@ function selectingSlop(selecting: boolean) {
 }
 
 // While selecting, the row leaves room for its circle, and a selected row takes its fill, with its
-// edge in place of the separator beneath, as the Select Messages frames draw it.
+// edge in place of the separator beneath: on iPhone always, on iPad only against another selected
+// row, as the Select Messages and Bulk Selection frames draw it.
 function selectingStyle(
   checked: boolean | undefined,
+  joined: boolean | undefined,
   colors: ReturnType<typeof usePalette>,
 ) {
   if (checked === undefined) {
@@ -297,6 +303,7 @@ function selectingStyle(
     styles.rowSelecting,
     checked && [
       styles.rowChecked,
+      joined && styles.rowJoined,
       {
         // iPad's Bulk Selection frames fill a selected row as a pressed one.
         backgroundColor: ipad ? colors.accentSelectionSubtle : colors.fillQuiet,
