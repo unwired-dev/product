@@ -4856,6 +4856,74 @@ describe('product registration', () => {
     });
   });
 
+  // Typing goes on while a signature save is pending: a refused save keeps the newer text, and a
+  // later clear waits for the earlier save.
+  it('keeps signature edits made while an earlier save is pending', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const store = createRegistration(synthetic.relaunch());
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Signatures');
+    const editor = () =>
+      screen.getByLabelText('Signature for alex@example.invalid');
+    const row = () =>
+      screen.getByRole('button', { name: 'alex@example.invalid' });
+    const choose = store.chooseSignature.bind(store);
+    const hold = () => {
+      const held = Promise.withResolvers<undefined>();
+      jest
+        .spyOn(store, 'chooseSignature')
+        .mockImplementationOnce(async (...save) => {
+          await held.promise;
+          return choose(...save);
+        });
+      return held;
+    };
+
+    // A refused Bold keeps the text typed after it.
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    await fireEvent(editor(), 'selectionChange', {
+      nativeEvent: { selection: { start: 0, end: 4 } },
+    });
+    synthetic.backend.offline = true;
+    const bold = hold();
+    await fireEvent.press(screen.getByRole('button', { name: 'Bold' }));
+    await fireEvent.changeText(editor(), 'Alex Example');
+    await act(async () => {
+      bold.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(store.getSnapshot().signatureFailure).toBeDefined();
+    });
+    expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    synthetic.backend.offline = false;
+    const typed = hold();
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+
+    // A clear made before that save finishes still clears the signature.
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), '');
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    await act(async () => {
+      typed.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'None' });
+    });
+  });
+
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {
     expect.hasAssertions();
     const { synthetic } = await connectedAccount();

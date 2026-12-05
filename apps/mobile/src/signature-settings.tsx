@@ -134,19 +134,28 @@ function SignatureEditor({
       showLinkEditor(false);
     }
   };
-  const commit = async (next: SemanticDocument) => {
+  const save = async (next: SemanticDocument) => {
     const chosen = plainText(next).trim() === '' ? undefined : next;
     if (ownerOf() !== owner.current || stored(chosen) === stored(storedNow())) {
       return;
     }
     await store.chooseSignature(id, chosen);
-    // A refused save, or one that stored nothing, as when authentication is cancelled.
+    // A refused save, or one that stored nothing, as when authentication is cancelled. Text typed
+    // since the save stays, and leaving stores it.
     if (
-      store.getSnapshot().signatureFailure === id ||
-      (!focused.current && stored(chosen) !== stored(storedNow()))
+      stored(documentNow.current) === stored(next) &&
+      (store.getSnapshot().signatureFailure === id ||
+        (!focused.current && stored(chosen) !== stored(storedNow())))
     ) {
       restore();
     }
+  };
+  // Saves run in order, so each compares with what the one before it stored.
+  const saving = useRef(Promise.resolve());
+  const commit = (next: SemanticDocument) => {
+    const run = saving.current.then(() => save(next));
+    saving.current = run.catch(() => undefined);
+    return run;
   };
   const leave = () => {
     if (stored(documentNow.current) === stored(editing.current)) {
