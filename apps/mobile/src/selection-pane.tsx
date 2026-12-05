@@ -57,7 +57,7 @@ const s = ipadListScale;
 const markShape = shapes.roundedRectangle({ cornerRadius: spacing.s * s });
 const markHeight = 32 * s;
 const markOverhang = (44 - markHeight) / 2;
-const markDrop = 5.5;
+const markDrop = 8.5;
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   // The frames centre the pane's content above a 46pt bottom inset.
