@@ -79,6 +79,7 @@ import { InboxProvider, ProfileScope } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
+import { SelectionPaneHost } from '../src/selection-pane.tsx';
 import { SidebarToggleContext } from '../src/sidebar-toggle.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
@@ -1057,6 +1058,10 @@ async function renderConnected(
                 setSelected(undefined);
               }}
             />
+            {/* The reading column's selection, which the app shows over the reader. */}
+            {windowBar === undefined ? null : (
+              <SelectionPaneHost windowBar={windowBar} />
+            )}
           </CommandPaletteProvider>
         </InboxProvider>
       </RegistrationGate>
@@ -2067,6 +2072,93 @@ describe('connected Gmail Inbox', () => {
     await expect(
       screen.findByRole('button', { name: /Tickets for Lisbon/u }),
     ).resolves.toBeOnTheScreen();
+  });
+
+  it('selects messages beside iPad’s reader with Select and archives them from the selection pane with one toast and one Undo', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      const lunch = gmail.deliver({
+        subject: 'Lunch on Friday',
+        from: 'Ana Kovač <ana@example.invalid>',
+      });
+      const lisbon = gmail.deliver({
+        subject: 'Tickets for Lisbon',
+        from: 'Jonas Weber <jonas@example.invalid>',
+      });
+      gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      await fireEvent.press(
+        await screen.findByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await expect(
+        screen.findByRole('header', { name: 'Lunch on Friday' }),
+      ).resolves.toBeVisible();
+
+      // Select closes the reader, whose place the selection pane takes.
+      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+      expect(
+        screen.queryByRole('header', { name: 'Lunch on Friday' }),
+      ).toBeNull();
+      expect(screen.getByRole('button', { name: 'Done' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Select All' })).toBeVisible();
+      expect(screen.getByText('0 of 3 selected')).toBeVisible();
+      const pane = within(screen.getByTestId('selection-pane'));
+      expect(pane.getByText('0 Messages Selected')).toBeVisible();
+      expect(pane.getByText('Tap a row to add or remove it')).toBeVisible();
+      for (const name of ['Mark as Read', 'Archive', 'Delete']) {
+        expect(pane.getByRole('button', { name })).toBeDisabled();
+      }
+
+      // A tap selects a row instead of opening it; Select All then deselects every row.
+      for (const subject of [/Lunch on Friday/u, /Tickets for Lisbon/u]) {
+        await fireEvent.press(screen.getByRole('button', { name: subject }));
+      }
+      expect(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeSelected();
+      expect(screen.getByText('2 of 3 selected')).toBeVisible();
+      expect(pane.getByText('2 Messages Selected')).toBeVisible();
+      expect(pane.getByText('Jonas Weber, Ana Kovač')).toBeVisible();
+      await fireEvent.press(screen.getByRole('button', { name: 'Select All' }));
+      expect(screen.getByText('3 of 3 selected')).toBeVisible();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Deselect All' }),
+      );
+      expect(screen.getByText('0 of 3 selected')).toBeVisible();
+      for (const subject of [/Lunch on Friday/u, /Tickets for Lisbon/u]) {
+        await fireEvent.press(screen.getByRole('button', { name: subject }));
+      }
+
+      // Archive asks Gmail once, ends selecting, and one toast reports both with one Undo.
+      await act(async () => {
+        await fireEvent.press(pane.getByRole('button', { name: 'Archive' }));
+      });
+      expect(screen.queryByTestId('selection-pane')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Select' })).toBeVisible();
+      await waitFor(() => {
+        expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
+      });
+      expect(gmail.labelsOf(lisbon)).not.toContain('INBOX');
+      expect(screen.getByText('Archived 2 Messages')).toBeVisible();
+      expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+      await act(async () => {
+        await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(lunch)).toContain('INBOX');
+      });
+      expect(gmail.labelsOf(lisbon)).toContain('INBOX');
+    } finally {
+      platform.restore();
+    }
   });
 
   it('opens the sync status details in a popover on the capsule in a regular-width window', async () => {

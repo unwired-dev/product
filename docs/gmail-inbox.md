@@ -615,6 +615,18 @@ is the toast above the toolbar, such as "Archived 2 Messages" with **Undo**, in 
 connection's own toast and status until a connection reports something else. Another view,
 mailbox or search ends selecting.
 
+On iPad, where the list sits beside the reader in a regular-width window
+([#3547](https://github.com/unwired-dev/product/issues/3547)), **Select** stands beside the
+Command Input while the list has messages and search is closed. It closes the reader and starts
+selecting: **Done** takes its place, **Select All** (**Deselect All**) takes the title row's
+trailing end, and the status line reads "2 of 12 selected". Each listed message shows its
+selection circle in a gutter before the row, and a tap selects or deselects it as on iPhone. The
+reader's place shows the selection: the count ("2 Messages Selected"), the selected senders,
+**Mark as Read** (or **Mark as Unread**) and the hint "Tap a row to add or remove it", with
+**Archive** and **Delete** in the reader's toolbar, each enabled only when the selection offers
+it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+Opening a message, as from a notification, ends selecting.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the

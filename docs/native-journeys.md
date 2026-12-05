@@ -1297,6 +1297,16 @@ Tapping two rows selects them, "2 Selected", and Archive archives both with one 
 "Archived 2 Messages", whose **Undo** returns them. The captures "Inbox More menu",
 "Select Messages" and "Bulk Undo" are named with the appearance.
 
+`testIPadSelectMessages` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadSelectMessages`, once with `UNWIRED_APPEARANCE=light` and once with
+`dark` ([#3547](https://github.com/unwired-dev/product/issues/3547)); iPhone skips it. In
+landscape it connects the synthetic Gmail mailbox and taps **Select** beside the Command Input:
+**Done** and **Select All** take the list's heading, the reader's place shows the hint "Tap a row
+to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows selects them
+("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
+**Undo** returns them. The captures "iPad Inbox with Select", "iPad Bulk Selection" and "iPad Bulk
+Undo" are named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`

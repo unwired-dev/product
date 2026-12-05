@@ -14,13 +14,13 @@ import {
   matchedRanges,
   messageRowLabel,
 } from '@private-email/mail-core/mailboxes';
-import { radius } from '@private-email/mail-core/theme';
+import { ipadListScale, radius } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { useCommandRegistry } from './command-palette.tsx';
 import { ContextMenu, SFSymbol } from './design.tsx';
-import { ipad, styles } from './inbox-styles.ts';
+import { ipad, selectionGutter, styles } from './inbox-styles.ts';
 import { useListDensity } from './list-density.tsx';
 import { useLocalization, useMessageDateFormats } from './localization.ts';
 import { useProfile } from './mailbox.tsx';
@@ -99,8 +99,8 @@ export function MessageRow({
   // The reader's command target while this message is open in it; only then does the row follow
   // the commands the reader offers.
   readonly reader?: CommandTarget | undefined;
-  // While messages are selected on iPhone, whether this one is: the row shows its selection circle,
-  // a tap selects or deselects it, and a selected row takes the quiet fill (#3528).
+  // While messages are selected, whether this one is: the row shows its selection circle, a tap
+  // selects or deselects it, and a selected row takes the quiet fill (#3528, #3547).
   readonly checked?: boolean | undefined;
 }) {
   const selecting = checked !== undefined;
@@ -159,6 +159,7 @@ export function MessageRow({
         onAccessibilityAction={({ nativeEvent }) => {
           actions.find(({ name }) => name === nativeEvent.actionName)?.run();
         }}
+        hitSlop={selectingSlop(selecting)}
         onPress={onSelect}
         style={({ pressed }) => [
           styles.row,
@@ -275,6 +276,11 @@ export function MessageRow({
   );
 }
 
+// iPad's selection circle stands in the gutter before the row, and a tap there selects it.
+function selectingSlop(selecting: boolean) {
+  return ipad && selecting ? { left: selectionGutter } : undefined;
+}
+
 // While selecting, the row leaves room for its circle, and a selected row takes the quiet fill with
 // its edge against it, in place of the separator beneath, as the Select Messages frames draw it.
 function selectingStyle(
@@ -310,7 +316,7 @@ function SelectionCircle({
     <View style={styles.selectionCircle}>
       <SFSymbol
         name={checked ? 'checkmark.circle.fill' : 'circle'}
-        size={18}
+        size={ipad ? 18 * ipadListScale : 18}
         color={checked ? colors.accentFill : colors.textSecondary}
       />
     </View>
