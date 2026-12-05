@@ -110,7 +110,7 @@ export function MessageRow({
 }) {
   const selecting = checked !== undefined;
   const unread = [styles.unread, selecting && styles.unreadSelecting];
-  const separated = !(selected || checked === true || beforeDivider);
+  const edge = edgeStyle(selected || checked === true || beforeDivider, joined);
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
@@ -174,7 +174,7 @@ export function MessageRow({
               : 'transparent',
           },
           selected && { backgroundColor: colors.accentFill },
-          selectingStyle(checked, joined, colors),
+          selectingStyle(checked, colors),
           previewing && styles.rowPreview,
         ]}>
         {({ pressed }) => (
@@ -267,15 +267,12 @@ export function MessageRow({
                 ]}
               />
             ) : null}
-            {separated ? (
+            {edge === undefined ? null : (
               <View
                 testID="row-separator"
-                style={[
-                  styles.separator,
-                  { backgroundColor: colors.separator },
-                ]}
+                style={[edge, { backgroundColor: colors.separator }]}
               />
-            ) : null}
+            )}
           </>
         )}
       </Pressable>
@@ -288,12 +285,19 @@ function selectingSlop(selecting: boolean) {
   return ipad && selecting ? { left: selectionGutter } : undefined;
 }
 
-// While selecting, the row leaves room for its circle, and a selected row takes its fill, with its
-// edge in place of the separator beneath: on iPhone always, on iPad only against another selected
-// row, as the Select Messages and Bulk Selection frames draw it.
+// The separator beneath a row, or on iPad the seam drawn over its fill against another selected
+// row, as one strip.
+function edgeStyle(unseparated: boolean, joined: boolean | undefined) {
+  if (ipad && joined === true) {
+    return styles.seam;
+  }
+  return unseparated ? undefined : styles.separator;
+}
+
+// While selecting, the row leaves room for its circle, and a selected row takes its fill, with
+// iPhone's edge in place of the separator beneath.
 function selectingStyle(
   checked: boolean | undefined,
-  joined: boolean | undefined,
   colors: ReturnType<typeof usePalette>,
 ) {
   if (checked === undefined) {
@@ -303,7 +307,6 @@ function selectingStyle(
     styles.rowSelecting,
     checked && [
       styles.rowChecked,
-      joined && styles.rowJoined,
       {
         // iPad's Bulk Selection frames fill a selected row as a pressed one.
         backgroundColor: ipad ? colors.accentSelectionSubtle : colors.fillQuiet,

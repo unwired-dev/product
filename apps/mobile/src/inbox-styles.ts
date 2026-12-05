@@ -116,10 +116,8 @@ export const styles = StyleSheet.create({
   rowSelecting: ipad
     ? { marginLeft: selectionGutter }
     : { paddingLeft: 50, borderRadius: 14 },
-  // A selected row's 1pt edge takes a point of its bottom inset; on iPad only above another
-  // selected row.
+  // A selected iPhone row's 1pt edge takes a point of its bottom inset.
   rowChecked: ipad ? {} : { borderBottomWidth: 1, paddingBottom: 11 },
-  rowJoined: ipad ? { borderBottomWidth: scale, paddingBottom: 8 * scale } : {},
   selectionCircle: ipad
     ? {
         position: 'absolute',
@@ -140,6 +138,8 @@ export const styles = StyleSheet.create({
     bottom: ipad ? 2 : 2 - spacing.s,
     height: StyleSheet.hairlineWidth,
   },
+  // iPad's seam between two selected rows, across the row's full width.
+  seam: { position: 'absolute', left: 0, right: 0, bottom: 0, height: scale },
   rowHeading: {
     flexDirection: 'row',
     alignItems: 'center',
