@@ -11,6 +11,24 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPad Select Messages journey in Light and Dark, 2026-12-05
+
+[#3547](https://github.com/unwired-dev/product/issues/3547), a slice of
+[#849](https://github.com/unwired-dev/product/issues/849), adds the `testIPadSelectMessages`
+journey. It ran on a `registration-declined` Release Simulator build of `046d6dfc0` with Xcode
+27.2 (`27B52`) and macOS 27.2.1, on iPad Pro 11-inch (M5) in landscape, once in Light and once in
+Dark. Both passed on the first attempt (the test case took 51 s and 56 s), ending at a 1-minute
+host load of 37 and 17.
+
+- **Select** stands beside the Command Input; it starts selecting, and **Done**, **Select All**
+  and the hint "Tap a row to add or remove it" appear, with the pane's Archive dimmed.
+- Two tapped rows are selected ("2 Messages Selected", "2 of 3 selected"), and the pane's Archive
+  archives both with one toast, "Archived 2 Messages", whose **Undo** returns them.
+- Not covered natively: Mark as Read or Unread and Delete, which take Archive's path; the
+  selection ending when the window narrows, a Draft docks or Mailboxes takes the list's place at
+  the accessibility text sizes; and a selection across connections with partial failures, which
+  the mail-core `bulk-selection` tests cover.
+
 ## iPad Print… from the reader's More menu, 2026-12-05
 
 [#3535](https://github.com/unwired-dev/product/issues/3535), a slice of

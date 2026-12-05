@@ -29,6 +29,7 @@ export {
   followBadge,
   followReminderNotifications,
   followNotificationActions,
+  followOutboxNotifications,
   native,
 } from './host.ts';
 

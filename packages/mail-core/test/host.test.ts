@@ -268,6 +268,9 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
       });
       return Promise.resolve({ owner, revision: pinStorage.revision });
     },
+    pullPins: (owner) =>
+      Promise.resolve({ owner, records: [], unreadable: [] }),
+    pushPins: (owner) => Promise.resolve({ owner, committed: false }),
     notificationSettings: async () => {
       settingsGate.started?.();
       await settingsGate.held;

@@ -18,16 +18,16 @@ import { usePalette } from './theme.ts';
 
 type Listed = Readonly<{
   mailbox: Readonly<{ id: string }>;
-  message: Readonly<{ id: string; unread: boolean }>;
+  message: Readonly<{ id: string; unread: boolean; sender: string }>;
 }>;
 
 const keyOf = ({ mailbox, message }: Listed) => `${mailbox.id}\n${message.id}`;
 const noConnections: ReadonlySet<string> = new Set();
 const noSections: readonly MenuSection[] = [];
 
-// Selecting messages in iPhone's Inbox (#3528): `keys` are the listed messages in list order.
-// Another view, mailbox or search, named by `scope`, ends selecting, and a message that leaves the
-// list is no longer selected.
+// Selecting messages in iPhone's and iPad's Inbox (#3528, #3547): `keys` are the listed messages in
+// list order. Another view, mailbox or search, named by `scope`, ends selecting, and a message that
+// leaves the list is no longer selected.
 function useListSelection(keys: readonly string[], scope: string) {
   const [state, setState] =
     useState<Readonly<{ scope: string; chosen: ReadonlySet<string> }>>();
@@ -36,6 +36,10 @@ function useListSelection(keys: readonly string[], scope: string) {
   }
   const selecting = state?.scope === scope;
   const chosen = selecting ? keys.filter((key) => state.chosen.has(key)) : [];
+  // A row that leaves the list, as a filter hides it, does not come back selected.
+  if (selecting && chosen.length < state.chosen.size) {
+    setState({ scope, chosen: new Set(chosen) });
+  }
   return {
     selecting,
     chosen: new Set(chosen),
@@ -120,23 +124,95 @@ function useMade() {
   };
 }
 
-// iPhone's Inbox selection: the listed messages, Drafts and the Outbox left out, and each one as
-// its connection takes a change (`rowOf`). Gives the navigation bar's More menu or Select All and
-// Done, the count as the title, each row's selection circle, the toolbar's changes and the one
-// outcome of the last change, whose connections' own reports its toast replaces while every part
-// stands; until every part settles, one that reported first waits.
+// A message opened while selecting, as by a notification, takes the reader back.
+function useEndOnOpen(
+  opened: string,
+  selection: Readonly<{ selecting: boolean; end: () => void }>,
+) {
+  const [shown, setShown] = useState(opened);
+  if (opened !== shown) {
+    setShown(opened);
+    if (opened !== '' && selection.selecting) {
+      selection.end();
+    }
+  }
+}
+
+// iPad's parts beside the reader (#3547): Select beside the command input, which closes the reader
+// whose place the selection takes, then Done, Select All in the title row and the reader's pane.
+function besideReader<Pane>(
+  t: Translate,
+  {
+    beside,
+    offered,
+    selection,
+    onClose,
+    selectAll,
+    pane,
+  }: Readonly<{
+    beside: boolean;
+    offered: boolean;
+    selection: Readonly<{
+      selecting: boolean;
+      start: () => void;
+      end: () => void;
+    }>;
+    onClose: (() => void) | undefined;
+    selectAll: Readonly<{ label: string; onPress: () => void }>;
+    pane: Pane;
+  }>,
+) {
+  if (beside && selection.selecting) {
+    return {
+      select: {
+        label: t('selection.done'),
+        onPress: selection.end,
+        done: true,
+      },
+      selectAll,
+      pane,
+    };
+  }
+  const select =
+    beside && offered
+      ? {
+          label: t('selection.select'),
+          onPress: () => {
+            onClose?.();
+            selection.start();
+          },
+        }
+      : undefined;
+  return { select, selectAll: undefined, pane: undefined };
+}
+
+// The Inbox selection on iPhone and beside iPad's reader: the listed messages, Drafts and the Outbox
+// left out, and each one as its connection takes a change (`rowOf`). Gives iPhone's navigation bar
+// More menu or Select All and Done and its count as the title; iPad's Select or Done, Select All
+// and its "N of M selected" subtitle, and the reader's selection pane; each row's selection circle,
+// the changes and the one outcome of the last change, whose connections' own reports its toast
+// replaces while every part stands; until every part settles, one that reported first waits.
 export function useInboxSelection<Item extends Listed>({
   listed,
   scope,
   searching,
   toolbar,
+  beside,
+  opened,
+  onClose,
   rowOf,
 }: {
   readonly listed: readonly Item[];
   readonly scope: string;
   readonly searching: boolean;
-  // Whether the Inbox has iPhone's bar and toolbar, the only ones that select.
+  // Whether the Inbox has iPhone's bar and toolbar, which select.
   readonly toolbar: boolean;
+  // Whether the list sits beside iPad's reader, which selects too and shows the selection (#3547).
+  readonly beside: boolean;
+  // The message open in the reader, as `mailbox\nid`, or ''. Opening one ends selecting.
+  readonly opened: string;
+  // Closes the reader, as Select does beside it.
+  readonly onClose: (() => void) | undefined;
   readonly rowOf: (item: Item) => SelectedRow | undefined;
 }) {
   const { t } = useLocalization();
@@ -144,6 +220,11 @@ export function useInboxSelection<Item extends Listed>({
   const byKey = new Map(listed.map((item) => [keyOf(item), item]));
   const selection = useListSelection([...byKey.keys()], scope);
   const { made, setMade, reported } = useMade();
+  useEndOnOpen(opened, selection);
+  // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
+  if (selection.selecting && !toolbar && !beside) {
+    selection.end();
+  }
   const chosen = [...byKey.values()].filter((item) =>
     selection.chosen.has(keyOf(item)),
   );
@@ -167,15 +248,8 @@ export function useInboxSelection<Item extends Listed>({
       selection.end();
     }
   };
-  // Mark as Unread once none is unread. Mark keeps the Select Messages frames' envelope with its
-  // dot, whichever way it marks.
-  const changes = [
-    chosen.length > 0 && chosen.every(({ message }) => !message.unread)
-      ? 'unread'
-      : 'read',
-    'archive',
-    'trash',
-  ] as const;
+  // Mark keeps the Select Messages frames' envelope with its dot, whichever way it marks.
+  const changes = [markOf(chosen), 'archive', 'trash'] as const;
   const symbols = {
     read: 'envelope.badge',
     unread: 'envelope.badge',
@@ -193,31 +267,72 @@ export function useInboxSelection<Item extends Listed>({
     },
     onDone: selection.end,
   };
+  // Runs the change a toolbar item or pane button names.
+  const run = (id: string) => {
+    const asked = changes.find((each) => each === id);
+    if (asked !== undefined) {
+      change(asked);
+    }
+  };
+  const items = changes.map((id) => ({
+    id,
+    symbol: symbols[id],
+    label: t(`contextMenu.${id}`),
+    enabled: offers.includes(id),
+    destructive: id === 'trash',
+  }));
+  const counted = { selected: chosen.length, total: byKey.size };
+  // Selecting starts while the list has messages and search is closed.
+  const offered = byKey.size > 0 && !searching;
   const chrome = selection.selecting
     ? selecting
     : {
         menuLabel: t('message.more'),
-        menu:
-          byKey.size > 0 && !searching
-            ? selectMenu(t, selection.start)
-            : noSections,
+        menu: offered ? selectMenu(t, selection.start) : noSections,
       };
   return {
     made,
     reported,
     // The navigation bar's More (…) menu, or Select All and Done while selecting.
     chrome: toolbar ? chrome : undefined,
-    // While selecting, the count is the bar's title alone.
-    heading: (shown: Readonly<{ title: string; subtitle: string }>) =>
+    // While selecting, the count is iPhone's bar title alone, and iPad's subtitle.
+    heading: (heading: Readonly<{ title: string; subtitle: string }>) =>
       selection.selecting
-        ? {
-            title: t('selection.count', { count: chosen.length }),
-            subtitle: undefined,
-          }
-        : shown,
+        ? selectingHeading(t, { heading, beside, counted })
+        : heading,
+    ...besideReader(t, {
+      beside,
+      offered,
+      selection,
+      onClose,
+      selectAll: {
+        label: selecting.selectAllLabel,
+        onPress: selecting.onSelectAll,
+      },
+      pane: {
+        count: chosen.length,
+        senders: [...new Set(chosen.map(({ message }) => message.sender))],
+        items,
+        onItem: run,
+      },
+    }),
+    selecting: selection.selecting,
     // A row's selection circle while selecting: whether it is selected.
     checked: (item: Item) =>
       selection.selecting ? selection.chosen.has(keyOf(item)) : undefined,
+    // Whether this row and the one drawn below it are both selected, which iPad's seam joins.
+    joined: (
+      item: Item,
+      below:
+        | Item
+        | Readonly<{ outbox: unknown }>
+        | Readonly<{ draft: unknown }>
+        | undefined,
+    ) =>
+      selection.chosen.has(keyOf(item)) &&
+      below !== undefined &&
+      !('outbox' in below || 'draft' in below) &&
+      selection.chosen.has(keyOf(below)),
     // While selecting, a tap selects or deselects the row instead of opening it.
     toggled: (item: Item) => {
       if (selection.selecting) {
@@ -227,22 +342,42 @@ export function useInboxSelection<Item extends Listed>({
     },
     toolbar: selection.selecting
       ? {
-          selectionItems: changes.map((id) => ({
-            id,
-            symbol: symbols[id],
-            label: t(`contextMenu.${id}`),
-            enabled: offers.includes(id),
-            destructive: id === 'trash',
-          })),
+          selectionItems: items,
           onSelectionItem: ({
             nativeEvent,
           }: Readonly<{ nativeEvent: Readonly<{ id: string }> }>) => {
-            const asked = changes.find((id) => id === nativeEvent.id);
-            if (asked !== undefined) {
-              change(asked);
-            }
+            run(nativeEvent.id);
           },
         }
       : undefined,
   };
+}
+
+// Mark as Unread once none is unread, Mark as Read otherwise.
+function markOf(chosen: readonly Listed[]) {
+  return chosen.length > 0 && chosen.every(({ message }) => !message.unread)
+    ? 'unread'
+    : 'read';
+}
+
+// The heading while selecting: iPad keeps the title over "N of M selected"; iPhone's count is its
+// bar title alone.
+function selectingHeading(
+  t: Translate,
+  {
+    heading,
+    beside,
+    counted,
+  }: Readonly<{
+    heading: Readonly<{ title: string }>;
+    beside: boolean;
+    counted: Readonly<{ selected: number; total: number }>;
+  }>,
+) {
+  return beside
+    ? { title: heading.title, subtitle: t('selection.status', counted) }
+    : {
+        title: t('selection.count', { count: counted.selected }),
+        subtitle: undefined,
+      };
 }

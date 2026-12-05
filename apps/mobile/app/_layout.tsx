@@ -86,6 +86,7 @@ import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
 import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
 import { useKeptPlace, useScenePlace } from '../src/scene-place.ts';
+import { SelectionPaneHost } from '../src/selection-pane.tsx';
 import {
   SidebarToggleContext,
   useSidebarToggle,
@@ -229,12 +230,17 @@ function coversList(expanded: boolean, draft: string | undefined) {
   return expanded && draft !== undefined;
 }
 
-function ReadingColumn() {
+function ReadingColumn({
+  windowBar,
+}: {
+  readonly windowBar: ReturnType<typeof createWindowBar>;
+}) {
   const colors = usePalette();
   // The reader's surface also fills beneath the status bar and the home indicator.
   return (
     <View style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
       <Slot />
+      <SelectionPaneHost windowBar={windowBar} />
     </View>
   );
 }
@@ -840,7 +846,7 @@ function MailShell({
                     </SafeAreaProvider>
                   </Split.Column>
                   <Split.Column>
-                    <ReadingColumn />
+                    <ReadingColumn windowBar={windowBar} />
                   </Split.Column>
                 </Split.Host>
               </SidebarToggleContext>
