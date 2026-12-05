@@ -98,6 +98,7 @@ import {
   useProviderName,
 } from './mailbox.tsx';
 import { useMarkRead } from './mark-read.tsx';
+import { usePrintMenu } from './message-print.tsx';
 import { MovePanel, MoveSheet } from './move-sheet.tsx';
 import { LabelChoices, NewLabel } from './new-label.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
@@ -613,7 +614,7 @@ const menuActions = (t: ReturnType<typeof useLocalization>['t']) =>
     trash: [t('contextMenu.trash'), 'trash'],
   }) as const;
 
-// More: the system menu the iPad frames draw: read state, Move to Spam (Not Spam in Spam) and
+// More: the system menu the iPad frames draw: Print…, read state, Move to Spam (Not Spam in Spam) and
 // Move to…, then Trash's Move to Inbox and Gmail's Labels, which open in their own sheet. The
 // iPhone toolbar has no Delete or Pin, so its menu ends with Delete and starts with Pin. Its last
 // group's Message Zoom…, dimmed until the message shows formatted mail, opens Zooming one message
@@ -640,6 +641,8 @@ function MoreButton({
   const colors = usePalette();
   const zoom = useMessageZoom(id);
   const formatted = useFormatted(id);
+  // iPad's More leads with Print… in its own group, as P1 draws it; iPhone's frames have none.
+  const print = usePrintMenu();
   const [zooming, setZooming] = useState(false);
   const titled = menuActions(t);
   const items = (names: ReadonlyArray<keyof typeof titled>) =>
@@ -679,6 +682,7 @@ function MoreButton({
           accessibilityLabel={t('message.more')}
           hitSlop={compact ? undefined : scaledToolbarSlop}
           sections={[
+            { items: compact ? [] : print },
             {
               items: [
                 ...items([

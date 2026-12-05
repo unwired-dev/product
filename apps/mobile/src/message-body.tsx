@@ -89,6 +89,7 @@ import { InvitationCard } from './invitation.tsx';
 import { useLocalization } from './localization.ts';
 import { useProviderName } from './mailbox.tsx';
 import { styles } from './message-body-styles.ts';
+import { useOffersPrint } from './message-print.tsx';
 import { AssistanceContext, MessageSummary } from './message-summary.tsx';
 import {
   fittedDocument,
@@ -1439,6 +1440,10 @@ export function GmailMessageBody({
       confirm?.(withoutLinkFrom(inbox, id));
     };
   }, [body, confirm, inbox, id]);
+  useOffersPrint(
+    body?.kind === 'ready' ? body.presentation : undefined,
+    current,
+  );
 
   if (body === undefined || body.kind === 'loading') {
     return <BodyLoading provider={provider} />;

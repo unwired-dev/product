@@ -26,8 +26,16 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import { printAsync } from 'expo-print';
 import { useState } from 'react';
-import { Dimensions, Modal, Settings, StyleSheet, View } from 'react-native';
+import {
+  Alert,
+  Dimensions,
+  Modal,
+  Settings,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import {
   CommandPaletteProvider,
@@ -49,6 +57,9 @@ jest.mock('react-native/Libraries/Utilities/Platform', () => {
   }>('react-native/Libraries/Utilities/Platform');
   return { __esModule: true, default: { ...platform, isPad: true } };
 });
+
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's native print panel boundary.
+jest.mock('expo-print', () => ({ __esModule: true, printAsync: jest.fn() }));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
 jest.mock('../src/private-storage.ts', () => ({
@@ -391,14 +402,16 @@ describe('iPad reader', () => {
       </InboxProvider>
     );
     await render(reader(`7.${uid}.INBOX`));
-    // The approved iPad More Menu frame: Mark as Unread, Move to Spam, Move to….
+    // The approved iPad More Menu frame: Print…, then Mark as Unread, Move to Spam, Move to….
     expect(titles()).toStrictEqual([
+      ['Print…'],
       ['Mark as Unread', 'Move to Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
     await act(() => inbox.openFolder('Junk'));
     await screen.rerender(reader(`3.${junk}.Junk`));
     expect(titles()).toStrictEqual([
+      ['Print…'],
       ['Mark as Unread', 'Not Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
@@ -411,6 +424,108 @@ describe('iPad reader', () => {
     await waitFor(() => {
       expect(imap.server.changes).toContain(`move Junk ${junk} INBOX`);
     });
+  });
+
+  it('prints the open message from More, and explains only a failure', async () => {
+    expect.hasAssertions();
+    const print = jest.mocked(printAsync);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const formatted = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice <2026-114> & more',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const plain = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan',
+      content: { text: 'Saturday at <ten>.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const reader = (id: string) => (
+      <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox={alex}
+            id={id}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>
+    );
+    const printItem = () =>
+      screen.getByLabelText('More').props.sections[0].items[0];
+    const choosePrint = async () => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: 'print' },
+        });
+      });
+    };
+    const printed = () => String(print.mock.lastCall?.[0].html);
+    try {
+      await render(reader(formatted));
+      await screen.findByTestId('message-webview');
+      expect(printItem()).toMatchObject({
+        title: 'Print…',
+        symbol: 'printer',
+        disabled: false,
+      });
+      // The panel stays open until the person prints or closes it; a second Print… starts nothing.
+      let close: (error: unknown) => void = ignore;
+      print.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            close = reject;
+          }),
+      );
+      await choosePrint();
+      await choosePrint();
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(print).toHaveBeenCalledTimes(1);
+      // The Mac's page: the header above the sanitized body, whose unloaded remote image stays a
+      // placeholder, so printing fetches nothing.
+      expect(printed()).toContain('>Invoice &lt;2026-114&gt; &amp; more</h1>');
+      expect(printed()).toContain('<strong>Mara Novak</strong>');
+      expect(printed()).toContain('mara@example.invalid');
+      expect(printed()).toContain('48 000 CZK');
+      expect(printed()).toContain('class="blocked-image" data-remote="0"');
+      expect(printed()).not.toContain('https://images.example.invalid');
+      expect(printed()).toContain("default-src 'none'");
+      // Closing the panel without printing says nothing.
+      await act(async () => {
+        close(
+          Object.assign(new Error('Printing did not complete'), {
+            code: 'ERR_PRINT_INCOMPLETE',
+          }),
+        );
+        await Promise.resolve();
+      });
+      expect(alert).not.toHaveBeenCalled();
+
+      // Plain text prints as escaped text, and a failure is explained.
+      await screen.rerender(reader(plain));
+      await waitFor(() => {
+        expect(printItem().disabled).toBe(false);
+      });
+      print.mockRejectedValueOnce(
+        Object.assign(new Error('Synthetic'), {
+          code: 'ERR_PDF_NOT_RENDERED',
+        }),
+      );
+      await choosePrint();
+      expect(printed()).toContain('<p>Saturday at &lt;ten&gt;.</p>');
+      await waitFor(() => {
+        expect(alert).toHaveBeenCalledWith(
+          'This message couldn’t be printed',
+          'The print panel didn’t open. Try again.',
+        );
+      });
+    } finally {
+      alert.mockRestore();
+    }
   });
 
   it('zooms one message from More until another opens, and keeps a level for all messages', async () => {

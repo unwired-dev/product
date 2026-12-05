@@ -21,6 +21,8 @@ export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';
 export { unescapeHtml } from './readable-text.ts';
 export type { MessagePresentation } from './message-presentation.ts';
+export type { PrintedMessage } from './message-print.ts';
+export { printedMessageDocument } from './message-print.ts';
 export {
   contentIdsOf,
   decodeMessageContentSize,

@@ -498,6 +498,17 @@ Fit Wide Messages to the Screen keeps fitting at any level. Beside the iPhone Re
 sheet, which offers the other actions, More lists only Message Zoom…. The Mac's
 Message zoom and fit are in the [macOS client](macos-client.md#reading).
 
+On iPad, **Print…** ([#3535](https://github.com/unwired-dev/product/issues/3535)) leads
+the reader's More menu in its own group, as the approved P1 frame draws it. It is dimmed
+until the open message's body has loaded, and the reader of a Thread doesn't offer it. It
+opens the system print panel (`expo-print`) with the page the Mac prints: the subject,
+the sender's name and address and the date above the body as the reader shows it.
+Formatted mail keeps its sanitized document and policy, so only remote images the reader
+has already loaded appear, and plain text prints as text; printing loads nothing from the
+network. A second Print… while the panel is open starts nothing, closing the panel says
+nothing, and a page that cannot be prepared is explained in an alert. iPhone's frames
+have no Print….
+
 ## Interface language
 
 The Sign In page and Settings' **Language** offer a Language menu picker with System Default and a

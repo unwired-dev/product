@@ -21,6 +21,7 @@ import {
   ReceivedAttachments,
   withoutLinkFrom,
 } from './message-body.tsx';
+import { useOffersPrint } from './message-print.tsx';
 import { MessageSummary } from './message-summary.tsx';
 import { useRemoteImages } from './remote-content.tsx';
 import { MessageTranslation } from './translation.tsx';
@@ -77,6 +78,10 @@ export function ImapMessageBody({
       confirm?.(withoutLinkFrom(inbox, id));
     };
   }, [body, confirm, inbox, id]);
+  useOffersPrint(
+    body?.kind === 'ready' ? body.presentation : undefined,
+    current,
+  );
   if (body === undefined || body.kind === 'loading') {
     return <BodyLoading provider={undefined} />;
   }
