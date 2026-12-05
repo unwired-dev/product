@@ -819,6 +819,35 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('a.example', now)).toBe(4);
   });
 
+  it('counts nothing after a move copied into the IMAP Inbox keeps its source', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.server.copyOnly = true;
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'a.example', now - day);
+    imap.deliver('Archive', {
+      subject: 'Filed',
+      raw: listRaw('a.example'),
+      received: now - day,
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await inbox.openFolder('Archive');
+    const archived = inbox.folder('Archive');
+    assert.ok(archived.kind === 'ready');
+    const filed = archived.messages.find(({ subject }) => subject === 'Filed');
+    assert.ok(filed);
+    // The server copies the message into the Inbox but refuses to delete the source.
+    vi.spyOn(imap.native, 'imapExpunge').mockRejectedValueOnce(
+      Object.assign(new Error('Synthetic rejected'), { code: 'imap-rejected' }),
+    );
+    await inbox.organize(filed, { kind: 'move', destination: 'INBOX' });
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+    await inbox.load();
+    expect(inbox.listCount('a.example', now)).toBe(2);
+  });
+
   it('counts nothing after a failed IMAP synchronization', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

@@ -2413,6 +2413,10 @@ export function createImapInbox(
       return undefined;
     }
     if (answer.outcome === 'copied') {
+      // The copy is in its destination even if deleting the source later fails.
+      if (moves(head.action)) {
+        movedInto.add(head.action.destination);
+      }
       yield* commit({
         ...document,
         pending: [
