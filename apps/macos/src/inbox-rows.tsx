@@ -1,6 +1,7 @@
 import type { Message } from '@private-email/mail-core';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
+import type { ReactNode } from 'react';
 
 import { rowContextMenu } from '@private-email/mail-core/context-menu';
 import { messageRowLabel } from '@private-email/mail-core/mailboxes';
@@ -39,6 +40,7 @@ const sidebarInsets: Readonly<Record<string, number>> = { 1: -2, 3: 2 };
 const sidebarInset = () =>
   sidebarInsets[String(Settings.get('NSTableViewDefaultSizeMode'))] ?? 0;
 
+// fallow-ignore-next-line complexity -- Selecting adds a row's checked state; the Mac window suite covers each branch.
 export function MessageRow({
   message,
   mailbox,
@@ -169,6 +171,9 @@ export function MessageRow({
               numberOfLines={1}>
               {message.subject}
             </Text>
+            {
+              // fallow-ignore-start code-duplication -- iPhone and iPad keep their own row: the apps share no UI package.
+            }
             {previewLines === 0 ? null : (
               <Text
                 style={[styles.preview, { color: secondaryColor }]}
@@ -212,6 +217,9 @@ export function MessageRow({
                 ]}
               />
             )}
+            {
+              // fallow-ignore-end code-duplication
+            }
           </>
         )}
       </Pressable>
@@ -220,6 +228,26 @@ export function MessageRow({
   return checked === undefined ? (
     row
   ) : (
+    <SelectingRow
+      checked={checked}
+      onSelect={onSelect}>
+      {row}
+    </SelectingRow>
+  );
+}
+
+// A row while the list is selecting, after its selection circle.
+function SelectingRow({
+  checked,
+  onSelect,
+  children,
+}: {
+  readonly checked: boolean;
+  readonly onSelect: (extend: boolean) => void;
+  readonly children: ReactNode;
+}) {
+  const colors = usePalette();
+  return (
     <View style={styles.selecting}>
       {/* The circle belongs to the row, which VoiceOver reads as checked. */}
       <Pressable
@@ -234,7 +262,7 @@ export function MessageRow({
           color={checked ? colors.accentFill : colors.textSecondary}
         />
       </Pressable>
-      <View style={styles.selectingRow}>{row}</View>
+      <View style={styles.selectingRow}>{children}</View>
     </View>
   );
 }

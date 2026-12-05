@@ -23,6 +23,7 @@ import { Glass, GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
 import { styles as inboxStyles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import { ReaderToolbar } from './message-detail.tsx';
+import { ActionButton, useFocusRing } from './organize.tsx';
 import { usePinMessages } from './pins.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -94,24 +95,20 @@ function SelectButton({
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
-  const [focused, setFocused] = useState(false);
+  const ring = useFocusRing();
   return (
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
       focusable
-      onBlur={() => {
-        setFocused(false);
-      }}
-      onFocus={() => {
-        setFocused(true);
-      }}
+      onBlur={ring.handleBlur}
+      onFocus={ring.handleFocus}
       onPress={onPress}
       style={[
         styles.selectButton,
         {
           backgroundColor: done ? colors.accentFill : 'transparent',
-          borderColor: focused ? colors.accentInk : 'transparent',
+          borderColor: ring.border,
         },
       ]}>
       {done ? null : (
@@ -214,49 +211,6 @@ export function SelectionOrReader({
   return use(SelectionPaneContext) ?? children;
 }
 
-// A selection's change of the pane: its symbol and its label.
-function PaneAction({
-  icon,
-  label,
-  onPress,
-}: {
-  readonly icon: string;
-  readonly label: string;
-  readonly onPress: () => void;
-}) {
-  const colors = usePalette();
-  const [focused, setFocused] = useState(false);
-  return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="button"
-      focusable
-      onBlur={() => {
-        setFocused(false);
-      }}
-      onFocus={() => {
-        setFocused(true);
-      }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.action,
-        {
-          backgroundColor: pressed
-            ? colors.accentSelectionSubtle
-            : colors.fillQuiet,
-          borderColor: focused ? colors.accentInk : 'transparent',
-        },
-      ]}>
-      <SFSymbol
-        name={icon}
-        size={13}
-        color={colors.textPrimary}
-      />
-      <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 // The selected messages, as the Bulk Selection frame draws them: how many, their senders, Mark as
 // Read or Mark as Unread and Pin or Unpin, and the toolbar's Archive and Delete when every
 // selected message takes them.
@@ -322,7 +276,8 @@ function SelectedMessages({
         </Text>
         <View style={styles.actions}>
           {reading === undefined ? null : (
-            <PaneAction
+            <ActionButton
+              style={styles.action}
               icon={reading === 'read' ? 'envelope.open' : 'envelope.badge'}
               label={t(`contextMenu.${reading}`)}
               onPress={() => {
@@ -330,7 +285,8 @@ function SelectedMessages({
               }}
             />
           )}
-          <PaneAction
+          <ActionButton
+            style={styles.action}
             icon={pinned ? 'pin.slash' : 'pin'}
             label={t(pinned ? 'contextMenu.unpin' : 'contextMenu.pin')}
             onPress={onPin}
@@ -412,9 +368,50 @@ const listingOf = (mailbox: string, message: string, server: boolean) =>
   `${keyOf(mailbox, message)}${server ? '\nserver' : ''}`;
 const noConnections: ReadonlySet<string> = new Set();
 
+// A selection's latest change, whose one toast stands in for the connections it asked until every
+// part settles, and while every part stands.
+function useSelectionMade(mailboxes: readonly string[]) {
+  const [made, setMade] =
+    useState<
+      Readonly<{ made: SelectionMade; connections: ReadonlySet<string> }>
+    >();
+  const [settled, setSettled] = useState<SelectionMade>();
+  useEffect(() => {
+    if (made === undefined) {
+      return;
+    }
+    // A newer change replaces this one, so it no longer settles.
+    let current = true;
+    const settle = async () => {
+      await made.made.settled;
+      if (current) {
+        setSettled(made.made);
+      }
+    };
+    void settle();
+    return () => {
+      current = false;
+    };
+  }, [made]);
+  // A connection that leaves the window's Mail Profile takes the change's toast and Undo with it.
+  if (
+    made !== undefined &&
+    ![...made.connections].every((id) => mailboxes.includes(id))
+  ) {
+    setMade(undefined);
+  }
+  const standing =
+    made !== undefined &&
+    (settled !== made.made || selectionOutcome(made.made) !== undefined);
+  return {
+    made: made?.made,
+    reported: standing ? made.connections : noConnections,
+    setMade,
+  };
+}
+
 // Selecting the Inbox's listed messages (#3527), in list order, within `scope`: the pane shown in the
-// reader's place, the subtitle's count, and the change made last, whose one toast stands in for the
-// connections it asked until every part settles, and while every part stands.
+// reader's place, the subtitle's count, and the change made last.
 export function useInboxSelection({
   listed,
   mailboxes,
@@ -453,35 +450,7 @@ export function useInboxSelection({
     })),
     scope,
   );
-  const [made, setMade] =
-    useState<
-      Readonly<{ made: SelectionMade; connections: ReadonlySet<string> }>
-    >();
-  const [settled, setSettled] = useState<SelectionMade>();
-  useEffect(() => {
-    if (made === undefined) {
-      return;
-    }
-    // A newer change replaces this one, so it no longer settles.
-    let current = true;
-    const settle = async () => {
-      await made.made.settled;
-      if (current) {
-        setSettled(made.made);
-      }
-    };
-    void settle();
-    return () => {
-      current = false;
-    };
-  }, [made]);
-  // A connection that leaves the window's Mail Profile takes the change's toast and Undo with it.
-  if (
-    made !== undefined &&
-    ![...made.connections].every((id) => mailboxes.includes(id))
-  ) {
-    setMade(undefined);
-  }
+  const { made, reported, setMade } = useSelectionMade(mailboxes);
   const pinMessages = usePinMessages(pinAnchor);
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
@@ -534,24 +503,18 @@ export function useInboxSelection({
   // While selecting, the subtitle counts the selection and offers Select All until all are.
   const more = selection.selecting && chosen.length < total;
   const counted = { selected: chosen.length, total };
-  let status: string | undefined = undefined;
-  if (selection.selecting) {
-    status = more
-      ? t('selection.status', { context: 'more', ...counted })
-      : t('selection.status', counted);
-  }
-  const standing =
-    made !== undefined &&
-    (settled !== made.made || selectionOutcome(made.made) !== undefined);
+  const status = more
+    ? t('selection.status', { context: 'more', ...counted })
+    : t('selection.status', counted);
   return {
     selecting: selection.selecting,
     chosen: selection.chosen,
     listed: total,
     // The list's subtitle, which counts the selection while selecting.
-    subtitle: (shown: string) => status ?? shown,
+    subtitle: (shown: string) => (selection.selecting ? status : shown),
     more,
-    made: made?.made,
-    reported: standing ? made.connections : noConnections,
+    made,
+    reported,
     // Whether a row shows a checked circle, while selecting.
     checked: (mailbox: string, message: string) =>
       selection.selecting ? checked.has(keyOf(mailbox, message)) : undefined,

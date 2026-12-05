@@ -1442,7 +1442,9 @@ export function Inbox({
     signIn,
   });
   const { emptyScope } = listHeading;
-  const { title, subtitle } = outboxView ?? listHeading;
+  const { title, subtitle: heading } = outboxView ?? listHeading;
+  // While selecting, the subtitle counts the selection.
+  const subtitle = selection.subtitle(heading);
   // A listed message's actions at its provider; one that takes the open message away closes it.
   const rowActions = (
     mailbox: InboxMailbox,
@@ -1512,7 +1514,6 @@ export function Inbox({
     }
     return [pin];
   };
-  const shownSubtitle = selection.subtitle(subtitle);
   return (
     <View style={styles.panes}>
       <View
@@ -1557,7 +1558,7 @@ export function Inbox({
             accessibilityRole="header"
             accessibilityLabel={t('inbox.heading', {
               title,
-              subtitle: shownSubtitle,
+              subtitle,
             })}
             style={styles.heading}>
             <Text
@@ -1571,7 +1572,7 @@ export function Inbox({
                 accessibilityLiveRegion="polite"
                 numberOfLines={1}
                 style={[styles.subtitleText, { color: colors.textSecondary }]}>
-                {shownSubtitle}
+                {subtitle}
               </Text>
               <SelectAllLink
                 shown={selection.more}

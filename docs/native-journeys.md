@@ -997,10 +997,11 @@ Select All leaves the subtitle, and Done ends selecting. Selecting the same thre
 again and choosing the toolbar's Archive asks both mailboxes for their parts:
 Archived 3 Messages shows, the rows leave the list, and Command-Z returns all
 three. The captures "Bulk Selection", with three selected, and "Bulk Undo" are
-named with the appearance. Jest covers the toast's Undo button, the count and
-Undo another window shows, and a mailbox leaving the Profile withdrawing that
-Undo. Mark as Read, Pin and a change a connection cannot take are not covered by
-a journey.
+named with the appearance. The Mac window suite covers the toast's Undo button,
+the count and Undo another window shows, a mailbox leaving the Profile
+withdrawing that Undo, and Pin and Unpin keeping selected the Threads storage
+refuses. The mail-core bulk selection suite covers Mark as Read and a change a
+connection cannot make. No journey covers them.
 
 ## Mac All Inboxes and Search shortcuts journey
 

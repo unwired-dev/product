@@ -9,6 +9,7 @@ import type {
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { PersistentInbox } from '@private-email/mail-core/persistent-inbox';
 import type { ReactNode, Ref, RefObject } from 'react';
+import type { ViewStyle } from 'react-native';
 
 import { selectionOutcome } from '@private-email/mail-core/bulk-selection';
 import {
@@ -64,7 +65,13 @@ import {
   useWindowIdentifier,
 } from './command-palette.tsx';
 import { PopUp } from './composer-controls.tsx';
-import { GlassGroup, Notice, Toast, ToolbarButton } from './design.tsx';
+import {
+  GlassGroup,
+  Notice,
+  SFSymbol,
+  Toast,
+  ToolbarButton,
+} from './design.tsx';
 import { useLocalization } from './localization.ts';
 import {
   useInbox,
@@ -108,37 +115,60 @@ const styles = StyleSheet.create({
   status: { paddingHorizontal: spacing.xl, paddingBottom: spacing.s },
 });
 
-// A keyboard-focusable control that shows where focus is.
-function ActionButton({
+// A control's focus ring: its border while it has keyboard focus.
+export function useFocusRing() {
+  const colors = usePalette();
+  const [focused, setFocused] = useState(false);
+  return {
+    border: focused ? colors.accentInk : 'transparent',
+    handleFocus: () => {
+      setFocused(true);
+    },
+    handleBlur: () => {
+      setFocused(false);
+    },
+  };
+}
+
+// A keyboard-focusable control that shows where focus is, with its symbol when it has one.
+export function ActionButton({
   label,
+  icon,
+  style,
   onPress,
 }: {
   readonly label: string;
+  readonly icon?: string;
+  readonly style?: ViewStyle;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
-  const [focused, setFocused] = useState(false);
+  const ring = useFocusRing();
   return (
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
       focusable
-      onBlur={() => {
-        setFocused(false);
-      }}
-      onFocus={() => {
-        setFocused(true);
-      }}
+      onBlur={ring.handleBlur}
+      onFocus={ring.handleFocus}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        style,
         {
           backgroundColor: pressed
             ? colors.accentSelectionSubtle
             : colors.fillQuiet,
-          borderColor: focused ? colors.accentInk : 'transparent',
+          borderColor: ring.border,
         },
       ]}>
+      {icon === undefined ? null : (
+        <SFSymbol
+          name={icon}
+          size={13}
+          color={colors.textPrimary}
+        />
+      )}
       <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
     </Pressable>
   );
