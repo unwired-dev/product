@@ -6126,9 +6126,10 @@ final class InboxTests: XCTestCase {
   }
 
   // #2885: the expanded iPad composer keeps its body and fields laid out while the software
-  // keyboard comes and goes: its Hide Keyboard key hides it, a tap in the body raises it, pinches
-  // move it, and the Link Editor's popover takes focus and gives it back to the body. Before the
-  // keyboard-controller patch, the composer's padding grew without bound by the third round.
+  // keyboard comes and goes: its Hide Keyboard key hides it and a tap in the body or the Link
+  // Editor's Link field raises it, pinches land on it, and the Link Editor's popover takes focus and
+  // gives it back to the body. Before the keyboard-controller patch, the composer's padding could
+  // grow without bound and take the body out of the layout.
   func testExpandedComposerKeyboard() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "Expand is iPad's")
     continueAfterFailure = false
@@ -6166,13 +6167,19 @@ final class InboxTests: XCTestCase {
     focus(body) { keyboard.exists }
     laidOut("Body with the software keyboard")
     // XCUITest finds no key in the iPad keyboard, so its Hide Keyboard key, at the bottom right, is
-    // tapped where it lies.
-    let hideKey = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.89))
-    for round in 1...3 {
-      hideKey.tap()
-      laidOut("Round \(round): the keyboard hidden")
-      focus(body) { keyboard.exists }
-      laidOut("Round \(round): the body tapped")
+    // tapped where it lies; the keyboard leaves, and a tap in `field` raises it again.
+    let toggleKeyboard = { (field: XCUIElement, step: String) in
+      keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.89)).tap()
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10), "\(step): the keyboard stayed")
+      laidOut("\(step): the keyboard hidden")
+      field.tap()
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "\(step): no keyboard came back")
+      laidOut("\(step): the keyboard raised")
+    }
+    // Before the keyboard-controller patch the collapse came in some runs only, never in the first
+    // round; five rounds give it room.
+    for round in 1...5 {
+      toggleKeyboard(body, "Round \(round), body")
       keyboard.pinch(withScale: 0.5, velocity: -1)
       laidOut("Round \(round): a pinch on the keyboard")
       press("w", in: app)
@@ -6183,6 +6190,8 @@ final class InboxTests: XCTestCase {
       let destination = app.textFields["Link"]
       waitForFocus(destination)
       press("example", in: app)
+      toggleKeyboard(destination, "Round \(round), Link Editor")
+      XCTAssertTrue(destination.exists, "Round \(round): the Link Editor closed")
       keyboard.pinch(withScale: 2, velocity: 1)
       laidOut("Round \(round): a pinch on the keyboard in the Link Editor")
       dismissLinkEditor(app, field: destination, pad: true)
