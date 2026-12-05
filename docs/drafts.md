@@ -173,11 +173,12 @@ transport and known native exit gaps.
   field is left, it says instead that the text is not a complete address, and a
   Draft with no recipient says **Add a recipient to send.** under To; Send stays
   unavailable until then, and VoiceOver reads the reason with Send ([#2350](https://github.com/unwired-dev/product/issues/2350),
-  [#2396](https://github.com/unwired-dev/product/issues/2396)). A docked iPad reply says it on one line above its From and Send
+  [#2396](https://github.com/unwired-dev/product/issues/2396)). A docked iPad reply says it on one line above its Send
   instead. On iPhone and iPad, a sending mailbox that needs sign-in again shows
   the Authorization Needed banner under From with **Sign In…** (at the
-  accessibility text sizes it scrolls with the Draft, except under a docked
-  reply's From and Send), and the other
+  accessibility text sizes it scrolls with the Draft, and a docked reply's From
+  leaves Send for a row of its own beneath the header, as the iPad card's does
+  ([#2882](https://github.com/unwired-dev/product/issues/2882))), and the other
   reasons the Outbox finds before Send show among the composer's notices. An address
   already in To, Cc or Bcc is not added again and shows **Already added**. Once Cc
   or Bcc is shown or holds a recipient or text, both stay shown for that Draft.

@@ -3357,7 +3357,8 @@ const presentationOf = (regular: boolean, draft: Draft): Presentation => {
 // text sizes the iPad card's From takes its own row too, so Expand and Send stay in view. The
 // Authorization Needed banner stays in view under From; at those sizes it would crowd out the
 // Draft, so it scrolls with it among the notices (`signInNotice`). A docked reply's
-// ReplyFooter places From and the banner.
+// ReplyFooter places From and the banner, except at those sizes, where its From takes the card's
+// row: beside Send it would break the address a letter or two to a line and fill the reply.
 const placeSender = ({
   sender,
   draft,
@@ -3371,7 +3372,7 @@ const placeSender = ({
   readonly large: boolean;
   readonly rowStyle: StyleProp<ViewStyle>;
 }) => {
-  if (presentation === 'docked') {
+  if (presentation === 'docked' && !large) {
     return { header: sender, row: null, signInNotice: false };
   }
   const compact = presentation === 'compact';
@@ -3493,11 +3494,14 @@ function HeaderControls({
 function ReplyFooter({
   draft,
   sender,
+  signIn,
   send,
   reason,
 }: {
   readonly draft: Draft;
   readonly sender: ReactNode;
+  // Whether the Authorization Needed banner shows here rather than among the notices.
+  readonly signIn: boolean;
   readonly send: ReactNode;
   // Why Send waits for a recipient, on one line above it as the iPad frame draws it.
   readonly reason: string | undefined;
@@ -3515,10 +3519,12 @@ function ReplyFooter({
         <View style={styles.grow} />
         {send}
       </View>
-      <SignInBanner
-        draft={draft}
-        style={styles.dockedSignIn}
-      />
+      {signIn ? (
+        <SignInBanner
+          draft={draft}
+          style={styles.dockedSignIn}
+        />
+      ) : null}
     </>
   );
 }
@@ -6885,7 +6891,8 @@ function Editor({
         {docked ? (
           <ReplyFooter
             draft={draft}
-            sender={sender}
+            sender={senderPlace.header}
+            signIn={!senderPlace.signInNotice}
             send={sendControl(true)}
             reason={blocked.line}
           />

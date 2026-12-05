@@ -1673,12 +1673,16 @@ launch each button and switch, on iPhone and in iPad's detail, scrolls into
 reach. Relaunched at
 that size ([#2230](https://github.com/unwired-dev/product/issues/2230)),
 the reopened Draft's composer passes the clipped-text audit, expanded on iPad,
-whose docked reply shows its fields at that size only once expanded
-([#2882](https://github.com/unwired-dev/product/issues/2882)), and its fields scroll into reach with **Show Cc and Bcc**, where the Dynamic Type
+and its fields scroll into reach with **Show Cc and Bcc**, where the Dynamic Type
 audit runs too. It permits the body, a React Native multiline input like the
 signature field, to fail Dynamic Type once it holds text, plain or formatted,
 although a text size change made in Settings reaches it
-([#2231](https://github.com/unwired-dev/product/issues/2231)).
+([#2231](https://github.com/unwired-dev/product/issues/2231)). Before iPad
+expands it, the docked reply shows From on a row of its own, wider than it is
+tall and within the screen, with the body in reach and Subject and To each
+scrolling into reach
+([#2882](https://github.com/unwired-dev/product/issues/2882)); the journey
+keeps a screenshot of it.
 
 These steps still use touch on iPhone and iPad:
 

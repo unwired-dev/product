@@ -1638,25 +1638,56 @@ describe('composing Drafts', () => {
     },
   );
 
-  it('asks for sign-in under a docked iPad reply’s From and Send', async () => {
-    expect.hasAssertions();
-    const { outbox, authorizeMailbox } = await openStored({
-      reply: true,
-      state: 'authorization',
-      to: [{ address: 'sam@example.invalid' }],
-    });
-    try {
-      const reason =
-        'Gmail needs you to sign in again before this address can send.';
-      expect(screen.getAllByText(reason)).toHaveLength(1);
-      expect(isScrollable(screen.getByText(reason))).not.toBe(true);
-      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-      await press('Sign In…');
-      expect(authorizeMailbox).toHaveBeenCalledWith(alex);
-    } finally {
-      outbox.dispose();
-    }
-  });
+  const from = 'alex@example.invalid, cannot send';
+
+  it.each([
+    {
+      place: 'beside Send at the default text size',
+      fontScale: 1,
+      large: false,
+      order: ['Message body', from, 'Send'],
+    },
+    {
+      place: 'above the fields at an accessibility text size',
+      fontScale: 2,
+      large: true,
+      order: [from, 'Message body', 'Send'],
+    },
+  ])(
+    'asks for sign-in with a docked iPad reply’s From $place',
+    async ({ fontScale, large, order }) => {
+      expect.hasAssertions();
+      const window = Dimensions.get('window');
+      Dimensions.set({ window: { ...window, fontScale } });
+      try {
+        const { outbox, authorizeMailbox } = await openStored({
+          reply: true,
+          state: 'authorization',
+          to: [{ address: 'sam@example.invalid' }],
+        });
+        try {
+          // Queries list matches in the order they render.
+          expect(
+            screen
+              .getAllByLabelText(/^(?:.*, cannot send|Message body|Send)$/u)
+              .map(({ props }) => String(props.accessibilityLabel)),
+          ).toStrictEqual(order);
+          // The banner stays under From and Send, and at that size scrolls among the notices.
+          const reason =
+            'Gmail needs you to sign in again before this address can send.';
+          expect(screen.getAllByText(reason)).toHaveLength(1);
+          expect(isScrollable(screen.getByText(reason))).toBe(large);
+          expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+          await press('Sign In…');
+          expect(authorizeMailbox).toHaveBeenCalledWith(alex);
+        } finally {
+          outbox.dispose();
+        }
+      } finally {
+        Dimensions.set({ window });
+      }
+    },
+  );
 
   it.each([
     ['stays under From at the default text size', 1, false],
