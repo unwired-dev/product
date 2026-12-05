@@ -50,6 +50,8 @@ export type SelectionPane = Readonly<{
   senders: readonly string[];
   // Mark as Read or Unread, then Archive and Delete.
   items: readonly Item[];
+  // Pin, or Unpin when every selected message's Thread is pinned.
+  pin: Item;
   onItem: (id: string) => void;
 }>;
 
@@ -136,12 +138,17 @@ export function SelectionPaneHost({
 }
 
 // The Bulk Selection frames' reading pane: the stack, how many messages and from whom, Mark as Read
-// and the hint, with Archive and Delete in the reader's toolbar.
-function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
+// and Pin, and the hint, with Archive and Delete in the reader's toolbar.
+function SelectionPaneView({
+  count,
+  senders,
+  items,
+  pin,
+  onItem,
+}: SelectionPane) {
   const colors = usePalette();
   const { t } = useLocalization();
   const [mark, ...organize] = items;
-  const markInk = mark?.enabled ? colors.textPrimary : colors.textDisabled;
   return (
     <SafeAreaView
       edges={{ top: true }}
@@ -168,54 +175,31 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
               {senders.join(', ')}
             </Text>
           )}
-          {mark === undefined ? null : (
-            <Host
-              matchContents={{ vertical: true }}
-              alignment="center"
-              style={styles.action}>
-              <SwiftUIButton
-                modifiers={[
-                  accessibilityLabel(mark.label),
-                  accessibilityIdentifier(`selection-${mark.id}`),
-                  buttonStyle('plain'),
-                  disabled(!mark.enabled),
-                ]}
-                onPress={() => {
-                  onItem(mark.id);
-                }}>
-                {/* At least the frames' 130 × 32pt fill, growing with a longer label or a larger text size, inside a 44pt touch target. */}
-                <HStack
-                  spacing={8 * s}
-                  modifiers={[
-                    padding({ horizontal: 14 * s }),
-                    frame({ minWidth: 130 * s, minHeight: markHeight }),
-                    background(
-                      mark.enabled ? colors.fillQuiet : colors.fillDisabled,
-                      markShape,
-                    ),
-                    frame({ minHeight: 44 }),
-                    contentShape(shapes.rectangle()),
-                  ]}>
-                  <Image
+          <Host
+            matchContents={{ vertical: true }}
+            alignment="center"
+            style={styles.action}>
+            <HStack spacing={8 * s}>
+              {mark === undefined ? null : (
+                <PaneButton
+                  item={{
+                    ...mark,
                     // The frames' Mark as Read shows an open envelope.
-                    systemName={
-                      mark.id === 'read' ? 'envelope.open' : 'envelope.badge'
-                    }
-                    size={10}
-                    color={markInk}
-                  />
-                  <SwiftUIText
-                    modifiers={[
-                      font({ textStyle: 'subheadline' }),
-                      foregroundStyle(markInk),
-                    ]}>
-                    {mark.label}
-                  </SwiftUIText>
-                </HStack>
-              </SwiftUIButton>
-            </Host>
-          )}
-          {/* Mark as Read's touch target reaches under the hint, which takes no touches. */}
+                    symbol:
+                      mark.id === 'read' ? 'envelope.open' : 'envelope.badge',
+                  }}
+                  symbolSize={10}
+                  onItem={onItem}
+                />
+              )}
+              <PaneButton
+                item={pin}
+                symbolSize={8}
+                onItem={onItem}
+              />
+            </HStack>
+          </Host>
+          {/* The buttons' touch targets reach under the hint, which takes no touches. */}
           <Text
             pointerEvents="none"
             style={[styles.hint, { color: colors.textSecondary }]}>
@@ -265,5 +249,58 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
         </View>
       </View>
     </SafeAreaView>
+  );
+}
+
+// One of the pane's buttons: at least the frames' 130 × 32pt fill, growing with a longer label or a
+// larger text size, inside a 44pt touch target.
+function PaneButton({
+  item,
+  symbolSize,
+  onItem,
+}: {
+  readonly item: Item;
+  readonly symbolSize: number;
+  readonly onItem: (id: string) => void;
+}) {
+  const colors = usePalette();
+  const ink = item.enabled ? colors.textPrimary : colors.textDisabled;
+  return (
+    <SwiftUIButton
+      modifiers={[
+        accessibilityLabel(item.label),
+        accessibilityIdentifier(`selection-${item.id}`),
+        buttonStyle('plain'),
+        disabled(!item.enabled),
+      ]}
+      onPress={() => {
+        onItem(item.id);
+      }}>
+      <HStack
+        spacing={8 * s}
+        modifiers={[
+          padding({ horizontal: 14 * s }),
+          frame({ minWidth: 130 * s, minHeight: markHeight }),
+          background(
+            item.enabled ? colors.fillQuiet : colors.fillDisabled,
+            markShape,
+          ),
+          frame({ minHeight: 44 }),
+          contentShape(shapes.rectangle()),
+        ]}>
+        <Image
+          systemName={item.symbol}
+          size={symbolSize}
+          color={ink}
+        />
+        <SwiftUIText
+          modifiers={[
+            font({ textStyle: 'subheadline' }),
+            foregroundStyle(ink),
+          ]}>
+          {item.label}
+        </SwiftUIText>
+      </HStack>
+    </SwiftUIButton>
   );
 }

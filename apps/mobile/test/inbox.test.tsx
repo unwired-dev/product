@@ -4865,9 +4865,38 @@ describe('pinning', () => {
   const row = 'Oliver Park. Saturday, by the river?. Attachment';
   const replyRow = 'Oliver Park. Re: Saturday, by the river?. Attachment';
 
-  // A Thread of two Gmail messages, its first open in the reader, with Pin storage on this device
-  // that refuses the next write while `storage.refusing`. `another` writes that storage without
-  // telling the reader's Pins, as storage that was locked for the reader's read.
+  // Pin storage on this device that refuses the next write while `storage.refusing`. `another`
+  // writes that storage without telling the app's Pins, as storage that was locked for its read.
+  function devicePins() {
+    const saved = { revision: 0, document: null as string | null };
+    const storage = { refusing: false };
+    const opened: { pins?: Pins; another?: () => Pins } = {};
+    const pinsFor = (registration: Registration) => {
+      const native: NativePins = {
+        openPins: () =>
+          Promise.resolve({
+            owner: ownerOf(registration.getSnapshot().snapshot),
+            ...saved,
+          }),
+        commitPins: (owner, revision, document) => {
+          if (storage.refusing) {
+            storage.refusing = false;
+            return Promise.reject(
+              Object.assign(new Error('conflict'), { code: 'conflict' }),
+            );
+          }
+          Object.assign(saved, { revision: revision + 1, document });
+          return Promise.resolve({ owner, revision: saved.revision });
+        },
+      };
+      opened.pins = createPins(native, registration);
+      opened.another = () => createPins(native, registration);
+      return opened.pins;
+    };
+    return { storage, pinsFor, opened };
+  }
+
+  // A Thread of two Gmail messages, its first open in the reader, with `devicePins` storage.
   async function openThread() {
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
     const first = gmail.deliver({
@@ -4882,40 +4911,13 @@ describe('pinning', () => {
       unread: false,
       thread: first,
     });
-    const saved = { revision: 0, document: null as string | null };
-    const storage = { refusing: false };
-    let pins: Pins | undefined = undefined;
-    let another: (() => Pins) | undefined = undefined;
-    await renderConnected(gmail.native, 'gmail', {
-      pinsFor: (registration) => {
-        const native: NativePins = {
-          openPins: () =>
-            Promise.resolve({
-              owner: ownerOf(registration.getSnapshot().snapshot),
-              ...saved,
-            }),
-          commitPins: (owner, revision, document) => {
-            if (storage.refusing) {
-              storage.refusing = false;
-              return Promise.reject(
-                Object.assign(new Error('conflict'), { code: 'conflict' }),
-              );
-            }
-            Object.assign(saved, { revision: revision + 1, document });
-            return Promise.resolve({ owner, revision: saved.revision });
-          },
-        };
-        pins = createPins(native, registration);
-        another = () => createPins(native, registration);
-        return pins;
-      },
-    });
+    const { storage, pinsFor, opened } = devicePins();
+    await renderConnected(gmail.native, 'gmail', { pinsFor });
+    const { pins, another } = opened;
     ok(pins !== undefined && another !== undefined);
-    const stored: Pins = pins;
-    const elsewhere: () => Pins = another;
     await fireEvent.press(await screen.findByRole('button', { name: row }));
     await screen.findByRole('button', { name: 'Folders' });
-    return { gmail, first, reply, pins: stored, another: elsewhere, storage };
+    return { gmail, first, reply, pins, another, storage };
   }
 
   it('says when Pin storage refuses a Pin, and changes nothing', async () => {
@@ -5016,5 +5018,92 @@ describe('pinning', () => {
     await expect(
       screen.findByRole('button', { name: `${row}. Pinned` }),
     ).resolves.toBeVisible();
+  });
+
+  it('pins and unpins the messages selected beside iPad’s reader, keeping those storage refused selected', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    const failed = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      gmail.deliver({ subject: 'Lunch on Friday' });
+      gmail.deliver({ subject: 'Tickets for Lisbon' });
+      const { storage, pinsFor, opened } = devicePins();
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+        pinsFor,
+      });
+      const subjects = [/Lunch on Friday/u, /Tickets for Lisbon/u];
+      const rowsPinned = () =>
+        subjects.filter((subject) =>
+          screen
+            .getByRole('button', { name: subject })
+            .props.accessibilityLabel.endsWith('. Pinned'),
+        ).length;
+      await screen.findByRole('button', { name: subjects[0] });
+      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+      const pane = () => within(screen.getByTestId('selection-pane'));
+      // Pin follows Mark as Read, and waits for a selected message.
+      expect(
+        pane()
+          .getAllByRole('button')
+          .map(({ props }) => props.accessibilityLabel),
+      ).toStrictEqual(['Mark as Read', 'Pin', 'Archive', 'Delete']);
+      expect(pane().getByRole('button', { name: 'Pin' })).toBeDisabled();
+      for (const subject of subjects) {
+        await fireEvent.press(screen.getByRole('button', { name: subject }));
+      }
+
+      // Storage refuses one Thread: its message stays selected and one alert counts it.
+      storage.refusing = true;
+      await act(async () => {
+        await fireEvent.press(pane().getByRole('button', { name: 'Pin' }));
+      });
+      await waitFor(() => {
+        expect(failed).toHaveBeenCalledWith(
+          '1 Thread couldn’t be pinned',
+          'That change wasn’t saved on this device; the other Threads changed. Try again.',
+          [{ text: 'OK' }],
+        );
+      });
+      await waitFor(() => {
+        expect(rowsPinned()).toBe(1);
+      });
+      expect(screen.getByText('1 of 2 selected')).toBeVisible();
+      expect(pane().getByRole('button', { name: 'Pin' })).toBeEnabled();
+
+      // Pin again pins the rest and ends selecting.
+      await act(async () => {
+        await fireEvent.press(pane().getByRole('button', { name: 'Pin' }));
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId('selection-pane')).toBeNull();
+      });
+      await waitFor(() => {
+        expect(rowsPinned()).toBe(2);
+      });
+      ok(opened.pins !== undefined);
+      await expect(opened.pins.pins([alex])).resolves.toHaveLength(2);
+
+      // Every selected Thread is pinned, so the pane offers Unpin, which unpins them all.
+      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Select All' }));
+      await act(async () => {
+        await fireEvent.press(pane().getByRole('button', { name: 'Unpin' }));
+      });
+      await waitFor(() => {
+        expect(rowsPinned()).toBe(0);
+      });
+      expect(screen.queryByTestId('selection-pane')).toBeNull();
+      await expect(opened.pins.pins([alex])).resolves.toStrictEqual([]);
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally {
+      failed.mockRestore();
+      platform.restore();
+    }
   });
 });

@@ -14,11 +14,17 @@ import {
 import { useEffect, useState } from 'react';
 
 import { useLocalization } from './localization.ts';
+import { usePinMessages } from './pins.tsx';
 import { usePalette } from './theme.ts';
 
 type Listed = Readonly<{
   mailbox: Readonly<{ id: string }>;
-  message: Readonly<{ id: string; unread: boolean; sender: string }>;
+  message: Readonly<{
+    id: string;
+    threadId?: string;
+    unread: boolean;
+    sender: string;
+  }>;
 }>;
 
 const keyOf = ({ mailbox, message }: Listed) => `${mailbox.id}\n${message.id}`;
@@ -29,8 +35,14 @@ const noSections: readonly MenuSection[] = [];
 // list order. Another view, mailbox or search, named by `scope`, ends selecting, and a message that
 // leaves the list is no longer selected.
 function useListSelection(keys: readonly string[], scope: string) {
-  const [state, setState] =
-    useState<Readonly<{ scope: string; chosen: ReadonlySet<string> }>>();
+  const [state, setState] = useState<
+    Readonly<{
+      scope: string;
+      chosen: ReadonlySet<string>;
+      // The latest Pin or Unpin of the selection, which alone may narrow it once storage answers.
+      request?: object;
+    }>
+  >();
   if (state !== undefined && state.scope !== scope) {
     setState(undefined);
   }
@@ -38,7 +50,7 @@ function useListSelection(keys: readonly string[], scope: string) {
   const chosen = selecting ? keys.filter((key) => state.chosen.has(key)) : [];
   // A row that leaves the list, as a filter hides it, does not come back selected.
   if (selecting && chosen.length < state.chosen.size) {
-    setState({ scope, chosen: new Set(chosen) });
+    setState({ ...state, chosen: new Set(chosen) });
   }
   return {
     selecting,
@@ -62,6 +74,25 @@ function useListSelection(keys: readonly string[], scope: string) {
           next.add(key);
         }
         return { scope, chosen: next };
+      });
+    },
+    // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
+    request: () => {
+      const request = {};
+      setState((current) => current && { ...current, request });
+      return request;
+    },
+    // Keeps those of `kept` still selected, or ends selecting when none is, while `request` is the
+    // latest Pin or Unpin and the person has not changed the selection since.
+    narrow: (request: object, kept: readonly string[]) => {
+      setState((current) => {
+        if (current?.request !== request) {
+          return current;
+        }
+        const left = kept.filter((key) => current.chosen.has(key));
+        return left.length === 0
+          ? undefined
+          : { ...current, chosen: new Set(left) };
       });
     },
   };
@@ -201,6 +232,7 @@ export function useInboxSelection<Item extends Listed>({
   opened,
   onClose,
   rowOf,
+  pinned,
 }: {
   readonly listed: readonly Item[];
   readonly scope: string;
@@ -214,12 +246,15 @@ export function useInboxSelection<Item extends Listed>({
   // Closes the reader, as Select does beside it.
   readonly onClose: (() => void) | undefined;
   readonly rowOf: (item: Item) => SelectedRow | undefined;
+  // Whether a message's Thread is pinned in its connection.
+  readonly pinned: (connection: string, message: Item['message']) => boolean;
 }) {
   const { t } = useLocalization();
   const colors = usePalette();
   const byKey = new Map(listed.map((item) => [keyOf(item), item]));
   const selection = useListSelection([...byKey.keys()], scope);
   const { made, setMade, reported } = useMade();
+  const pinMessages = usePinMessages();
   useEndOnOpen(opened, selection);
   // A window that narrows past the list beside the reader loses Done and the pane: selecting ends.
   if (selection.selecting && !toolbar && !beside) {
@@ -248,6 +283,30 @@ export function useInboxSelection<Item extends Listed>({
       selection.end();
     }
   };
+  const allPinned =
+    chosen.length > 0 &&
+    chosen.every(({ mailbox, message }) => pinned(mailbox.id, message));
+  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
+  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
+  // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
+  // offer Pin.
+  const pin = async () => {
+    const request = selection.request();
+    const refused = await pinMessages(
+      chosen
+        .filter(
+          ({ mailbox, message }) => allPinned || !pinned(mailbox.id, message),
+        )
+        .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
+      allPinned,
+    );
+    selection.narrow(
+      request,
+      refused.map(({ connection, message }) =>
+        keyOf({ mailbox: { id: connection }, message }),
+      ),
+    );
+  };
   // Mark keeps the Select Messages frames' envelope with its dot, whichever way it marks.
   const changes = [markOf(chosen), 'archive', 'trash'] as const;
   const symbols = {
@@ -272,6 +331,8 @@ export function useInboxSelection<Item extends Listed>({
     const asked = changes.find((each) => each === id);
     if (asked !== undefined) {
       change(asked);
+    } else if (id === 'pin' || id === 'unpin') {
+      void pin();
     }
   };
   const items = changes.map((id) => ({
@@ -313,6 +374,12 @@ export function useInboxSelection<Item extends Listed>({
         count: chosen.length,
         senders: [...new Set(chosen.map(({ message }) => message.sender))],
         items,
+        pin: {
+          id: allPinned ? 'unpin' : 'pin',
+          symbol: allPinned ? ('pin.slash' as const) : ('pin' as const),
+          label: t(allPinned ? 'contextMenu.unpin' : 'contextMenu.pin'),
+          enabled: chosen.length > 0,
+        },
         onItem: run,
       },
     }),

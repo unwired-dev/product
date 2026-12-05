@@ -5681,6 +5681,27 @@ final class InboxTests: XCTestCase {
     app.buttons["Undo"].firstMatch.tap()
     XCTAssertTrue(rowan.waitForExistence(timeout: 15))
     XCTAssertTrue(ada.exists)
+    // #3565: the pane's Pin pins both Threads and ends selecting; with both pinned it offers Unpin.
+    let pinnedRowan = app.buttons["Unread. Rowan Hale. Garden plans for spring. Pinned"]
+    select.tap()
+    rowan.tap()
+    ada.tap()
+    let pin = app.buttons["selection-pin"]
+    XCTAssertTrue(pin.waitForExistence(timeout: 10))
+    XCTAssertTrue(pin.isEnabled)
+    pin.tap()
+    XCTAssertTrue(pinnedRowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(ada.label.hasSuffix(". Pinned"))
+    select.tap()
+    pinnedRowan.tap()
+    ada.tap()
+    let unpin = app.buttons["selection-unpin"]
+    XCTAssertTrue(unpin.waitForExistence(timeout: 10))
+    attachScreen("iPad Bulk Selection Unpin", of: screen, to: self)
+    unpin.tap()
+    XCTAssertTrue(rowan.waitForExistence(timeout: 15))
+    XCTAssertFalse(ada.label.hasSuffix(". Pinned"))
   }
 
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,

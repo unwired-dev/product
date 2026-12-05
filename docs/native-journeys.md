@@ -1340,8 +1340,11 @@ landscape it connects the synthetic Gmail mailbox and taps **Select** beside the
 **Done** and **Select All** take the list's heading, the reader's place shows the hint "Tap a row
 to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows selects them
 ("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
-**Undo** returns them. The captures "iPad Inbox with Select", "iPad Bulk Selection" and "iPad Bulk
-Undo" are named with the appearance.
+**Undo** returns them. Selecting both again, the pane's **Pin**
+([#3565](https://github.com/unwired-dev/product/issues/3565)) pins their Threads and ends selecting;
+selected again, both pinned, the pane offers **Unpin**, which unpins them. The captures "iPad Inbox
+with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
+the appearance.
 
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).

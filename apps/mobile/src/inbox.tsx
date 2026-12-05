@@ -1486,6 +1486,7 @@ export function Inbox({
     }),
     onClose,
     rowOf: selectedRowOf,
+    pinned,
   });
   useSelectionPane(selection.pane);
   const empty = (

@@ -640,9 +640,15 @@ selecting: **Done** takes its place, **Select All** (**Deselect All**) takes the
 trailing end, and the status line reads "2 of 12 selected". Each listed message shows its
 selection circle in a gutter before the row, and a tap selects or deselects it as on iPhone. The
 reader's place shows the selection: the count ("2 Messages Selected"), the selected senders,
-**Mark as Read** (or **Mark as Unread**) and the hint "Tap a row to add or remove it", with
-**Archive** and **Delete** in the reader's toolbar, each enabled only when the selection offers
-it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+**Mark as Read** (or **Mark as Unread**) and **Pin**, and the hint "Tap a row to add or remove
+it", with **Archive** and **Delete** in the reader's toolbar, each enabled only when the selection
+offers it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+**Pin** ([#3565](https://github.com/unwired-dev/product/issues/3565)), enabled while a message is
+selected, pins each selected message's Thread not yet pinned, once per Thread; it reads **Unpin**
+when every selected Thread is pinned, and then unpins them all. Pins are product state, so no
+provider is asked and no toast or Undo follows: once this device's storage keeps the change,
+selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
+and one alert explains the refusal, counting the Threads when others changed.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
