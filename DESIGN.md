@@ -828,8 +828,9 @@ app follows under the issue named:
   waits for #851, which brings snoozing to the Mac. The pane's hint leaves out
   “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
   pane, the toolbar holds only Archive and Delete, the changes every selected
-  message takes; the frame's Commands, Move, Reply and More groups act on one
-  message
+  message takes; the frame's Move, Reply and More groups act on one message.
+  The two buttons sit at the toolbar's trailing edge, where the reader toolbar
+  aligns its groups
   ([#3527](https://github.com/unwired-dev/product/issues/3527)).
 - **Compact iPad composer:** the frames draw the sheet a compact iPad window
   opens (#2645), not a window changing width under an open composer. The app

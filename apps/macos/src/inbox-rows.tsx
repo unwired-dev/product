@@ -208,10 +208,7 @@ export function MessageRow({
                 ]}
               />
             ) : null}
-            {
-              // fallow-ignore-end code-duplication
-            }
-            {selected || checked === true || beforeDivider ? null : (
+            {selected || beforeDivider ? null : (
               <View
                 testID="row-separator"
                 style={[
@@ -220,6 +217,9 @@ export function MessageRow({
                 ]}
               />
             )}
+            {
+              // fallow-ignore-end code-duplication
+            }
           </>
         )}
       </Pressable>

@@ -30,8 +30,13 @@ import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  // Centred in the whole reader, as the frame draws it, with the toolbar floating above.
   pane: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xxxl,
@@ -59,9 +64,8 @@ const styles = StyleSheet.create({
     minHeight: 28,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderWidth: 2,
     borderRadius: radius.control,
     borderCurve: 'continuous',
@@ -80,6 +84,14 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderRadius: radius.chip,
     borderCurve: 'continuous',
+  },
+  // The glass fills the whole 28pt capsule, under the focus ring's border.
+  selectGlass: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    bottom: -2,
+    left: -2,
   },
   selectLabel: { ...textStyles.body },
   doneLabel: { ...textStyles.bodyEmphasized },
@@ -115,7 +127,7 @@ function SelectButton({
       {done ? null : (
         <View
           collapsable={false}
-          style={StyleSheet.absoluteFill}>
+          style={styles.selectGlass}>
           <Glass cornerRadius={radius.chip} />
         </View>
       )}
@@ -241,27 +253,11 @@ function SelectedMessages({
   );
   return (
     <View style={styles.fill}>
-      {placing.length === 0 ? null : (
-        <ReaderToolbar>
-          <GlassGroup style={styles.group}>
-            {placing.map((change) => (
-              <ToolbarButton
-                key={change}
-                icon={change === 'archive' ? 'archivebox' : 'trash'}
-                label={t(`contextMenu.${change}`)}
-                onPress={() => {
-                  onChange(change);
-                }}
-              />
-            ))}
-          </GlassGroup>
-        </ReaderToolbar>
-      )}
       <View style={styles.pane}>
         <View style={[styles.tile, { backgroundColor: colors.fillQuiet }]}>
           <SFSymbol
             name="tray.2"
-            size={33}
+            size={25}
             color={colors.textSecondary}
           />
         </View>
@@ -297,6 +293,23 @@ function SelectedMessages({
           {t('selection.hint')}
         </Label>
       </View>
+      {/* After the pane, so the toolbar floats above it. */}
+      {placing.length === 0 ? null : (
+        <ReaderToolbar>
+          <GlassGroup style={styles.group}>
+            {placing.map((change) => (
+              <ToolbarButton
+                key={change}
+                icon={change === 'archive' ? 'archivebox' : 'trash'}
+                label={t(`contextMenu.${change}`)}
+                onPress={() => {
+                  onChange(change);
+                }}
+              />
+            ))}
+          </GlassGroup>
+        </ReaderToolbar>
+      )}
     </View>
   );
 }

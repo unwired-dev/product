@@ -165,7 +165,7 @@ export function ActionButton({
       {icon === undefined ? null : (
         <SFSymbol
           name={icon}
-          size={13}
+          size={11}
           color={colors.textPrimary}
         />
       )}
