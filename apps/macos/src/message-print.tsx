@@ -1,6 +1,5 @@
 import type { MessagePresentation } from '@private-email/mail-core/message-body';
 import type { ReactNode, RefObject } from 'react';
-import type { View } from 'react-native';
 
 import { labelImagePlaceholders } from '@private-email/mail-core/message-body';
 import { palette } from '@private-email/mail-core/theme';
@@ -13,6 +12,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import type { PopUpItem } from './composer-controls.tsx';
 
@@ -81,18 +81,24 @@ type Printable = Readonly<{
   current: () => boolean;
 }>;
 
+// Print… opens the print panel; Export as PDF… saves the same page where the save panel chose.
+type Output = 'print' | 'pdf';
+
 const OneMessagePrint = createContext<
   | Readonly<{
       printable: boolean;
-      print: () => void;
+      print: (output: Output) => void;
       setPrintable: (printable: Printable | undefined) => void;
     }>
   | undefined
 >(undefined);
 
+const styles = StyleSheet.create({ reader: { flex: 1 } });
+
 // Prints the reader's open message: More's Print… and File › Print… (Command-P), which the window
-// offers while the message's body has loaded. The system print panel opens as a sheet on the
-// window; a second Print… while it is open starts nothing.
+// offers while the message's body has loaded, and More's Export as PDF…. The system print or save
+// panel opens as a sheet on the window; a second Print… or Export as PDF… while it is open starts
+// nothing.
 export function MessagePrintScope({
   children,
 }: {
@@ -102,37 +108,50 @@ export function MessagePrintScope({
   const window = useWindowIdentifier();
   const [printable, setPrintable] = useState<Printable>();
   const printing = useRef(false);
-  const print = useCallback(() => {
-    const host = windowHost();
-    if (
-      printable === undefined ||
-      !printable.current() ||
-      host === null ||
-      printing.current
-    ) {
-      return;
-    }
-    printing.current = true;
-    const { message, anchor } = printable;
-    void (async () => {
-      const printed = await host
-        .printMessage(
-          window,
-          printDocument(message, t('messageBody.imageNotLoaded')),
-          message.subject,
-        )
-        .then(() => true)
-        .catch(() => false);
-      if (!printed) {
-        await askInSheet(anchor.current, {
-          title: t('reading.printFailed'),
-          detail: t('reading.printFailedDetail'),
-          buttons: [t('common.ok')],
-        }).answer;
+  // Anchors a failure that ends after the reader moved on, when the message's own anchor is gone.
+  const reader = useRef<View>(null);
+  const print = useCallback(
+    (output: Output) => {
+      const host = windowHost();
+      if (
+        printable === undefined ||
+        !printable.current() ||
+        host === null ||
+        printing.current
+      ) {
+        return;
       }
-      printing.current = false;
-    })();
-  }, [printable, t, window]);
+      printing.current = true;
+      const { message, anchor } = printable;
+      const page = printDocument(message, t('messageBody.imageNotLoaded'));
+      void (async () => {
+        const done = await (
+          output === 'print'
+            ? host.printMessage(window, page, message.subject)
+            : host.exportMessagePDF(window, page, message.subject)
+        )
+          .then(() => true)
+          .catch(() => false);
+        if (!done) {
+          await askInSheet(anchor.current ?? reader.current, {
+            title: t(
+              output === 'print'
+                ? 'reading.printFailed'
+                : 'reading.exportPDFFailed',
+            ),
+            detail: t(
+              output === 'print'
+                ? 'reading.printFailedDetail'
+                : 'reading.exportPDFFailedDetail',
+            ),
+            buttons: [t('common.ok')],
+          }).answer;
+        }
+        printing.current = false;
+      })();
+    },
+    [printable, t, window],
+  );
   const offered = printable !== undefined;
   useEffect(() => {
     if (!offered) {
@@ -143,12 +162,26 @@ export function MessagePrintScope({
       windowHost()?.setMessagePrintable(window, false);
     };
   }, [window, offered]);
-  useMenuCommand('print', print);
+  useMenuCommand(
+    'print',
+    useCallback(() => {
+      print('print');
+    }, [print]),
+  );
   const value = useMemo(
     () => ({ printable: offered, print, setPrintable }),
     [offered, print],
   );
-  return <OneMessagePrint value={value}>{children}</OneMessagePrint>;
+  return (
+    <OneMessagePrint value={value}>
+      <View
+        ref={reader}
+        collapsable={false}
+        style={styles.reader}>
+        {children}
+      </View>
+    </OneMessagePrint>
+  );
 }
 
 // A Thread's other messages, which the reader does not print.
@@ -231,7 +264,7 @@ export function useOffersPrint({
   ]);
 }
 
-// More's Print…, dimmed until the open message's body has loaded.
+// More's Print… and Export as PDF…, dimmed until the open message's body has loaded.
 export function usePrintMenu(): readonly PopUpItem[] {
   const { t } = useLocalization();
   const scope = use(OneMessagePrint);
@@ -243,7 +276,18 @@ export function usePrintMenu(): readonly PopUpItem[] {
           title: t('reading.print'),
           symbol: 'printer',
           disabled: !scope.printable,
-          run: scope.print,
+          run: () => {
+            scope.print('print');
+          },
+        },
+        {
+          key: 'pdf',
+          title: t('reading.exportPDF'),
+          symbol: 'doc.richtext',
+          disabled: !scope.printable,
+          run: () => {
+            scope.print('pdf');
+          },
         },
       ];
 }
