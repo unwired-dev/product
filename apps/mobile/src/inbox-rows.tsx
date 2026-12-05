@@ -14,7 +14,7 @@ import {
   matchedRanges,
   messageRowLabel,
 } from '@private-email/mail-core/mailboxes';
-import { ipadListScale, radius } from '@private-email/mail-core/theme';
+import { radius } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
@@ -295,7 +295,8 @@ function selectingStyle(
     checked && [
       styles.rowChecked,
       {
-        backgroundColor: colors.fillQuiet,
+        // iPad's Bulk Selection frames fill a selected row as a pressed one.
+        backgroundColor: ipad ? colors.accentSelectionSubtle : colors.fillQuiet,
         borderBottomColor: colors.separator,
       },
     ],
@@ -316,7 +317,7 @@ function SelectionCircle({
     <View style={styles.selectionCircle}>
       <SFSymbol
         name={checked ? 'checkmark.circle.fill' : 'circle'}
-        size={ipad ? 18 * ipadListScale : 18}
+        size={18}
         color={checked ? colors.accentFill : colors.textSecondary}
       />
     </View>

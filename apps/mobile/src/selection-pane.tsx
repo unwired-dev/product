@@ -129,7 +129,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
           <View style={[styles.stack, { backgroundColor: colors.fillQuiet }]}>
             <SFSymbol
               name="tray.2"
-              size={36}
+              size={29}
               color={colors.textSecondary}
             />
           </View>
@@ -167,7 +167,7 @@ function SelectionPaneView({ count, senders, items, onItem }: SelectionPane) {
               <SFSymbol
                 // The frames' Mark as Read shows an open envelope.
                 name={mark.id === 'read' ? 'envelope.open' : mark.symbol}
-                size={13}
+                size={12}
                 color={colors.textPrimary}
               />
               <Text style={[styles.label, { color: colors.textPrimary }]}>

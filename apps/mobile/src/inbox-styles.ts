@@ -109,7 +109,7 @@ export const styles = StyleSheet.create({
   // While selecting on iPhone, the selection circle leads the row, before the unread dot and text,
   // as the Select Messages frames draw them.
   // A selected row's quiet fill takes their 14pt corners.
-  // On iPad the circle stands centred in a 24pt gutter before the row, which keeps its insets and
+  // On iPad the circle leads a 24pt gutter before the row, which keeps its insets and
   // corners, as the Bulk Selection frames draw it (#3547).
   rowSelecting: ipad
     ? { marginLeft: selectionGutter }
@@ -120,7 +120,7 @@ export const styles = StyleSheet.create({
     ? {
         position: 'absolute',
         left: -selectionGutter,
-        width: selectionGutter,
+        width: 18 * scale,
         top: 0,
         bottom: 0,
         alignItems: 'center',
