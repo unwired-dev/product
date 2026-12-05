@@ -4857,11 +4857,24 @@ describe('product registration', () => {
   });
 
   // Typing goes on while a signature save is pending: a refused save keeps the newer text, and a
-  // later clear waits for the earlier save.
+  // later clear, even from an editor opened again, waits for the earlier save.
   it('keeps signature edits made while an earlier save is pending', async () => {
     expect.hasAssertions();
     const { synthetic } = await connectedAccount();
-    const store = createRegistration(synthetic.relaunch());
+    await connectImap(createRegistration(synthetic.relaunch()), {
+      address: 'other@example.invalid',
+    });
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
     await render(
       <RegistrationGate
         store={started(store)}
@@ -4873,17 +4886,14 @@ describe('product registration', () => {
     await openSettings('Signatures');
     const editor = () =>
       screen.getByLabelText('Signature for alex@example.invalid');
-    const row = () =>
-      screen.getByRole('button', { name: 'alex@example.invalid' });
-    const choose = store.chooseSignature.bind(store);
+    const row = (address = 'alex@example.invalid') =>
+      screen.getByRole('button', { name: address });
+    // Holds the next save inside the store until resolved.
     const hold = () => {
       const held = Promise.withResolvers<undefined>();
-      jest
-        .spyOn(store, 'chooseSignature')
-        .mockImplementationOnce(async (...save) => {
-          await held.promise;
-          return choose(...save);
-        });
+      beforeRead = async () => {
+        await held.promise;
+      };
       return held;
     };
 
@@ -4921,6 +4931,27 @@ describe('product registration', () => {
     });
     await waitFor(() => {
       expect(row()).toHaveAccessibilityValue({ text: 'None' });
+    });
+
+    // Saves keep their order when the editor is opened again for another identity and back.
+    const first = hold();
+    const enter = async (text: string) => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), text);
+      await act(async () => {
+        await fireEvent(editor(), 'blur');
+      });
+    };
+    await enter('Alex');
+    await enter('Alex Example');
+    await fireEvent.press(row('other@example.invalid'));
+    await fireEvent.press(row());
+    await enter('Pat');
+    await act(async () => {
+      first.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat' });
     });
   });
 

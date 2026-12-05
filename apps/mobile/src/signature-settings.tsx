@@ -134,9 +134,10 @@ function SignatureEditor({
       showLinkEditor(false);
     }
   };
-  const save = async (next: SemanticDocument) => {
+  // The store runs saves in order, across editors, and skips one that changes nothing.
+  const commit = async (next: SemanticDocument) => {
     const chosen = plainText(next).trim() === '' ? undefined : next;
-    if (ownerOf() !== owner.current || stored(chosen) === stored(storedNow())) {
+    if (ownerOf() !== owner.current) {
       return;
     }
     await store.chooseSignature(id, chosen);
@@ -149,21 +150,6 @@ function SignatureEditor({
     ) {
       restore();
     }
-  };
-  // Saves run in order, so each compares with what the one before it stored.
-  const saving = useRef(Promise.resolve());
-  const commit = (edit: SemanticDocument) => {
-    const earlier = saving.current;
-    const run = (async () => {
-      try {
-        await earlier;
-      } catch {
-        // That save's own caller reports its failure; this one still runs.
-      }
-      await save(edit);
-    })();
-    saving.current = run;
-    return run;
   };
   const leave = () => {
     if (stored(documentNow.current) === stored(editing.current)) {
