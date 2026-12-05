@@ -251,6 +251,12 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   quietPopUp: { minHeight: quietHeight, marginVertical: quietSlop },
+  iconPopUp: {
+    width: 44,
+    justifyContent: 'center',
+    paddingLeft: 0,
+    paddingRight: 0,
+  },
   // The pop-up stays within its row: at the accessibility text sizes its choice wraps beside a
   // whole prefix.
   popUpButton: { flexShrink: 1, maxWidth: '100%' },
@@ -408,14 +414,16 @@ export const indentControls = [
 export function PopUp({
   label,
   accessibilityLabel,
+  icon,
   prefix,
   quiet = false,
   disabled = false,
   selected = false,
   items,
 }: {
-  readonly label: string;
+  readonly label?: string;
   readonly accessibilityLabel: string;
+  readonly icon?: string;
   readonly prefix?: string;
   readonly quiet?: boolean;
   readonly disabled?: boolean;
@@ -436,8 +444,15 @@ export function PopUp({
         style={[
           styles.popUp,
           quiet && styles.quietPopUp,
+          label === undefined ? styles.iconPopUp : null,
           { backgroundColor: quiet ? colors.fillQuiet : 'transparent' },
         ]}>
+        {icon === undefined ? null : (
+          <SFSymbol
+            name={icon}
+            color={colors.textPrimary}
+          />
+        )}
         {prefix === undefined ? null : (
           <Text
             style={[
@@ -448,18 +463,49 @@ export function PopUp({
             {prefix}
           </Text>
         )}
-        <Text
-          numberOfLines={large ? undefined : 1}
-          style={[styles.popUpText, { color: colors.textPrimary }]}>
-          {label}
-        </Text>
-        <SFSymbol
-          name="chevron.up.chevron.down"
-          size={12}
-          color={colors.textSecondary}
-        />
+        {label === undefined ? null : (
+          <>
+            <Text
+              numberOfLines={large ? undefined : 1}
+              style={[styles.popUpText, { color: colors.textPrimary }]}>
+              {label}
+            </Text>
+            <SFSymbol
+              name="chevron.up.chevron.down"
+              size={12}
+              color={colors.textSecondary}
+            />
+          </>
+        )}
       </View>
     </MenuButton>
+  );
+}
+
+// Presentation owns the menu; the editor supplies semantic commands and composes its other actions.
+export function ComposerActions({
+  disabled,
+  onDiscard,
+}: {
+  readonly disabled: boolean;
+  readonly onDiscard: () => void;
+}) {
+  const { t } = useLocalization();
+  return (
+    <PopUp
+      accessibilityLabel={t('drafts.actions')}
+      icon="ellipsis"
+      disabled={disabled}
+      items={[
+        {
+          key: 'discard',
+          title: t('drafts.discard'),
+          symbol: 'trash',
+          destructive: true,
+          run: onDiscard,
+        },
+      ]}
+    />
   );
 }
 

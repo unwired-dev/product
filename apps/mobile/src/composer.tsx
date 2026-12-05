@@ -195,6 +195,7 @@ import {
   usePaletteHeader,
 } from './command-palette.tsx';
 import {
+  ComposerActions,
   FormatBar,
   FormatPanel,
   GeneratePrompt,
@@ -351,8 +352,10 @@ const styles = StyleSheet.create({
   // 46pt. Both title in the list's semibold type.
   cardHeader: { paddingTop: 33.8 - 22, paddingBottom: 63 - 33.8 - 22 },
   dockedHeader: { paddingVertical: 1 },
-  // The iPhone sheet's frame keeps 11pt above its header for the grabber.
+  // The iPhone sheet's frame keeps 11pt above its header for the grabber, and centres the title
+  // across the sheet: it is offset by Actions and its gap, which Send's side holds beyond Close's.
   sheetHeader: { paddingTop: 6 + 11 },
+  sheetTitle: { paddingLeft: 44 + spacing.s },
   // From's 34pt pill sits in a 44pt touch target; the frame's From row is the pill and 4pt below it.
   sheetFromRow: { marginVertical: -5 },
   regularTitle: { ...typography.ipadList.body, fontWeight: '600' },
@@ -3334,14 +3337,15 @@ const partStyles = {
   },
 } as const;
 
-// The iPhone sheet's header and From row additions.
+// The iPhone sheet's header and title additions.
 const sheetStyles = (sheet: boolean) =>
   sheet
     ? {
         header: styles.sheetHeader,
+        title: styles.sheetTitle,
         fromRow: styles.sheetFromRow,
       }
-    : { header: null, fromRow: null };
+    : { header: null, title: null, fromRow: null };
 
 export const presentationOf = (
   regular: boolean,
@@ -3421,8 +3425,7 @@ const composerTitle = (
   };
 };
 
-// The header's trailing controls. iPhone: the Command input and Send, as Close asks whether to keep
-// the Draft. The iPad card: From,
+// The header's trailing controls. iPhone: the Command input, Actions and Send. The iPad card: From,
 // Expand and Send, as Close asks whether to keep the Draft. The docked reply: Expand and Discard, with
 // From and Send beneath its fields.
 function HeaderControls({
@@ -3483,6 +3486,10 @@ function HeaderControls({
     <>
       <CommandInput />
       {expand}
+      <ComposerActions
+        disabled={discardDisabled}
+        onDiscard={onDiscard}
+      />
       {send(false)}
     </>
   );
@@ -6495,6 +6502,7 @@ function Editor({
               style={[
                 styles.title,
                 titleStyles[presentation],
+                sheetParts.title,
                 { color: colors.textPrimary },
               ]}>
               {title}

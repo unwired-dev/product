@@ -1846,7 +1846,8 @@ final class InboxTests: XCTestCase {
   // Reminder from the iPhone sheet or the iPad popover. The composer stays open with the Draft's
   // banner; Send then removes the reminder. It runs in the Work Profile's Draft, before the
   // journey's later steps.
-  // #2160: From opens the system menu, which checks the Draft's sender.
+  // #2160: From opens the system menu, which checks the Draft's sender, and on iPhone Compose
+  // actions opens one whose Discard still asks first.
   private func systemComposerMenus(_ app: XCUIApplication) {
     let from = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from ")).firstMatch
     XCTAssertTrue(from.waitForExistence(timeout: 10))
@@ -1864,6 +1865,19 @@ final class InboxTests: XCTestCase {
     add(menu)
     item?.tap()
     waitUntil { named.count == 1 }
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    app.buttons["Compose actions"].tap()
+    let discard = app.buttons["Discard"]
+    XCTAssertTrue(discard.waitForExistence(timeout: 10))
+    let actions = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    actions.name = "Compose actions system menu"
+    actions.lifetime = .keepAlways
+    add(actions)
+    discard.tap()
+    let keep = app.buttons["Keep Editing"]
+    XCTAssertTrue(keep.waitForExistence(timeout: 10))
+    keep.tap()
+    waitUntil { !keep.exists }
   }
 
   private func sendReminderJourney(_ app: XCUIApplication) {

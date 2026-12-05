@@ -597,10 +597,9 @@ form accessories, keyboards, status bar).
   close cross, and Delete Draft and Save Draft grow out of Close on iPhone and
   iPad; the Mac asks in an alert sheet. iPhone moves the format bar into a floating Liquid Glass
   pill (Aa and paperclip) with a separate Writing tools button above the keyboard;
-  Aa replaces the keyboard with the glass Format panel. The iPhone header holds
-  Close, the title and Send, with no Compose actions menu: Close offers Delete
-  Draft. The body's first line starts 12pt below From, and an empty line between
-  two written lines draws as a 12pt gap, so paragraphs sit 34pt apart
+  Aa replaces the keyboard with the glass Format panel. The iPhone body's first
+  line starts 12pt below From, and an empty line between two written lines draws
+  as a 12pt gap, so paragraphs sit 34pt apart
   ([#2925](https://github.com/unwired-dev/product/issues/2925)). Attachment Chips sit
   bottom-aligned above those floating buttons with a `space/m` (12pt) clearance
   gap so the controls never overlap a chip or its Remove button
