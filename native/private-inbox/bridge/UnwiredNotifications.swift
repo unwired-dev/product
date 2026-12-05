@@ -243,14 +243,14 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
       let key = NSApp.keyWindow?.identifier?.rawValue
       let window = readers.keys.first { "inbox-window-\($0)" == key } ?? readers.keys.sorted().first
       NSApp.activate()
-      // An open window that is not reading yet reads the queued notification: a visible one first,
-      // so a minimized one comes back only when it is the only Inbox left.
-      let inbox = { (open: (NSWindow) -> Bool) in
-        NSApp.windows.first { open($0) && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true }
-      }
-      if let open = window.flatMap(Self.window) ?? inbox(\.isVisible) ?? inbox(\.isMiniaturized) {
-        if open.isMiniaturized { open.deminiaturize(nil) }
-        open.makeKeyAndOrderFront(nil)
+      // With no reader waiting, an open Inbox comes forward now; the window that reads the queued
+      // notification comes forward when it does.
+      if let open = window.flatMap(Self.window)
+        ?? NSApp.windows.first(where: {
+          Self.isOpen($0) && $0.identifier?.rawValue.hasPrefix("inbox-window-") == true
+        })
+      {
+        Self.front(open)
       } else {
         NSApp.sendAction(Selector(("newWindow:")), to: nil, from: nil)
       }
@@ -275,7 +275,12 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   // window's earlier reader, which reads null.
   func next(_ window: String, reader: String) async -> [String: String]? {
     readers.removeValue(forKey: window)?.continuation.resume(returning: nil)
-    if !queued.isEmpty { return queued.removeFirst() }
+    if !queued.isEmpty {
+      #if os(macOS)
+        if let open = Self.window(window) { Self.front(open) }
+      #endif
+      return queued.removeFirst()
+    }
     return await withCheckedContinuation { readers[window] = (reader, $0) }
   }
 
@@ -288,6 +293,11 @@ final class UnwiredNotifications: NSObject, UNUserNotificationCenterDelegate, Se
   #if os(macOS)
     private static func window(_ id: String) -> NSWindow? {
       NSApp.windows.first { $0.identifier?.rawValue == "inbox-window-\(id)" && isOpen($0) }
+    }
+
+    private static func front(_ window: NSWindow) {
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      window.makeKeyAndOrderFront(nil)
     }
 
     private static func isOpen(_ window: NSWindow) -> Bool {
