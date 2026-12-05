@@ -5604,6 +5604,56 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(ada.exists)
   }
 
+  // #3547: beside iPad's reader, Select beside Commands starts selecting: Done, Select All and
+  // "N of M selected" take the list's heading, a tap selects a row, and the reader's place shows
+  // the selection, whose toolbar Archive archives both with one toast and one Undo.
+  func testIPadSelectMessages() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone selects from More")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    let ada = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Notes from Tuesday"))
+      .firstMatch
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen = XCUIScreen.main
+    let select = app.buttons["select-messages"]
+    XCTAssertTrue(select.waitForExistence(timeout: 15))
+    XCTAssertEqual(select.label, "Select")
+    attachScreen("iPad Inbox with Select", of: screen, to: self)
+    select.tap()
+    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["select-all"].exists)
+    XCTAssertTrue(text("Tap a row to add or remove it", in: app).waitForExistence(timeout: 10))
+    let archive = app.buttons["Archive"].firstMatch
+    XCTAssertFalse(archive.isEnabled)
+    rowan.tap()
+    ada.tap()
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
+    XCTAssertTrue(text("2 of ", in: app).exists)
+    XCTAssertTrue(rowan.isSelected)
+    XCTAssertTrue(archive.isEnabled)
+    attachScreen("iPad Bulk Selection", of: screen, to: self)
+    archive.tap()
+    XCTAssertTrue(text("Archived 2 Messages", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(rowan.waitForNonExistence(timeout: 15))
+    XCTAssertTrue(select.waitForExistence(timeout: 10))
+    attachScreen("iPad Bulk Undo", of: screen, to: self)
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(rowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(ada.exists)
+  }
+
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
   // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
   // runner's appearance, for comparison with the Light and Dark frames.

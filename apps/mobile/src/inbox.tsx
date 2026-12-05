@@ -126,7 +126,9 @@ import {
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import { useSelectionPane } from './selection-pane.tsx';
 import { useInboxSelection } from './selection.ts';
+import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import {
   SyncStatusCapsule,
   useToolbarPause,
@@ -1465,7 +1467,8 @@ export function Inbox({
           : [],
     };
   };
-  // iPhone selects listed messages, not Drafts or the Outbox (#3528).
+  // iPhone, and iPad's list beside the reader, select listed messages, not Drafts or the Outbox
+  // (#3528, #3547).
   const selection = useInboxSelection({
     listed: sections.flatMap(({ data }) =>
       data.flatMap((item) =>
@@ -1475,8 +1478,16 @@ export function Inbox({
     scope: JSON.stringify([profile, scope, folder, view, searching]),
     searching,
     toolbar,
+    ...besideReader({
+      inWindow,
+      composing,
+      sidebar: use(SidebarToggleContext),
+      selected,
+    }),
+    onClose,
     rowOf: selectedRowOf,
   });
+  useSelectionPane(selection.pane);
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -1545,11 +1556,13 @@ export function Inbox({
             onSearch={ready ? searchState.open : undefined}
             onView={onView}
             covered={covered}
-            chrome={selection.chrome}>
+            chrome={selection.chrome}
+            select={selection.select}>
             <SearchHeading search={searchState}>
               <HeadingTitle
                 bar={bar}
                 {...selection.heading(heading)}
+                selectAll={selection.selectAll}
               />
             </SearchHeading>
           </InboxHeading>
@@ -1621,6 +1634,7 @@ export function Inbox({
                 <DateDivider
                   receivedAt={first.message.receivedAt}
                   now={now}
+                  selecting={selection.selecting}
                 />
               );
             }}
@@ -1787,6 +1801,7 @@ export function Inbox({
                     }
                     query={searching ? searched : undefined}
                     checked={selection.checked(item)}
+                    joined={selection.joined(item, section.data[index + 1])}
                     onSelect={() => {
                       if (selection.toggled(item)) {
                         return;
@@ -1884,6 +1899,28 @@ function TopMatchDivider({
       <DateDivider {...divider} />
     </MovingRow>
   );
+}
+
+// Whether the list sits beside iPad's reader, and the message open there, which selecting yields to.
+// A docked Draft hides the window's bar, which holds the selection's toast and Undo, and Mailboxes
+// in the list's place at the accessibility text sizes hides the list: either ends selecting and
+// withholds Select.
+function besideReader({
+  inWindow,
+  composing,
+  sidebar,
+  selected,
+}: Readonly<{
+  inWindow: boolean;
+  composing: string | undefined;
+  sidebar: Readonly<{ shown: boolean; showList?: () => void }> | undefined;
+  selected: Readonly<{ mailbox: string; id: string }> | undefined;
+}>) {
+  const mailboxesInList = sidebar?.showList !== undefined && sidebar.shown;
+  return {
+    beside: ipad && inWindow && composing === undefined && !mailboxesInList,
+    opened: selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
+  };
 }
 
 // The system toolbar holds New Message, so it needs onCompose (#1534).
