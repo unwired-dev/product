@@ -42,6 +42,23 @@ const latest = <M extends Row>(
     (message) => !drops(message),
   );
 
+// A Microsoft folder's cached rows, without those whose latest change its history recorded is
+// leaving the folder: the cache keeps them until its own next read.
+const cachedIn = (
+  { graphHistory }: MailboxDocument,
+  folder: string,
+  rows: readonly GmailMessage[],
+) => {
+  const changes = new Map(
+    graphHistory?.folders
+      .find((entry) => entry.folder === folder)
+      ?.history.changes.map(({ id, message }) => [id, message]),
+  );
+  return rows.filter(
+    ({ id }) => !changes.has(id) || changes.get(id) !== undefined,
+  );
+};
+
 // The messages of `threads` a Gmail or Microsoft mailbox saved: Gmail's history of All Mail, or
 // Microsoft's of each folder, and the cached views after them. Drafts never count.
 export const savedThreads = (
@@ -61,11 +78,14 @@ export const savedThreads = (
       latest(
         [
           ...histories.flatMap((each) => stored(each, segments)),
-          ...views.flatMap((view) => view.messages),
-          ...messages,
+          ...views.flatMap((view) =>
+            cachedIn(document, view.label, view.messages),
+          ),
+          ...cachedIn(document, 'INBOX', messages),
         ],
         (message) =>
           labelsOf(message).includes('DRAFT') ||
+          message.draft === true ||
           (microsoft &&
             labelsOf(message).includes('SENT') &&
             message.recipients?.length === 0),

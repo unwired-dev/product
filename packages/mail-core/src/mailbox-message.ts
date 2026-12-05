@@ -35,6 +35,9 @@ export const GmailMessageSchema = Schema.Struct({
   // whose top-level Content-Type is `multipart/mixed`. Absent otherwise and in rows saved before it
   // was kept.
   attachment: Schema.optionalKey(Schema.Literal(true)),
+  // A message Graph reports as a draft, in any folder. Absent otherwise, for Gmail, which labels its
+  // drafts, and in rows saved before it was kept.
+  draft: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GmailMessage = typeof GmailMessageSchema.Type;
 

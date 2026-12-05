@@ -155,6 +155,81 @@ describe('the saved Microsoft mail of some Threads', () => {
     ]);
     expect(graph.requests).toHaveLength(requests);
   });
+
+  it('counts no message Graph reports as a draft, in any folder', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const kept = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+      isDraft: true,
+    });
+    graph.deliver({ at: day(3), conversation: 'pinned', isDraft: true });
+    const inbox = await synchronized(
+      createInbox(graph.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
+  });
+
+  it('counts no cached row its folder history found gone, and the copy where it moved', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const deleted = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const moved = graph.deliver({
+      at: day(2),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    // Archive's next delta read fails once; its history's own read after it does not.
+    let refusing = false;
+    const inbox = await synchronized(
+      createInbox(
+        {
+          ...graph.native,
+          graphRequest: (url, owner) => {
+            if (
+              refusing &&
+              url.includes("mailfolders('archive')/messages/delta")
+            ) {
+              refusing = false;
+              return Promise.resolve({ status: 503, body: '{}' });
+            }
+            return graph.native.graphRequest(url, owner);
+          },
+        },
+        'microsoft-graph',
+      ),
+    );
+    await inbox.openView('ARCHIVE');
+    graph.move(deleted, 'deleteditems');
+    graph.move(moved, 'inbox');
+    refusing = true;
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+        moved,
+      ]);
+    });
+    const state = inbox.getSnapshot();
+    // The view still shows both until its next read.
+    expect(
+      state.kind === 'ready' &&
+        state.views
+          ?.find(({ label }) => label === 'ARCHIVE')
+          ?.messages.map(({ id }) => id),
+    ).toStrictEqual([moved, deleted]);
+  });
 });
 
 type ImapInbox = ReturnType<typeof createImapInbox>;
