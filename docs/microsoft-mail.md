@@ -251,8 +251,8 @@ that read stays as that client left it; a change made between the read and the
 write can be overwritten. A change whose list Outlook could not store, such as
 one with a name over 255 characters, is refused and the categories stay as
 Microsoft has them. The write uses the existing `Mail.ReadWrite` grant.
-The hosts don't offer categories yet: the approved Categories panel, the category
-list in Settings and its `MailboxSettings` consent are later #1684 slices.
+The hosts don't offer categories yet: the approved Categories panel and the
+category list in Settings are later #1684 slices.
 
 Mail-core also reads the mailbox's category list, Outlook's master list of names
 and colours ([#3091](https://github.com/unwired-dev/product/issues/3091)). The
@@ -292,8 +292,21 @@ shows them yet.
 - **Grant.** The read needs delegated `MailboxSettings.Read` or `MailboxSettings.ReadWrite`,
   and the save `MailboxSettings.ReadWrite`; the sign-in asks for neither. The owner decided on 26 November 2026 that Microsoft is asked for it only
   when the person opens the feature, and for `MailboxSettings.ReadWrite` only on an
-  explicit edit; both are later slices. A refresh keeps a settings scope that the
-  connection was granted.
+  explicit edit. A refresh keeps a settings scope that the connection was granted.
+- **Asking for it.** The registration store's
+  `authorizeMailboxSettings(connection, access)`
+  ([#3594](https://github.com/unwired-dev/product/issues/3594)) runs a saved Microsoft
+  connection's sign-in again, with its address as the hint, asking for the mail scopes
+  plus `MailboxSettings.Read` (`read`) or `MailboxSettings.ReadWrite` (`write`). It
+  renews the verified grant on that connection in place, as a refresh does, in one
+  native operation, and resolves true only when the grant holds the asked access; the
+  open Inbox's next category or automatic-replies request uses it. It neither renews
+  the Product Sign-In nor runs Product Sync. A Gmail, IMAP or removed connection, or a
+  removed device, asks nothing. A cancelled, declined or failed request, a grant
+  without that scope or without reading mail, or another account resolves false and
+  changes nothing: the connection keeps its grant and address, mail stays available
+  and no failure shows. The first sign-in and authorizing a connection again still ask
+  for no settings scope. No screen calls it yet.
 - **Read.** The open Inbox's `outOfOffice()` asks Graph for
   `/me/mailboxSettings/automaticRepliesSetting`, the only mailbox setting native code
   lets a Graph read reach. The answer is decoded as Graph stores it: the status

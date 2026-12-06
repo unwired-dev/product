@@ -331,7 +331,7 @@ describe('the synthetic backend keeps its state across launches', () => {
     for (const [operation, payload] of [
       ['google.signIn', { mail: false, hint: null }],
       ['apple.signIn', {}],
-      ['microsoft.signIn', {}],
+      ['microsoft.signIn', { hint: null, settings: null }],
       ['convex.connect', { identity, deviceIdentifier: 'installation-1' }],
     ] as const) {
       const value = decoded(
@@ -344,6 +344,28 @@ describe('the synthetic backend keeps its state across launches', () => {
         ]),
       );
     }
+  });
+
+  it('grants a requested mailbox settings scope and keeps it on refresh', async () => {
+    expect.hasAssertions();
+    const ask = launch('registration-declined', { state: null });
+    const scopes = async (
+      operation: string,
+      payload: Readonly<Record<string, unknown>>,
+    ) =>
+      decoded(
+        Schema.Struct({ scopes: Schema.Array(Schema.String) }),
+        await ask(operation, payload),
+      ).scopes;
+    await expect(
+      scopes('microsoft.signIn', { hint: null, settings: null }),
+    ).resolves.not.toContain('MailboxSettings.ReadWrite');
+    await expect(
+      scopes('microsoft.signIn', { hint: null, settings: 'write' }),
+    ).resolves.toContain('MailboxSettings.ReadWrite');
+    await expect(scopes('microsoft.refresh', {})).resolves.toContain(
+      'MailboxSettings.ReadWrite',
+    );
   });
 
   it('keeps failed writes absent from readback and from later committed state', async () => {

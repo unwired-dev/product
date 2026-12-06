@@ -17,7 +17,10 @@ import type {
   RegistrationSnapshot,
   SignInProvider,
 } from './registration-snapshot.ts';
-import type { NativeRegistrationVault } from './registration-vault.ts';
+import type {
+  MailboxSettingsAccess,
+  NativeRegistrationVault,
+} from './registration-vault.ts';
 import type { SemanticDocument } from './semantic-document.ts';
 
 import {
@@ -402,6 +405,13 @@ const enrollmentFailed =
     enrollmentFailure: isEnrollmentUnavailable(cause) ? 'unavailable' : failure,
   });
 
+// Whether the snapshot shows the connection connected and not waiting for authorization.
+const usable = (snapshot: RegistrationSnapshot, connection: string) =>
+  snapshot.kind === 'connected' &&
+  mailboxesOf(snapshot).some(
+    ({ id, state }) => id === connection && state !== 'authorization',
+  );
+
 // `paused` lists the connections whose Inbox waits for a time Gmail named; nothing verifies them
 // then.
 export function createRegistration(
@@ -779,16 +789,29 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailbox(connection)).pipe(
           Effect.map((snapshot) => {
-            authorized =
-              snapshot.kind === 'connected' &&
-              mailboxesOf(snapshot).some(
-                (mailbox) =>
-                  mailbox.id === connection &&
-                  mailbox.state !== 'authorization',
-              );
+            authorized = usable(snapshot, connection);
             return snapshot;
           }),
         ),
+      );
+      return authorized;
+    },
+    // Resolves true only once a Microsoft connection's own account granted the mailbox settings
+    // access a settings feature needs. A cancelled, declined or failed request changes nothing and
+    // shows no failure: the caller says what it could not do.
+    authorizeMailboxSettings: async (
+      connection: string,
+      access: MailboxSettingsAccess,
+    ) => {
+      let authorized = false;
+      await execute(
+        request(native.authorizeMailboxSettings(connection, access)).pipe(
+          Effect.map((snapshot) => {
+            authorized = usable(snapshot, connection);
+            return snapshot;
+          }),
+        ),
+        settled,
       );
       return authorized;
     },

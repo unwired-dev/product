@@ -274,6 +274,8 @@ export function createHost(
     refreshMailbox: (connection) => native().refreshMailbox(connection),
     signInMailbox: (connection, suggest, provider) =>
       native().signInMailbox(connection, suggest, provider),
+    authorizeMailboxSettings: (connection, access) =>
+      native().authorizeMailboxSettings(connection, access),
     verifyMailbox: () => native().verifyMailbox(),
     connectImap: (setup) => native().connectImap(setup),
     discoverImap: (domain) => native().discoverImap(domain),

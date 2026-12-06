@@ -727,6 +727,18 @@ final class UnwiredRegistration: RCTEventEmitter {
       return try await $0.signInMailbox(connection, suggest: suggest, provider: provider)
     }
   }
+  @objc(authorizeMailboxSettings:access:resolver:rejecter:)
+  func authorizeMailboxSettings(
+    _ connection: String, access: String,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    performStep("authorizeMailboxSettings", resolve, reject: reject) {
+      guard let access = MailboxSettingsAccess(rawValue: access) else {
+        throw RegistrationError.unavailable
+      }
+      try await $0.authorizeMailboxSettings(connection, access: access)
+    }
+  }
   @objc(verifyMailbox:rejecter:)
   func verifyMailbox(
     _ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock

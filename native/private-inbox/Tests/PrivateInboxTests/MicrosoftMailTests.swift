@@ -56,7 +56,14 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   var mailboxAvailable = true
   var refreshFailure: (any Error)?
   var hints: [String?] = []
+  // The mailbox settings grant each sign-in asked for.
+  var settings: [MailboxSettingsAccess?] = []
+  var grantsSettings = true
+  // The settings grant Microsoft returns, when it differs from the one asked for.
+  var grantedSettings: MailboxSettingsAccess?
   var refreshes = 0
+  // The credential each refresh renewed.
+  var refreshed: [Data] = []
   var graphRequests: [URL] = []
   // Writes as Graph receives them: method, URL and JSON body.
   var graphWrites: [(method: String, url: String, body: [String: Any])] = []
@@ -75,11 +82,16 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
       credential: Data("microsoft#\(refreshes)".utf8), accessToken: "synthetic-graph-token",
       scopes: scopes)
   }
-  func signIn(hint: String?) async throws -> MicrosoftMailIdentity {
+  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
     hints.append(hint)
-    return identity()
+    self.settings.append(settings)
+    guard let settings else { return identity() }
+    return MicrosoftMailIdentity(
+      credential: Data("microsoft-\(settings.rawValue)".utf8), accessToken: "synthetic-graph-token",
+      scopes: grantsSettings ? scopes.union([(grantedSettings ?? settings).scope]) : scopes)
   }
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
+    refreshed.append(credential)
     if let refreshFailure { throw refreshFailure }
     refreshes += 1
     return identity()
@@ -389,6 +401,62 @@ extension PrivateInboxTests {
     #expect(microsoft.hints.last == "casey@example.invalid")
     _ = try await store.verifyMailbox()
     try store.confirmMailbox(id)
+    // A settings feature asks the connection's own account for its grant and saves it in place
+    // only when granted for that account; no other sign-in asks for one (#3594).
+    #expect(microsoft.settings.allSatisfy { $0 == nil })
+    microsoft.grantsSettings = false
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(id, access: .read)
+    }
+    microsoft.grantsSettings = true
+    // A grant that no longer reads mail never replaces a working one.
+    let mailScopes = microsoft.scopes
+    microsoft.scopes = ["User.Read", "offline_access", "Mail.ReadBasic"]
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(id, access: .read)
+    }
+    microsoft.scopes = mailScopes
+    let microsoftAccount = microsoft.subject
+    microsoft.subject = "synthetic-microsoft-other"
+    await #expect(throws: RegistrationError.unavailable) {
+      try await store.authorizeMailboxSettings(id, access: .read)
+    }
+    microsoft.subject = microsoftAccount
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last != Data("microsoft-read".utf8))
+    // A changed primary address reaches the Inbox through its own verification, not this grant.
+    microsoft.address = "casey.renamed@example.invalid"
+    try await store.authorizeMailboxSettings(id, access: .read)
+    microsoft.address = "casey@example.invalid"
+    #expect(microsoft.hints.last == "casey@example.invalid")
+    #expect(microsoft.settings.suffix(4) == [.read, .read, .read, .read])
+    // The open Inbox's next settings read renews the new grant, with no new generation.
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last == Data("microsoft-read".utf8))
+    let asked = microsoft.settings.count
+    for other in ["missing", MailboxConnection.id(subject: "synthetic-product-subject")] {
+      await #expect(throws: RegistrationError.unavailable) {
+        try await store.authorizeMailboxSettings(other, access: .write)
+      }
+    }
+    #expect(microsoft.settings.count == asked)
+    // Editing needs the ReadWrite grant: a Read grant keeps the saved one, and ReadWrite also reads.
+    microsoft.grantedSettings = .read
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(id, access: .write)
+    }
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last != Data("microsoft-write".utf8))
+    microsoft.grantedSettings = .write
+    try await store.authorizeMailboxSettings(id, access: .write)
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last == Data("microsoft-write".utf8))
+    try await store.authorizeMailboxSettings(id, access: .read)
+    microsoft.grantedSettings = nil
     // Microsoft authorization never prompts Google.
     #expect(google.hints == googlePrompts)
 
@@ -474,7 +542,7 @@ extension PrivateInboxTests {
         let state = try #require(query.first { $0.name == "state" }?.value)
         return try #require(URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
       }, session: session)
-    let identity = try await provider.signIn(hint: nil)
+    let identity = try await provider.signIn(hint: nil, settings: nil)
     #expect(identity.scopes == ["User.Read", "Mail.Read"])
     let mailbox = try await provider.verify(identity)
     #expect(mailbox.subject == "synthetic-microsoft" && mailbox.mailProvider == .microsoftGraph)
@@ -567,6 +635,21 @@ extension PrivateInboxTests {
       "/v1.0/me/messages?$search=%22plan%22&$top=20",
     ] {
       #expect(try RegistrationStore.graphURL("https://graph.microsoft.com" + path).host == "graph.microsoft.com")
+    }
+    // A settings feature asks for its mailbox settings grant beside the mail scopes (#3594).
+    for (access, scope) in [
+      (MailboxSettingsAccess.read, "MailboxSettings.Read"), (.write, "MailboxSettings.ReadWrite"),
+    ] {
+      let asking = GraphMailProvider(
+        clientID: "synthetic-client", callbackScheme: "msauth.dev.unwired.mail",
+        authenticate: { url, _ in
+          let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+          #expect(query.first { $0.name == "scope" }?.value == GraphMailProvider.scopes + " " + scope)
+          #expect(query.first { $0.name == "login_hint" }?.value == "casey@example.invalid")
+          let state = try #require(query.first { $0.name == "state" }?.value)
+          return try #require(URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
+        }, session: session)
+      _ = try await asking.signIn(hint: "casey@example.invalid", settings: access)
     }
   }
 

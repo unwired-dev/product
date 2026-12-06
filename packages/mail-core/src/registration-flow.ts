@@ -17,6 +17,7 @@ import type {
   SignInProvider,
 } from './registration-snapshot.ts';
 import type {
+  MailboxSettingsAccess,
   NativeRegistrationVault,
   RegistrationRecord,
   SetupReason,
@@ -682,6 +683,26 @@ export function createRegistrationFlow(
     );
   });
 
+  // Asks a saved Microsoft connection's own account for a mailbox settings grant and renews that
+  // connection's grant in place, as a refresh does, so its open Inbox keeps working. Any failure,
+  // or another account, leaves everything as it was.
+  const authorizeMailboxSettings = Effect.fnUntraced(function* (
+    connection: string,
+    access: MailboxSettingsAccess,
+  ) {
+    const value = yield* saved;
+    const existing = value.mailboxes.find(({ id }) => id === connection);
+    if (
+      value.product === undefined ||
+      value.product.pending ||
+      existing?.provider !== 'microsoft-graph'
+    ) {
+      return yield* failWith('unavailable');
+    }
+    yield* step(() => vault.authorizeMailboxSettings(connection, access));
+    return yield* current;
+  });
+
   // Connects an IMAP mailbox after its login verifies, or repairs the connection for the same
   // account. Choosing IMAP never starts Gmail authorization. A failed first mailbox keeps the
   // Product Account and records why, so setup resumes after relaunch; with other usable mailboxes
@@ -1035,6 +1056,11 @@ export function createRegistrationFlow(
     // Authorizes one Mailbox Connection's provider again, with the same account.
     authorizeMailbox: (connection: string) =>
       program(authorizeMailbox(connection, 'gmail', false)),
+    // Asks a Microsoft connection for a mailbox settings grant when a settings feature needs it.
+    authorizeMailboxSettings: (
+      connection: string,
+      access: MailboxSettingsAccess,
+    ) => program(authorizeMailboxSettings(connection, access)),
     // Connects an IMAP mailbox at a reviewed endpoint, or repairs the connection for its account.
     connectImap: (setup: ImapSetup) => program(connectImap(setup)),
     // The removal then reaches Product Sync and every Trusted Device.

@@ -28,6 +28,8 @@ export const createRegistrationFlow = (
       Effect.runPromise(flow.addMailbox(provider, chooseAccount)),
     authorizeMailbox: (connection) =>
       Effect.runPromise(flow.authorizeMailbox(connection)),
+    authorizeMailboxSettings: (connection, access) =>
+      Effect.runPromise(flow.authorizeMailboxSettings(connection, access)),
     connectImap: (setup) => Effect.runPromise(flow.connectImap(setup)),
     removeMailbox: (connection) =>
       Effect.runPromise(flow.removeMailbox(connection)),

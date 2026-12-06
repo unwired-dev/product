@@ -401,9 +401,22 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
           : route.answer(request);
       });
 
+      // As Microsoft: a granted mailbox settings scope stays on later sign-ins and refreshes.
+      let settings: readonly string[] = [];
+      const granted = () => ({ scopes: [...identity.scopes, ...settings] });
       return {
-        signIn: Effect.succeed(identity),
-        refresh: Effect.succeed(identity),
+        signIn: (access: 'read' | 'write' | null) =>
+          Effect.sync(() => {
+            if (access !== null) {
+              settings = [
+                access === 'read'
+                  ? 'MailboxSettings.Read'
+                  : 'MailboxSettings.ReadWrite',
+              ];
+            }
+            return granted();
+          }),
+        refresh: Effect.sync(granted),
         verify: Effect.succeed({
           subject: 'synthetic-microsoft-account',
           address: 'casey@example.invalid',

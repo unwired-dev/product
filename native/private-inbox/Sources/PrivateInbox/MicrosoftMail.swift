@@ -10,9 +10,26 @@ struct MicrosoftMailIdentity {
   let scopes: Set<String>
 }
 
+// A mailbox settings grant a settings feature asks Microsoft for, beside the mail scopes: reading
+// the category list or automatic replies, or editing them.
+enum MailboxSettingsAccess: String {
+  case read, write
+
+  var scope: String { self == .read ? "MailboxSettings.Read" : "MailboxSettings.ReadWrite" }
+
+  // Either grant reads mailbox settings; only ReadWrite edits them. Graph may name it in full.
+  func granted(by scopes: Set<String>) -> Bool {
+    scopes.contains {
+      $0.lowercased().hasSuffix("mailboxsettings.readwrite")
+        || (self == .read && $0.lowercased().hasSuffix("mailboxsettings.read"))
+    }
+  }
+}
+
 @MainActor protocol MicrosoftMailProvider {
-  // An interactive authorization; `hint` suggests the account a connection already names.
-  func signIn(hint: String?) async throws -> MicrosoftMailIdentity
+  // An interactive authorization; `hint` suggests the account a connection already names, and
+  // `settings` also asks for that mailbox settings grant.
+  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity
   // The authorization with a current access token; Microsoft refusing it is gmailUnavailable.
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity
   // The account and its mail through Graph; no Outlook mailbox or a refusal is gmailUnavailable.
@@ -84,7 +101,8 @@ struct MicrosoftTokens: Codable {
 
   var redirectURI: String { callbackScheme + "://auth" }
 
-  func signIn(hint: String?) async throws -> MicrosoftMailIdentity {
+  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
+    let scopes = Self.scopes + (settings.map { " " + $0.scope } ?? "")
     let verifier = Self.randomToken()
     let state = Self.randomToken()
     var components = URLComponents(
@@ -94,7 +112,7 @@ struct MicrosoftTokens: Codable {
       URLQueryItem(name: "response_type", value: "code"),
       URLQueryItem(name: "redirect_uri", value: redirectURI),
       URLQueryItem(name: "response_mode", value: "query"),
-      URLQueryItem(name: "scope", value: Self.scopes),
+      URLQueryItem(name: "scope", value: scopes),
       URLQueryItem(name: "state", value: state),
       URLQueryItem(name: "code_challenge", value: Self.challenge(verifier)),
       URLQueryItem(name: "code_challenge_method", value: "S256"),
@@ -106,7 +124,7 @@ struct MicrosoftTokens: Codable {
     let code = try Self.authorizationCode(callback, state: state, callbackScheme: callbackScheme)
     return try await exchange([
       "client_id": clientID, "grant_type": "authorization_code", "code": code,
-      "redirect_uri": redirectURI, "code_verifier": verifier, "scope": Self.scopes,
+      "redirect_uri": redirectURI, "code_verifier": verifier, "scope": scopes,
     ]).identity
   }
 
