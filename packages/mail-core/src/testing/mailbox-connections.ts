@@ -158,11 +158,13 @@ export function syntheticConnections(
         mailbox,
         file,
       ) ?? missing(),
-    presentAttachment: (mailbox, file, action) =>
+    // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
+    presentAttachment: (mailbox, file, action, request) =>
       (server(mailbox.connection) ?? of(mailbox.connection))?.presentAttachment(
         mailbox,
         file,
         action,
+        request,
       ) ?? missing(),
     openRemoteContent: (mailbox, resource) =>
       of(mailbox.connection)?.openRemoteContent(mailbox, resource) ?? missing(),

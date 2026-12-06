@@ -62,10 +62,13 @@ export interface NativeAttachments {
   // `{ cancelled: true }`, or, on the Mac, once writing to the chosen folder failed, with
   // `{ failed: folder }`. On the Mac a copy saved in Downloads also carries `downloads: true`, and
   // saving straight to Downloads resolves `{ exists: folder }` when it refuses a name already there.
+  // A `request` repeated after a renewed generation refused it presents from its first window.
+  // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
   readonly presentAttachment: (
     mailbox: Readonly<{ address: string; generation: string }>,
     file: string,
     action: AttachmentAction,
+    request: string,
   ) => Promise<unknown>;
 }
 
@@ -129,6 +132,8 @@ const attachmentKey = (id: string, locator: string) =>
 
 // How often a presentation rejected for a renewed generation looks for the Inbox to open it.
 const renewalPoll = 250;
+// Names each presentation for native code, which keeps a refused one's window by name.
+let presentations = 0;
 
 // Hears a download's bytes received so far of its listed size.
 export type DownloadProgress = (received: number, size: number) => void;
@@ -202,6 +207,8 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // Saved files with a presentation waiting for a renewed generation, which native code repeats
   // from the window it was asked in; another request for one meanwhile is not presented.
   const renewing = new Set<string>();
+  // How many times the Inbox failed to open its mailbox; a waiting presentation gives up at one.
+  let failures = 0;
   const discardSaved = (
     saved: Readonly<{ scope: S; file: string }> | undefined,
   ) => {
@@ -407,6 +414,9 @@ export function createAttachmentDownloads<S extends Scope, E>(
       return Effect.void;
     }
     const reading = owner();
+    const failuresBefore = failures;
+    presentations += 1;
+    const request = String(presentations);
     const kept = () => downloads.get(attachmentKey(id, locator)) === saved;
     const stale = () =>
       Effect.sync(() => {
@@ -416,7 +426,7 @@ export function createAttachmentDownloads<S extends Scope, E>(
         }
       });
     // The open mailbox once its generation is no longer `previous`, or undefined once this Inbox
-    // closes or its message no longer keeps the file, which discards the file's waiting window.
+    // closes or fails to open a mailbox after this request, or its message no longer keeps the file.
     const renewed = Effect.fnUntraced(function* (previous: S) {
       for (;;) {
         yield* Effect.sleep(renewalPoll);
@@ -427,6 +437,9 @@ export function createAttachmentDownloads<S extends Scope, E>(
         if (next.generation !== previous.generation) {
           return next;
         }
+        if (failures !== failuresBefore) {
+          return undefined;
+        }
       }
     });
     // Whether this request waits for a renewed generation, which holds off other requests for the
@@ -435,7 +448,8 @@ export function createAttachmentDownloads<S extends Scope, E>(
     const attempt = (through: S): Effect.Effect<unknown> =>
       file.scope.address === through.address
         ? Effect.tryPromise({
-            try: () => native.presentAttachment(through, file.file, action),
+            try: () =>
+              native.presentAttachment(through, file.file, action, request),
             catch: (cause) => rejected(cause, 'failed'),
           }).pipe(
             // Only a file the device no longer has is downloaded again; a presenter that could
@@ -629,6 +643,11 @@ export function createAttachmentDownloads<S extends Scope, E>(
           discardSaved(discarded);
         },
       };
+    },
+    // The Inbox could not open its mailbox: a presentation waiting for a renewed generation fails
+    // and keeps its file for another try.
+    failed: () => {
+      failures += 1;
     },
     // Drops the downloads of one message, or of every message, deleting their saved files. With
     // a reason, their rows say why they cannot be downloaded again.

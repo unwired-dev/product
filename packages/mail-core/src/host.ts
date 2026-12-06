@@ -563,8 +563,9 @@ export function createHost(
         native().saveAttachment(mailbox, attachment),
       discardAttachment: (mailbox, file) =>
         native().discardAttachment(mailbox, file),
-      presentAttachment: (mailbox, file, action) =>
-        native().presentAttachment(mailbox, file, action),
+      // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
+      presentAttachment: (mailbox, file, action, request) =>
+        native().presentAttachment(mailbox, file, action, request),
       openRemoteContent: (mailbox, resource) =>
         native().openRemoteContent(mailbox, resource),
       touchRemoteContent: (mailbox, resource) =>

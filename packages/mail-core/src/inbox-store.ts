@@ -3322,6 +3322,11 @@ export function createInboxStore(
           if (forgotten) {
             return;
           }
+          // An invalidated Inbox waits for the next registration change to open the renewed
+          // generation; any other failure ends a presentation waiting for it.
+          if (kind !== 'invalidated') {
+            attachments.failed();
+          }
           if (kind === 'revoked') {
             forgetOpenInbox();
             removed?.();
@@ -3818,6 +3823,18 @@ export function createInboxStore(
             );
           }).pipe(Effect.catchTag('SyncFailure', recover)),
     );
+  // A shown Inbox opens its cache only to take the generation a foreground restore renewed, so its
+  // bodies and Downloaded Attachments stay readable while Gmail's pause holds.
+  const adopt = storage(native.openMailbox).pipe(
+    Effect.tap((cache) =>
+      Effect.sync(() => {
+        if (!forgotten) {
+          opened = { address: cache.address, generation: cache.generation };
+        }
+      }),
+    ),
+    Effect.ignore,
+  );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
   const loadWhen = (admit?: () => boolean) => {
@@ -3839,9 +3856,12 @@ export function createInboxStore(
           // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
           // that shows nothing yet shows its saved mail.
           if (held()) {
-            return queued.length === 0
+            if (queued.length > 0) {
+              return persistence.withPermit(save);
+            }
+            return state.kind === 'loading'
               ? savedFrom(native.openMailbox)
-              : persistence.withPermit(save);
+              : adopt;
           }
           forgotten = false;
           authenticationRejected = false;

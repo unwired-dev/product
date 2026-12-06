@@ -1812,8 +1812,10 @@ message again.
   generation, which leaves its Downloaded Attachments in place: **Open**, **Share**
   and **Save to Files…** still use them, so a second save after **Show** opened Files
   saves as the first did. One asked before the Inbox opens the renewed generation waits
-  for it while the message stays open, then presents from the window it was asked in
-  ([#3187](https://github.com/unwired-dev/product/issues/3187)).
+  for it while the message stays open, then presents from the window it was asked in; if
+  the Inbox fails to open it, the request fails and the attachment stays downloaded. An
+  Inbox paused by Gmail's usage limit opens the renewed generation from its cache,
+  asking Gmail nothing ([#3187](https://github.com/unwired-dev/product/issues/3187)).
 - **Save to Files.** On iPhone and iPad the attachment's menu also offers **Save to
   Files…** ([#2469](https://github.com/unwired-dev/product/issues/2469), a slice of
   [#1681](https://github.com/unwired-dev/product/issues/1681)). It opens the system
