@@ -435,6 +435,9 @@ export type MailboxChange = Readonly<{
   published?: true;
 }>;
 
+// A mailbox settings grant a settings feature asks Microsoft for: reading or editing.
+export type MailboxSettingsAccess = 'read' | 'write';
+
 export interface NativeRegistrationVault {
   // The saved registration's projection, or null without one usable here.
   readonly registration: () => Promise<unknown>;
@@ -581,6 +584,12 @@ export interface NativeRegistrationVault {
     connection: string | null,
     suggest: boolean,
     provider: MailGrantProvider,
+  ) => Promise<unknown>;
+  // The same authorization for a saved Microsoft connection's own account, also asking for that
+  // mailbox settings grant.
+  readonly signInMailboxSettings: (
+    connection: string,
+    access: MailboxSettingsAccess,
   ) => Promise<unknown>;
   // Reads the authorized mailbox's address from its provider, which proves the mail grant.
   readonly verifyMailbox: () => Promise<unknown>;

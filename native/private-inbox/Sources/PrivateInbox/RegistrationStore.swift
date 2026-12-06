@@ -693,19 +693,25 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 
   // An interactive authorization with the mailbox's provider. A named connection suggests its
   // own account and keeps its provider; otherwise `suggest` offers the Google sign-in to Gmail.
-  // An Apple identity is never a Google account hint.
-  func signInMailbox(_ id: String?, suggest: Bool, provider added: MailProvider = .gmail)
-    async throws -> [String: Any]
-  {
+  // An Apple identity is never a Google account hint. `settings` also asks a saved Microsoft
+  // connection's account for that mailbox settings grant.
+  func signInMailbox(
+    _ id: String?, suggest: Bool, provider added: MailProvider = .gmail,
+    settings: MailboxSettingsAccess? = nil
+  ) async throws -> [String: Any] {
     let saved = try saved()
     let existing = id.flatMap(saved.connection)?.receipt
+    if settings != nil, existing?.mailProvider != .microsoftGraph {
+      throw RegistrationError.unavailable
+    }
     let grant: MailboxGrant
     switch existing?.mailProvider ?? added {
     case .gmail:
       let hint = existing?.subject ?? (suggest && saved.provider == .google ? saved.subject : nil)
       grant = .google(try await provider.signIn(mail: true, hint: hint))
     case .microsoftGraph:
-      grant = .microsoft(try await microsoftProvider().signIn(hint: existing?.address))
+      grant = .microsoft(
+        try await microsoftProvider().signIn(hint: existing?.address, settings: settings))
     // An IMAP connection is authorized by its password, entered again in its own setup.
     case .imap:
       throw RegistrationError.unavailable

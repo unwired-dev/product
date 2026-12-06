@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema';
 
 import {
+  createRegistration,
   defaultProfile,
   mailboxesOf,
   RegistrationSnapshotSchema,
@@ -78,4 +79,49 @@ describe('microsoft registration flow', () => {
       expect(google.hints).toStrictEqual(productHints);
     },
   );
+
+  it('asks a Microsoft connection for mailbox settings only when a feature needs it and changes nothing when that fails', async () => {
+    /* oxlint-disable vitest/max-expects -- One journey proves each outcome of the settings request. */
+    expect.hasAssertions();
+    const { vault, flow, relaunch, microsoft } = launch();
+    await flow.signIn('google');
+    await flow.addMailbox('gmail', false);
+    const casey = 'synthetic-connection-casey';
+    await flow.addMailbox('microsoft-graph', false);
+    // Neither adding a mailbox nor authorizing it again asks for a settings grant.
+    await flow.authorizeMailbox(casey);
+    expect(microsoft.settings).toStrictEqual([]);
+    const connected = await flow.snapshot();
+    expect(connected).toMatchObject({ kind: 'connected' });
+    const store = createRegistration(vault);
+
+    // Only a saved Microsoft connection is asked.
+    for (const other of ['synthetic-connection-alex', 'removed-connection']) {
+      await expect(store.authorizeMailboxSettings(other, 'read')).resolves.toBe(
+        false,
+      );
+    }
+    // A cancelled or declined consent, or a grant without the settings scope, keeps the
+    // connection, its grant and mail as they were, and shows no failure.
+    microsoft.grantsSettings = false;
+    for (const outcome of ['cancelled', 'declined', undefined]) {
+      microsoft.outcome = outcome;
+      await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
+        false,
+      );
+      await expect(relaunch().snapshot()).resolves.toStrictEqual(connected);
+      expect(store.getSnapshot()).toMatchObject({ busy: false, failed: false });
+    }
+    expect(microsoft.settings).toStrictEqual(['read', 'read', 'read']);
+
+    // Granted, the connection's own account holds it on the same connection.
+    microsoft.grantsSettings = true;
+    await expect(store.authorizeMailboxSettings(casey, 'write')).resolves.toBe(
+      true,
+    );
+    expect(microsoft.settings.at(-1)).toBe('write');
+    expect(microsoft.hints.at(-1)).toBe('casey@example.invalid');
+    expect(microsoft.scopes).toContain('MailboxSettings.ReadWrite');
+    await expect(relaunch().restore()).resolves.toStrictEqual(connected);
+  });
 });

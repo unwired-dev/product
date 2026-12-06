@@ -76,6 +76,9 @@ export function createSyntheticDevice() {
     address: 'casey@example.invalid',
     refreshFailure: undefined as string | undefined,
     hints: [] as Array<string | undefined>,
+    // The mailbox settings grant each sign-in asked for, and whether Microsoft grants it.
+    settings: [] as string[],
+    grantsSettings: true,
     // Accounts whose saved grant Microsoft refuses at its next refresh, until they sign in again.
     revokedGrants: new Set<string>(),
   };

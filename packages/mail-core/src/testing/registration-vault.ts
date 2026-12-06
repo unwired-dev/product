@@ -665,6 +665,26 @@ export function createSyntheticVault(
       live.authorization = { provider, subject, scopes: source.scopes };
       return { scopes: source.scopes };
     },
+    // As native code, only a saved Microsoft connection is asked for a settings grant.
+    signInMailboxSettings: async (id, access) => {
+      const existing = saved().connections.find(
+        ({ provider, subject, address }) =>
+          connectionId(provider, subject, address) === id,
+      );
+      if (existing?.provider !== 'microsoft-graph') {
+        return reject('unavailable');
+      }
+      microsoft.settings.push(access);
+      if (microsoft.outcome === undefined && microsoft.grantsSettings) {
+        microsoft.scopes = [
+          ...microsoft.scopes,
+          access === 'read'
+            ? 'MailboxSettings.Read'
+            : 'MailboxSettings.ReadWrite',
+        ];
+      }
+      return operations.signInMailbox(id, false, 'microsoft-graph');
+    },
     verifyMailbox: () =>
       attempt(() => {
         if (live.authorization === undefined) {

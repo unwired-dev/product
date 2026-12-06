@@ -56,6 +56,8 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   var mailboxAvailable = true
   var refreshFailure: (any Error)?
   var hints: [String?] = []
+  // The mailbox settings grant each sign-in asked for.
+  var settings: [MailboxSettingsAccess?] = []
   var refreshes = 0
   var graphRequests: [URL] = []
   // Writes as Graph receives them: method, URL and JSON body.
@@ -75,8 +77,9 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
       credential: Data("microsoft#\(refreshes)".utf8), accessToken: "synthetic-graph-token",
       scopes: scopes)
   }
-  func signIn(hint: String?) async throws -> MicrosoftMailIdentity {
+  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
     hints.append(hint)
+    self.settings.append(settings)
     return identity()
   }
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
@@ -389,6 +392,22 @@ extension PrivateInboxTests {
     #expect(microsoft.hints.last == "casey@example.invalid")
     _ = try await store.verifyMailbox()
     try store.confirmMailbox(id)
+    // A settings feature asks the connection's own account for its grant, and only a saved
+    // Microsoft connection may be asked; no other sign-in asks for one (#3594).
+    _ = try await store.signInMailbox(id, suggest: false, settings: .read)
+    #expect(microsoft.hints.last == "casey@example.invalid")
+    #expect(microsoft.settings.last == .read)
+    #expect(microsoft.settings.dropLast().allSatisfy { $0 == nil })
+    _ = try await store.verifyMailbox()
+    try store.confirmMailbox(id)
+    let asked = microsoft.settings.count
+    for other in [nil, MailboxConnection.id(subject: "synthetic-product-subject")] {
+      await #expect(throws: RegistrationError.unavailable) {
+        _ = try await store.signInMailbox(
+          other, suggest: false, provider: .microsoftGraph, settings: .write)
+      }
+    }
+    #expect(microsoft.settings.count == asked)
     // Microsoft authorization never prompts Google.
     #expect(google.hints == googlePrompts)
 
@@ -474,7 +493,7 @@ extension PrivateInboxTests {
         let state = try #require(query.first { $0.name == "state" }?.value)
         return try #require(URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
       }, session: session)
-    let identity = try await provider.signIn(hint: nil)
+    let identity = try await provider.signIn(hint: nil, settings: nil)
     #expect(identity.scopes == ["User.Read", "Mail.Read"])
     let mailbox = try await provider.verify(identity)
     #expect(mailbox.subject == "synthetic-microsoft" && mailbox.mailProvider == .microsoftGraph)
@@ -567,6 +586,21 @@ extension PrivateInboxTests {
       "/v1.0/me/messages?$search=%22plan%22&$top=20",
     ] {
       #expect(try RegistrationStore.graphURL("https://graph.microsoft.com" + path).host == "graph.microsoft.com")
+    }
+    // A settings feature asks for its mailbox settings grant beside the mail scopes (#3594).
+    for (access, scope) in [
+      (MailboxSettingsAccess.read, "MailboxSettings.Read"), (.write, "MailboxSettings.ReadWrite"),
+    ] {
+      let asking = GraphMailProvider(
+        clientID: "synthetic-client", callbackScheme: "msauth.dev.unwired.mail",
+        authenticate: { url, _ in
+          let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+          #expect(query.first { $0.name == "scope" }?.value == GraphMailProvider.scopes + " " + scope)
+          #expect(query.first { $0.name == "login_hint" }?.value == "casey@example.invalid")
+          let state = try #require(query.first { $0.name == "state" }?.value)
+          return try #require(URL(string: "msauth.dev.unwired.mail://auth?code=synthetic-code&state=" + state))
+        }, session: session)
+      _ = try await asking.signIn(hint: "casey@example.invalid", settings: access)
     }
   }
 

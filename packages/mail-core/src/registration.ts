@@ -17,7 +17,10 @@ import type {
   RegistrationSnapshot,
   SignInProvider,
 } from './registration-snapshot.ts';
-import type { NativeRegistrationVault } from './registration-vault.ts';
+import type {
+  MailboxSettingsAccess,
+  NativeRegistrationVault,
+} from './registration-vault.ts';
 import type { SemanticDocument } from './semantic-document.ts';
 
 import {
@@ -789,6 +792,25 @@ export function createRegistration(
             return snapshot;
           }),
         ),
+      );
+      return authorized;
+    },
+    // Resolves true only once a Microsoft connection's own account granted the mailbox settings
+    // access a settings feature needs. A cancelled, declined or failed request changes nothing and
+    // shows no failure: the caller says what it could not do.
+    authorizeMailboxSettings: async (
+      connection: string,
+      access: MailboxSettingsAccess,
+    ) => {
+      let authorized = false;
+      await execute(
+        request(native.authorizeMailboxSettings(connection, access)).pipe(
+          Effect.map((snapshot) => {
+            authorized = true;
+            return snapshot;
+          }),
+        ),
+        settled,
       );
       return authorized;
     },

@@ -292,7 +292,7 @@
         accessToken: "synthetic-graph-access",
         scopes: Set(reply["scopes"] as? [String] ?? []))
     }
-    func signIn(hint: String?) async throws -> MicrosoftMailIdentity {
+    func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
       try identity(await ask("microsoft.signIn", ["hint": hint ?? NSNull()]))
     }
     func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
