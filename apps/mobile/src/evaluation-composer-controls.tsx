@@ -2,7 +2,7 @@ import type { Command, Update } from '@private-email/draft-editor/messages';
 import type { DraftTextPurpose } from '@private-email/mail-core/assistance';
 import type { MenuSection } from '@private-email/mail-core/context-menu';
 import type { Draft, PickSource } from '@private-email/mail-core/drafts';
-import type { Asset, Link } from '@private-email/mail-core/semantic-document';
+import type { Link } from '@private-email/mail-core/semantic-document';
 import type { ReactNode } from 'react';
 
 import { linkAt } from '@private-email/draft-editor/messages';
@@ -16,7 +16,7 @@ import type {
   GeneratePromptState,
   LinkEditorState,
 } from './composer-controls.tsx';
-import type { useTemplateItems } from './composer.tsx';
+import type { Presentation, useTemplateItems } from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { CommandInput, InSheet, usePaletteHeader } from './command-palette.tsx';
@@ -28,8 +28,8 @@ import {
   composerStyles,
   fieldSlop,
   layoutStyles,
+  padTemplateSections,
   Recipients,
-  SendButton,
   WritingTools,
 } from './composer.tsx';
 import {
@@ -49,6 +49,10 @@ import { TranslationContext } from './translation.tsx';
 const s = composerStyles;
 const iphone = Platform.OS === 'ios' && !Platform.isPad;
 const styles = StyleSheet.create({
+  // The frame holds the header's side insets, so the row's percentages resolve against its inner
+  // width as a basis did.
+  headerFrame: { zIndex: 3, paddingHorizontal: spacing.l },
+  headerRow: { paddingHorizontal: 0 },
   header: { flexWrap: 'wrap' },
   headerLeading: {
     flex: 1,
@@ -56,7 +60,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.s,
   },
-  regularHeaderLeading: { flexBasis: '50%' },
+  // A minimum rather than a 50% basis: Yoga keeps a resolved basis after the style changes, so
+  // narrowing the window to compact width kept the regular width's half and pushed Send out (#2924).
+  regularHeaderLeading: { minWidth: '50%' },
   headerTrailing: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -81,11 +87,12 @@ type Capture = (purpose: DraftTextPurpose) => void;
 type EditLink = (link: Link, text: string, href?: string) => void;
 type Templates = ReturnType<typeof useTemplateItems>;
 
-// The current composer's template rows, unavailable while the page's selection is in a table.
+// The current composer's template rows, unavailable while the page's selection is in a table;
+// Try Again stays available.
 const templateItems = (templates: Templates, page: PageState) =>
   templates.templates.map((item) => ({
     ...item,
-    disabled: page.table === true,
+    disabled: page.table === true && item.key.startsWith('template-'),
   }));
 
 // The current composer's Writing tools, on the selection the page reports; unavailable while it is
@@ -220,7 +227,10 @@ export function PhoneControls({
                   title: t('drafts.assets.insertTemplate'),
                   symbol: 'doc.on.doc',
                   sections: [
-                    { items: templateItems(templates, page) },
+                    {
+                      title: templates.unavailable,
+                      items: templateItems(templates, page),
+                    },
                     { items: [templates.save] },
                   ],
                 },
@@ -294,6 +304,11 @@ export function PadFormatBar({
       },
     },
   ];
+  const templateSections = padTemplateSections(
+    templates.heading,
+    templateItems(templates, page),
+    templates.save,
+  );
   const assets = assetPickers.map(([label, from, inline, icon]) => ({
     key: label,
     title: t(label),
@@ -302,21 +317,6 @@ export function PadFormatBar({
       onAdd(from, inline);
     },
   }));
-  const templateSections = [
-    {
-      items: [
-        {
-          key: 'heading',
-          title: t('drafts.templates.insert'),
-          symbol: '',
-          disabled: true,
-          run: () => undefined,
-        },
-        ...templateItems(templates, page),
-      ],
-    },
-    { items: [templates.save] },
-  ];
   return (
     <FormatBar
       active={page.marks}
@@ -518,28 +518,29 @@ export function DraftFields({
 export function EditorHeader({
   subject,
   busy,
-  waiting,
   asks,
   closeItems,
   sender,
+  send,
   expanded = false,
+  presentation,
   onExpand,
   onClose,
-  onSend,
 }: {
   readonly subject: string;
   // Save Draft, Delete Draft or Send is running.
   readonly busy: boolean;
-  // A file still importing, which Send waits for.
-  readonly waiting: Asset | undefined;
   // Whether the Draft has changes to keep or delete, which Close's menu of `closeItems` offers.
   readonly asks: boolean;
   readonly closeItems: MenuSection['items'];
   readonly sender: ReactNode;
+  // The Send control.
+  readonly send: ReactNode;
   readonly expanded?: boolean | undefined;
+  // An iPad reply docked beneath its message keeps a tighter header than the New Message card's.
+  readonly presentation: Presentation;
   readonly onExpand?: (() => void) | undefined;
   readonly onClose: () => void;
-  readonly onSend: () => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -555,69 +556,72 @@ export function EditorHeader({
   return (
     <>
       <View
-        style={[
-          s.header,
-          regular ? styles.header : null,
-          sheet ? s.sheetHeader : null,
-        ]}
+        style={styles.headerFrame}
         {...paletteHeader.swipe}>
         <View
           style={[
-            styles.headerLeading,
-            regular ? styles.regularHeaderLeading : null,
+            s.header,
+            styles.headerRow,
+            {
+              compact: null,
+              card: [styles.header, s.cardHeader],
+              docked: styles.header,
+            }[presentation],
+            sheet ? s.sheetHeader : null,
           ]}>
-          {asks ? (
-            <MenuButton
-              accessibilityLabel={t('drafts.close')}
-              disabled={busy}
-              sections={[{ items: closeItems }]}>
-              <Glass
-                cornerRadius={22}
-                style={[styles.close, { boxShadow: colors.smallGlassShadow }]}>
-                <SFSymbol
-                  name="xmark"
-                  color={colors.textPrimary}
-                />
-              </Glass>
-            </MenuButton>
-          ) : (
-            <CloseButton
-              disabled={busy}
-              onPress={onClose}
-            />
-          )}
-          <Text
-            accessibilityLabel={titleLabel}
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={[s.grow, s.title, { color: colors.textPrimary }]}
-            {...paletteHeader.action}>
-            {title}
-          </Text>
-          <CommandInput />
-          {onExpand === undefined ? null : (
-            <ToolbarButton
-              icon={
-                expanded
-                  ? 'arrow.down.right.and.arrow.up.left'
-                  : 'arrow.up.left.and.arrow.down.right'
-              }
-              label={t(expanded ? 'drafts.collapse' : 'drafts.expand')}
-              onPress={onExpand}
-            />
-          )}
-        </View>
-        <View style={styles.headerTrailing}>
-          {regular ? <View style={styles.sender}>{sender}</View> : null}
-          <SendButton
-            disabled={busy || waiting !== undefined}
-            hint={
-              waiting === undefined
-                ? undefined
-                : t('drafts.assets.stillImporting', { name: waiting.name })
-            }
-            onPress={onSend}
-          />
+          <View
+            style={[
+              styles.headerLeading,
+              regular ? styles.regularHeaderLeading : null,
+            ]}>
+            {asks ? (
+              <MenuButton
+                accessibilityLabel={t('drafts.close')}
+                disabled={busy}
+                sections={[{ items: closeItems }]}>
+                <Glass
+                  cornerRadius={22}
+                  style={[
+                    styles.close,
+                    { boxShadow: colors.smallGlassShadow },
+                  ]}>
+                  <SFSymbol
+                    name="xmark"
+                    color={colors.textPrimary}
+                  />
+                </Glass>
+              </MenuButton>
+            ) : (
+              <CloseButton
+                disabled={busy}
+                onPress={onClose}
+              />
+            )}
+            <Text
+              accessibilityLabel={titleLabel}
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={[s.grow, s.title, { color: colors.textPrimary }]}
+              {...paletteHeader.action}>
+              {title}
+            </Text>
+            <CommandInput />
+            {onExpand === undefined ? null : (
+              <ToolbarButton
+                icon={
+                  expanded
+                    ? 'arrow.down.right.and.arrow.up.left'
+                    : 'arrow.up.left.and.arrow.down.right'
+                }
+                label={t(expanded ? 'drafts.collapse' : 'drafts.expand')}
+                onPress={onExpand}
+              />
+            )}
+          </View>
+          <View style={styles.headerTrailing}>
+            {regular ? <View style={styles.sender}>{sender}</View> : null}
+            {send}
+          </View>
         </View>
       </View>
       {regular ? null : (

@@ -409,7 +409,16 @@ export function createSyntheticGmail({
     return {
       mimeType: 'multipart/mixed',
       filename: '',
-      headers: top,
+      // A sent message keeps its own top-level Content-Type.
+      headers: top.some(({ name }) => name === 'Content-Type')
+        ? top
+        : [
+            ...top,
+            {
+              name: 'Content-Type',
+              value: 'multipart/mixed; boundary="synthetic-mixed"',
+            },
+          ],
       parts: [
         {
           mimeType: 'multipart/related',
@@ -465,26 +474,30 @@ export function createSyntheticGmail({
       ? partAttachment(content, attachmentId)
       : fileAttachment(content, attachmentId);
   };
+  // Gmail's metadata format: the top-level type and the asked-for top-level headers, without parts.
   const listedMetadata = (
     message: SyntheticMessage,
     params: URLSearchParams,
-  ) => ({
-    id: message.id,
-    threadId: message.threadId,
-    labelIds: [...message.labels],
-    snippet: message.snippet,
-    historyId: String(historyId),
-    internalDate: String(message.internalDate),
-    payload: {
-      headers: [
-        { name: 'From', value: message.from },
-        { name: 'Subject', value: message.subject },
-        ...message.headers.filter(({ name }) =>
-          params.getAll('metadataHeaders').includes(name),
-        ),
-      ],
-    },
-  });
+  ) => {
+    const payload = fullPayload(message);
+    const asked = new Set([
+      'From',
+      'Subject',
+      ...params.getAll('metadataHeaders'),
+    ]);
+    return {
+      id: message.id,
+      threadId: message.threadId,
+      labelIds: [...message.labels],
+      snippet: message.snippet,
+      historyId: String(historyId),
+      internalDate: String(message.internalDate),
+      payload: {
+        mimeType: payload.mimeType,
+        headers: payload.headers.filter(({ name }) => asked.has(name)),
+      },
+    };
+  };
   const metadata = (id: string, params: URLSearchParams) => {
     const message = messages.get(id);
     if (message === undefined) {
@@ -497,25 +510,6 @@ export function createSyntheticGmail({
         labelIds: [...message.labels],
         snippet: message.snippet,
         payload: fullPayload(message),
-      });
-    }
-    // The body-free preflight prefetch makes before downloading a body.
-    if (params.getAll('metadataHeaders').includes('Content-Type')) {
-      const payload = fullPayload(message);
-      return respond({
-        id: message.id,
-        threadId: message.threadId,
-        labelIds: [...message.labels],
-        internalDate: String(message.internalDate),
-        payload: {
-          mimeType: payload.mimeType,
-          headers:
-            'headers' in payload
-              ? payload.headers.filter(({ name }) =>
-                  params.getAll('metadataHeaders').includes(name),
-                )
-              : [],
-        },
       });
     }
     return respond(listedMetadata(message, params));
@@ -975,6 +969,10 @@ export function createSyntheticGmail({
     // Gmail no longer has history up to now.
     expireHistory: () => {
       expiredBefore = historyId + 1;
+    },
+    // A foreground restore verifies the same mailbox again: its generation changes, its files stay.
+    restore: () => {
+      generation += 1;
     },
     // Another Gmail mailbox is connected on the device.
     reselect: (next: string) => {

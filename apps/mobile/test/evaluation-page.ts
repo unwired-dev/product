@@ -5,7 +5,6 @@ import type {
   TableDocument,
 } from '@private-email/mail-core/semantic-document';
 
-import { commandScript } from '@private-email/draft-editor/messages';
 import { AssetSchema } from '@private-email/mail-core/semantic-document';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
@@ -28,15 +27,20 @@ const SentSchema = Schema.fromJsonString(
     images: Assets,
     attachments: Assets,
     previews: Previews,
+    request: Schema.optionalKey(Schema.Finite),
   }),
 );
-export const lastSent = () => {
+const sentOf = (script = '') => {
   const [, json] =
-    /^globalThis\.draftCommand\?\.\((?<json>.*)\); true;$/su.exec(
-      lastCommand() ?? '',
-    ) ?? [];
+    /^globalThis\.draftCommand\?\.\((?<json>.*)\); true;$/su.exec(script) ?? [];
   return json === undefined ? undefined : Schema.decodeSync(SentSchema)(json);
 };
+export const lastSent = () => sentOf(lastCommand());
+
+// The latest numbered freeze the host sent its page, which the page names when it reports frozen.
+export const lastFreeze = () =>
+  injectedScripts.flatMap((script) => sentOf(script)?.request ?? []).at(-1);
+
 // The assets the host last asked the page to add.
 export const lastAdded = () => {
   const sent = lastSent();
@@ -52,10 +56,8 @@ async function finish(fire: () => unknown, flush: boolean) {
   await act(async () => {
     await fire();
     // The native WebView boundary acknowledges a finishing command after queued edits.
-    if (
-      flush &&
-      lastCommand() === commandScript({ type: 'editable', editable: false })
-    ) {
+    const request = lastSent()?.request;
+    if (flush && request !== undefined) {
       const page = screen.queryByTestId('message-webview', {
         includeHiddenElements: true,
       });
@@ -65,6 +67,7 @@ async function finish(fire: () => unknown, flush: boolean) {
             data: JSON.stringify({
               type: 'update',
               frozen: true,
+              request,
               revision: revisions.get(page) ?? 0,
               selection: { start: 0, end: 0 },
               marks: [],
@@ -99,6 +102,8 @@ export function simulatedPage(
       // An earlier revision, for a report WebKit delivers late.
       revision?: number;
       frozen?: boolean;
+      // The freeze the frozen report answers; the latest one unless given.
+      request?: number;
       document?: TableDocument;
       attachments?: readonly Asset[];
       selection?: Readonly<{ start: number; end: number }>;
@@ -107,10 +112,13 @@ export function simulatedPage(
       marks?: readonly string[];
       kind?: string;
       indents?: Readonly<{ outdent: boolean; indent: boolean }>;
-      // The caret's line, which the page reports while it starts with a slash.
+      // The caret's line, which the page reports while it starts with a slash, or the line of the
+      // @ the text before the caret ends in a query of.
       caret?: Readonly<{ top: number; bottom: number; left: number }>;
       // An Undo or Redo made the edit, or the host's replacement from this revision did.
       restored?: true;
+      // With an Undo or Redo, the revisions the host's replacements in effect were computed from.
+      replacements?: readonly number[];
       replaced?: number;
     }>,
   ) => {
@@ -131,6 +139,7 @@ export function simulatedPage(
             undo: revision > 0,
             redo: false,
             indents: { outdent: false, indent: false },
+            request: state.frozen === true ? lastFreeze() : undefined,
             ...state,
           }),
         },

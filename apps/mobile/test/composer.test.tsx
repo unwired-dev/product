@@ -498,6 +498,16 @@ const contextMenuAround = (element: Parameters<typeof fireEvent.press>[0]) => {
   return node;
 };
 
+// The scroll view around a rendered control.
+const scrollViewAround = (element: Parameters<typeof fireEvent.press>[0]) => {
+  let node = element.parent;
+  while (node !== null && node.type !== 'RCTScrollView') {
+    node = node.parent;
+  }
+  ok(node, 'Expected a scroll view');
+  return node;
+};
+
 // An asset row's context menu, which a touch and hold opens.
 const assetMenuOf = (row: Parameters<typeof fireEvent.press>[0]) => {
   const props: unknown = contextMenuAround(row).props;
@@ -548,15 +558,18 @@ function documentStorage() {
     revision: 0,
     document: null as string | null,
     refusing: false,
+    unreadable: false,
   };
   return {
     state,
     open: () =>
-      Promise.resolve({
-        owner: 'synthetic-product-account',
-        revision: state.revision,
-        document: state.document,
-      }),
+      state.unreadable
+        ? Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }))
+        : Promise.resolve({
+            owner: 'synthetic-product-account',
+            revision: state.revision,
+            document: state.document,
+          }),
     commit: (owner: string, expectedRevision: number, document: string) => {
       if (state.refusing || expectedRevision !== state.revision) {
         return Promise.reject(
@@ -647,7 +660,7 @@ async function composeWithTemplates(
     });
   };
   await reopen();
-  return { ...templates, reminders, drafts, id, reopen };
+  return { ...templates, registration, reminders, drafts, id, reopen };
 }
 
 // Close asks about a changed Draft; Save Draft stores it and closes.
@@ -696,6 +709,18 @@ const shownLines = () =>
       spans: leaves(line).map(spanOf),
     }));
 const shownSpans = () => shownLines().flatMap(({ spans }) => spans);
+// Each body line's own line height.
+const lineHeights = () =>
+  screen
+    .getByLabelText('Message body')
+    .children.flatMap((line) =>
+      typeof line === 'string'
+        ? []
+        : [
+            StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
+              ?.lineHeight,
+          ],
+    );
 // Each body line's alignment and its spans' flattened styles, the span color over the line's.
 const shownFormatting = (body: Shown) =>
   body.children.flatMap((line) =>
@@ -1635,25 +1660,56 @@ describe('composing Drafts', () => {
     },
   );
 
-  it('asks for sign-in under a docked iPad reply’s From and Send', async () => {
-    expect.hasAssertions();
-    const { outbox, authorizeMailbox } = await openStored({
-      reply: true,
-      state: 'authorization',
-      to: [{ address: 'sam@example.invalid' }],
-    });
-    try {
-      const reason =
-        'Gmail needs you to sign in again before this address can send.';
-      expect(screen.getAllByText(reason)).toHaveLength(1);
-      expect(isScrollable(screen.getByText(reason))).not.toBe(true);
-      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-      await press('Sign In…');
-      expect(authorizeMailbox).toHaveBeenCalledWith(alex);
-    } finally {
-      outbox.dispose();
-    }
-  });
+  const from = 'alex@example.invalid, cannot send';
+
+  it.each([
+    {
+      place: 'beside Send at the default text size',
+      fontScale: 1,
+      large: false,
+      order: ['Message body', from, 'Send'],
+    },
+    {
+      place: 'above the fields at an accessibility text size',
+      fontScale: 2,
+      large: true,
+      order: [from, 'Message body', 'Send'],
+    },
+  ])(
+    'asks for sign-in with a docked iPad reply’s From $place',
+    async ({ fontScale, large, order }) => {
+      expect.hasAssertions();
+      const window = Dimensions.get('window');
+      Dimensions.set({ window: { ...window, fontScale } });
+      try {
+        const { outbox, authorizeMailbox } = await openStored({
+          reply: true,
+          state: 'authorization',
+          to: [{ address: 'sam@example.invalid' }],
+        });
+        try {
+          // Queries list matches in the order they render.
+          expect(
+            screen
+              .getAllByLabelText(/^(?:.*, cannot send|Message body|Send)$/u)
+              .map(({ props }) => String(props.accessibilityLabel)),
+          ).toStrictEqual(order);
+          // The banner stays under From and Send, and at that size scrolls among the notices.
+          const reason =
+            'Gmail needs you to sign in again before this address can send.';
+          expect(screen.getAllByText(reason)).toHaveLength(1);
+          expect(isScrollable(screen.getByText(reason))).toBe(large);
+          expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+          await press('Sign In…');
+          expect(authorizeMailbox).toHaveBeenCalledWith(alex);
+        } finally {
+          outbox.dispose();
+        }
+      } finally {
+        Dimensions.set({ window });
+      }
+    },
+  );
 
   it.each([
     ['stays under From at the default text size', 1, false],
@@ -1761,6 +1817,31 @@ describe('composing Drafts', () => {
     expect(screen.getByRole('button', { name: 'New Message' })).toBeEnabled();
     await press('New Message');
     await expect(screen.findByLabelText('Message body')).resolves.toBeVisible();
+  });
+
+  // #2925: the iPhone frames space paragraphs 12pt apart.
+  it('draws an empty line between written lines as a 12pt paragraph gap', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    // Until the next paragraph is written, its empty line and the caret's are whole lines.
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'Hi Tomáš,\n\n',
+    );
+    expect(lineHeights()).toStrictEqual([undefined, undefined, undefined]);
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'Hi Tomáš,\n\nThe lease',
+    );
+    expect(lineHeights()).toStrictEqual([undefined, 12, undefined]);
   });
 
   it('closes an untouched New Message on Close and on Discard', async () => {
@@ -3589,7 +3670,7 @@ describe('composing Drafts', () => {
     expect(screen.queryByText('No Mail')).not.toBeOnTheScreen();
     await search('Synthetic message 0');
     const resultName =
-      'Unread. Maya Chen. Synthetic message 0. Downloads from the mail server when opened';
+      'Unread. Maya Chen. Synthetic message 0. Attachment. Downloads from the mail server when opened';
     await expect(
       screen.findByRole('button', { name: resultName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -3599,7 +3680,7 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeOnTheScreen();
-    const onlineName = 'Unread. Maya Chen. Synthetic message 0';
+    const onlineName = 'Unread. Maya Chen. Synthetic message 0. Attachment';
     await expect(
       screen.findByRole('button', { name: onlineName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -3615,7 +3696,8 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('button', { name: draftName }),
     ).resolves.toBeOnTheScreen();
-    const inboxName = /^Unread\. Maya Chen\. Synthetic message 0$/u;
+    const inboxName =
+      /^Unread\. Maya Chen\. Synthetic message 0\. Attachment$/u;
     const inboxRow = () => screen.getByRole('button', { name: inboxName });
     const pressRow = async () => {
       await act(async () => {
@@ -4851,10 +4933,78 @@ describe('composing Drafts', () => {
     },
   );
 
-  // iPhone's submenu carries the heading as its title; iPad's menu starts with it.
+  // Tab follows Indent: a selection that starts in a quote and runs into a list nests the list's
+  // items and leaves the quote alone.
+  it('indents list items with Tab for a selection from a quote into a list', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const created = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(created);
+    const draft = draftsOf(drafts.getSnapshot()).find(
+      ({ id }) => id === created,
+    );
+    ok(draft);
+    await drafts.update(
+      {
+        ...draft,
+        body: [
+          { kind: 'quote', spans: [{ text: 'Note' }] },
+          { kind: 'bulleted', spans: [{ text: 'Plan' }] },
+          { kind: 'paragraph', spans: [{ text: 'Seats' }] },
+        ],
+      },
+      draft,
+    );
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        initialDraft={created}
+      />,
+    );
+    const body = await screen.findByLabelText('Message body');
+    const markers = () => shownLines().map(({ marker }) => marker);
+    const [quote, plan, seats] = markers();
+    await fireEvent(body, 'selectionChange', {
+      // From inside Note to inside Plan, shown as "Note\n• Plan\nSeats".
+      nativeEvent: { selection: { start: 1, end: 8 } },
+    });
+    await openFormat();
+    expect(screen.getByRole('button', { name: 'Indent' })).toBeEnabled();
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+    });
+    expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+    // The field reports no selection the editor places, so Shift-Tab outdents the moved selection.
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: true } });
+    });
+    expect(markers()).toStrictEqual([quote, plan, seats]);
+    // Undo keeps a caret as far from the end, so Tab still indents the item the caret ends.
+    await fireEvent(body, 'selectionChange', {
+      nativeEvent: { selection: { start: 11, end: 11 } },
+    });
+    await act(async () => {
+      arrowKeysAround(body).props.onTab({ nativeEvent: { shift: false } });
+    });
+    expect(markers()).toStrictEqual([quote, `\u2003\u2002${plan}`, seats]);
+    await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+    expect(markers()).toStrictEqual([quote, plan, seats]);
+    expect(arrowKeysAround(body).props).toHaveProperty('tabs', true);
+  });
+
+  // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
   it.each([
     ['compact', []],
-    ['regular', [['Insert Template', undefined, true]]],
+    ['regular', [['Insert Template']]],
   ] as const)(
     'inserts a template of the Draft’s Profile at the caret as one Undo step on %s',
     async (size, heading) => {
@@ -4921,6 +5071,85 @@ describe('composing Drafts', () => {
       await press('Undo');
       expect(shownSpans()).toStrictEqual([{ text: 'Hi Tomáš, ' }]);
       expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+    },
+  );
+
+  // iPhone's submenu keeps an empty group for no templates, which the system menu does not draw.
+  it.each([
+    ['compact', [], [[]]],
+    ['regular', [['Insert Template']], []],
+  ] as const)(
+    'says when the Draft’s Profile’s templates cannot be read and reads them on Try Again on %s',
+    async (size, heading, empty) => {
+      expect.hasAssertions();
+      const templates = await composeWithTemplates(size, (draft) => draft, {
+        seed: async (store) => {
+          await store.save(defaultProfile, {
+            id: 'lease',
+            name: 'Lease confirmation',
+            subject: '',
+            body: [{ kind: 'paragraph', spans: [{ text: 'Thursday works' }] }],
+          });
+        },
+      });
+      const save = [['New Template from This Message…', undefined, undefined]];
+      const unavailable = [
+        [['Templates unavailable'], ['Try Again', undefined, undefined]],
+        save,
+      ];
+      const listed = [
+        [
+          ...heading,
+          ['Lease confirmation', 'No subject · body only', undefined],
+        ],
+        save,
+      ];
+      const settled = async (profile = defaultProfile) => {
+        await act(async () => {
+          await templates.store.templates(profile);
+        });
+      };
+      const moveTo = async (profile: string) => {
+        await act(async () => {
+          templates.registration.change({
+            ...connected(['alex@example.invalid']),
+            mailboxes: JSON.stringify([
+              {
+                id: alex,
+                address: 'alex@example.invalid',
+                state: 'connected',
+                profile,
+              },
+            ]),
+          });
+        });
+        await settled(profile);
+      };
+      // A Profile whose read fails is never shown as empty, and one read before keeps its list.
+      templates.state.unreadable = true;
+      await moveTo('work');
+      expect(templateGroups()).toStrictEqual(unavailable);
+      await moveTo(defaultProfile);
+      expect(templateGroups()).toStrictEqual(listed);
+      // A composer whose first read fails offers Try Again until a read succeeds.
+      await templates.reopen();
+      expect(templateGroups()).toStrictEqual(unavailable);
+      await chooseTemplateItem('Try Again');
+      await settled();
+      expect(templateGroups()).toStrictEqual(unavailable);
+      templates.state.unreadable = false;
+      await chooseTemplateItem('Try Again');
+      await settled();
+      expect(templateGroups()).toStrictEqual(listed);
+      // A Profile without templates read on Try Again keeps iPad's Insert Template, with New
+      // Template from This Message… under it.
+      templates.state.unreadable = true;
+      await moveTo('work');
+      expect(templateGroups()).toStrictEqual(unavailable);
+      templates.state.unreadable = false;
+      await chooseTemplateItem('Try Again');
+      await settled('work');
+      expect(templateGroups()).toStrictEqual([...empty, [...heading, ...save]]);
     },
   );
 
@@ -5553,6 +5782,13 @@ describe('composing Drafts', () => {
     ).toStrictEqual(['Underline']);
     await choose('More Lists and Links', 'Numbered List');
     expect(shownLines()[0]?.marker).toBe('1. ');
+    // The longest Text style title truncates instead of pushing the files menu off the bar: the
+    // title shrinks and the rail keeps its controls' width (#2892).
+    expect(screen.getByText('Numbered List')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Text style')).toHaveStyle({ flexShrink: 1 });
+    expect(
+      scrollViewAround(screen.getByLabelText('More Files and Templates')),
+    ).toHaveStyle({ flexGrow: 1, flexShrink: 0 });
     await choose('More Lists and Links', 'Undo');
     expect(shownLines()[0]?.marker).toBe('');
     // Add Link opens the Link Editor from the menu.

@@ -17,6 +17,7 @@ import type {
   SignInProvider,
 } from './registration-snapshot.ts';
 import type {
+  MailboxSettingsAccess,
   NativeRegistrationVault,
   RegistrationRecord,
   SetupReason,
@@ -424,13 +425,17 @@ export function createRegistrationFlow(
     for (const mailbox of value.mailboxes) {
       yield* verifyRouted(mailbox, routed);
     }
-    const verified = (yield* saved).mailboxes.some(
+    const { mailboxes } = yield* saved;
+    const verified = mailboxes.some(
       (mailbox) =>
         !mailbox.authorizationNeeded && mailbox.access === 'verified',
     );
     if (verified) {
       yield* synchronize;
-      yield* routed === undefined && paused().length === 0
+      // A connection removed while its Inbox was closed may still be paused; it holds nothing back.
+      const held = paused();
+      yield* routed === undefined &&
+      !mailboxes.some(({ id }) => held.includes(id))
         ? pushStep(vault.routeMailboxes)
         : Effect.void;
     }
@@ -676,6 +681,26 @@ export function createRegistrationFlow(
         ({ code }) => failure(setupReason(provider, code)),
       ),
     );
+  });
+
+  // Asks a saved Microsoft connection's own account for a mailbox settings grant and renews that
+  // connection's grant in place, as a refresh does, so its open Inbox keeps working. Any failure,
+  // or another account, leaves everything as it was.
+  const authorizeMailboxSettings = Effect.fnUntraced(function* (
+    connection: string,
+    access: MailboxSettingsAccess,
+  ) {
+    const value = yield* saved;
+    const existing = value.mailboxes.find(({ id }) => id === connection);
+    if (
+      value.product === undefined ||
+      value.product.pending ||
+      existing?.provider !== 'microsoft-graph'
+    ) {
+      return yield* failWith('unavailable');
+    }
+    yield* step(() => vault.authorizeMailboxSettings(connection, access));
+    return yield* current;
   });
 
   // Connects an IMAP mailbox after its login verifies, or repairs the connection for the same
@@ -1031,6 +1056,11 @@ export function createRegistrationFlow(
     // Authorizes one Mailbox Connection's provider again, with the same account.
     authorizeMailbox: (connection: string) =>
       program(authorizeMailbox(connection, 'gmail', false)),
+    // Asks a Microsoft connection for a mailbox settings grant when a settings feature needs it.
+    authorizeMailboxSettings: (
+      connection: string,
+      access: MailboxSettingsAccess,
+    ) => program(authorizeMailboxSettings(connection, access)),
     // Connects an IMAP mailbox at a reviewed endpoint, or repairs the connection for its account.
     connectImap: (setup: ImapSetup) => program(connectImap(setup)),
     // The removal then reaches Product Sync and every Trusted Device.

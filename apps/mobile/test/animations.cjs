@@ -324,6 +324,7 @@ jest.mock('@expo/ui/swift-ui', () => {
     Group,
     Host: Passthrough,
     HStack: Passthrough,
+    Image: () => null,
     Label: Labeled,
     LabeledContent: Labeled,
     List,
@@ -367,6 +368,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
   font: (params) => ({ $type: 'font', ...params }),
   foregroundStyle: (style) => ({ $type: 'foregroundStyle', style }),
   frame: (params) => ({ $type: 'frame', ...params }),
+  glassEffect: (params) => ({ $type: 'glassEffect', ...params }),
   ignoreSafeArea: (params) => ({ $type: 'ignoreSafeArea', ...params }),
   kerning: (value) => ({ $type: 'kerning', value }),
   lineLimit: (limit) => ({ $type: 'lineLimit', limit }),
@@ -399,6 +401,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
     $type: 'presentationDragIndicator',
     visibility,
   }),
+  presentationSizing: (sizing) => ({ $type: 'presentationSizing', sizing }),
 }));
 
 // Component journeys substitute the native animation driver with its completed frame.

@@ -612,6 +612,98 @@ describe('received attachments', () => {
     ]);
   });
 
+  it('saves, opens and shares a file downloaded before a foreground restore renewed the mailbox', async () => {
+    expect.hasAssertions();
+    const { gmail, id, inbox } = await opened();
+    const notes = locatorOf(inbox, id, 'notes.txt');
+    await inbox.downloadAttachment(id, notes);
+    await inbox.saveAttachmentCopy(id, notes);
+    // Show opened Files; returning to the app renewed the mailbox's generation. A save asked
+    // before the Inbox opens the renewed generation waits for it, then saves.
+    gmail.restore();
+    const present = vi.spyOn(gmail.native, 'presentAttachment');
+    const again = inbox.saveAttachmentCopy(id, notes);
+    // Another request meanwhile is not presented, so the waiting one keeps its window.
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
+    await inbox.load();
+
+    await expect(again).resolves.toMatchObject({ name: 'notes 2.txt' });
+    // Native code keeps a refused request's window by its name, which the repeat reuses.
+    const [waiting, other, repeated] = present.mock.calls.map(
+      (call) => call[3],
+    );
+    expect([repeated, other === waiting]).toStrictEqual([waiting, false]);
+    await inbox.presentAttachment(id, notes, 'open');
+    await inbox.presentAttachment(id, notes, 'share');
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
+      kind: 'downloaded',
+    });
+    expect(gmail.presentations.map(({ action }) => action)).toStrictEqual([
+      'save',
+      'save',
+      'open',
+      'share',
+    ]);
+    expect(attachmentRequests(gmail)).toHaveLength(1);
+  });
+
+  it('keeps the file when the Inbox cannot open the renewed mailbox a save waits for', async () => {
+    expect.hasAssertions();
+    const { gmail, id, inbox } = await opened();
+    const notes = locatorOf(inbox, id, 'notes.txt');
+    await inbox.downloadAttachment(id, notes);
+    gmail.restore();
+    const again = inbox.saveAttachmentCopy(id, notes);
+    gmail.failOpen('unavailable');
+    await inbox.load();
+
+    await expect(again).resolves.toBe('failed');
+    // One asked after the reopen failed settles too.
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
+      kind: 'downloaded',
+    });
+    // The next load opens the renewed mailbox, and Save to Files presents the kept file.
+    await inbox.load();
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toMatchObject({
+      name: 'notes 2.txt',
+    });
+  });
+
+  it("saves a file downloaded before a foreground restore while Gmail's usage limit pauses the Inbox", async () => {
+    expect.hasAssertions();
+    const { gmail, id, inbox } = await opened();
+    const notes = locatorOf(inbox, id, 'notes.txt');
+    await inbox.downloadAttachment(id, notes);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    gmail.fail({
+      status: 429,
+      body: JSON.stringify({
+        error: {
+          errors: [{ reason: 'rateLimitExceeded' }],
+          message: `Rate limit exceeded. Retry after ${until}`,
+        },
+      }),
+    });
+    await inbox.load();
+    expect(inbox.getSnapshot()).toMatchObject({ sync: 'retry' });
+    const requests = gmail.requests.length;
+    gmail.restore();
+    // While the paused Inbox cannot open its cache, a save fails and keeps the file.
+    gmail.failOpen('unavailable');
+    await inbox.load();
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
+      kind: 'downloaded',
+    });
+    const again = inbox.saveAttachmentCopy(id, notes);
+    // Returning to the app reloads the paused Inbox from its cache, asking Gmail nothing.
+    await inbox.load();
+
+    await expect(again).resolves.toMatchObject({ name: 'notes 2.txt' });
+    expect(gmail.requests).toHaveLength(requests);
+  });
+
   it('lists attachments for a body cached before their metadata was kept, once Gmail answers', async () => {
     expect.hasAssertions();
     const { gmail, id, inbox, close } = await opened();

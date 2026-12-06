@@ -79,6 +79,28 @@ interface WindowHost extends TurboModule {
   // Offers View's zoom items while `window`'s reader shows formatted mail; their choice arrives as a
   // `zoom` event naming the window and the direction.
   readonly setMessageZoomable: (window: string, zoomable: boolean) => void;
+  // Offers File › Print… while `window`'s reader can print its open message; its choice arrives
+  // as a `print` event naming the window.
+  readonly setMessagePrintable: (window: string, printable: boolean) => void;
+  // Takes Escape while `window`'s list is selecting messages; it arrives as a `clearSelection`
+  // event naming the window.
+  readonly setInboxSelecting: (window: string, selecting: boolean) => void;
+  // Opens the system print panel as a sheet on `window` for `html`, a self-contained page that
+  // loads nothing, as the job `title`. Resolves once the panel closes, printed or cancelled, and
+  // at once without a panel while another sheet is open; rejects when the page cannot be prepared.
+  readonly printMessage: (
+    window: string,
+    html: string,
+    title: string,
+  ) => Promise<unknown>;
+  // Opens the system save panel as a sheet on `window`, named after `title`, then saves `html` as
+  // printMessage lays it out as a PDF there. Resolves once it is written or the panel is cancelled,
+  // and at once without a panel while another sheet is open; rejects when it cannot be written.
+  readonly exportMessagePDF: (
+    window: string,
+    html: string,
+    title: string,
+  ) => Promise<unknown>;
   // Where the body shows the character at `index`, in its own coordinates from its top left;
   // null once that body or character is gone.
   readonly composerCharacterFrame: (
@@ -90,6 +112,8 @@ interface WindowHost extends TurboModule {
     readonly width: number;
     readonly height: number;
   } | null>;
+  // The `mailto:` link AppKit opened `window` for, once; null afterwards.
+  readonly takeMailLink: (window: string) => Promise<string | null>;
   // `Testing` builds only: writes one note of the Draft editor page's typing probe to the journey
   // evidence, its times converted from the page's clock to the app's (#2962).
   readonly recordPageProbe?: (

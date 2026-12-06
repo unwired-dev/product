@@ -283,18 +283,18 @@ describe('the recipients IMAP mail keeps on the device', () => {
     expect(saved(imap)).toStrictEqual([['Sent/Moved', []]]);
   });
 
-  it('reads no saved history for a move out of a folder that never kept recipients', async () => {
+  it('counts no downloaded row of a message moved out of any folder', async () => {
     expect.hasAssertions();
     const imap = createServer();
-    imap.deliver('INBOX', { subject: 'Received', recipients });
+    imap.deliver('INBOX', { subject: 'Kept', recipients });
+    imap.deliver('INBOX', { subject: 'Moved', recipients });
     const inbox = await opened(imap);
     await downloaded(imap, inbox);
-    const reading = vi.spyOn(imap.native, 'openMailboxSegment');
-    await inbox.organize(first(ready(inbox.getSnapshot()).messages), {
-      kind: 'move',
-      destination: 'Archive',
-    });
-    expect(reading).not.toHaveBeenCalled();
+    const [moved, kept] = ready(inbox.getSnapshot()).messages;
+    await inbox.organize(moved!, { kind: 'move', destination: 'Archive' });
+    await expect(
+      inbox.savedThreadMail([moved!.id, kept!.id]),
+    ).resolves.toMatchObject({ kind: 'read', messages: [{ id: kept!.id }] });
   });
 
   it('settles a move whose saved history cannot be read', async () => {

@@ -89,6 +89,7 @@ import { InvitationCard } from './invitation.tsx';
 import { useLocalization } from './localization.ts';
 import { useProviderName } from './mailbox.tsx';
 import { styles } from './message-body-styles.ts';
+import { useOffersPrint } from './message-print.tsx';
 import { AssistanceContext, MessageSummary } from './message-summary.tsx';
 import {
   fittedDocument,
@@ -573,7 +574,8 @@ function RichDocument({
     }
     let active = true;
     let measurement = 0;
-    const shown = live.current;
+    // The view this render shows, even when the effect runs after a resize replaced it.
+    const shown = layout;
     const request = () => {
       if (live.current !== shown) {
         return;
@@ -615,7 +617,7 @@ function RichDocument({
       near.current = undefined;
       unsubscribe();
     };
-  }, [viewport, height, positions, rich, onNear]);
+  }, [viewport, height, positions, rich, onNear, layout]);
   // Wider content, such as unwrappable text, scrolls sideways inside the view.
   const wide = width !== undefined && contentWidth > width;
   const choose = ({ url, navigationType }: ShouldStartLoadRequest) => {
@@ -1410,6 +1412,7 @@ export function GmailMessageBody({
   const body = useSyncExternalStore(inbox.subscribe, () =>
     inbox.messageBody(id, reader),
   );
+  useOffersPrint(body, current);
   const confirm = use(LinkConfirmationContext);
   // The message this reader shows, cleared as soon as it changes or closes, so input queued for a
   // previous message is recognized before any passive cleanup runs.

@@ -17,7 +17,10 @@ import type {
   RegistrationSnapshot,
   SignInProvider,
 } from './registration-snapshot.ts';
-import type { NativeRegistrationVault } from './registration-vault.ts';
+import type {
+  MailboxSettingsAccess,
+  NativeRegistrationVault,
+} from './registration-vault.ts';
 import type { SemanticDocument } from './semantic-document.ts';
 
 import {
@@ -38,6 +41,7 @@ import {
   mailboxesOf,
   trustedDevicesOf,
 } from './registration-snapshot.ts';
+import { SemanticDocumentSchema } from './semantic-document.ts';
 
 // A malformed native capability cannot offer an authorization action.
 export const microsoftMailAvailable = Schema.is(
@@ -70,6 +74,9 @@ export type {
 } from './registration-snapshot.ts';
 
 const sameSnapshot = Schema.toEquivalence(RegistrationSnapshotSchema);
+const sameSignature = Schema.toEquivalence(
+  Schema.UndefinedOr(SemanticDocumentSchema),
+);
 
 // Native hosts reject with the registration failure code; a cancelled session is not a failure.
 const isCancelled = Schema.is(
@@ -397,6 +404,13 @@ const enrollmentFailed =
     ...settled(snapshot),
     enrollmentFailure: isEnrollmentUnavailable(cause) ? 'unavailable' : failure,
   });
+
+// Whether the snapshot shows the connection connected and not waiting for authorization.
+const usable = (snapshot: RegistrationSnapshot, connection: string) =>
+  snapshot.kind === 'connected' &&
+  mailboxesOf(snapshot).some(
+    ({ id, state }) => id === connection && state !== 'authorization',
+  );
 
 // `paused` lists the connections whose Inbox waits for a time Gmail named; nothing verifies them
 // then.
@@ -775,16 +789,29 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailbox(connection)).pipe(
           Effect.map((snapshot) => {
-            authorized =
-              snapshot.kind === 'connected' &&
-              mailboxesOf(snapshot).some(
-                (mailbox) =>
-                  mailbox.id === connection &&
-                  mailbox.state !== 'authorization',
-              );
+            authorized = usable(snapshot, connection);
             return snapshot;
           }),
         ),
+      );
+      return authorized;
+    },
+    // Resolves true only once a Microsoft connection's own account granted the mailbox settings
+    // access a settings feature needs. A cancelled, declined or failed request changes nothing and
+    // shows no failure: the caller says what it could not do.
+    authorizeMailboxSettings: async (
+      connection: string,
+      access: MailboxSettingsAccess,
+    ) => {
+      let authorized = false;
+      await execute(
+        request(native.authorizeMailboxSettings(connection, access)).pipe(
+          Effect.map((snapshot) => {
+            authorized = usable(snapshot, connection);
+            return snapshot;
+          }),
+        ),
+        settled,
       );
       return authorized;
     },
@@ -957,7 +984,8 @@ export function createRegistration(
         profile,
         request(native.chooseSendingDefault(profile, connection)),
       ),
-    // Gives a connection's primary address a signature, or with none clears it.
+    // Gives a connection's primary address a signature, or with none clears it. Saves run in
+    // order, and one that matches what the saves before it stored writes nothing.
     chooseSignature: (
       connection: string,
       signature: SemanticDocument | undefined,
@@ -965,7 +993,15 @@ export function createRegistration(
       changeSetting(
         'signatureFailure',
         connection,
-        request(native.chooseSignature(connection, signature)),
+        Effect.suspend(() =>
+          sameSignature(
+            signature,
+            mailboxesOf(state.snapshot).find(({ id }) => id === connection)
+              ?.signature,
+          )
+            ? Effect.succeed(state.snapshot)
+            : request(native.chooseSignature(connection, signature)),
+        ),
       ),
     link: (provider: SignInProvider) =>
       execute(

@@ -127,7 +127,12 @@ const seams: Readonly<
   'apple.credentialState': seam(Subject, ({ apple }, { subject }) =>
     apple.credentialState(subject),
   ),
-  'microsoft.signIn': seam(none, ({ microsoft }) => microsoft.signIn),
+  'microsoft.signIn': seam(
+    Schema.Struct({
+      settings: Schema.NullOr(Schema.Literals(['read', 'write'])),
+    }),
+    ({ microsoft }, { settings }) => microsoft.signIn(settings),
+  ),
   'microsoft.refresh': seam(none, ({ microsoft }) => microsoft.refresh),
   'microsoft.verify': seam(none, ({ microsoft }) => microsoft.verify),
   'microsoft.graph': seam(

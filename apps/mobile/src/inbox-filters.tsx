@@ -339,7 +339,9 @@ function Filters({
           <SwiftUIButton
             onPress={onConfirm}
             modifiers={[buttonStyle('plain'), spokenLabel(t('filters.apply'))]}>
-            <RNHostView>
+            {/* Sized by its view: opened beside the iPad's sidebar, the popover laid a filling
+                label out 0pt tall, and nothing could tap it (#3132). */}
+            <RNHostView matchContents>
               <View
                 accessibilityElementsHidden
                 style={[

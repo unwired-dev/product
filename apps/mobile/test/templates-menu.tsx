@@ -10,13 +10,17 @@ interface TemplateItem {
   readonly subtitle?: string;
   readonly disabled?: boolean;
   readonly sections?: ReadonlyArray<{
+    readonly title?: string;
     readonly items: readonly TemplateItem[];
   }>;
 }
 const isTemplateMenu = (
   props: unknown,
 ): props is {
-  readonly sections: ReadonlyArray<{ readonly items: readonly TemplateItem[] }>;
+  readonly sections: ReadonlyArray<{
+    readonly title?: string;
+    readonly items: readonly TemplateItem[];
+  }>;
   readonly onSelect: (event: { nativeEvent: { id: string } }) => void;
 } =>
   Predicate.hasProperty(props, 'sections') &&
@@ -37,11 +41,17 @@ const templatesMenu = () => {
   ok(submenu?.sections);
   return { sections: submenu.sections, onSelect: props.onSelect };
 };
-// Each group's items as their title, subtitle and whether they are disabled.
+// Each group as its section title alone, if it has one, then its items as their title, subtitle and
+// whether they are disabled.
 export const templateGroups = () =>
-  templatesMenu().sections.map(({ items }) =>
-    items.map(({ title, subtitle, disabled }) => [title, subtitle, disabled]),
-  );
+  templatesMenu().sections.map(({ title: heading, items }) => [
+    ...(heading === undefined || heading === '' ? [] : [[heading]]),
+    ...items.map(({ title, subtitle, disabled }) => [
+      title,
+      subtitle,
+      disabled,
+    ]),
+  ]);
 export const chooseTemplateItem = async (title: string) => {
   const { sections, onSelect } = templatesMenu();
   const item = sections

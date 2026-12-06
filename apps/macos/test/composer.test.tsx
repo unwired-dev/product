@@ -312,11 +312,13 @@ const menuHost = () => {
       removeListeners: typeof ignore;
       guardClose: typeof ignore;
       setComposerIndents: typeof ignore;
+      setMessagePrintable: typeof ignore;
     }> = {
     addListener: ignore,
     removeListeners: ignore,
     guardClose: ignore,
     setComposerIndents: ignore,
+    setMessagePrintable: ignore,
   };
   return windowHostWith(host);
 };
@@ -1095,6 +1097,68 @@ describe('composing Drafts', () => {
     expect(shownBody()).toStrictEqual(atEnd);
     await press('Undo');
     expect(body()).toHaveTextContent('• aa');
+  });
+
+  // Tab follows Indent: a selection that starts in a quote and runs into a list nests the list's
+  // items and leaves the quote alone.
+  it('indents list items with Tab for a selection from a quote into a list', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const created = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(created);
+    const draft = draftsOf(drafts.getSnapshot()).find(
+      ({ id }) => id === created,
+    );
+    ok(draft);
+    await drafts.update(
+      {
+        ...draft,
+        body: [
+          { kind: 'quote', spans: [{ text: 'Note' }] },
+          { kind: 'bulleted', spans: [{ text: 'Plan' }] },
+          { kind: 'bulleted', spans: [{ text: 'Seats' }] },
+        ],
+      },
+      draft,
+    );
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+        initialDraft={created}
+      />,
+    );
+    const body = await screen.findByLabelText('Message body');
+    // From inside Note to inside Plan, shown as "Note\n• Plan\n• Seats".
+    await fireEvent(body, 'selectionChange', {
+      nativeEvent: { selection: { start: 1, end: 8 } },
+    });
+    expect(screen.getByRole('button', { name: 'Indent' })).toBeEnabled();
+    expect(
+      body.props.keyDownEvents.filter(
+        ({ key }: { key: string }) => key === 'Tab',
+      ),
+    ).toHaveLength(2);
+    await fireEvent(body, 'keyDown', {
+      nativeEvent: { key: 'Tab', shiftKey: false, metaKey: false },
+    });
+    expect(body).toHaveTextContent('Note\n\u2003\u2002• Plan\n• Seats', {
+      normalizer: (shown) => shown,
+    });
+    // The text view reports no selection the editor places, so Shift-Tab outdents the moved
+    // selection.
+    await fireEvent(body, 'keyDown', {
+      nativeEvent: { key: 'Tab', shiftKey: true, metaKey: false },
+    });
+    expect(body).toHaveTextContent('Note\n• Plan\n• Seats', {
+      normalizer: (shown) => shown,
+    });
   });
 
   // Outdent and Indent follow the list buttons; Format › Increase Indent and Decrease Indent
@@ -2411,7 +2475,7 @@ describe('composing Drafts', () => {
     expect(screen.queryByText('No Mail')).not.toBeOnTheScreen();
     await search('Synthetic message 0');
     const resultName =
-      'Unread. Maya Chen. Synthetic message 0. Downloads from the mail server when opened';
+      'Unread. Maya Chen. Synthetic message 0. Attachment. Downloads from the mail server when opened';
     await expect(
       screen.findByRole('button', { name: resultName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -2421,7 +2485,7 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeOnTheScreen();
-    const onlineName = 'Unread. Maya Chen. Synthetic message 0';
+    const onlineName = 'Unread. Maya Chen. Synthetic message 0. Attachment';
     await expect(
       screen.findByRole('button', { name: onlineName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -3490,6 +3554,8 @@ describe('composing Drafts', () => {
       await press('Quote, >');
       expect(lines()).toStrictEqual(['Hi', '']);
       expect(menu()).toBeNull();
+      // Clearing the body would keep the Quote it ends at the start of, so join it into Hi first.
+      await type('Hi');
       await type('');
       await type('-');
       await type('- ');
@@ -9286,11 +9352,77 @@ describe('replying to and forwarding from the reader', () => {
     });
   });
 
+  it.each([
+    ['reply', 'Re: Plans'],
+    ['replyAll', 'Re: Plans'],
+    ['forward', 'Fwd: Plans'],
+  ])(
+    'starts the %s File’s hidden menu item names in its own window',
+    async (kind, subject) => {
+      expect.hasAssertions();
+      const host = menuHost();
+      const registration = account(connected(['alex@example.invalid']));
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const gmail = createSyntheticGmail({ messages: 0 });
+      const message = gmail.deliver({
+        subject: 'Plans',
+        content: { text: 'Shall we meet on Friday?' },
+        headers: { 'Message-ID': '<plans@example.invalid>' },
+      });
+      const drafts = createDrafts(storage.native, registration);
+      const choose = async (window: string, direction: string) => {
+        await act(async () => {
+          DeviceEventEmitter.emit('respond', { window, direction });
+          await Promise.resolve();
+        });
+      };
+      try {
+        await render(
+          <ReaderApp
+            drafts={drafts}
+            gmail={gmail}
+            message={message}
+            registration={registration}
+          />,
+        );
+        await expect(
+          screen.findByRole('button', { name: 'Forward' }),
+        ).resolves.toBeEnabled();
+        await choose('inbox-window-other', kind);
+        await choose('inbox-window-', 'unknown');
+        expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
+        await choose('inbox-window-', kind);
+        await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
+          'value',
+          subject,
+        );
+        expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+          { response: { kind } },
+        ]);
+      } finally {
+        host.mockRestore();
+      }
+    },
+  );
+
   it('offers no response to an IMAP message from a receive-only connection', async () => {
     expect.hasAssertions();
-    await readImapPlans({});
-    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Forward' })).toBeNull();
+    const host = menuHost();
+    try {
+      const drafts = await readImapPlans({});
+      expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Forward' })).toBeNull();
+      await act(async () => {
+        DeviceEventEmitter.emit('respond', {
+          window: 'inbox-window-',
+          direction: 'reply',
+        });
+        await Promise.resolve();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
+    } finally {
+      host.mockRestore();
+    }
   });
 
   it('replies to an IMAP message from a connection with SMTP', async () => {

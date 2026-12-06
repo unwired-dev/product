@@ -71,6 +71,8 @@ const journey = async (
     deliver: () => Promise<unknown>;
     admit: () => void;
     lock: (locked: boolean) => void;
+    posts: jest.Mock;
+    post: () => void;
   }) => Promise<void>,
   grant?: (end: (released: unknown) => void) => void,
 ) => {
@@ -107,7 +109,25 @@ const journey = async (
   const releases = jest.fn(() => {
     end(true);
   });
-  const background = { holdDelivery: holds, releaseDelivery: releases };
+  // Outbox notifications reach Notification Center once `post` hands them over.
+  const posting: Array<(posted: unknown) => void> = [];
+  const posts = jest.fn(
+    () =>
+      // oxlint-disable-next-line promise/avoid-new -- A post settles only when the test hands it over.
+      new Promise<unknown>((resolve) => {
+        posting.push(resolve);
+      }),
+  );
+  const post = () => {
+    for (const resolve of posting.splice(0)) {
+      resolve(null);
+    }
+  };
+  const background = {
+    holdDelivery: holds,
+    releaseDelivery: releases,
+    postOutboxNotification: posts,
+  };
   const bridge = jest
     .spyOn(TurboModuleRegistry, 'getEnforcing')
     .mockReturnValue({
@@ -188,6 +208,8 @@ const journey = async (
         deliver,
         admit: deliverAdmitted,
         lock: storage.setLocked,
+        posts,
+        post,
       });
     } finally {
       host.outbox.dispose();
@@ -268,9 +290,11 @@ describe('application-owned Outbox execution', () => {
         AppState.currentState = 'background';
         const ended = Promise.withResolvers<unknown>();
         const release = jest.fn(() => ended.resolve(true));
+        const posts = jest.fn(async () => null);
         const background = {
           holdDelivery: () => ended.promise,
           releaseDelivery: release,
+          postOutboxNotification: posts,
         };
         const bridge = jest
           .spyOn(TurboModuleRegistry, 'getEnforcing')
@@ -290,6 +314,8 @@ describe('application-owned Outbox execution', () => {
           host = jest.requireActual<ReturnType<typeof createHost>>(
             '../src/registration.ts',
           );
+          // A send first seen at its outcome tells of nothing.
+          host.followOutboxNotifications(() => false);
           const { defineTask } = jest.requireMock<{
             defineTask: typeof DefineTask;
           }>('expo-task-manager');
@@ -313,6 +339,7 @@ describe('application-owned Outbox execution', () => {
           ).toStrictEqual(states);
           expect(release).toHaveBeenCalledWith();
           expect(gmail.sends).toHaveLength(1);
+          expect(posts).not.toHaveBeenCalled();
         } finally {
           host?.outbox.dispose();
           ended.resolve(false);
@@ -381,6 +408,30 @@ describe('application-owned Outbox execution', () => {
     );
   });
 
+  it('keeps background time until the notification of a Send refused in the background posts', async () => {
+    expect.hasAssertions();
+    await journey(
+      'active',
+      async ({ host, gmail, change, send, releases, posts, post }) => {
+        const { holdWhilePosting } = jest.requireActual<{
+          holdWhilePosting: (posted: Promise<unknown>) => void;
+        }>('../src/delivery.ts');
+        host.followOutboxNotifications(() => false, holdWhilePosting);
+        await send();
+        change('background');
+        gmail.failSend({ status: 400 });
+        await jest.advanceTimersByTimeAsync(undoSendWindow + 1000);
+        expect(host.drafts.getOutbox()).toMatchObject([{ state: 'failed' }]);
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(posts).toHaveBeenCalledTimes(1);
+        expect(releases).not.toHaveBeenCalled();
+        post();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(releases).toHaveBeenCalledWith();
+      },
+    );
+  });
+
   it('finishes a reply admitted from a notification in the background within background time, then releases it', async () => {
     expect.hasAssertions();
     await journey(
@@ -421,6 +472,25 @@ describe('application-owned Outbox execution', () => {
       },
     );
   });
+
+  it.each(['admit', 'deliver'] as const)(
+    'asks for background time before resuming the Outbox when %s starts a background opportunity',
+    async (opportunity) => {
+      expect.hasAssertions();
+      await journey('background', async (steps) => {
+        await steps.send();
+        const resume = jest.spyOn(steps.host.outbox, 'resume');
+        const started = steps[opportunity]();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(resume).toHaveBeenCalledWith();
+        expect(present(steps.holds.mock.invocationCallOrder[0])).toBeLessThan(
+          present(resume.mock.invocationCallOrder[0]),
+        );
+        steps.end(false);
+        await started;
+      });
+    },
+  );
 
   it('keeps a Send queued when background time expires before its deadline, then sends it once on activation', async () => {
     expect.hasAssertions();

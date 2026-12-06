@@ -17,6 +17,7 @@ import type {
   GmailInbox,
   GmailInboxState,
   GmailMessage,
+  GmailPause,
   GmailSearchPage,
   HistoryWrite,
   NativeGmailMailbox,
@@ -35,7 +36,7 @@ import type { Registration } from './registration.ts';
 import { logNote, rejectionCode } from './diagnostics.ts';
 import { gmailAction } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
-import { createImapInbox } from './imap-inbox.ts';
+import { createImapInbox, createImapReceipts } from './imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from './inbox-store.ts';
 import { folded, queryWords } from './mailbox-matching.ts';
 import { newestFirst } from './mailbox-views.ts';
@@ -48,6 +49,7 @@ import { canOpenInbox } from './registration.ts';
 
 export { filterMessages, matchedRanges } from './mailbox-matching.ts';
 export type { InboxFilter } from './mailbox-matching.ts';
+export { createPinsMailbox } from './pins-mailbox.ts';
 export type { MailboxProblem } from './mailbox-views.ts';
 export type { RowMotionState, ShownRows } from './mailbox-motion.ts';
 export {
@@ -81,6 +83,7 @@ export {
   showFavorite,
   toggleFavorite,
   folderRows,
+  messageRowLabel,
   moveFolder,
   sectionFolders,
   sectionShown,
@@ -211,10 +214,12 @@ export interface NativeGmailMailboxes {
     mailbox: Scope,
     file: string,
   ) => Promise<unknown>;
+  // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
   readonly presentAttachment: (
     mailbox: Scope,
     file: string,
     action: Parameters<NativeGmailMailbox['presentAttachment']>[2],
+    request: string,
   ) => Promise<unknown>;
   readonly openRemoteContent: (
     mailbox: Scope,
@@ -380,8 +385,9 @@ const bound = (
       native.saveAttachment(scope(mailbox), attachment),
     discardAttachment: (mailbox, file) =>
       native.discardAttachment(scope(mailbox), file),
-    presentAttachment: (mailbox, file, action) =>
-      native.presentAttachment(scope(mailbox), file, action),
+    // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
+    presentAttachment: (mailbox, file, action, request) =>
+      native.presentAttachment(scope(mailbox), file, action, request),
     openRemoteContent: (mailbox, resource) =>
       native.openRemoteContent(scope(mailbox), resource),
     touchRemoteContent: (mailbox, resource) =>
@@ -497,14 +503,18 @@ type OpenMailbox = Readonly<{
   profile: string;
   owner: string;
   folders: MailboxConnection['folders'];
+  state: MailboxConnection['state'];
 }>;
 
-// The connections whose Inbox can open, each owned by its Product Account, connection and address.
-const openMailboxes = (account: RegistrationSnapshot): readonly OpenMailbox[] =>
-  canOpenInbox(account) && account.kind !== 'signed-out'
-    ? mailboxesOf(account)
-        .filter(({ state }) => state !== 'authorization')
-        .map(({ id, provider, address, profile, epoch, folders }) => ({
+// The connections the signed-in account lists, also while registration needs a mailbox, each owned
+// by its Product Account, connection and address.
+const listedMailboxes = (
+  account: RegistrationSnapshot,
+): readonly OpenMailbox[] =>
+  account.kind === 'signed-out'
+    ? []
+    : mailboxesOf(account).map(
+        ({ id, provider, address, profile, epoch, folders, state }) => ({
           account: account.productAccountId,
           epoch: epoch ?? 'legacy',
           id,
@@ -512,13 +522,19 @@ const openMailboxes = (account: RegistrationSnapshot): readonly OpenMailbox[] =>
           address,
           profile,
           folders,
+          state,
           owner: [
             account.productAccountId,
             id,
             address,
             epoch ?? 'legacy',
           ].join('\n'),
-        }))
+        }),
+      );
+// The connections whose Inbox can open.
+const openMailboxes = (account: RegistrationSnapshot) =>
+  canOpenInbox(account)
+    ? listedMailboxes(account).filter(({ state }) => state !== 'authorization')
     : [];
 
 // The Inbox open for one connection; an IMAP one is read through its folders.
@@ -596,6 +612,27 @@ export function createMailboxes(
   // A usage limit's automatic resume verifies its connection first, as a push wake does.
   const { refreshInbox } = registration;
   const inboxes = new Map<string, Opened>();
+  // Each IMAP connection's moves, shared by the Inboxes its owner opens here, also across a gap
+  // while it needs authorization, until the owner leaves; see createImapReceipts.
+  const receipts = new Map<string, ReturnType<typeof createImapReceipts>>();
+  const receiptsOf = (owner: string, id: string) => {
+    const known = receipts.get(owner);
+    if (known !== undefined) {
+      return known;
+    }
+    const created = createImapReceipts(
+      relocated && ((from, to) => relocated(id, from, to)),
+    );
+    receipts.set(owner, created);
+    return created;
+  };
+  // The time Gmail named for a connection whose Inbox closed while waiting for it, such as when
+  // the Product Sign-In could not be confirmed, kept for that connection's owner.
+  const keptPauses = new Map<
+    string,
+    GmailPause & Readonly<{ owner: string }>
+  >();
+  let keptSnapshot: RegistrationSnapshot | undefined = undefined;
   let order: readonly OpenMailbox[] = [];
   let connections: ReadonlyArray<Mailbox | ImapMailbox> = [];
   let snapshot: readonly Mailbox[] = [];
@@ -659,6 +696,16 @@ export function createMailboxes(
       listener();
     }
   };
+  // Retires the moves of each owner the account no longer lists.
+  const retireReceipts = (account: RegistrationSnapshot) => {
+    const owners = new Set(listedMailboxes(account).map(({ owner }) => owner));
+    for (const [owner, kept] of receipts) {
+      if (!owners.has(owner)) {
+        kept.retire();
+        receipts.delete(owner);
+      }
+    }
+  };
   // Forgets each Inbox whose connection left, then opens one for each new connection.
   const forgetClosed = (open: readonly OpenMailbox[]) => {
     let changed = false;
@@ -668,26 +715,44 @@ export function createMailboxes(
         watches.get(id)?.();
         watches.delete(id);
         entry.unsubscribe();
+        const pause =
+          entry.provider === 'imap' ? undefined : entry.inbox.pause();
+        if (pause !== undefined) {
+          keptPauses.set(id, { ...pause, owner: entry.owner });
+        }
         entry.inbox.forget();
         changed = true;
       }
     }
     return changed;
   };
+  // Gmail's time for a connection reopened with the same owner, while it is still to come. Once it
+  // passed, verification that skipped the connection left it opening from its cache: its Inbox
+  // verifies at once.
+  const keptPauseOf = ({ id, owner, state }: OpenMailbox) => {
+    const kept = keptPauses.get(id);
+    keptPauses.delete(id);
+    return kept?.owner === owner &&
+      (kept.until > Date.now() || state === 'cached')
+      ? { keptPause: kept }
+      : {};
+  };
   const openNew = (
     open: readonly OpenMailbox[],
     mailboxLoading: 'automatic' | 'explicit',
   ) => {
     const added = open.filter(({ id }) => !inboxes.has(id));
-    for (const {
-      id,
-      provider,
-      address,
-      owner,
-      account: productAccount,
-      epoch,
-      folders,
-    } of added) {
+    for (const opening of added) {
+      const {
+        id,
+        provider,
+        address,
+        owner,
+        account: productAccount,
+        epoch,
+        folders,
+      } = opening;
+      const kept = keptPauseOf(opening);
       // Notifications follow the connection while it keeps this owner and its switch is on.
       const eligible = () => {
         const { snapshot: account } = registration.getSnapshot();
@@ -796,7 +861,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 chosen: folders,
-                relocated: relocated && ((from, to) => relocated(id, from, to)),
+                receipts: receiptsOf(owner, id),
               }),
             }
           : {
@@ -822,6 +887,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 provider,
+                ...kept,
                 ...(refreshInbox === undefined
                   ? {}
                   : {
@@ -891,9 +957,36 @@ export function createMailboxes(
       repairedImap === undefined
         ? undefined
         : inboxes.get(repairedImap)?.unsubscribe;
-    const open = openMailboxes(registration.getSnapshot().snapshot);
+    const { snapshot: account, busy, failed } = registration.getSnapshot();
+    const open = openMailboxes(account);
     const closed = forgetClosed(open);
+    retireReceipts(account);
     const opened = openNew(open, mailboxLoading);
+    // A pause outlasts its Inbox while registration runs, fails, or names why setup paused, as an
+    // unconfirmed Product Sign-In does. A cancelled sign-in republishes the same snapshot, which
+    // keeps it too. Any other settled change reopened, removed or signed out its connection, or it
+    // needs authorization: that ends its pause.
+    if (
+      account !== keptSnapshot &&
+      !busy &&
+      !failed &&
+      !('reason' in account)
+    ) {
+      keptPauses.clear();
+    }
+    // A listed snapshot drops the pauses of connections it no longer lists or that need
+    // authorization again, even while it names a setup reason.
+    if ('mailboxes' in account) {
+      const listed = mailboxesOf(account);
+      for (const id of keptPauses.keys()) {
+        if (!listed.some((m) => m.id === id && m.state !== 'authorization')) {
+          keptPauses.delete(id);
+        }
+      }
+    }
+    if (!busy) {
+      keptSnapshot = account;
+    }
     chooseFolders(open);
     if (repairedImap !== undefined) {
       reloadRepaired(repairedImap, held);
@@ -923,12 +1016,16 @@ export function createMailboxes(
     // Every connection whose Inbox can open, in the order they were added.
     getConnections: () => connections,
     // The connections whose Inbox waits for a time Gmail named, whatever its storage shows.
-    paused: () =>
-      [...inboxes]
+    paused: () => [
+      ...[...inboxes]
         .filter(
           ([, entry]) => entry.provider !== 'imap' && entry.inbox.paused(),
         )
         .map(([id]) => id),
+      ...[...keptPauses]
+        .filter(([, { until }]) => until > Date.now())
+        .map(([id]) => id),
+    ],
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {

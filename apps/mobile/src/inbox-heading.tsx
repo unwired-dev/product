@@ -1,13 +1,25 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
-import { Host, Picker, Text as SwiftUIText } from '@expo/ui/swift-ui';
-import { controlSize, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
+import {
+  Host,
+  Picker,
+  Button as SwiftUIButton,
+  Text as SwiftUIText,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityIdentifier,
+  buttonStyle,
+  controlSize,
+  pickerStyle,
+  tag,
+  tint,
+} from '@expo/ui/swift-ui/modifiers';
 import {
   inboxCommands,
   sidebarCommands,
 } from '@private-email/mail-core/commands';
 import { use } from 'react';
-import { Platform, Text, useWindowDimensions, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 
 import type { MailboxView } from './sidebar.tsx';
 
@@ -18,12 +30,10 @@ import {
 } from './command-palette.tsx';
 import { NavigationChrome } from './design.tsx';
 import { WindowBarContext } from './inbox-bar.tsx';
-import { barInset, styles } from './inbox-styles.ts';
+import { barMenuInset, ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import { SidebarToggle, SidebarToggleContext } from './sidebar-toggle.tsx';
 import { useLargeText, usePalette } from './theme.ts';
-
-const pad = Platform.OS === 'ios' && Platform.isPad;
 
 // The Inbox's title and status line, centered in iPhone's navigation bar clear of its Back. The
 // bar keeps them at its own size, as UIKit's bar titles do; elsewhere they take up to two lines at
@@ -32,10 +42,14 @@ export function HeadingTitle({
   title,
   subtitle,
   bar,
+  selectAll,
 }: {
   readonly title: string;
-  readonly subtitle: string;
+  // None on iPhone while selecting, whose count is the title alone.
+  readonly subtitle: string | undefined;
   readonly bar: boolean | undefined;
+  // iPad's Select All, at the title row's trailing end while selecting.
+  readonly selectAll?: SelectControl | undefined;
 }) {
   const colors = usePalette();
   const header = usePaletteHeader();
@@ -49,7 +63,15 @@ export function HeadingTitle({
       collapsable={false}
       style={
         bar
-          ? [styles.barTitle, { width: width - 2 * barInset }]
+          ? [
+              styles.barTitle,
+              // Clear of Back and More (…) on both sides, so the title stays centered as the frames
+              // draw it. The count alone fits beside Select All and Done, and sits where the title
+              // sits above its status line.
+              subtitle === undefined
+                ? styles.barCount
+                : { width: width - 2 * barMenuInset },
+            ]
           : styles.headingText
       }>
       <Text
@@ -60,18 +82,72 @@ export function HeadingTitle({
         {...header.action}>
         {title}
       </Text>
-      <View style={styles.subtitle}>
-        <Text
-          accessibilityLiveRegion="polite"
-          maxFontSizeMultiplier={scale}
-          numberOfLines={lines}
-          style={[styles.subtitleText, { color: colors.textSecondary }]}>
-          {subtitle}
-        </Text>
-      </View>
+      {subtitle === undefined ? null : (
+        <View style={styles.subtitle}>
+          <Text
+            accessibilityLiveRegion="polite"
+            // Between Back with More and the bar's trailing edge, a long scope shortens before
+            // the status does.
+            ellipsizeMode={bar ? 'middle' : 'tail'}
+            maxFontSizeMultiplier={scale}
+            numberOfLines={lines}
+            style={[styles.subtitleText, { color: colors.textSecondary }]}>
+            {subtitle}
+          </Text>
+        </View>
+      )}
     </View>
   );
-  return bar ? text : <View style={styles.heading}>{text}</View>;
+  return bar ? (
+    text
+  ) : (
+    <View style={styles.heading}>
+      {text}
+      <SelectButton
+        control={selectAll}
+        testID="select-all"
+      />
+    </View>
+  );
+}
+
+// iPad's Select, Done or Select All.
+type SelectControl = Readonly<{
+  label: string;
+  onPress: () => void;
+  // Done, which ends selecting.
+  done?: boolean;
+}>;
+
+// The system's glass capsule, as the iPad Bulk Selection frames draw Select, Done and Select All;
+// nothing without a control.
+function SelectButton({
+  control,
+  testID,
+}: {
+  readonly control: SelectControl | undefined;
+  readonly testID: string;
+}) {
+  const colors = usePalette();
+  if (control === undefined) {
+    return null;
+  }
+  const { label, onPress } = control;
+  return (
+    <Host
+      matchContents
+      style={[styles.select, control.done === true && styles.selectDone]}>
+      <SwiftUIButton
+        label={label}
+        modifiers={[
+          accessibilityIdentifier(testID),
+          buttonStyle('glass'),
+          tint(colors.textPrimary),
+        ]}
+        onPress={onPress}
+      />
+    </Host>
+  );
 }
 
 // Search's choice between the shown mailbox and every Inbox of the Profile: the system segmented
@@ -121,6 +197,8 @@ export function InboxHeading({
   onSearch,
   onView,
   covered,
+  chrome,
+  select,
 }: {
   // The title, or search's scope while searching.
   readonly children: ReactNode;
@@ -140,6 +218,15 @@ export function InboxHeading({
   readonly onView: (view: MailboxView) => void;
   // Whether the composer, expanded to the regular-width window, covers the list.
   readonly covered: boolean | undefined;
+  // The navigation bar's More menu, or Select All and Done while selecting.
+  readonly chrome?:
+    | Omit<
+        ComponentProps<typeof NavigationChrome>,
+        'backLabel' | 'backCount' | 'surface' | 'children'
+      >
+    | undefined;
+  // iPad's Select, or Done while selecting, beside the command input.
+  readonly select?: SelectControl | undefined;
 }) {
   const { t } = useLocalization();
   const sidebar = use(SidebarToggleContext);
@@ -208,16 +295,21 @@ export function InboxHeading({
       <View {...header.swipe}>
         {bar === true ? (
           <NavigationChrome
+            {...(inBar ? chrome : {})}
             backLabel={inBar ? t('mailboxes.back') : undefined}
             surface={colors.surfaceContent}>
             {inBar ? children : null}
           </NavigationChrome>
         ) : null}
-        {pad ? (
+        {ipad ? (
           // While Mailboxes hides, its toggle leads the list's command row.
           <View style={styles.commandRow}>
             {sidebar?.shown === false ? <SidebarToggle /> : null}
             <CommandInput style={styles.commands} />
+            <SelectButton
+              control={select}
+              testID="select-messages"
+            />
           </View>
         ) : null}
         {inBar ? null : children}

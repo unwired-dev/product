@@ -24,8 +24,11 @@ let held = false;
 let recovering = false;
 // Denied or expired time waits for the next activation or delivery task instead of asking again.
 let spent = false;
+// Outbox notifications not yet handed to Notification Center keep the time they were posted in.
+let posting = 0;
 const unsettled = () =>
   recovering ||
+  posting > 0 ||
   drafts
     .getOutbox()
     .some(
@@ -46,9 +49,9 @@ const hold = async (granted = active()): Promise<void> => {
     return;
   }
   held = true;
-  // A failed request counts as spent time, so the Outbox still pauses outside the foreground.
-  const released = await Promise.resolve()
-    .then(() => native().holdDelivery())
+  // Ask before the caller resumes the Outbox. A failed request counts as spent time, so the
+  // Outbox still pauses outside the foreground.
+  const released = await (async () => native().holdDelivery())()
     .then(deliveryTimeReleased)
     .catch(() => false);
   held = false;
@@ -85,6 +88,21 @@ export const deliverAdmitted = () => {
   if (held) {
     void outbox.resume();
   }
+};
+
+// An Outbox notification posted while a send held background time keeps that time until it posts.
+export const holdWhilePosting = (posted: Promise<unknown>) => {
+  posting += 1;
+  void (async () => {
+    try {
+      await posted;
+    } catch {
+      // The Outbox notification follower reports a failed post.
+    } finally {
+      posting -= 1;
+      void hold();
+    }
+  })();
 };
 
 // iOS runs the task when it chooses: never on a schedule, without a network or after force-quit.

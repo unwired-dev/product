@@ -371,8 +371,8 @@ describe('product registration', () => {
     try {
       await openAccount();
       await openSettings('Email Accounts');
-      await press('Add an IMAP Mailbox');
-      await press('Add Another Gmail Mailbox');
+      await press('Add Account…');
+      await press('Gmail');
       await press('iCloud Mail');
       expect(screen.queryByRole('header', { name: 'iCloud Mail' })).toBeNull();
       expect(
@@ -381,6 +381,8 @@ describe('product registration', () => {
       await act(async () => {
         finish();
       });
+      // The finished authorization returns to Email Accounts.
+      await press('Add Account…');
       await press('iCloud Mail');
       expect(screen.getByRole('header', { name: 'iCloud Mail' })).toBeVisible();
     } finally {
@@ -388,6 +390,108 @@ describe('product registration', () => {
         finish();
       });
       await view.unmount();
+    }
+  });
+
+  // iPad's Add a Mailbox sheet over Email Accounts (#3185).
+  const addMailboxTitle = 'Add a Mailbox to Primary Profile';
+  const openAddMailboxSheet = async () => {
+    const { synthetic } = await connectedAccount();
+    const store = createRegistration(synthetic.relaunch());
+    const view = await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    const press = async (name: string) => {
+      await act(async () => {
+        await fireEvent.press(await screen.findByRole('button', { name }));
+      });
+    };
+    await openAccount();
+    await openSettings('Email Accounts');
+    const columns = jest.replaceProperty(
+      jest.requireActual<{ settingsColumns: boolean }>('../src/settings.tsx'),
+      'settingsColumns',
+      true,
+    );
+    await press('Add Account…');
+    await screen.findByRole('header', { name: addMailboxTitle });
+    return {
+      synthetic,
+      press,
+      close: async () => {
+        columns.restore();
+        await view.unmount();
+      },
+    };
+  };
+
+  it("chooses a provider on iPad's Add a Mailbox sheet, where Continue opens an IMAP provider's form in Email Accounts (#3185)", async () => {
+    expect.hasAssertions();
+    const { press, close } = await openAddMailboxSheet();
+    try {
+      // Each opening starts at Gmail; a row only chooses, and Continue acts on it.
+      expect(screen.getByRole('button', { name: 'Gmail' })).toBeSelected();
+      await press('Other IMAP Account');
+      expect(
+        screen.getByRole('button', { name: 'Other IMAP Account' }),
+      ).toBeSelected();
+      expect(
+        screen.queryByRole('header', { name: 'Other IMAP Account' }),
+      ).toBeNull();
+      await press('Continue');
+      expect(
+        screen.getByRole('header', { name: 'Other IMAP Account' }),
+      ).toBeVisible();
+    } finally {
+      await close();
+    }
+  });
+
+  it("starts an empty form for another IMAP provider chosen on iPad's Add a Mailbox sheet (#3185)", async () => {
+    expect.hasAssertions();
+    const { press, close } = await openAddMailboxSheet();
+    try {
+      await press('Other IMAP Account');
+      await press('Continue');
+      await act(async () => {
+        await fireEvent.changeText(
+          screen.getByLabelText('Password'),
+          'other-provider-password',
+        );
+      });
+      await press('Add Account…');
+      await press('iCloud Mail');
+      await press('Continue');
+      expect(screen.getByLabelText('Password')).toHaveDisplayValue('');
+    } finally {
+      await close();
+    }
+  });
+
+  it("connects Gmail from iPad's Add a Mailbox sheet, which a Cancel resets to Gmail (#3185)", async () => {
+    expect.hasAssertions();
+    const { synthetic, press, close } = await openAddMailboxSheet();
+    try {
+      await press('Other IMAP Account');
+      await press('Cancel');
+      expect(
+        screen.queryByRole('header', { name: addMailboxTitle }),
+      ).toBeNull();
+      await press('Add Account…');
+      expect(screen.getByRole('button', { name: 'Gmail' })).toBeSelected();
+      synthetic.choose('other@example.invalid');
+      await press('Continue');
+      await expect(
+        screen.findByText(
+          'alex@example.invalid, other@example.invalid are connected on this device.',
+        ),
+      ).resolves.toBeVisible();
+    } finally {
+      await close();
     }
   });
 
@@ -468,7 +572,7 @@ describe('product registration', () => {
     });
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add an IMAP Mailbox');
+    await press('Add Account…');
     await press('Other IMAP Account');
     // Longer than the form waits before it looks an address up.
     const pause = () => act(() => sleep(600));
@@ -1629,11 +1733,14 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
     await backToSettings();
     await openSettings('Email Accounts');
+    await act(async () => {
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Add Account…' }),
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Gmail' })).toBeVisible();
     expect(
-      screen.getByRole('button', { name: 'Add Another Gmail Mailbox' }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole('button', { name: 'Add a Microsoft Mailbox' }),
+      screen.queryByRole('button', { name: 'Microsoft 365 and Outlook' }),
     ).toBeNull();
   });
 
@@ -1682,8 +1789,9 @@ describe('product registration', () => {
     ).toBeVisible();
     await backToSettings();
     await openSettings('Email Accounts');
+    await press('Add Account…');
     expect(
-      screen.getByRole('button', { name: 'Add a Microsoft Mailbox' }),
+      screen.getByRole('button', { name: 'Microsoft 365 and Outlook' }),
     ).toBeVisible();
     await backToSettings();
     await openSettings('Account & Devices');
@@ -1981,11 +2089,14 @@ describe('product registration', () => {
     await press('Confirm Recovery Key');
     // One mailbox: its rows need no mailbox name.
     await expect(
-      screen.findByRole('button', { name: 'Unread. Maya Chen. Only for Alex' }),
+      screen.findByRole('button', {
+        name: 'Unread. Maya Chen. Only for Alex. Attachment',
+      }),
     ).resolves.toBeVisible();
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     await backToSettings();
     await openSettings('Account & Devices');
     expect(
@@ -1997,14 +2108,15 @@ describe('product registration', () => {
     await openSettings('Email Accounts');
     // Adding a mailbox that is already connected authorizes it again; nothing is duplicated.
     synthetic.choose('alex@example.invalid');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     expect(screen.getAllByText('alex@example.invalid')).toHaveLength(1);
     await press('Open Inbox');
     // Both mailboxes together, newest first, each row naming its own mailbox.
     const unified = await screen.findAllByRole('button', { name: /^Unread/u });
     expect(unified.map((row) => row.props.accessibilityLabel)).toStrictEqual([
-      'Unread. Maya Chen. Only for Alex. In alex@example.invalid',
-      'Unread. Maya Chen. Only for Other. In other@example.invalid',
+      'Unread. Maya Chen. Only for Alex. Attachment. In alex@example.invalid',
+      'Unread. Maya Chen. Only for Other. Attachment. In other@example.invalid',
     ]);
     await press('Inbox. In other@example.invalid');
     expect(
@@ -2068,7 +2180,9 @@ describe('product registration', () => {
     expect(screen.queryByText('other@example.invalid')).toBeNull();
     await press('Open Inbox');
     await expect(
-      screen.findByRole('button', { name: 'Unread. Maya Chen. Only for Alex' }),
+      screen.findByRole('button', {
+        name: 'Unread. Maya Chen. Only for Alex. Attachment',
+      }),
     ).resolves.toBeVisible();
     expect(screen.queryByText('Only for Other')).toBeNull();
     expect(gmail.other.modifies).toStrictEqual([]);
@@ -2201,7 +2315,8 @@ describe('product registration', () => {
     await press('Confirm Recovery Key');
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     await press('Open Inbox');
     // A result searched while prefetch is still downloading its body becomes saved once the body
     // is, without a new query or selection.
@@ -2245,7 +2360,7 @@ describe('product registration', () => {
     await search('CAFE oliver');
     await waitFor(() => {
       expect(rows()).toStrictEqual([
-        'Unread. Oliver Park. Café on Saturday. In alex@example.invalid. Downloads from the mail server when opened',
+        'Unread. Oliver Park. Café on Saturday. Attachment. In alex@example.invalid. Downloads from the mail server when opened',
       ]);
     });
     await search('nothing like this');
@@ -2334,7 +2449,7 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
     expect(rows()).toStrictEqual([
       'Unread. Maya Chen. Studio review. In alex@example.invalid',
-      'Unread. Oliver Park. Café on Saturday. In alex@example.invalid',
+      'Unread. Oliver Park. Café on Saturday. Attachment. In alex@example.invalid',
     ]);
     // A mailbox's own view has no mailbox to leave out, so the filter reads as off there.
     await press('Inbox. In alex@example.invalid');
@@ -2349,7 +2464,7 @@ describe('product registration', () => {
     // A result opens through the reader; once its body is saved, the result says so.
     await search('cafe');
     await press(
-      'Unread. Oliver Park. Café on Saturday. In alex@example.invalid. Downloads from the mail server when opened',
+      'Unread. Oliver Park. Café on Saturday. Attachment. In alex@example.invalid. Downloads from the mail server when opened',
     );
     expect(opened).toStrictEqual([{ mailbox: alex, id: cafe }]);
     await screen.findByRole('header', { name: 'Café on Saturday' });
@@ -2370,7 +2485,7 @@ describe('product registration', () => {
     await press('Close reader');
     await expect(
       screen.findByRole('button', {
-        name: 'Oliver Park. Café on Saturday. In alex@example.invalid. Saved on this device',
+        name: 'Oliver Park. Café on Saturday. Attachment. In alex@example.invalid. Saved on this device',
       }),
     ).resolves.toBeVisible();
     expect(rows()).toStrictEqual([]);
@@ -2491,7 +2606,8 @@ describe('product registration', () => {
     await press('Confirm Recovery Key');
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     await press('Open Inbox');
 
     // Provider-only matches still get Top Results and its spoken result count.
@@ -2505,7 +2621,7 @@ describe('product registration', () => {
       }),
     ).resolves.toBeVisible();
     expect(rows()).toStrictEqual([
-      'Unread. Maya Chen. Studio archive. In alex@example.invalid',
+      'Unread. Maya Chen. Studio archive. Attachment. In alex@example.invalid',
     ]);
     await press('Close Search');
     expect(
@@ -2519,9 +2635,9 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
     await waitFor(() => {
       expect(rows().slice(1)).toStrictEqual([
-        'Unread. Maya Chen. Studio review. In alex@example.invalid',
+        'Unread. Maya Chen. Studio review. Attachment. In alex@example.invalid',
         'Unread. Oliver Park. Plans. In other@example.invalid',
-        'Unread. Maya Chen. Studio archive. In alex@example.invalid',
+        'Unread. Maya Chen. Studio archive. Attachment. In alex@example.invalid',
       ]);
     });
     expect(rows()[0]).toMatch(/^Unread\. Maya Chen\. Studio review\./u);
@@ -2540,7 +2656,9 @@ describe('product registration', () => {
     });
 
     // A result outside the Inbox opens through the reader without being saved.
-    await press('Unread. Maya Chen. Studio archive. In alex@example.invalid');
+    await press(
+      'Unread. Maya Chen. Studio archive. Attachment. In alex@example.invalid',
+    );
     await expect(
       screen.findByRole('header', { name: 'Studio archive' }),
     ).resolves.toBeVisible();
@@ -2822,7 +2940,7 @@ describe('product registration', () => {
     // Confirmed setup opens the synchronized Gmail Inbox; the account page stays reachable.
     await expect(
       screen.findByRole('button', {
-        name: 'Unread. Maya Chen. Synthetic message 0',
+        name: 'Unread. Maya Chen. Synthetic message 0. Attachment',
       }),
     ).resolves.toBeVisible();
     // iPhone's one-line subtitle names the connected mailbox beside its unread count, without
@@ -3787,13 +3905,33 @@ describe('product registration', () => {
     expect(
       screen.queryByRole('header', { name: 'Block oliver@example.invalid?' }),
     ).toBeNull();
-    await block();
+    // The system closing the alert without a choice dismisses it, so it opens again.
+    const dismissed = await block();
+    const escape = dismissed.parent?.props.onAccessibilityEscape as () => void;
+    await act(() => {
+      escape();
+    });
+    expect(
+      screen.queryByRole('header', { name: 'Block oliver@example.invalid?' }),
+    ).toBeNull();
+    // The native alert reports a button's dismissal after the button, so the confirmation's report
+    // can arrive once the failure notice has replaced it; that report leaves the notice open.
+    const asked = await block();
+    const report = asked.parent?.props.onAccessibilityEscape as () => void;
     await press('Block Sender');
     await expect(
       screen.findByRole('header', {
         name: 'oliver@example.invalid couldn’t be blocked',
       }),
     ).resolves.toBeVisible();
+    await act(() => {
+      report();
+    });
+    expect(
+      screen.getByRole('header', {
+        name: 'oliver@example.invalid couldn’t be blocked',
+      }),
+    ).toBeVisible();
     await press('OK');
     await block();
     await press('Block Sender');
@@ -4737,6 +4875,200 @@ describe('product registration', () => {
     await screen.unmount();
     expect(choose).not.toHaveBeenCalled();
   }); /* oxlint-enable vitest/max-expects */
+
+  // #2934: verification that starts while a signature is typed, as on activation, keeps the
+  // editor's focus and keys.
+  it('keeps typing a signature while the account is verified', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Signatures');
+    const editor = () =>
+      screen.getByLabelText('Signature for alex@example.invalid');
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    const entered = Promise.withResolvers<undefined>();
+    const held = Promise.withResolvers<undefined>();
+    beforeRead = () => {
+      entered.resolve(undefined);
+      return held.promise;
+    };
+    let resuming = Promise.resolve();
+    await act(async () => {
+      resuming = store.resume();
+      await entered.promise;
+    });
+    try {
+      expect(store.getSnapshot().busy).toBe(true);
+      await fireEvent.changeText(editor(), 'Alex Example');
+      expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    } finally {
+      await act(async () => {
+        held.resolve(undefined);
+        await resuming;
+      });
+    }
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'alex@example.invalid' }),
+      ).toHaveAccessibilityValue({ text: 'Alex Example' });
+    });
+  });
+
+  // Typing goes on while a signature save is pending: a refused save keeps the newer text, and a
+  // later clear, even from an editor opened again, waits for the earlier save.
+  it('keeps signature edits made while an earlier save is pending', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    await connectImap(createRegistration(synthetic.relaunch()), {
+      address: 'other@example.invalid',
+    });
+    const vault = synthetic.relaunch();
+    let beforeRead: (() => Promise<void>) | undefined = undefined;
+    const store = createRegistration({
+      ...vault,
+      registration: async () => {
+        const hook = beforeRead;
+        beforeRead = undefined;
+        await hook?.();
+        return vault.registration();
+      },
+    });
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    await openSettings('Signatures');
+    const editor = () =>
+      screen.getByLabelText('Signature for alex@example.invalid');
+    const row = (address = 'alex@example.invalid') =>
+      screen.getByRole('button', { name: address });
+    // Holds the next save inside the store until resolved.
+    const hold = () => {
+      const held = Promise.withResolvers<undefined>();
+      beforeRead = async () => {
+        await held.promise;
+      };
+      return held;
+    };
+
+    // A refused Bold keeps the text typed after it.
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), 'Alex');
+    await fireEvent(editor(), 'selectionChange', {
+      nativeEvent: { selection: { start: 0, end: 4 } },
+    });
+    synthetic.backend.offline = true;
+    const bold = hold();
+    await fireEvent.press(screen.getByRole('button', { name: 'Bold' }));
+    await fireEvent.changeText(editor(), 'Alex Example');
+    await act(async () => {
+      bold.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(store.getSnapshot().signatureFailure).toBeDefined();
+    });
+    expect(within(editor()).getByText('Alex Example')).toBeVisible();
+    synthetic.backend.offline = false;
+    const typed = hold();
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+
+    // A clear made before that save finishes still clears the signature.
+    await fireEvent(editor(), 'focus');
+    await fireEvent.changeText(editor(), '');
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    await act(async () => {
+      typed.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'None' });
+    });
+
+    // Saves keep their order when the editor is opened again for another identity and back.
+    const first = hold();
+    const enter = async (text: string) => {
+      await fireEvent(editor(), 'focus');
+      await fireEvent.changeText(editor(), text);
+      await act(async () => {
+        await fireEvent(editor(), 'blur');
+      });
+    };
+    await enter('Alex');
+    await enter('Alex Example');
+    await fireEvent.press(row('other@example.invalid'));
+    await fireEvent.press(row());
+    await enter('Pat');
+    await act(async () => {
+      first.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat' });
+    });
+
+    // An earlier save finishing leaves the text a later save still holds in the editor.
+    const earlier = hold();
+    await enter('Pat Example');
+    const later = Promise.withResolvers<undefined>();
+    const choose = store.chooseSignature.bind(store);
+    // Later saves reach the store in order once released.
+    jest.spyOn(store, 'chooseSignature').mockImplementation(async (...save) => {
+      await later.promise;
+      return choose(...save);
+    });
+    await enter('Pat Example Ltd');
+    await act(async () => {
+      earlier.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example' });
+    });
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    // Leaving without an edit, or opening the editor again, keeps showing that text.
+    await fireEvent(editor(), 'focus');
+    await act(async () => {
+      await fireEvent(editor(), 'blur');
+    });
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await fireEvent.press(row('other@example.invalid'));
+    await fireEvent.press(row());
+    expect(within(editor()).getByText('Pat Example Ltd')).toBeVisible();
+    await enter('Pat Example Ltd USA');
+    await act(async () => {
+      later.resolve(undefined);
+    });
+    await waitFor(() => {
+      expect(row()).toHaveAccessibilityValue({ text: 'Pat Example Ltd USA' });
+    });
+  });
 
   it('opens Settings over the Inbox, which keeps its state for the way back, and closes it on sign-out', async () => {
     expect.hasAssertions();

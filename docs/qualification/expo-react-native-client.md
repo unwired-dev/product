@@ -11,6 +11,120 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPad Filters popover in landscape, 2026-12-06
+
+[#3132](https://github.com/unwired-dev/product/issues/3132) ran `testPopoverDismissal` on
+`registration-declined` Release Simulator builds of `96e317286` with the journey's new
+landscape step, on iPad Pro 11-inch (M5), Xcode 27.2, the iOS 27.0 runtime and macOS 27.2,
+in Light and Dark. Host load was 4–130 from other work.
+
+- With the fix, Filters opened beside the sidebar measures 420 × 222.5pt, as tall as its
+  rows, ends 13.5pt above the Filter control, holds its frame and Apply's 44pt one for a
+  second, and turns the filter off when Unread is cleared and Apply tapped.
+- The same journey on a build with the previous `@expo/ui` patch fails: the popover is
+  481pt tall around 222.5pt of rows, and between reads it moves.
+- The `open-read-relaunch` preview Inbox does not show the defect on either build, so its
+  Inbox journey's Filters step, which passed, does not cover it.
+- The design judge (gpt-6.2-sol) passed the Light and Dark pairs against `208:48344` and
+  `208:48923` in its second round. The content insets
+  ([#3590](https://github.com/unwired-dev/product/issues/3590)) and the frames' differences
+  from the native controls ([#3591](https://github.com/unwired-dev/product/issues/3591))
+  were already on `main`.
+
+## iPad docked reply at the largest text size, 2026-12-05
+
+[#2882](https://github.com/unwired-dev/product/issues/2882) gives a docked
+reply's From its own row at the accessibility text sizes. It used an
+`open-read-relaunch` Release Simulator build of `64fa694d5` (Xcode 27.2, iOS 27
+runtime, host load 5–13) on iPad Pro 11-inch (M5). A focused copy of
+`registration-performance` that starts at the composer's largest-text step
+passed once in Light and once in Dark. At Accessibility XXXL the reopened
+Draft's docked reply shows From wider than tall and within the screen, the body
+in reach, and Subject and To each scrolling into reach. The captures are in the
+pull request.
+
+- The full journey stops earlier, at the iPad Mailboxes audit
+  ([#2843](https://github.com/unwired-dev/product/issues/2843)), so it does not
+  reach this step until that is fixed.
+
+## iPad Select Messages journey in Light and Dark, 2026-12-05
+
+[#3547](https://github.com/unwired-dev/product/issues/3547), a slice of
+[#849](https://github.com/unwired-dev/product/issues/849), adds the `testIPadSelectMessages`
+journey. It ran on a `registration-declined` Release Simulator build of `046d6dfc0` with Xcode
+27.2 (`27B52`) and macOS 27.2.1, on iPad Pro 11-inch (M5) in landscape, once in Light and once in
+Dark. Both passed on the first attempt (the test case took 51 s and 56 s), ending at a 1-minute
+host load of 37 and 17.
+
+- **Select** stands beside the Command Input; it starts selecting, and **Done**, **Select All**
+  and the hint "Tap a row to add or remove it" appear, with the pane's Archive dimmed.
+- Two tapped rows are selected ("2 Messages Selected", "2 of 3 selected"), and the pane's Archive
+  archives both with one toast, "Archived 2 Messages", whose **Undo** returns them.
+- Not covered natively: Mark as Read or Unread and Delete, which take Archive's path; the
+  selection ending when the window narrows, a Draft docks or Mailboxes takes the list's place at
+  the accessibility text sizes; and a selection across connections with partial failures, which
+  the mail-core `bulk-selection` tests cover.
+
+## iPad Print… from the reader's More menu, 2026-12-05
+
+[#3535](https://github.com/unwired-dev/product/issues/3535), a slice of
+[#854](https://github.com/unwired-dev/product/issues/854), adds `testMessagePrint`. It used a
+`registration-declined` Release Simulator build of `81f25fcda`, with the journey from this pull request (Xcode 27.2 `27B52`, iOS 27
+runtime, host load 10–30) on iPad Pro 11-inch (M5). The journey passed in Light in portrait, then
+in Dark and in Light in landscape, the orientation the approved P1 frames show. Each run
+opens a message, waits for its body, finds **More › Print…** first and enabled, opens the
+system print panel with the message's page (subject, sender, date and body, its remote image
+left unloaded) and closes the panel without printing, which shows no alert. The captures are
+in the pull request beside the approved frames. iPhone skips the journey: its frames have no
+Print…. Printing to a real printer is not covered.
+
+## iPhone Select Messages journey in Light and Dark, 2026-12-05
+
+[#3528](https://github.com/unwired-dev/product/issues/3528), a slice of
+[#849](https://github.com/unwired-dev/product/issues/849), adds the `testSelectMessages`
+journey. It ran on a `registration-declined` Release Simulator build of this change on
+`29dccb53d` with Xcode 27.2 (`27B52`) and macOS 27.2.1, on iPhone 18 Pro, once in Dark and
+once in Light. Both passed on the first attempt (about 355 s each, most of it signing in), at
+a 1-minute host load of 7–30.
+
+- The Inbox's **…** beside Back opens a system menu with **Select Messages**; **Select All**,
+  "0 Selected" and **Done** then take the bar, and the toolbar's Archive is dimmed.
+- Two tapped rows are selected ("2 Selected"), and Archive archives both with one toast,
+  "Archived 2 Messages", whose **Undo** returns them.
+- Not covered natively: Mark as Read or Unread and Delete, which take Archive's path, and a
+  selection across connections with partial failures, which the mail-core `bulk-selection`
+  tests cover. iPad selection is a later slice.
+
+## iPhone and iPad list indent journey in Light and Dark, 2026-12-04
+
+[#2782](https://github.com/unwired-dev/product/issues/2782) runs
+`testListIndent` to the end, a follow-up of
+[#1679](https://github.com/unwired-dev/product/issues/1679). It used a
+`registration-declined` Release Simulator build of `707542d68` (Xcode 27.2
+`27B52`, iOS 27 runtime, host load 11–59) on iPhone 18 Pro and iPad Pro
+11-inch (M5). The journey passed once in each appearance on each device, in
+96–104 s. Each run ends on the three-level list ("Pilot", "Start", "Seats")
+with **Indent** unavailable at the deepest level. The iPad run also captures
+that list in landscape, the orientation the approved iPad frames show, and
+checks that Indent is still unavailable there. The captures are in the pull
+request beside the approved frames.
+
+## iPhone and iPad `mailto:` links, 2026-12-04
+
+[#3493](https://github.com/unwired-dev/product/issues/3493), a slice of
+[#1944](https://github.com/unwired-dev/product/issues/1944), adds the `testMailLink`
+journey. It ran at `a6bbb6581` on a `registration-declined` Release Simulator build with
+Xcode 27.2 (`27B52`) and macOS 27.2.1, on iPhone 18 Pro and iPad Pro 11-inch (M5) in Dark,
+one device at a time. Both passed on the first attempt (56 s and 64 s), at a 1-minute host
+load of 9–76.
+
+- A `mailto:` link opened while the app runs starts a New Message holding its To, Cc and
+  Subject, and ignores `from`.
+- After **Close** and **Save Draft**, the app quits, and a second link cold-launches it into
+  a New Message holding that link.
+- Not covered natively: choosing Unwired Mail as the default email app, which needs Apple's
+  mail-client entitlement (#1944). Account changes while a link waits are covered by Jest.
+
 ## Mac Gmail Labels with a Gmail test account, 2026-11-27
 
 [#2796](https://github.com/unwired-dev/product/issues/2796), the last slice of
@@ -399,10 +513,11 @@ where iPhone 18 Pro passed the whole journey too.
   ([#2885](https://github.com/unwired-dev/product/issues/2885)). The journey
   closes the popover from the title row so that the tap cannot land in the
   body, but the collapse still stops some runs until #2885 is fixed.
-- At Accessibility XXXL, the reopened Draft's docked reply has a From picker
-  706 points tall that covers its fields
+- At Accessibility XXXL, the reopened Draft's docked reply had a From picker
+  706 points tall that covered its fields
   ([#2882](https://github.com/unwired-dev/product/issues/2882)). The journey
-  expands the reply before checking the fields.
+  expanded the reply before checking the fields; see the 2026-12-05 entry for
+  the fix.
 - **Light, landscape, VoiceOver and physical devices are deferred.**
 
 ## Software keyboard in New Label and the iPad composer card, 2026-11-25

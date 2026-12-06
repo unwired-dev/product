@@ -25,8 +25,8 @@ const Offset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 // The page's messages. After every edit or selection change it reports the formatting at the
 // selection, and the body and Attachments when they changed; `revision` counts its body edits. A
 // paste or drop carrying files asks the host to read the pasteboard instead: the page never reads
-// them. While the host's Slash Command Menu shows, the keys that drive it reach the host instead of the
-// body.
+// them. While the host's Slash Command Menu or Recipient Suggestions show, the keys that drive them
+// reach the host instead of the body.
 const PageMessageSchema = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
@@ -34,6 +34,8 @@ const PageMessageSchema = Schema.fromJsonString(
       revision: Offset,
       // The page is read-only and has flushed every preceding edit before the host finishes.
       frozen: Schema.optionalKey(Schema.Literal(true)),
+      // The numbered freeze request that frozen report answers.
+      request: Schema.optionalKey(Offset),
       document: Schema.optionalKey(TableDocumentSchema),
       attachments: Schema.optionalKey(Schema.Array(AssetSchema)),
       // Display offsets, as the current composer counts them: blocks joined by line breaks, list
@@ -52,10 +54,14 @@ const PageMessageSchema = Schema.fromJsonString(
       }),
       // An Undo or Redo made this edit, not typing.
       restored: Schema.optionalKey(Schema.Literal(true)),
+      // With an Undo or Redo, the revisions the host's replacements still in effect were computed
+      // from.
+      replacements: Schema.optionalKey(Schema.Array(Offset)),
       // The host's replacement computed from this revision made this edit.
       replaced: Schema.optionalKey(Offset),
-      // The caret's line in the page's viewport, while that line starts with `/`, for the Slash
-      // Command Menu to hang from, and where its `/` starts.
+      // The caret's line in the page's viewport, while the text before the caret ends in an @
+      // query or else starts with `/`, for Recipient Suggestions or the Slash Command Menu to hang
+      // from, and where that @ or `/` starts.
       caret: Schema.optionalKey(
         Schema.Struct({
           top: Schema.Finite,
@@ -98,9 +104,11 @@ export type Command =
   // Ends editing in the page, which hides the software keyboard, or resumes it at the selection.
   | Readonly<{ type: 'blur' }>
   | Readonly<{ type: 'focus' }>
-  | Readonly<{ type: 'editable'; editable: boolean }>
-  // Whether the Slash Command Menu shows, so the page hands its keys to the host.
-  | Readonly<{ type: 'menu'; open: boolean }>
+  // A numbered `editable: false` asks the page to name that request in its frozen report.
+  | Readonly<{ type: 'editable'; editable: boolean; request?: number }>
+  // Whether the Slash Command Menu or Recipient Suggestions show, so the page hands their keys to
+  // the host; 'escape' while Recipient Suggestions show No Matches, which take Escape alone.
+  | Readonly<{ type: 'menu'; open: boolean | 'escape' }>
   | Readonly<{
       type: 'replace';
       revision: number;
@@ -127,6 +135,36 @@ export type Command =
       type: 'previews';
       previews: Readonly<Record<string, string | null>>;
     }>;
+
+// How long a host waits for the page to confirm `editable: false` before Close, Save Draft or Send
+// fails instead: a page that never answers, as a hung script, must not keep the editor saving.
+const freezeLimit = 5000;
+
+let requests = 0;
+
+// Sends the page a numbered `editable: false` through `run` and resolves whether it confirmed that
+// request in time. `hold` receives the answer, which the host calls with the request a frozen
+// report names, or with false when the page stops or goes away. A report for an earlier request,
+// late or never sent, answers nothing.
+export const frozenPage = (
+  hold: (answer: (reply: number | false) => void) => void,
+  run: (command: Command) => void,
+) =>
+  // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
+  new Promise<boolean>((resolve) => {
+    requests += 1;
+    const request = requests;
+    const limit = setTimeout(() => {
+      resolve(false);
+    }, freezeLimit);
+    hold((reply) => {
+      if (reply === false || reply === request) {
+        clearTimeout(limit);
+        resolve(reply === request);
+      }
+    });
+    run({ type: 'editable', editable: false, request });
+  });
 
 // The script that runs a command in the page; the page defines `draftCommand`.
 export const commandScript = (command: Command) =>

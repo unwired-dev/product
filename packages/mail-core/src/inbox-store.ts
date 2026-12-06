@@ -25,6 +25,7 @@ import type {
 import type {
   Cache,
   GmailMessage,
+  GraphHistory,
   InvitationResponse,
   MailboxDocument,
   MailboxScope,
@@ -62,7 +63,9 @@ import type {
   NativeRemoteContentCache,
   RetainedRemote,
 } from './remote-content-loader.ts';
+import type { SavedMail } from './saved-mail.ts';
 import type { LatestSent } from './sent-history.ts';
+import type { ThreadMail } from './thread-mail.ts';
 
 import {
   AttachmentDamaged,
@@ -83,6 +86,7 @@ import {
   labelsOf,
   offeredViews,
   relabel,
+  undoOf,
 } from './gmail-actions.ts';
 import { createHistoryReveals } from './gmail-history-reveals.ts';
 import {
@@ -149,7 +153,9 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
-import { latestSentIn, savedSent } from './sent-history.ts';
+import { answerFromSaved } from './saved-mail.ts';
+import { latestSentTo, savedSent } from './sent-history.ts';
+import { savedThreads, threadMail } from './thread-mail.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -238,6 +244,9 @@ export type OrganizeNotice = Readonly<
   {
     action: GmailAction;
     message: GmailMessage;
+    // Every message of a change made to several at once, in the order given; `message` is the
+    // first.
+    batch?: readonly GmailMessage[];
     // The change is itself an Undo, which offers none.
     undoing?: true;
   } & ({ kind: 'done' | 'rejected' } | { kind: 'unsaved'; count: number })
@@ -248,6 +257,13 @@ type Sync = 'syncing' | 'current' | 'authentication' | 'retry';
 // Gmail's usage limit paused synchronization: until the ISO instant Gmail named, or, when it named
 // none, for a wait that grows with each limit in a row. `times` counts today's limits.
 export type GmailLimit = Readonly<{ until?: string; times: number }>;
+
+// A time Gmail named, as epoch milliseconds, and the usage limits met on `day` until it.
+export type GmailPause = Readonly<{
+  until: number;
+  day: string;
+  times: number;
+}>;
 
 // A Gmail view other than the Inbox: its newest messages with requested changes applied. A view
 // whose last read failed keeps its saved messages.
@@ -521,11 +537,12 @@ export function threadMessages(state: GmailInboxState, id: string) {
 }
 
 // The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
+// The provider confirmed where the message is, so a cached row's `left` mark ends.
 const withLabels = (
   { recipients, ...message }: GmailMessage,
   labels: readonly string[],
 ): GmailMessage => ({
-  ...message,
+  ...Struct.omit(message, ['left']),
   labels,
   unread: labels.includes('UNREAD'),
   ...(recipients !== undefined && labels.includes('SENT')
@@ -626,6 +643,35 @@ const graphRefills = (
   };
 };
 
+// The period the Unsubscribe banner counts a list's messages over.
+const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
+
+// How many of the Inbox's `messages` the list with Mailing List Identity `identity` sent in the
+// 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing they come
+// from covers that whole period: one of the `listed` rows, those whose date shows how far back it
+// reaches, is older than the period or, where `whole`, it holds the whole Inbox, and it knows the
+// list of every message in it.
+export const listCount = (
+  listed: ReadonlyArray<Readonly<{ receivedAt: string }>>,
+  messages: ReadonlyArray<Readonly<{ receivedAt: string; list?: string }>>,
+  {
+    identity,
+    now,
+    whole,
+  }: Readonly<{ identity: string; now: number; whole: boolean }>,
+) => {
+  const since = now - listCountPeriod;
+  const covered =
+    whole || listed.some(({ receivedAt }) => Date.parse(receivedAt) < since);
+  const recent = messages.filter(({ receivedAt }) => {
+    const at = Date.parse(receivedAt);
+    return at >= since && at <= now;
+  });
+  return covered && recent.every(({ list }) => list !== undefined)
+    ? recent.filter(({ list }) => list === identity).length
+    : undefined;
+};
+
 // History and delta cannot name the older message that now fits after a settlement removes one, so a
 // full Inbox or view it shortened is listed again from the history already applied.
 const withRefills = (
@@ -674,6 +720,41 @@ const withRefills = (
   };
 };
 
+// Microsoft's folder histories once Graph confirmed `message` in `labels`: a folder it moved into
+// records it, so an older removal there no longer hides it, as a draft when its folder's history
+// last read one or it is a Sent row addressed to nobody: a row saved before Graph was asked
+// `isDraft` has no mark, and leaving Sent Items drops its recipients.
+const movedInto = (
+  history: GraphHistory,
+  message: GmailMessage,
+  labels: readonly string[],
+): GraphHistory => {
+  const read = new Map(
+    history.folders
+      .filter(({ folder }) => labelsOf(message).includes(folder))
+      .flatMap((entry) =>
+        entry.history.changes.map(({ id, message: state }) => [id, state]),
+      ),
+  ).get(message.id);
+  const state = withLabels(message, labels);
+  const known =
+    read?.draft === true ||
+    (labelsOf(message).includes('SENT') && message.recipients?.length === 0)
+      ? { ...state, draft: true as const }
+      : state;
+  return {
+    ...history,
+    folders: history.folders.map((entry) =>
+      labels.includes(entry.folder) && !labelsOf(message).includes(entry.folder)
+        ? {
+            ...entry,
+            history: recorded(entry.history, [[message.id, known]]),
+          }
+        : entry,
+    ),
+  };
+};
+
 // The document after Gmail answered its oldest pending change: confirmed labels replace the
 // cached ones, and a refused change only leaves the queue.
 const settled = (
@@ -703,6 +784,15 @@ const settled = (
           history: recorded(document.history, [
             [head.message.id, withLabels(head.message, confirmed)],
           ]),
+        }),
+    ...(document.graphHistory === undefined
+      ? {}
+      : {
+          graphHistory: movedInto(
+            document.graphHistory,
+            head.message,
+            confirmed,
+          ),
         }),
     pending: rest,
   });
@@ -1270,6 +1360,7 @@ export function createInboxStore(
     connection = '',
     provider = 'gmail',
     verify = (load) => load(),
+    keptPause,
   }: Readonly<{
     // Called after native code purged this device because another device removed it; the account
     // page, not the Inbox, explains what happened.
@@ -1286,6 +1377,10 @@ export function createInboxStore(
     // Runs `load` once registration verifies this connection again, as a pull does, so a resume
     // after a usage limit also reaches a connection whose verification met the limit.
     verify?: (load: () => Promise<void>) => Promise<void>;
+    // The time Gmail named for this connection while an earlier Inbox of it was open; until then
+    // this Inbox shows its saved mail and asks Gmail nothing, and then it verifies again, at once
+    // when the time already passed.
+    keptPause?: GmailPause | undefined;
   }> = {},
 ) {
   // Set when the open Inbox closes, until the next synchronization starts; synchronizations run one
@@ -3621,8 +3716,24 @@ export function createInboxStore(
       : yield* commitOver(cache, document, { ...document, views });
   });
 
+  // Opens the Inbox's cache, telling its attachment downloads whether that failed for a reason other
+  // than a restore still verifying the mailbox.
+  const openCache = (opening: () => Promise<unknown>) =>
+    storage(opening).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          attachments.cacheOpened(false);
+        }),
+      ),
+      Effect.tapError(({ kind }) =>
+        Effect.sync(() => {
+          attachments.cacheOpened(kind !== 'invalidated');
+        }),
+      ),
+    );
+
   const synchronize = Effect.gen(function* () {
-    let cache = yield* storage(native.openMailbox);
+    let cache = yield* openCache(native.openMailbox);
     const { address, generation } = cache;
     const started = yield* DateTime.now;
     selectionReference = started;
@@ -3694,6 +3805,47 @@ export function createInboxStore(
     Effect.catchTag('SyncFailure', recover),
   );
 
+  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
+  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
+  // connections share one open. A running operation is not awaited: a synchronization shows the
+  // saved listing itself before it asks the provider, and after any other, such as Retry of a
+  // blocked change, the listing shows once it ends.
+  const savedFrom = (opening: () => Promise<unknown>) =>
+    Effect.suspend(() =>
+      forgotten || state.kind !== 'loading'
+        ? Effect.void
+        : Effect.gen(function* () {
+            const cache = yield* openCache(opening);
+            if (!forgotten) {
+              opened = {
+                address: cache.address,
+                generation: cache.generation,
+              };
+            }
+            const document = Option.getOrUndefined(yield* documentOf(cache));
+            yield* ready(
+              cache,
+              document,
+              // A time Gmail named keeps its pause, also once it passes while the cache opens, so
+              // the attempt at that time still synchronizes.
+              cache.availability === 'retry' || pause?.named === true
+                ? 'retry'
+                : 'syncing',
+            );
+          }).pipe(Effect.catchTag('SyncFailure', recover)),
+    );
+  // A shown Inbox opens its cache only to take the generation a foreground restore renewed, so its
+  // bodies and Downloaded Attachments stay readable while Gmail's pause holds.
+  const adopt = openCache(native.openMailbox).pipe(
+    Effect.tap((cache) =>
+      Effect.sync(() => {
+        if (!forgotten) {
+          opened = { address: cache.address, generation: cache.generation };
+        }
+      }),
+    ),
+    Effect.ignore,
+  );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
   const loadWhen = (admit?: () => boolean) => {
@@ -3712,11 +3864,15 @@ export function createInboxStore(
           if (requestedFor !== ownership || admit?.() === false) {
             return Effect.void;
           }
-          // Before Gmail's named time, changes made meanwhile are saved and wait for it.
+          // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
+          // that shows nothing yet shows its saved mail.
           if (held()) {
-            return queued.length === 0
-              ? Effect.void
-              : persistence.withPermit(save);
+            if (queued.length > 0) {
+              return persistence.withPermit(save);
+            }
+            return state.kind === 'loading'
+              ? savedFrom(native.openMailbox)
+              : adopt;
           }
           forgotten = false;
           authenticationRejected = false;
@@ -3789,31 +3945,6 @@ export function createInboxStore(
     );
   }
 
-  // Shows the saved listing without asking the provider, as a synchronization starts, for an Inbox
-  // nothing has opened yet; the next `load` synchronizes it. `read` opens the cache when several
-  // connections share one open. A running operation is not awaited: a synchronization shows the
-  // saved listing itself before it asks the provider, and after any other, such as Retry of a
-  // blocked change, the listing shows once it ends.
-  const savedFrom = (opening: () => Promise<unknown>) =>
-    Effect.suspend(() =>
-      forgotten || state.kind !== 'loading'
-        ? Effect.void
-        : Effect.gen(function* () {
-            const cache = yield* storage(opening);
-            if (!forgotten) {
-              opened = {
-                address: cache.address,
-                generation: cache.generation,
-              };
-            }
-            const document = Option.getOrUndefined(yield* documentOf(cache));
-            yield* ready(
-              cache,
-              document,
-              cache.availability === 'retry' ? 'retry' : 'syncing',
-            );
-          }).pipe(Effect.catchTag('SyncFailure', recover)),
-    );
   const showSaved = (read: () => Promise<unknown> = native.openMailbox) =>
     runLogged(
       semaphore
@@ -3937,26 +4068,35 @@ export function createInboxStore(
     ),
   );
 
-  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
-  // Inbox closed or changed owner meanwhile, or that has no saved mail to read, answers nothing.
-  const latestSent = Effect.fnUntraced(function* (address: string) {
+  // Answers from this mailbox's saved mail alone what `saved` names of its document. A lookup whose
+  // Inbox closed or changed owner meanwhile, or that has no saved mail to read, answers nothing; one
+  // that cannot read it answers `failed`.
+  const fromSaved = Effect.fnUntraced(function* <A>(
+    saved: (document: MailboxDocument) => SavedMail<GmailMessage>,
+    answer: (
+      mail: SavedMail<GmailMessage>,
+      segments: ReadonlyMap<string, readonly GmailMessage[]>,
+    ) => A,
+    lookup: string,
+  ) {
     const scope = shown?.scope;
     const reading = owner;
+    const failed = { kind: 'failed' } as const;
     if (scope === undefined) {
       // The saved mail was never read.
       return state.kind === 'locked' || state.kind === 'failed'
-        ? ({ kind: 'failed' } satisfies LatestSent)
+        ? failed
         : undefined;
     }
-    const answer = yield* latestSentIn(address, {
+    const answered = yield* answerFromSaved(answer, {
       open: storage(native.openCachedMailbox).pipe(
         Effect.flatMap((cache) =>
           sameMailbox(cache, scope)
             ? documentOf(cache).pipe(
                 Effect.map((document) => ({
                   cache,
-                  sent: document.pipe(
-                    Option.map(savedSent),
+                  saved: document.pipe(
+                    Option.map(saved),
                     Option.getOrUndefined,
                   ),
                 })),
@@ -3982,12 +4122,12 @@ export function createInboxStore(
         kind === 'invalidated' || owner !== reading
           ? Effect.undefined
           : Effect.logError(
-              'The latest Sent message could not be looked up:',
+              `${lookup} could not be looked up:`,
               diagnostic,
-            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+            ).pipe(Effect.as(failed)),
       ),
     );
-    return owner === reading ? answer : undefined;
+    return owner === reading ? answered : undefined;
   });
 
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
@@ -4116,53 +4256,61 @@ export function createInboxStore(
       sameMailbox(source.scope, shown.scope)
     );
   };
-  // Shows the change at once, saves it with the cache and sends it to Gmail in order. Without a
-  // verified open mailbox nothing could be saved, so nothing changes. A quiet change, as opening
-  // marks mail read, keeps the latest notice and its Undo.
+  // Shows the changes at once, saves them with the cache and sends them to Gmail in order, each its
+  // own pending action. Unless every one could be saved for a message of the verified open mailbox,
+  // nothing changes. A quiet change, as opening marks mail read, keeps the latest notice and its
+  // Undo; several changes made at once share one notice.
   const organize = (
-    message: GmailMessage,
-    action: GmailAction,
+    changes: ReadonlyArray<
+      Readonly<{ message: GmailMessage; action: GmailAction }>
+    >,
     {
       label,
       quiet = false,
       undoing,
     }: Readonly<{ label?: GmailLabel; quiet?: boolean; undoing?: true }> = {},
   ) => {
+    const [first] = changes;
     if (
+      first === undefined ||
       forgotten ||
       shown === undefined ||
       !shown.organize ||
-      !offered(message, action)
+      !changes.every(
+        ({ message, action }) =>
+          offered(message, action) && ownsMessage(message),
+      )
     ) {
       return Promise.resolve();
     }
-    if (!ownsMessage(message)) {
-      return Promise.resolve();
-    }
     const requestedFor = ownership;
-    const request = {
-      scope: shown.scope,
+    const { scope } = shown;
+    const requests = changes.map(({ message, action }) => ({
+      scope,
       pending: { action, message, ...(quiet ? { quiet: true as const } : {}) },
       ...(label === undefined ? {} : { label }),
-    };
-    queued.push(request);
+    }));
+    queued.push(...requests);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
       notice = {
         kind: 'done',
-        action,
-        message,
+        action: first.action,
+        message: first.message,
+        ...(changes.length > 1
+          ? { batch: changes.map(({ message }) => message) }
+          : {}),
         ...(undoing === undefined ? {} : { undoing }),
       };
     }
     publish(render());
-    // Resolves false when the change rolled back unsaved.
+    // Resolves false when a change rolled back unsaved.
     return runLogged(persistence.withPermit(save)).then(async (saved) => {
       // During a usage limit's pause the saved change waits for the next synchronization.
       if (saved && requestedFor === ownership && pause === undefined) {
         await load();
       }
-      return !rolledBack.has(request);
+      return !requests.some((request) => rolledBack.has(request));
     });
   };
 
@@ -4208,7 +4356,7 @@ export function createInboxStore(
     ) {
       return false;
     }
-    await organize(message, gmailAction.label(created.value.id), {
+    await organize([{ message, action: gmailAction.label(created.value.id) }], {
       label: created.value,
     });
     return true;
@@ -4264,6 +4412,13 @@ export function createInboxStore(
     return result;
   };
 
+  if (keptPause !== undefined) {
+    limits = { day: keptPause.day, times: keptPause.times, streak: 1 };
+    pause = { until: keptPause.until, named: true };
+    sync = 'retry';
+    resumeAfter(keptPause.until - Date.now());
+  }
+
   return {
     getSnapshot: () => state,
     subscribe: (listener: () => void) => {
@@ -4278,6 +4433,11 @@ export function createInboxStore(
     load,
     // Gmail named a time still to come: until then nothing may ask Gmail about this mailbox.
     paused: held,
+    // That time and today's usage limits, which a later Inbox of this connection keeps.
+    pause: (): GmailPause | undefined =>
+      held() && pause !== undefined
+        ? { until: pause.until, day: limits.day, times: limits.times }
+        : undefined,
     // Synchronizes again after a registration change when a foreground restore invalidated the
     // latest synchronization, once per invalidation.
     resume: () => {
@@ -4330,7 +4490,32 @@ export function createInboxStore(
       action: GmailAction,
       options?: Readonly<{ quiet?: boolean; undoing?: true }>,
     ) => {
-      await organize(message, action, options);
+      await organize([{ message, action }], options);
+    },
+    // Makes one change to several messages at once, in the given order, with one notice and one
+    // Undo. Unless the change can be made to every one, none is made.
+    organizeAll: async (
+      messages: readonly GmailMessage[],
+      action: GmailAction,
+    ) => {
+      await organize(messages.map((message) => ({ message, action })));
+    },
+    // Reverses the latest notice's change, for each of its messages, as one change that offers no
+    // Undo of its own; given the notice a toast showed, only while that is still the latest.
+    undo: async (toasted?: OrganizeNotice) => {
+      const done = notice;
+      if (done === undefined || (toasted !== undefined && toasted !== done)) {
+        return;
+      }
+      const changes = [];
+      for (const message of done.batch ?? [done.message]) {
+        const action = undoOf({ ...done, message });
+        if (action === undefined) {
+          return;
+        }
+        changes.push({ message, action });
+      }
+      await organize(changes, { undoing: true });
     },
     // Marks a message the person opened as read, as Mark as Read does, without announcing it.
     // Another reader of the same message may have asked already, so it checks the changes the
@@ -4352,7 +4537,7 @@ export function createInboxStore(
           ),
         )
         .includes('UNREAD')
-        ? organize(message, gmailAction.read, { quiet: true })
+        ? organize([{ message, action: gmailAction.read }], { quiet: true })
         : Promise.resolve(),
     createLabel,
     // The body of a listed message, once readMessage has asked for it.
@@ -4617,6 +4802,25 @@ export function createInboxStore(
       >,
       response: InvitationResponse | undefined,
     ) => runLogged(persistence.withPermit(recordResponse(revision, response))),
+    // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
+    // days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
+    // that period and is current: a synchronization under way or failed may have missed newer mail.
+    listCount: (identity: string, now: number) =>
+      state.kind === 'ready' &&
+      state.sync === 'current' &&
+      // A Microsoft listing counts once a delta round completed with a full Inbox listing, and
+      // while no refill is pending.
+      (shown?.document?.checkpoint.kind === 'current' ||
+        (shown?.document?.checkpoint.kind === 'graph-current' &&
+          shown.document.checkpoint.lists === true &&
+          shown.document.checkpoint.refillUntil === undefined))
+        ? listCount(shown.document.messages, state.messages, {
+            identity,
+            now,
+            // Fewer than its newest messages: the listing holds the whole Inbox.
+            whole: shown.document.messages.length < cacheLimit,
+          })
+        : undefined,
     // An opened message's body and headers, which Reply, Reply All and Forward start from;
     // undefined until both are read.
     responseSource: (id: string) => {
@@ -4629,7 +4833,22 @@ export function createInboxStore(
     savedBodies: (ids: readonly string[]) => runLogged(savedBodies(ids)),
     // The latest saved Sent message to exactly this address, without asking the provider; undefined
     // when the Inbox has no saved mail to read, or closed or changed meanwhile.
-    latestSentTo: (address: string) => runLogged(latestSent(address)),
+    latestSentTo: (address: string): Promise<LatestSent | undefined> =>
+      runLogged(
+        fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
+      ),
+    // Every saved message of these Threads, without asking the provider; undefined when the Inbox
+    // has no saved mail to read, or closed or changed meanwhile.
+    savedThreadMail: (
+      threads: readonly string[],
+    ): Promise<ThreadMail<GmailMessage> | undefined> =>
+      runLogged(
+        fromSaved(
+          (document) => savedThreads(document, new Set(threads)),
+          threadMail,
+          'Thread mail',
+        ),
+      ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.
     searchGmail: (query: string, pageToken?: string) =>
       runLogged(searchGmail(query, pageToken)),

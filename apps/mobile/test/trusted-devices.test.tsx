@@ -205,6 +205,21 @@ describe('trusted devices', () => {
       dialog.getByRole('button', { name: english('revocation.cancel') }),
     );
     expect(screen.queryByTestId('device-removal-confirmation')).toBeNull();
+    // The system closing the confirmation without a choice cancels it, so it opens again.
+    await fireEvent.press(row(/^Remove Old iPhone$/u));
+    await fireEvent(
+      screen.getByTestId('device-removal-confirmation'),
+      'accessibilityEscape',
+    );
+    expect(screen.queryByTestId('device-removal-confirmation')).toBeNull();
+    await fireEvent.press(row(/^Remove Old iPhone$/u));
+    expect(screen.getByTestId('device-removal-confirmation')).toBeVisible();
+    await fireEvent.press(
+      within(screen.getByTestId('device-removal-confirmation')).getByRole(
+        'button',
+        { name: english('revocation.cancel') },
+      ),
+    );
     expect(row(/^Remove Old iPhone$/u)).toBeVisible();
     jest.useRealTimers();
   });

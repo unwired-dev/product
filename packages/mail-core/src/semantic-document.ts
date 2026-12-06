@@ -243,7 +243,9 @@ export const withText = (
   }
   const { prefix, suffix } = sharedEnds(before, text);
   // oxlint-disable-next-line no-use-before-define -- Runs only after the module is loaded.
-  const last = replaced ? locate(before, replaced.end).line : before.length;
+  const last = replaced ? lastReplaced(before, text, replaced) : before.length;
+  // Where the block after the replaced ones now is: a table among them goes no further.
+  const next = last + 1 + text.length - before.length;
   // Where each table goes: before the text block at that index, or at the end.
   const tables = new Map<number, Table[]>();
   let blocks = 0;
@@ -253,11 +255,11 @@ export const withText = (
       // Otherwise a table after the edit keeps its place from the end, and one among the
       // replaced blocks follows the edit.
       const moved = blocks + text.length - before.length;
-      let at = Math.max(moved, text.length - suffix);
+      let at = Math.min(Math.max(moved, text.length - suffix), next);
       if (blocks > last) {
         at = moved;
       } else if (blocks <= prefix || text.length === before.length) {
-        at = blocks;
+        at = Math.min(blocks, next);
       }
       tables.set(at, [...(tables.get(at) ?? []), part]);
     } else {
@@ -508,6 +510,24 @@ const locate = (lines: readonly Block[], offset: number) => {
   return { line: 0, column: 0, marker: 0 };
 };
 
+// The last block of `before` that the edit to `after` replacing `replaced` rebuilt. A replacement
+// ending at the start of a later block's text leaves that block, and the tables before it, after
+// the edit, unless it joins that block to the kept start of the first one in one line.
+const lastReplaced = (
+  before: SemanticDocument,
+  after: SemanticDocument,
+  replaced: Selection,
+) => {
+  const start = locate(before, replaced.start);
+  const end = locate(before, replaced.end);
+  const lines = after.length - before.length + end.line - start.line + 1;
+  return end.line > start.line &&
+    end.column <= end.marker &&
+    (lines > 1 || start.column <= start.marker)
+    ? end.line - 1
+    : end.line;
+};
+
 const offsetOf = (lines: readonly Block[], line: number, column: number) => {
   const markers = markersOf(lines);
   let offset = 0;
@@ -701,6 +721,7 @@ const edgesOf = (lines: readonly Block[], { start, end }: Change) => {
     from,
     to,
     first,
+    last,
     kind: removesMarker ? 'paragraph' : first.kind,
     head: sliceSpans(first.spans, 0, Math.max(0, from.column - from.marker)),
     tail: sliceSpans(last.spans, Math.max(0, to.column - to.marker)),
@@ -708,14 +729,22 @@ const edgesOf = (lines: readonly Block[], { start, end }: Change) => {
 };
 
 // Replaces the changed span of the lines, returning the new lines and the caret after it. Every
-// created block keeps the alignment of the block the change starts in.
+// created block keeps the alignment of the block the change starts in, except a kept suffix block.
 // fallow-ignore-next-line complexity -- Inherited marks and created block kinds are one splice.
 const splice = (
   lines: readonly Block[],
   change: Change,
   marks: readonly Mark[] | undefined,
 ) => {
-  const { from, to, first, kind, head, tail } = edgesOf(lines, change);
+  const {
+    from,
+    to,
+    first,
+    last: end,
+    kind,
+    head,
+    tail,
+  } = edgesOf(lines, change);
   const typed = marks ?? marksOf(head.at(-1) ?? tail[0]);
   const paint = paintOf(head.at(-1) ?? tail[0]);
   // Replacing text keeps the link of its first replaced character; text inserted inside a link
@@ -734,6 +763,14 @@ const splice = (
     .split('\n');
   const above = head.length === 0 && parts.length > 1 && parts[0] === '';
   const last = parts.length - 1;
+  // A change ending at the start of a later block's text keeps that block for the line after it,
+  // unless it joins that text to the kept start of the line it starts in.
+  const suffix =
+    to.line > from.line &&
+    (to.column === 0 || to.column === to.marker) &&
+    (last > 0 || head.length === 0)
+      ? end
+      : undefined;
   // A line the edit leaves as it was stays the same block, so what sits beside it stays there.
   // When the edit splits a line, that is the created line holding the line's own text.
   const unchanged = (
@@ -747,9 +784,12 @@ const splice = (
       ? original
       : block;
   const created = parts.map((text, index): Block => {
+    const ending = index === last ? suffix : undefined;
     const block: Block = {
-      ...first,
-      kind: createdKind(kind, { index, count: parts.length, above }),
+      ...(ending ?? first),
+      kind:
+        ending?.kind ??
+        createdKind(kind, { index, count: parts.length, above }),
       spans: joinSpans(
         index === 0 ? head : [],
         [spanOf(text, typed, { link, ...paint })],
@@ -966,17 +1006,22 @@ export function replaceSelection(
     undefined,
   );
   const last = lines[to.line];
+  // A selection ending at the start of a later block's text leaves that block unselected.
+  const atStart = to.line > from.line && to.column <= to.marker;
   const tailRemains =
-    last !== undefined && to.column - to.marker < lengthOf(last.spans);
-  const originals = lines.slice(from.line, to.line + 1);
-  const lastKind = last?.kind ?? 'paragraph';
+    atStart ||
+    (last !== undefined && to.column - to.marker < lengthOf(last.spans));
+  const originals = lines.slice(from.line, atStart ? to.line : to.line + 1);
+  const lastKind = originals.at(-1)?.kind ?? 'paragraph';
   const translated = result.lines
     .slice(from.line, result.line + 1)
     .map((line, index) => {
       // Retain corresponding selected blocks' kinds and alignments, and those of the block of an
-      // unselected suffix.
+      // unselected suffix, unless it joins the kept start of the first line.
       const source =
-        index === result.line - from.line && index > 0 && tailRemains
+        index === result.line - from.line &&
+        tailRemains &&
+        (index > 0 || (atStart && from.column <= from.marker))
           ? last
           : originals[index];
       return {
@@ -1400,6 +1445,13 @@ const selectedItems = (document: SemanticDocument, selection: Selection) => {
   const { lines, first, last } = indentedLines(document, selection);
   return lines.slice(first, last + 1).filter(({ kind }) => isListKind(kind));
 };
+
+// Whether the selection holds a list item, so Tab and Shift-Tab indent and outdent like Indent and
+// Outdent, even when it starts in another block.
+export const holdsListItems = (
+  document: SemanticDocument,
+  selection: Selection,
+) => selectedItems(document, selection).length > 0;
 
 // Whether Outdent and Indent can move the selected list items: the selection holds some, and each
 // of them stays within the list's levels.

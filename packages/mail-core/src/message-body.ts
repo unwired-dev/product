@@ -20,13 +20,17 @@ export type { BodyLink, InlineImage } from './html-sanitizer.ts';
 export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';
 export { unescapeHtml } from './readable-text.ts';
-export type { MessagePresentation } from './message-presentation.ts';
+export type {
+  MessagePresentation,
+  PrintedMessage,
+} from './message-presentation.ts';
 export {
   contentIdsOf,
   decodeMessageContentSize,
   decodeMessageFitShift,
   decodeRemoteImagePositions,
   presentation,
+  printedMessageDocument,
 } from './message-presentation.ts';
 
 // Safari's page zoom levels, in percent, which Message Zoom offers.
@@ -327,6 +331,32 @@ export const withoutComments = (value: string, separator = '') => {
   return output + value.slice(from);
 };
 
+// A header's last bracketed part, or the whole header without brackets.
+export const bracketedOf = (value: string) =>
+  value
+    .slice(value.lastIndexOf('<') + 1)
+    .replace(/>.*$/su, '')
+    .trim();
+
+// An RFC 2919 list identifier: dot-atom text with a label and a namespace, which no URI with a
+// scheme matches.
+const listIdentifier =
+  /^[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)+$/u;
+
+// The Mailing List Identity a List-Id header conveys: its bracketed identifier without case, or
+// undefined. RFC 2919 lets whitespace sit around the identifier's dots; it is no part of the
+// identifier. Elsewhere, as where a comment was, it leaves the identifier invalid.
+export const mailingListOf = (listId: string) => {
+  const uncommented = withoutComments(listId, ' ');
+  const identifier = uncommented.includes('<')
+    ? bracketedOf(uncommented)
+        .split('.')
+        .map((atom) => atom.trim())
+        .join('.')
+    : '';
+  return listIdentifier.test(identifier) ? identifier.toLowerCase() : undefined;
+};
+
 const headerToken = (value: string) =>
   /^\s*(?<token>[\w/-]+)(?=\s|;|$)/u
     .exec(withoutComments(value))?.[1]
@@ -339,6 +369,12 @@ const mimeType = (part: GmailPart) => {
   }
   return types.every((type) => type === types[0]) ? (types[0] ?? '') : '';
 };
+
+// Whether a message's top-level Content-Type is `multipart/mixed`: the Inbox's sign, from a
+// metadata read that names no parts, that the message has an attachment. Inline images sent as
+// `multipart/mixed` and list footers read as one; an attachment in another container does not.
+export const mixedContent = (part: GmailPart) =>
+  mimeType(part) === 'multipart/mixed';
 
 // Any present disposition other than a recognized inline one, including a malformed or
 // extension value, keeps a part out of the body and out of prefetch.

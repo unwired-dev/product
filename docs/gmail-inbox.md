@@ -59,10 +59,15 @@ Product Account, with its own Gmail credential, verification, encrypted cache,
 waiting changes and synchronization. Adding a mailbox never adds a Product Sign-In.
 
 - **Adding.** Settings' **Email Accounts** lists every Mailbox Connection, Gmail,
-  [Microsoft](microsoft-mail.md) and [IMAP](imap-mailboxes.md), with its state and
-  offers **Add Another Gmail Mailbox**, **Add an IMAP Mailbox** and, when Microsoft
-  mail is configured for this build, **Add a Microsoft Mailbox**. On iPad these are the
-  native menu of one **Add Account…** row. Adding Gmail asks Google for an
+  [Microsoft](microsoft-mail.md) and [IMAP](imap-mailboxes.md), with its state. The Mac
+  offers **Add Another Gmail Mailbox**, **Add an IMAP Mailbox** and, when Microsoft mail
+  is configured for this build, **Add a Microsoft Mailbox**. On iPhone and iPad its
+  **Add Account…** row opens **Add a Mailbox**: **Gmail**, **iCloud Mail**,
+  **Microsoft 365 and Outlook** when Microsoft mail is configured for this build, and
+  **Other IMAP Account**, which also covers Fastmail. A new mailbox joins the Default
+  Profile. iPhone pushes it as a page whose rows act at once; iPad presents it as a
+  centred sheet whose chosen row **Continue** connects, opening an IMAP provider's form
+  in Email Accounts. Adding Gmail asks Google for an
   account and explicit Gmail consent. Choosing a Google account that is already
   connected authorizes that connection again instead of adding a second one; the
   Google account, not the address, identifies it. A cancelled or refused addition
@@ -227,7 +232,8 @@ filter's one criterion, or how many apply. On iPhone the field gives way to a
 Pressing the summary opens **Filters**: the system sheet (`BottomSheet` from
 `@expo/ui`) on iPhone and in a compact-width iPad window, and in a regular-width iPad
 window a 420pt system popover (`Popover` from `@expo/ui`) on the Filter control, its
-leading edge on the control's while the sidebar shows. iOS presents, places and
+leading edge on the control's while the sidebar shows, as tall as its rows
+([#3132](https://github.com/unwired-dev/product/issues/3132)). iOS presents, places and
 dismisses both. Swipe down to dismiss the sheet, and tap outside or press Escape on a
 hardware keyboard to dismiss the popover. The popover stays on the control while the
 window changes size; narrowing the window to compact width closes it without applying.
@@ -414,6 +420,36 @@ which for Gmail is the time its Sent row is dated and ordered by.
 - An Inbox with no saved mail, or one that closed or changed its mailbox meanwhile, answers
   nothing.
 
+### Saved mail of pinned Threads
+
+`savedThreadMail` answers which saved messages belong to a list of Threads, for the unified Pins
+mailbox of [#2084](https://github.com/unwired-dev/product/issues/2084) ([#3554](https://github.com/unwired-dev/product/issues/3554)).
+A Thread is named as a [Pin](product/organization.md#pins) names it (`pinnedThread`): Gmail's
+`threadId`, Microsoft's conversation, or for IMAP one message. Like the
+[latest Sent message](#latest-sent-message-to-an-address) it reads only the encrypted
+device-local cache, offline too and asking neither the provider nor the product backend: the cached
+views and the Inbox, every history segment and the changes waiting over them, whether or not a
+window has revealed them. Each message counts once, in its latest saved state, newest first.
+
+- A message whose latest saved state is a Draft never counts, nor does one a recorded change removed.
+  Microsoft knows a Draft only as [its documentation](microsoft-mail.md) says.
+- Without a match the answer is read but empty, which says nothing of mail not downloaded yet.
+- A cache or segment that cannot be read is a failure, told apart from no match; a segment a
+  concurrent commit replaced is looked for again in the newer document. An Inbox with no saved
+  mail, or one that closed or changed its mailbox meanwhile, answers nothing.
+
+`createPinsMailbox` (`@private-email/mail-core/mailboxes`, [#3593](https://github.com/unwired-dev/product/issues/3593))
+puts these answers together for one window: it reads the [Pins](#pins) of the window's mailboxes,
+asks each store for its pinned Threads' saved mail and lists the messages newest first across
+connections, so a Thread pinned in a connection the window does not show never lists. Each Pin or
+Unpin and each store change reads again, one read at a time per mailbox; a read that a newer change
+overtook is read again rather than shown, and a released list reads nothing. The list is `unlisted`
+until every mailbox has opened and answered, while the Pins are read, and until a newly pinned
+Thread's mail has been read; a read again for the same Pins keeps the list meanwhile. No store is read
+before its Pins, so a store that replaces another account's lists nothing by the old Pins. It is
+`failed`, rather than empty, when the Pins or a mailbox's saved mail could not be read, and Pins that
+could not be read are read again as a store changes.
+
 ### Historical Metadata Backfill
 
 Once a synchronization has made the Inbox current, the device downloads the
@@ -472,8 +508,10 @@ over the list, while the shown mailboxes synchronize or need attention
 ([#1441](https://github.com/unwired-dev/product/issues/1441)); on Mac it floats
 12pt above the search bar, centred over the message list
 ([#1443](https://github.com/unwired-dev/product/issues/1443)). The list scrolls
-under it and never moves. On iPad, when a docked keyboard raises the window's bar
-during search, the capsule rises with it and stays 12pt above it.
+under it and never moves; on iPhone and iPad its end scrolls clear of the capsule
+shown on its own at every text size
+([#3173](https://github.com/unwired-dev/product/issues/3173)). On iPad, when a
+docked keyboard raises the window's bar during search, the capsule rises with it and stays 12pt above it.
 
 - **Progress.** An activity indicator and **Updating 2 accounts** count the shown
   mailboxes still checking their server or downloading their history: All Mail's
@@ -579,6 +617,69 @@ Gmail's labels.
 | **Move to** a label           | Adds the label and removes the shown view's label: `INBOX` from the Inbox or All Mail, otherwise that label, Spam or Trash; keeps others |
 | **Undo**                      | Reverses the latest removal from the Inbox                                                                                               |
 
+The store can also make one change to several Gmail or Microsoft messages at once
+([#3433](https://github.com/unwired-dev/product/issues/3433)), the rule the bulk
+selection of [#849](https://github.com/unwired-dev/product/issues/849) uses.
+Each message's change is its own waiting change, queued in the order given
+behind the mailbox's earlier ones, so a refusal settles only that message. Unless every
+message can take the change, none does. One notice names the change and every message, and
+its one **Undo** returns each to where it was, keeping the labels each had before, as one
+change with no **Undo** of its own; after Not Spam it moves them back to Spam (Junk Email
+at Microsoft). A batch that could not be saved reports its size like other unsaved changes.
+
+A selection may span Mailbox Connections, as All Inboxes lists them
+([#3514](https://github.com/unwired-dev/product/issues/3514), mail-core
+`@private-email/mail-core/bulk-selection`). It offers **Archive** and
+**Delete** only when every selected message offers that change at its own connection (Gmail,
+Microsoft or [IMAP](imap-mailboxes.md#organizing)), **Mark as Read** when some selected
+message is unread and every selected unread message offers it, changing only those, and when none
+is unread, **Mark as Unread** if every selected message offers it. Making the
+change groups the selected messages by connection, in list order, and asks each connection's
+store once for its own, as above; the connections do not wait for each other: one that cannot
+make its part leaves the others' made. While every connection's latest notice is still the one its
+part produced, the selection reports one outcome, the change and how many messages it changed,
+with one **Undo** when every part offers one; that Undo undoes each part, and does nothing while
+an IMAP move still has to learn where the server put it or while a Gmail or Microsoft connection
+has only its saved Inbox open; a connection whose latest notice changed meanwhile keeps that
+change. Once a connection reports something else, such as a refusal, a later change or its Undo,
+each connection reports its own outcome again, even when it later repeats the same change.
+
+On iPhone ([#3528](https://github.com/unwired-dev/product/issues/3528)) the Inbox's navigation
+bar has **…** beside Back, whose menu offers **Select Messages** while the list has messages and
+search is closed. While selecting, **Select All** (**Deselect All** once every listed message is
+selected) takes Back's place, the title counts the selection ("2 Selected") and **Done** ends it.
+Each listed message shows a selection circle; Drafts and the Outbox take no part. A tap selects or
+deselects a message instead of opening it, and a selected row takes the quiet fill. The system
+toolbar then shows **Mark as Read** (**Mark as Unread** when the selection offers that instead),
+**Archive** and **Delete** in place of Filter, search and New Message, each enabled only when the
+selection offers it. Choosing one makes the change as above and ends selecting; its one outcome
+is the toast above the toolbar, such as "Archived 2 Messages" with **Undo**, in place of each
+connection's own toast and status until a connection reports something else. Another view,
+mailbox or search ends selecting.
+
+On iPad, where the list sits beside the reader in a regular-width window
+([#3547](https://github.com/unwired-dev/product/issues/3547)), **Select** stands beside the
+Command Input while the list has messages and search is closed. It closes the reader and starts
+selecting: **Done** takes its place, **Select All** (**Deselect All**) takes the title row's
+trailing end, and the status line reads "2 of 12 selected". Each listed message shows its
+selection circle in a gutter before the row, and a tap selects or deselects it as on iPhone. The
+reader's place shows the selection: the count ("2 Messages Selected"), the selected senders,
+**Mark as Read** (or **Mark as Unread**) and **Pin**, and the hint "Tap a row to add or remove
+it", with **Archive** and **Delete** in the reader's toolbar, each enabled only when the selection
+offers it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+**Pin** ([#3565](https://github.com/unwired-dev/product/issues/3565)), enabled while a message is
+selected, pins each selected message's Thread once, after any Pin or Unpin still being written;
+it reads **Unpin** when every selected Thread is pinned, and then unpins them all. Pins are product state, so no
+provider is asked and no toast or Undo follows: once this device's storage keeps the change,
+selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
+and one alert explains the refusal, counting the refused Threads when the change covered more than
+one Thread storage did not already hold as asked.
+Opening a message, as from a notification, ends selecting, and so does anything that hides the
+selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
+list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
+**Select**. On iPhone and iPad, a selected message that a filter hides leaves the selection and
+does not return selected.
+
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
 ([#2829](https://github.com/unwired-dev/product/issues/2829)): once the reader can change the
@@ -658,7 +759,7 @@ sender and subject, one row per folder or label with its role's symbol in the ac
 and a search field at the bottom. Nested folders sit indented beneath their parent,
 named on their own; VoiceOver reads their full path. The message's current folder or
 labels, the Inbox for Gmail and Microsoft mail, and IMAP folders that hold only other
-folders are dimmed and unavailable. The Inbox shows its unread count when this device
+folders are unavailable, their symbol, name and count in the secondary ink. The Inbox shows its unread count when this device
 knows it. A search lists the folders that can hold mail by their full path, such as
 "Travel / Lisbon". **Back** lists the account, since mail moves only within its own
 account; choosing the account returns to its folders. **Cancel**, Close or a swipe down
@@ -666,7 +767,8 @@ closes the picker without moving anything. The system keeps the
 sheet above the keyboard, so search results and the no-match explanation stay reachable while
 typing. Choosing a folder closes the picker and moves the message once it has dismissed. On iPad,
 **Folders**, or **Move to…** in **More**, opens the picker in a system popover on **Folders**: a
-search field, the account, then its folders as above. A tap outside or Escape closes it without
+search field, the account, then its folders as above, except that the message's own folder
+keeps the primary ink, as the frames draw it. A tap outside or Escape closes it without
 moving anything, the system keeps it clear of the keyboard, and choosing a folder closes it and
 moves the message. On
 iPhone, **Labels** in More's menu or the Reply sheet opens the label checkboxes in a system
@@ -797,8 +899,11 @@ the same. Every row of a pinned Thread
 shows `pin.fill` in `status/warning` before its date, and VoiceOver says Pinned. A Pin is
 stored on this device through `@private-email/mail-core/pins`, works offline, never waits
 for or changes the provider, and is offered while provider actions are not; a change
-storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). The
-Pins mailbox and synchronization follow in
+storage refuses changes nothing and says This Thread couldn't be pinned (or unpinned). Each
+Pin and Unpin then reaches the account's other Trusted Devices through
+[Private Sync](private-product-sync.md) as the connection's sealed record
+([#3548](https://github.com/unwired-dev/product/issues/3548)); a change made offline waits on
+this device until Product Sync is back. The Pins mailbox follows in
 [#2084](https://github.com/unwired-dev/product/issues/2084).
 
 ## Reading messages
@@ -1243,6 +1348,9 @@ sources, including plain HTTP and internationalized host names, stay placeholder
   visible range or one viewport above or below it. Queued work rechecks current
   eligibility before starting. A document taller than the 20,000-point view scrolls inside it, and only
   images inside the view count, and scrolling inside it brings later images near.
+  A width change or a Fit Wide Messages change replaces the view and withdraws
+  its images; the replacement brings its own near, and the old view's late
+  scrolls are ignored.
 - **Requests** run six at a time per message and twelve across the account. Native
   code owns the isolated HTTPS fetch outside WebKit, with no cookies, credentials,
   referrer, user agent or shared session. Any literal or resolved answer that is
@@ -1517,6 +1625,12 @@ Nothing was changed.** on iPad, with "the mail server" for IMAP:
 - **Gmail needs your permission again to download this message.**
 - **This message is no longer in Gmail.** This one has no **Try Again**.
 - Locked or unreadable storage shows the storage message, as the Inbox does.
+- **This message didn’t open. Your saved mail has been kept. Choose Try Again to
+  open it again.** This one also replaces a body that fails while it is drawn,
+  on every host and for IMAP too, leaving the header and a Thread's other
+  messages in place. The failure goes to opt-in
+  [error reporting](telemetry.md), and **Try Again** draws the body again
+  ([#3475](https://github.com/unwired-dev/product/issues/3475)).
 
 Packaged keyboard, VoiceOver, native WebKit isolation and real Gmail qualification
 remain required under the protected checks below. The earlier structured-text
@@ -1647,6 +1761,23 @@ download, is refused once it exceeds 40 MiB while it is received, separately fro
 25 MiB attachment download limit below. The encrypted body cache retains only
 attachment descriptors.
 
+A Message Row draws `paperclip` in secondary text colour before its time when the
+message has an attachment that isn't inline, and VoiceOver reads **Attachment** in the
+row's label. [Microsoft rows](microsoft-mail.md#reading-the-inbox) take this from
+Graph, and [IMAP rows](imap-mailboxes.md) from the same `Content-Type` rule as Gmail's.
+
+Gmail's metadata reads name no parts, so a Gmail row takes the sign from the message's
+top-level `Content-Type` header instead, which listing, history, search and Thread
+reads ask for beside the envelope headers, with no further request
+([#3479](https://github.com/unwired-dev/product/issues/3479)). A `multipart/mixed`
+message shows the paperclip. The rule is approximate. A message that sends inline
+images as `multipart/mixed` (as Apple Mail does) shows one, as does a mailing-list
+footer that wraps the message, and an invitation's `.ics` part. An attachment inside
+another container, such as `multipart/related` or `multipart/signed`, or a message
+that is a single file, shows none. The reader lists the exact attachments once the
+message is open. A row saved before the indicator shows none until Gmail lists the
+message again.
+
 - **Listing.** The list comes from the message structure Gmail returns with the
   body and is kept with the encrypted body, so it also shows offline. A body cached
   before attachment metadata was kept reads it from Gmail once, on its next online
@@ -1701,7 +1832,14 @@ attachment descriptors.
   that file. Another **Open** or **Share** of the same attachment before the system shows
   its preview or share sheet waits for that one instead of presenting a second
   ([#2815](https://github.com/unwired-dev/product/issues/2815)). If the file is gone,
-  the row offers **Download** again.
+  the row offers **Download** again. Returning to the app renews the mailbox's
+  generation, which leaves its Downloaded Attachments in place: **Open**, **Share**
+  and **Save to Files…** still use them, so a second save after **Show** opened Files
+  saves as the first did. One asked before the Inbox opens the renewed generation waits
+  for it while the message stays open, then presents from the window it was asked in; if
+  the Inbox fails to open it, the request fails and the attachment stays downloaded. An
+  Inbox paused by Gmail's usage limit opens the renewed generation from its cache,
+  asking Gmail nothing ([#3187](https://github.com/unwired-dev/product/issues/3187)).
 - **Save to Files.** On iPhone and iPad the attachment's menu also offers **Save to
   Files…** ([#2469](https://github.com/unwired-dev/product/issues/2469), a slice of
   [#1681](https://github.com/unwired-dev/product/issues/1681)). It opens the system
@@ -1821,7 +1959,14 @@ including while locked or unreadable storage hides the pause
 ([#2745](https://github.com/unwired-dev/product/issues/2745)). The mailbox keeps the
 access this process verified, so changes made meanwhile are still saved, and a
 mailbox this process has not verified opens its saved Inbox from its cache; the
-automatic attempt at that time verifies it again. While any Gmail mailbox
+automatic attempt at that time verifies it again. Gmail's time also outlasts the
+Inbox closing, as when the Product Sign-In cannot be confirmed: a **Try Again**
+that succeeds before it verifies the other connections only, and the connection's
+Inbox reopens from its cache, still paused until that time, or verifies at once if
+the time passed meanwhile
+([#2748](https://github.com/unwired-dev/product/issues/2748)). The time stays only
+with that connection as added: removing it, or authorization it needs again, ends
+the pause. While any Gmail mailbox
 is paused, full registration verification also skips push watch renewal, which
 asks Gmail, for every connection. Otherwise activation verifies
 the saved grant, as it does for every connection, and the same usage limit on
@@ -1837,8 +1982,8 @@ synchronizes too. If that verification meets the limit again, the pause ends and
 saved Inbox stays open until a later verification: an activation, a pull, **Try
 Again** or the app's periodic check. The
 Inbox counts the day's limits for the status text. A completed synchronization ends
-the wait sequence; a refused grant, closing the Inbox or removing the mailbox ends
-the pause.
+the wait sequence; a refused grant or removing the mailbox ends the pause, and
+closing the Inbox ends a wait without a time Gmail named.
 
 Locked or unreadable storage hides the cached mail, as the
 [preview Inbox](private-inbox-storage.md#failure-behavior) does, and offers
@@ -1947,7 +2092,8 @@ and relaunch, lost responses, refused and repeated changes, Undo after Gmail
 confirmed a trash, labels changed in Gmail, changes bound to their mailbox, intake
 during a blocked history read, lost local save replies, changes saved under each
 step of a long listing and during action preparation and settlement, mailbox
-changes during conflict reopening, preserving labels on Undo, five-attempt
+changes during conflict reopening, preserving labels on Undo, changes made to several
+messages at once with their one notice and Undo, five-attempt
 stopping and resolution, revoked access, and the cache upgrade. Label creation tests
 cover creating and applying a label, refusing duplicate names, a refused or unreachable
 Gmail applying nothing, immediate and durable label publication during held synchronization,

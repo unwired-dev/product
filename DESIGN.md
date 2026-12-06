@@ -330,7 +330,8 @@ content.
   rows with internal scrolling and a bottom fade.
 - Small glass controls (48pt or less) use a soft shadow: 8pt blur, 2pt down, 8%
   black in Light and 30% in Dark. Large glass (sidebar) uses 16pt blur, 4pt
-  down. Menus and sheets keep a deeper shadow so they read as floating: 8pt down
+  down. Menus and sheets (but not the iPad New Message card, under Composer)
+  keep a deeper shadow so they read as floating: 8pt down
   with 24pt blur at 16% black in Light; in Dark, 18pt down with 48pt blur at 45%,
   and 8pt down with 24pt blur at 40% under the Mac's glass menu panels, such as
   the Command Palette.
@@ -393,6 +394,11 @@ form accessories, keyboards, status bar).
   `brand/disabled-ink` on `brand/deep`) instead of lowering opacity
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514),
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213519)).
+  Those tokens are for the Primary, Secondary and Brand buttons; toolbar and
+  format buttons dim as a whole to 35% opacity when disabled, as the frames draw
+  them. On iPhone and iPad the format controls' Link button is a SwiftUI button
+  and keeps the system's disabled look, about 50%, until #3265 settles it
+  ([#3603](https://github.com/unwired-dev/product/issues/3603)).
   Pointer hover uses `accent/fill-hover`, `brand/seal-hover`, `hover/quiet-fill`
   and `status/destructive-hover-bg` / `status/destructive-pressed-bg`, easing
   in over 100ms and out over 120ms (`0ms` instant press; instant or opacity-only
@@ -541,7 +547,7 @@ form accessories, keyboards, status bar).
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
   composer headers too; a compact window's reader shows it in the navigation
-  bar and its composer sheet on the From row. The [Command Palette guide](docs/command-palette.md) owns
+  bar and its composer sheet on the From row, both ending in the ⌘K key cap. The [Command Palette guide](docs/command-palette.md) owns
   its entry points, including iPhone's header swipe.
 - **Toolbar:** one fixed reader toolbar of glass button groups over the reading
   pane. On iPhone its 52pt glass groups and New Message sit 2pt above the bottom
@@ -573,7 +579,10 @@ form accessories, keyboards, status bar).
   height, clamped from 420 to 720pt. On regular-width iPad a reply or forward
   docks across the reading column's lower two thirds, at most 720pt tall as the
   Portrait Compose Inline frame draws it, and a new message opens as
-  a card centred on the window, at most 874pt wide. Expand covers the app window on iPad and moves the Draft into
+  a card centred on the window, at most 874pt wide, 30pt below the status bar and
+  36pt above the screen edge or keyboard. The card is a 1.15× Mac Sheet: 18.4pt
+  corners, a 1.15pt `separator` stroke and a shadow 25.3pt down with 80.5pt blur
+  at 22% black in both appearances. Expand covers the app window on iPad and moves the Draft into
   its own New Message window on the Mac
   ([38 · #1058](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=528-66002)).
   Compact
@@ -593,7 +602,10 @@ form accessories, keyboards, status bar).
   close cross, and Delete Draft and Save Draft grow out of Close on iPhone and
   iPad; the Mac asks in an alert sheet. iPhone moves the format bar into a floating Liquid Glass
   pill (Aa and paperclip) with a separate Writing tools button above the keyboard;
-  Aa replaces the keyboard with the glass Format panel. Attachment Chips sit
+  Aa replaces the keyboard with the glass Format panel. The iPhone body's first
+  line starts 12pt below From, and an empty line between two written lines draws
+  as a 12pt gap, so paragraphs sit 34pt apart
+  ([#2925](https://github.com/unwired-dev/product/issues/2925)). Attachment Chips sit
   bottom-aligned above those floating buttons with a `space/m` (12pt) clearance
   gap so the controls never overlap a chip or its Remove button
   ([iOS Compose](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3602)).
@@ -615,6 +627,8 @@ form accessories, keyboards, status bar).
   value and recipient tokens Body 17/22 (a token is its name alone); the From
   Pop-up is 34pt of Subheadline 15/20; an Attachment Chip's name is Subheadline
   Emphasized and its size Footnote; the On device marker is Caption 1 Emphasized.
+  On regular-width iPad a recipient token is its name alone too, 23.6pt tall in
+  the list's Body 15/18 with 6.9pt corners; a compact iPad window draws iPhone's.
   A suggested subject carries the On device marker until explicit
   Use Subject acceptance makes it ordinary Draft content. A subject the person
   types is ordinary Draft content.
@@ -708,9 +722,10 @@ form accessories, keyboards, status bar).
   (switch, pop-up, value, button or disclosure). Within a group every row has a
   leading icon or none, so the titles share one edge. The switch track uses the
   accent fill when on and `fill/track` when off. On iPhone the title is Body
-  17/22 and the subtitle Footnote 13/18, the icon sits in a 24pt slot, and a row
-  pads 13pt: at least 52pt tall, 56pt with a switch and 62pt with its 36pt push
-  button.
+  17/22 and the subtitle Footnote 13/18, the icon's 15pt symbol (Signature's
+  12.5pt) sits in a 24pt slot, and a row pads 13pt: at least 52pt tall, 56pt
+  with a switch and 62pt with its 36pt push button. A destructive label alone in
+  its row, such as Delete Unwired Account…, is a 52pt row too.
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF
@@ -779,13 +794,31 @@ These frame sizes differ from the device on purpose. Here the system wins:
   as `Icon/laptopcomputer.and.iphone.system`, not the Components page's
   composite, which draws the laptop's right edge and base behind the phone
   ([#2802](https://github.com/unwired-dev/product/issues/2802)).
+- **Outdent and Indent symbols:** the app draws SF Symbols `decrease.indent`
+  and `increase.indent` as the system does, the Outdent arrow trailing. The
+  #1679 frames name the same symbols, but their artwork puts both arrows leading
+  between full-width strokes
+  ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
+- **iPhone Settings Row symbols:** the frames resize each row's symbol instance
+  into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
+  artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
+  natural proportions, as #2088 requires: at 15pt their ink matches the frames'
+  16pt height, and runs up to about 5pt narrower
+  ([#2783](https://github.com/unwired-dev/product/issues/2783)).
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
   Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
   `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
   #46312D in Dark), as the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps it ([#3278](https://github.com/unwired-dev/product/issues/3278)).
+- **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
+  iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
+  and 240pt on iPhone, a scaled drawing; the Mac caption still reads
+  640 × 427. The body draws a display size at its width in CSS pixels, at most
+  the body's width, as the sent HTML gives it, so the editor shows what the
+  recipient sees (owner decision, 2026-12-04,
+  [#3469](https://github.com/unwired-dev/product/issues/3469)).
 - **Slash Command Menu's Translate to… symbol:** the iPhone and iPad frames' icon
   slot cuts the sides off the `translate` symbol; the app draws the whole symbol at
   the slot's width. The owner accepted it on 2026-11-30
@@ -798,6 +831,11 @@ These frame sizes differ from the device on purpose. Here the system wins:
   in Dark than the frames' 5% and 6% overlays. The card grows by the difference;
   its inset, padding and gaps follow the frames
   ([#3281](https://github.com/unwired-dev/product/issues/3281)).
+- **Draft editor page caret:** the page's caret is WebKit's system caret, about
+  23pt tall at 17pt, where the #2071 frames draw it 22pt on iPhone and 21pt on
+  iPad. Its bottom follows the frames within 1.5pt, so its top sits up to 2.5pt
+  higher and the gap above it from the line before is that much shorter
+  ([#3540](https://github.com/unwired-dev/product/issues/3540)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:
@@ -808,6 +846,16 @@ app follows under the issue named:
   waits for #810. Their **…** menu's items are defined in the approved
   [2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)
   and wait for an implementation issue.
+- **Mac bulk selection:** the approved Bulk Selection and Bulk Undo frames
+  count Threads, such as 3 Threads Selected; the Mac list shows message rows, so
+  the app counts Messages until Thread rows ship in #846. The pane's Snooze…
+  waits for #851, which brings snoozing to the Mac. The pane's hint leaves out
+  “Every action can be undone”, since Pin and Unpin offer no Undo. Above the
+  pane, the toolbar holds only Archive and Delete, the changes every selected
+  message takes; the frame's Move, Reply and More groups act on one message.
+  The two buttons sit at the toolbar's trailing edge, where the reader toolbar
+  aligns its groups
+  ([#3527](https://github.com/unwired-dev/product/issues/3527)).
 - **Compact iPad composer:** the frames draw the sheet a compact iPad window
   opens (#2645), not a window changing width under an open composer. The app
   keeps the composer where it opened, as
@@ -826,11 +874,14 @@ app follows under the issue named:
   (#2979).
 - **Mail Views:** the row of Mail View chips in the Inbox list waits for #2131.
 - **Reader More menu:** on iPad More lists Move to Spam after Mark as Unread
-  (#2662), and the iPhone Reply sheet lists it; on Mac More lists it first,
-  before Labels (#2814); in Spam it reads Not Spam. The Mac frames also draw
-  Print, Export as PDF, Share, Mute Thread and Show Original Message, which the
-  Mac does not offer there yet, and Mark as Unread, which is its toolbar's own
-  button. Message Zoom… (#2806) ends the menu with its level
+  (#2662), after the Print… and Export as PDF… group the P1 frame draws first (#3535,
+  #3553), and the iPhone
+  Reply sheet lists it; on Mac More lists it first,
+  before Labels (#2814), after the Print… and Export as PDF… group the M1
+  frame draws first (#3449, #3530); in Spam it reads Not Spam. The Mac frames
+  also draw Share, Mute Thread and Show Original Message, which the Mac does
+  not offer there yet, and Mark as Unread, which is its toolbar's own button. Message
+  Zoom… (#2806) ends the menu with its level
   as the system menu's subtitle, where the #2804 P1 frame draws it trailing; on
   iPhone, More beside the Reply sheet lists only Message Zoom…, since the Reply
   sheet offers the I1 frame's other actions. Its zoom panel is the system
@@ -848,16 +899,22 @@ app follows under the issue named:
   panel is the system popover, centred below More's toolbar group and kept
   16 pt inside the window, and its Use … for All Messages button sizes to its
   title, where M2 draws it 212 pt wide.
-- **Unsubscribe banner:** the Mac, iPhone and iPad banners leave out the line
-  under the list name that counts the list's messages and how many were
-  opened ("17 since August, opened 2.") and `Unsubscribe & Archive All…`
-  ([2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)),
-  so it is one line shorter, until #2978 defines it.
+- **Unsubscribe banner:** the Mac, iPhone and iPad banners leave out
+  `Unsubscribe & Archive All…`
+  ([2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)).
+  The line under the list name reads "N messages in this Inbox in the last 30
+  days." in place of the frames' "17 since August, opened 2.", as the owner
+  decided on 1 December 2026 (#2978), and is left out when the count isn't
+  known, as for IMAP
+  Inboxes of more than 200 messages, or that still hold mail never cached
+  since they had more (#3570).
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
-  names them. The input there and on the composer's From row has no ⌘K key cap
-  until #2670 gives iPad the shortcut, so the From row shows the command symbol
-  alone. A downward swipe on the composer sheet's header closes the sheet, as
+  names them. The input there and on the composer's From row ends in the ⌘K key
+  cap (#2670), the only iPad inputs whose frames draw it. The Command Input
+  component's note to hide the key cap without a hardware keyboard is not
+  followed: the app does not detect a keyboard, so the key cap follows the
+  frames' placement. A downward swipe on the composer sheet's header closes the sheet, as
   the system sheet does, rather than opening the palette.
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.

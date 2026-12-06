@@ -196,6 +196,9 @@ final class UnwiredRegistration: RCTEventEmitter {
   // the picker open left behind, since the system purges temporary files only when it chooses.
   static let recoveryKeyExports = FileManager.default.temporaryDirectory
     .appendingPathComponent("RecoveryKeyExports", isDirectory: true)
+  // The same for the reader's Export as PDF….
+  static let messagePDFExports = FileManager.default.temporaryDirectory
+    .appendingPathComponent("MessagePDFExports", isDirectory: true)
 
   // React Native runs this module's methods here, so it counts listeners here; events are sent
   // here too.
@@ -207,6 +210,13 @@ final class UnwiredRegistration: RCTEventEmitter {
   override init() {
     super.init()
     try? FileManager.default.removeItem(at: Self.recoveryKeyExports)
+    try? FileManager.default.removeItem(at: Self.messagePDFExports)
+    #if os(iOS)
+      // expo-print's rendered PDFs, which Export as PDF… alone makes and removes once staged.
+      try? FileManager.default.removeItem(
+        at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+          .appendingPathComponent("Print", isDirectory: true))
+    #endif
   }
 
   @MainActor private func store() async throws -> RegistrationStore {
@@ -715,6 +725,18 @@ final class UnwiredRegistration: RCTEventEmitter {
         throw RegistrationError.unavailable
       }
       return try await $0.signInMailbox(connection, suggest: suggest, provider: provider)
+    }
+  }
+  @objc(authorizeMailboxSettings:access:resolver:rejecter:)
+  func authorizeMailboxSettings(
+    _ connection: String, access: String,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    performStep("authorizeMailboxSettings", resolve, reject: reject) {
+      guard let access = MailboxSettingsAccess(rawValue: access) else {
+        throw RegistrationError.unavailable
+      }
+      try await $0.authorizeMailboxSettings(connection, access: access)
     }
   }
   @objc(verifyMailbox:rejecter:)
@@ -1262,6 +1284,34 @@ extension UnwiredRegistration {
       else { throw RegistrationError.unavailable }
       return try await sync.push(
         ReadingPreferencesRecord(id: id, version: version, content: preferences),
+        expected: record["expectedUpdatedAt"] as? Double)
+    }
+  }
+
+  @objc(pullPins:known:resolver:rejecter:)
+  func pullPins(
+    _ owner: String, known: [String],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pullPins", owner: owner, resolve, reject: reject) { _, sync in
+      try await sync.pull(PinsRecord.self, known: known)
+    }
+  }
+
+  // `record` carries the Mailbox Connection's identifier, the record's write count, its JSON and
+  // the revision it replaces.
+  @objc(pushPins:record:resolver:rejecter:)
+  func pushPins(
+    _ owner: String, record: [String: Any],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pushPins", owner: owner, resolve, reject: reject) { _, sync in
+      guard let id = record["id"] as? String, !id.isEmpty, id.count <= 200,
+        let version = (record["version"] as? Double).flatMap({ Int(exactly: $0) }), version >= 1,
+        let pins = record["pins"] as? String
+      else { throw RegistrationError.unavailable }
+      return try await sync.push(
+        PinsRecord(id: id, version: version, content: pins),
         expected: record["expectedUpdatedAt"] as? Double)
     }
   }
@@ -2652,6 +2702,7 @@ extension UnwiredRegistration {
     reject: @escaping RCTPromiseRejectBlock
   ) {
     mailbox("discardAttachment", resolve, reject: reject) {
+      Self.renewalOrigins = Self.renewalOrigins.filter { $0.value.file != file }
       let (connection, _, _) = try Self.scope(scope)
       // A file the system is still previewing or sharing is deleted when that presentation ends.
       if Self.presentedAttachments[file] != nil {
@@ -2666,6 +2717,9 @@ extension UnwiredRegistration {
   // Presentation leases: active previews and shares by file, and discards waiting for them.
   @MainActor private static var presentedAttachments: [String: Int] = [:]
   @MainActor private static var deferredDiscards: [String: String] = [:]
+  // The file and window of a presentation refused for a renewed mailbox generation, by request.
+  @MainActor private static var renewalOrigins:
+    [String: (file: String, origin: PresentationOrigin)] = [:]
 
   @MainActor private static func endPresentation(_ file: String) {
     let remaining = (Self.presentedAttachments[file] ?? 1) - 1
@@ -2692,21 +2746,25 @@ extension UnwiredRegistration {
   // Resolves once the preview or share sheet is shown. Save to Files resolves once the person
   // saved, with the copy's file name, folder and a link that shows it in Files, or cancelled; the
   // picker waits outside the storage gate.
-  @objc(presentAttachment:file:action:resolver:rejecter:)
+  @objc(presentAttachment:file:action:request:resolver:rejecter:)
   func presentAttachment(
-    _ scope: [String: Any], file: String, action: String,
+    _ scope: [String: Any], file: String, action: String, request: String,
     resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
-    // The initiating window is captured before waiting for the gate or storage.
+    // The initiating window is captured before waiting for the gate or storage. A request the
+    // reader repeats once a foreground restore renewed the generation keeps its first window.
     DispatchQueue.main.async {
-      let origin = AttachmentPresenter.origin()
+      let origin =
+        Self.renewalOrigins.removeValue(forKey: request)?.origin ?? AttachmentPresenter.origin()
       self.presentAttachment(
-        scope, file: file, action: action, from: origin, resolve: resolve, reject: reject)
+        scope, file: file, action: action, request: request, from: origin, resolve: resolve,
+        reject: reject)
     }
   }
 
   @MainActor private func presentAttachment(
-    _ scope: [String: Any], file: String, action: String, from origin: PresentationOrigin,
+    _ scope: [String: Any], file: String, action: String, request: String,
+    from origin: PresentationOrigin,
     resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
     let save = AttachmentPresenter.Action(rawValue: action)?.saves == true
@@ -2715,8 +2773,15 @@ extension UnwiredRegistration {
       guard let action = AttachmentPresenter.Action(rawValue: action) else {
         throw RegistrationError.unavailable
       }
-      let url = try await $0.attachmentFile(
-        connection: connection, address: address, generation: generation, file: file)
+      let url: URL
+      do {
+        url = try await $0.attachmentFile(
+          connection: connection, address: address, generation: generation, file: file)
+      } catch PrivateInboxError.mailboxInvalidated {
+        // The refused request keeps its window for the Inbox to repeat it.
+        Self.renewalOrigins[request] = (file, origin)
+        throw PrivateInboxError.mailboxInvalidated
+      }
       Self.presentedAttachments[file, default: 0] += 1
       #if os(macOS)
         // Saving to Downloads needs no window; the copy is written outside the storage gate.
@@ -2855,6 +2920,72 @@ extension UnwiredRegistration {
         reject("unavailable", nil, nil)
       }
     }
+  }
+
+  // Export as PDF… in the iPad reader's More: the system picker saves a copy of the PDF rendered at
+  // the file URL `pdf`, named after the message's subject, where the person chooses; the rendered
+  // PDF is deleted once staged and the staged copy once the picker closes. Resolves "saved" or
+  // "cancelled".
+  @objc(saveMessagePDF:name:resolver:rejecter:)
+  func saveMessagePDF(
+    _ pdf: String, name: String, resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.main.async {
+      let origin = AttachmentPresenter.origin()
+      let rendered = URL(string: pdf)
+      let folder = Self.messagePDFExports
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let discard = { _ = try? FileManager.default.removeItem(at: folder) }
+      defer {
+        if let rendered, rendered.isFileURL { _ = try? FileManager.default.removeItem(at: rendered) }
+      }
+      do {
+        guard let rendered, rendered.isFileURL else { throw RegistrationError.unavailable }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // As on the Mac: a file name cannot hold a slash or a colon, and a subject such as
+        // "Contract.docx" keeps its own ending before the PDF's. A name holds at most 255 bytes.
+        var title = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
+          .joined(separator: "-")
+        let pdfEnding =
+          (title as NSString).pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
+        if !pdfEnding || title.utf8.count > 255 {
+          var stem = pdfEnding ? (title as NSString).deletingPathExtension : title
+          while stem.utf8.count > 251 { stem.removeLast() }
+          title = stem + ".pdf"
+        }
+        let file = folder.appendingPathComponent(title)
+        try Data(contentsOf: rendered).write(
+          to: file, options: [.withoutOverwriting, .completeFileProtection])
+        let presented = AttachmentPresenter.present(
+          file, action: .save, from: origin,
+          failed: { _ in
+            discard()
+            reject("unavailable", nil, nil)
+          }
+        ) { saved in
+          discard()
+          resolve(saved == nil ? "cancelled" : "saved")
+        }
+        guard presented else { throw RegistrationError.unavailable }
+      } catch {
+        discard()
+        reject("unavailable", nil, nil)
+      }
+    }
+  }
+
+  // Deletes the PDF rendered at the file URL `pdf` that Export as PDF… no longer saves, because the
+  // reader moved on while it rendered.
+  @objc(discardMessagePDF:resolver:rejecter:)
+  func discardMessagePDF(
+    _ pdf: String, resolve: @escaping RCTPromiseResolveBlock,
+    reject _: @escaping RCTPromiseRejectBlock
+  ) {
+    if let rendered = URL(string: pdf), rendered.isFileURL {
+      try? FileManager.default.removeItem(at: rendered)
+    }
+    resolve(nil)
   }
 
   // Native Draft sync's Product Sync calls; each carries the device proof, and Convex sees only

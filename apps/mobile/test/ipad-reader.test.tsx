@@ -27,7 +27,15 @@ import {
   within,
 } from '@testing-library/react-native';
 import { useState } from 'react';
-import { Dimensions, Modal, Settings, View } from 'react-native';
+import {
+  Alert,
+  Dimensions,
+  Modal,
+  Settings,
+  StyleSheet,
+  TurboModuleRegistry,
+  View,
+} from 'react-native';
 
 import {
   CommandPaletteProvider,
@@ -40,6 +48,7 @@ import { InboxProvider, useLeaveComposer } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
+import { printPanel } from './print.ts';
 
 // Set the device boundary before the reader's platform-specific modules load.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's platform adapter boundary.
@@ -391,14 +400,17 @@ describe('iPad reader', () => {
       </InboxProvider>
     );
     await render(reader(`7.${uid}.INBOX`));
-    // The approved iPad More Menu frame: Mark as Unread, Move to Spam, Move to….
+    // The approved iPad More Menu frame: Print… and Export as PDF…, then Mark as Unread, Move to
+    // Spam, Move to….
     expect(titles()).toStrictEqual([
+      ['Print…', 'Export as PDF…'],
       ['Mark as Unread', 'Move to Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
     await act(() => inbox.openFolder('Junk'));
     await screen.rerender(reader(`3.${junk}.Junk`));
     expect(titles()).toStrictEqual([
+      ['Print…', 'Export as PDF…'],
       ['Mark as Unread', 'Not Spam', 'Move to…'],
       ['Message Zoom…'],
     ]);
@@ -411,6 +423,373 @@ describe('iPad reader', () => {
     await waitFor(() => {
       expect(imap.server.changes).toContain(`move Junk ${junk} INBOX`);
     });
+  });
+
+  it('prints the open message from More, and explains only a failure', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const formatted = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice <2026-114> & more',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const plain = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan',
+      content: { text: 'Saturday at <ten>.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const reader = (id: string) => (
+      <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox={alex}
+            id={id}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>
+    );
+    const printItem = () =>
+      screen.getByLabelText('More').props.sections[0].items[0];
+    const choosePrint = async () => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: 'print' },
+        });
+      });
+    };
+    const printed = () => String(printPanel.pages.at(-1));
+    // Gmail answers the body only once the test has seen Print… dimmed.
+    const request = gmail.native.gmailRequest;
+    const body = Promise.withResolvers<undefined>();
+    gmail.native.gmailRequest = async (...args) => {
+      await body.promise;
+      return request(...args);
+    };
+    try {
+      await render(reader(formatted));
+      const dimmed = printItem().disabled;
+      await choosePrint();
+      const pagesWhileLoading = printPanel.pages.length;
+      await act(async () => {
+        body.resolve(undefined);
+        await Promise.resolve();
+      });
+      await screen.findByTestId('message-webview');
+      const item = printItem();
+      // The panel stays open until the person prints or closes it; a second Print… starts nothing.
+      const panel = Promise.withResolvers<undefined>();
+      printPanel.answer = () => panel.promise;
+      await choosePrint();
+      await choosePrint();
+      const calls = printPanel.pages.length;
+      const page = printed();
+      // Closing the panel without printing says nothing.
+      await act(async () => {
+        panel.reject(
+          Object.assign(new Error('Printing did not complete'), {
+            code: 'ERR_PRINT_INCOMPLETE',
+          }),
+        );
+        await Promise.resolve();
+      });
+      const alertsAfterClose = alert.mock.calls.length;
+
+      // Plain text prints as escaped text, and a failure is explained.
+      await screen.rerender(reader(plain));
+      await waitFor(() => {
+        expect(printItem()).toMatchObject({ disabled: false });
+      });
+      printPanel.answer = () =>
+        Promise.reject(
+          Object.assign(new Error('Synthetic'), {
+            code: 'ERR_PDF_NOT_RENDERED',
+          }),
+        );
+      await choosePrint();
+      await waitFor(() => {
+        expect(alert).toHaveBeenCalledWith(
+          'This message couldn’t be printed',
+          'The print panel didn’t open. Try again.',
+        );
+      });
+      const text = (html: string, parts: readonly string[]) =>
+        parts.filter((part) => html.includes(part));
+      // The Mac's page: the header above the sanitized body, whose unloaded remote image stays a
+      // placeholder, so printing fetches nothing.
+      const header = [
+        '>Invoice &lt;2026-114&gt; &amp; more</h1>',
+        '<strong>Mara Novak</strong>',
+        'mara@example.invalid',
+        '48 000 CZK',
+        'class="blocked-image" data-remote="0"',
+        "default-src 'none'",
+      ];
+      expect({
+        dimmed,
+        pagesWhileLoading,
+        item: {
+          title: item.title,
+          symbol: item.symbol,
+          disabled: item.disabled,
+        },
+        calls,
+        page: text(page, header),
+        fetches: page.includes('https://images.example.invalid'),
+        alertsAfterClose,
+        plain: text(printed(), ['<p>Saturday at &lt;ten&gt;.</p>']),
+      }).toStrictEqual({
+        dimmed: true,
+        pagesWhileLoading: 0,
+        item: { title: 'Print…', symbol: 'printer', disabled: false },
+        calls: 1,
+        page: header,
+        fetches: false,
+        alertsAfterClose: 0,
+        plain: ['<p>Saturday at &lt;ten&gt;.</p>'],
+      });
+    } finally {
+      body.resolve(undefined);
+      gmail.native.gmailRequest = request;
+      alert.mockRestore();
+      printPanel.answer = () => Promise.resolve();
+    }
+  });
+
+  it('exports the open message as a PDF from More, and explains only a failure', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const picker = Promise.withResolvers<string>();
+    const saveMessagePDF = jest
+      .fn<Promise<unknown>, [string, string]>()
+      .mockReturnValueOnce(picker.promise)
+      .mockRejectedValueOnce(new Error('unavailable'));
+    const getEnforcing =
+      TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
+    const module = jest
+      .spyOn(TurboModuleRegistry, 'getEnforcing')
+      .mockImplementation((name) => ({
+        ...getEnforcing(name),
+        saveMessagePDF,
+      }));
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const id = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const pdfItem = () =>
+      screen.getByLabelText('More').props.sections[0].items[1];
+    const choose = async (item: string) => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: item },
+        });
+      });
+    };
+    // Gmail answers the body only once the test has seen Export as PDF… dimmed.
+    const request = gmail.native.gmailRequest;
+    const body = Promise.withResolvers<undefined>();
+    gmail.native.gmailRequest = async (...args) => {
+      await body.promise;
+      return request(...args);
+    };
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+          <CommandPaletteProvider>
+            <MessageDetail
+              mailbox={alex}
+              id={id}
+            />
+          </CommandPaletteProvider>
+        </InboxProvider>,
+      );
+      const dimmed = pdfItem().disabled;
+      await act(async () => {
+        body.resolve(undefined);
+        await Promise.resolve();
+      });
+      await screen.findByTestId('message-webview');
+      await waitFor(() => {
+        expect(pdfItem()).toMatchObject({ disabled: false });
+      });
+      const item = pdfItem();
+      // Save to Files stays open until the person saves or cancels; a second Export as PDF… or a
+      // Print… meanwhile starts nothing.
+      await choose('pdf');
+      await choose('pdf');
+      await choose('print');
+      const calls = [...saveMessagePDF.mock.calls];
+      const pages = printPanel.pages.length;
+      const page = String(printPanel.pages.at(-1));
+      // Cancelling says nothing.
+      await act(async () => {
+        picker.resolve('cancelled');
+        await picker.promise;
+      });
+      const alertsAfterCancel = alert.mock.calls.length;
+      // A PDF that could not be saved is explained.
+      await choose('pdf');
+      await waitFor(() => {
+        expect(alert).toHaveBeenCalledWith(
+          'This message couldn’t be exported',
+          'The PDF wasn’t saved. Try again.',
+        );
+      });
+      expect({
+        dimmed,
+        item: {
+          title: item.title,
+          symbol: item.symbol,
+          disabled: item.disabled,
+        },
+        calls,
+        pages,
+        // The page Print… prints, its unloaded remote image left a placeholder.
+        page: [
+          page.includes('>Invoice 2026-114</h1>'),
+          page.includes('48 000 CZK'),
+          page.includes('https://images.example.invalid'),
+        ],
+        alertsAfterCancel,
+      }).toStrictEqual({
+        dimmed: true,
+        item: {
+          title: 'Export as PDF…',
+          symbol: 'doc.richtext',
+          disabled: false,
+        },
+        calls: [[printPanel.pdf, 'Invoice 2026-114']],
+        pages: 1,
+        page: [true, true, false],
+        alertsAfterCancel: 0,
+      });
+    } finally {
+      body.resolve(undefined);
+      gmail.native.gmailRequest = request;
+      picker.resolve('cancelled');
+      module.mockRestore();
+      alert.mockRestore();
+    }
+  });
+
+  it('drops an Export as PDF… whose message the reader left while it rendered', async () => {
+    expect.hasAssertions();
+    printPanel.pages = [];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(ignore);
+    const saveMessagePDF = jest
+      .fn<Promise<unknown>, [string, string]>()
+      .mockResolvedValue('saved');
+    const deleting = Promise.withResolvers<undefined>();
+    const discardMessagePDF = jest
+      .fn<Promise<unknown>, [string]>()
+      .mockReturnValue(deleting.promise);
+    const getEnforcing =
+      TurboModuleRegistry.getEnforcing.bind(TurboModuleRegistry);
+    const module = jest
+      .spyOn(TurboModuleRegistry, 'getEnforcing')
+      .mockImplementation((name) => ({
+        ...getEnforcing(name),
+        saveMessagePDF,
+        discardMessagePDF,
+      }));
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const first = gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: { text: 'Total 48 000 CZK.' },
+    });
+    const second = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan',
+      content: { text: 'Saturday at ten.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const reader = (id: string) => (
+      <InboxProvider mailboxes={singleMailbox(inbox, alex)}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox={alex}
+            id={id}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>
+    );
+    const choose = async (item: string) => {
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: item },
+        });
+      });
+    };
+    const offered = async () => {
+      await waitFor(() => {
+        expect(
+          screen.getByLabelText('More').props.sections[0].items[1],
+        ).toMatchObject({ disabled: false });
+      });
+    };
+    const rendering = Promise.withResolvers<undefined>();
+    printPanel.rendered = () => rendering.promise;
+    try {
+      await render(reader(first));
+      await offered();
+      await choose('pdf');
+      // Another message opens while the PDF renders; its Export as PDF… and Print… wait for it.
+      await screen.rerender(reader(second));
+      await offered();
+      await choose('pdf');
+      await choose('print');
+      await act(async () => {
+        rendering.resolve(undefined);
+        await rendering.promise;
+      });
+      // The dropped PDF is deleted before another starts.
+      await choose('pdf');
+      const pages = printPanel.pages.length;
+      const dropped = {
+        discarded: [...discardMessagePDF.mock.calls],
+        saved: [...saveMessagePDF.mock.calls],
+      };
+      await act(async () => {
+        deleting.resolve(undefined);
+        await deleting.promise;
+      });
+      // Then the open message exports.
+      await choose('pdf');
+      await waitFor(() => {
+        expect(saveMessagePDF).toHaveBeenCalledWith(printPanel.pdf, 'Plan');
+      });
+      expect({
+        pages,
+        dropped,
+        saved: saveMessagePDF.mock.calls,
+        alerts: alert.mock.calls.length,
+      }).toStrictEqual({
+        pages: 1,
+        dropped: { discarded: [[printPanel.pdf]], saved: [] },
+        saved: [[printPanel.pdf, 'Plan']],
+        alerts: 0,
+      });
+    } finally {
+      rendering.resolve(undefined);
+      deleting.resolve(undefined);
+      printPanel.rendered = () => Promise.resolve();
+      module.mockRestore();
+      alert.mockRestore();
+    }
   });
 
   it('zooms one message from More until another opens, and keeps a level for all messages', async () => {
@@ -648,6 +1027,8 @@ describe('iPad reader', () => {
             name: 'Open Command Palette',
           }),
         ).toBe(commands);
+        // It ends in the ⌘K key cap that Command-K backs (#2670).
+        expect(within(commands).getByText('⌘K')).toBeVisible();
         await fireEvent.press(commands);
         const palette = within(screen.getByTestId('command-palette'));
         expect(
@@ -800,19 +1181,21 @@ describe('iPad reader', () => {
     ).queryAllByTestId('command-palette');
 
   // The compact window's composer sheet owns the downward swipe; its Command input ends the From
-  // row as the command symbol alone (#2133).
+  // row as the command symbol and the ⌘K key cap (#2133, #2670).
   it.each([
-    { sheet: false, labels: 1, palettes: 0 },
-    { sheet: true, labels: 0, palettes: 1 },
+    { sheet: false, labels: 1, keys: 0, palettes: 0 },
+    { sheet: true, labels: 0, keys: 1, palettes: 1 },
   ])(
-    'offers one Command input in a compact composer, symbol-only in the sheet (sheet=$sheet)',
-    async ({ sheet, labels, palettes }) => {
+    'offers one Command input in a compact composer, symbol and key cap in the sheet (sheet=$sheet)',
+    async ({ sheet, labels, keys, palettes }) => {
       expect.hasAssertions();
       await replyFromReader(sheet);
       expect(screen.queryAllByText('Commands')).toHaveLength(labels);
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Open Command Palette' }),
-      );
+      const input = screen.getByRole('button', {
+        name: 'Open Command Palette',
+      });
+      expect(within(input).queryAllByText('⌘K')).toHaveLength(keys);
+      await fireEvent.press(input);
       // A sheet covers the window, so the palette its input opens shows over the sheet itself.
       expect(palettesInComposer()).toHaveLength(palettes);
       // Closing the composer leaves no palette open behind it.
@@ -846,6 +1229,210 @@ describe('iPad reader', () => {
       expect(palettesInComposer()).toHaveLength(palettes);
     },
   );
+
+  // A hardware keyboard's Command-K, which the nearest palette key around `inside` takes, as the
+  // responder chain from a focused field reaches it.
+  const commandK = async (inside: Parameters<typeof fireEvent.press>[0]) => {
+    let node = inside.parent;
+    while (
+      node !== null &&
+      !(node.type === 'UnwiredArrowKeys' && node.props.palette === true)
+    ) {
+      node = node.parent;
+    }
+    ok(node !== null);
+    await act(() => {
+      node.props.onPalette();
+    });
+  };
+
+  // The open palette hides what lies beneath it.
+  const subject = () =>
+    screen.getByLabelText('Subject', { includeHiddenElements: true });
+  // The sheet itself lies outside its own key, within the window's.
+  const composerSheet = () =>
+    screen.getByTestId('composer-sheet', { includeHiddenElements: true });
+  // Where the Command input a tap opens the palette beneath sits in the window.
+  const input = { x: 120, y: 48, width: 200 };
+  // Whether the palette's panel lies beneath that input, as a tap on it opens it.
+  const beneathInput = (query: Parameters<typeof fireEvent.press>[0]) => {
+    let node = query.parent;
+    while (
+      node !== null &&
+      StyleSheet.flatten(node.props.style)?.top !== input.y
+    ) {
+      node = node.parent;
+    }
+    return (
+      node !== null && StyleSheet.flatten(node.props.style).left === input.x
+    );
+  };
+
+  it.each([
+    {
+      sheet: false,
+      from: 'Subject',
+      field: subject,
+      palettes: 0,
+      beneath: true,
+    },
+    {
+      sheet: true,
+      from: 'Subject',
+      field: subject,
+      palettes: 1,
+      beneath: false,
+    },
+    // The window's key, taking the keys while nothing has focus, opens the sheet's palette too.
+    {
+      sheet: true,
+      from: 'window',
+      field: composerSheet,
+      palettes: 1,
+      beneath: false,
+    },
+  ])(
+    'opens the palette from Command-K as the Command input does, the sheet’s while it shows (sheet=$sheet, from=$from)',
+    async ({ sheet, field, palettes, beneath }) => {
+      expect.hasAssertions();
+      const measure = jest
+        .spyOn<
+          {
+            measureInWindow: (
+              measured: (x: number, y: number, width: number) => void,
+            ) => void;
+          },
+          'measureInWindow'
+        >(View.prototype, 'measureInWindow')
+        .mockImplementation((measured) => {
+          measured(input.x, input.y, input.width);
+        });
+      try {
+        await replyFromReader(sheet);
+        await commandK(field());
+        expect(
+          screen.getAllByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).toHaveLength(1);
+        expect(palettesInComposer()).toHaveLength(palettes);
+        const query = screen.getByLabelText('Type a command');
+        expect(beneathInput(query)).toBe(beneath);
+        // Command-K while it is open, from its query, opens no second palette and keeps the query.
+        await fireEvent.changeText(query, 'Arch');
+        await commandK(query);
+        expect(
+          screen.getAllByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).toHaveLength(1);
+        expect(screen.getByLabelText('Type a command')).toHaveProp(
+          'value',
+          'Arch',
+        );
+      } finally {
+        measure.mockRestore();
+      }
+    },
+  );
+
+  // Holds `measureInWindow` callbacks until `deliver` hands them the input's frame, as the native
+  // measurement returns later than the press that asked for it.
+  const holdMeasurements = () => {
+    const measured: Array<(x: number, y: number, width: number) => void> = [];
+    const measure = jest
+      .spyOn<
+        {
+          measureInWindow: (
+            done: (x: number, y: number, width: number) => void,
+          ) => void;
+        },
+        'measureInWindow'
+      >(View.prototype, 'measureInWindow')
+      .mockImplementation((done) => {
+        measured.push(done);
+      });
+    const deliver = async (pending: typeof measured) => {
+      await act(() => {
+        for (const done of pending) {
+          done(input.x, input.y, input.width);
+        }
+      });
+    };
+    return { measured, deliver, restore: () => measure.mockRestore() };
+  };
+
+  // A Command-K measurement arriving after a second press or a tap has opened the palette opens
+  // nothing more, keeping the query typed since.
+  it.each([
+    {
+      next: 'Command-K',
+      act: async () => {
+        await commandK(subject());
+      },
+      // The second press's measurement opens the palette the query is typed into.
+      opening: [1],
+    },
+    {
+      next: 'tap',
+      act: async () => {
+        await fireEvent.press(
+          screen.getByRole('button', { name: 'Open Command Palette' }),
+        );
+      },
+      opening: [],
+    },
+  ])(
+    'keeps the query when a Command-K measurement arrives late (next=$next)',
+    async ({ act: second, opening }) => {
+      expect.hasAssertions();
+      const { measured, deliver, restore } = holdMeasurements();
+      try {
+        await replyFromReader(false);
+        await commandK(subject());
+        await second();
+        const pending = [...measured];
+        await deliver(pending.filter((_, index) => opening.includes(index)));
+        await fireEvent.changeText(
+          screen.getByLabelText('Type a command'),
+          'Arch',
+        );
+        await deliver(pending.filter((_, index) => !opening.includes(index)));
+        expect(
+          screen.getAllByTestId('command-palette', {
+            includeHiddenElements: true,
+          }),
+        ).toHaveLength(1);
+        expect(screen.getByLabelText('Type a command')).toHaveProp(
+          'value',
+          'Arch',
+        );
+      } finally {
+        restore();
+      }
+    },
+  );
+
+  it('leaves the palette closed when a Command-K measurement arrives after it closed', async () => {
+    expect.hasAssertions();
+    const { measured, deliver, restore } = holdMeasurements();
+    try {
+      await replyFromReader(false);
+      await commandK(subject());
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Open Command Palette' }),
+      );
+      await fireEvent.press(
+        within(screen.getByTestId('command-palette')).getByRole('button', {
+          name: 'Cancel',
+        }),
+      );
+      await deliver(measured);
+      expect(screen.queryByLabelText('Type a command')).toBeNull();
+    } finally {
+      restore();
+    }
+  });
 
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();

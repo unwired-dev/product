@@ -349,6 +349,13 @@ Each Mail Profile's reading preferences, today when opening a message marks it r
 ([#2829](https://github.com/unwired-dev/product/issues/2829)), synchronize the same way
 as their own sealed `profile-reading-preferences.` record, ADR 0019's
 `mail-workflow-preferences:reading`, kept on the device in `reading-preferences.enc`.
+Each Mailbox Connection's [Pins](gmail-inbox.md#pins)
+([#3548](https://github.com/unwired-dev/product/issues/3548)) synchronize as one sealed
+`mailbox-pins.` record under an identifier derived from the connection's, holding each
+Thread's latest Pin or Unpin and when it was made, so Thread identities reach Convex only
+as ciphertext. Devices merge them Thread by Thread, the later change winning and an Unpin
+winning at the same instant, and write by compare-and-set; a record that does not open, or
+names another connection, is never adopted or overwritten.
 
 Older clients can't keep Profiles apart either: they would show every Profile's
 connections in their only window. Convex fences them out without learning anything about
@@ -733,10 +740,13 @@ seals its approval in TypeScript. The hosted suite opens one such approval with
 CryptoKit. The packaged `registration-recovery`
 journey starts from the same account, whose trusted device is lost. It types the
 synthetic account's written Recovery Key and reads the mailbox after relaunch.
-The Mac journey first types a key with one changed character and sees it rejected. These are deterministic application checks, not real Convex or provider
+The iPad and Mac journeys first type a key with one changed character and see it
+rejected. On iPad, focusing the Recovery Key field, before and after that rejection,
+keeps the field and **Unlock with Recovery Key** above the software keyboard
+([#2743](https://github.com/unwired-dev/product/issues/2743)). These are deterministic application checks, not real Convex or provider
 evidence.
 
-Both packaged journeys passed against the final tree on fresh iPhone 18 Pro and
+On 2026-10-04, before those iPad checks, both packaged journeys passed against the final tree on fresh iPhone 18 Pro and
 iPad Pro 11-inch (M5) 27 simulators using a Release build, one test per device
 and scenario with zero failures. Recovery evidence is retained in
 `artifacts/expo-bootstrap/native-aToLs5/`, and enrollment evidence with the changed

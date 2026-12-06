@@ -9,6 +9,7 @@ import type {
 import type {
   Draft,
   PickSource,
+  Recipient,
   SlashCommand,
 } from '@private-email/mail-core/drafts';
 import type { SendRefusal } from '@private-email/mail-core/outbox';
@@ -17,12 +18,14 @@ import type {
   Selection,
   SemanticDocument,
 } from '@private-email/mail-core/semantic-document';
-import type { ComponentProps } from 'react';
+import type { SendReminder } from '@private-email/mail-core/send-reminders';
+import type { ComponentProps, ReactNode } from 'react';
 import type { ViewInstance } from 'react-native';
 
 import {
   commandScript,
   decodeMessage,
+  frozenPage,
   knownAssets,
   linkAt,
 } from '@private-email/draft-editor/messages';
@@ -38,13 +41,16 @@ import {
   wholeBody,
 } from '@private-email/mail-core/assistance';
 import {
+  addBodyRecipient,
   addingAsset,
   addRecipients,
   applySlashBlock,
   draftOf,
   entryOf,
   isEmptyDraft,
+  onlyQueryIn,
   profileOf,
+  recipientRole,
   sameContent,
   withAsset,
   withSender,
@@ -69,6 +75,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  AccessibilityInfo,
   Alert as SystemAlert,
   Platform,
   ScrollView,
@@ -89,21 +96,30 @@ import {
   useLinkEditor,
 } from './composer-controls.tsx';
 import {
+  BodyRecipientPanel,
   CapturedAssistance,
   Composer,
   ComposerLayoutContext,
   ComposerNotices,
   composerStyles,
   DraftAssets,
+  DraftReminder,
+  finishedEntries,
   isSlashInsert,
   isSlashTool,
   padFieldInset,
+  padInset,
+  presentationOf,
   QuotedText,
   retires,
   savedOf,
+  SendButton,
   SendingMailbox,
+  sendNowOf,
   slashPickers,
   SlashMenuPanel,
+  useBodyRecipients,
+  useDraftReminder,
   useRecoveryJournal,
   useSlashMenu,
   useTemplateItems,
@@ -122,6 +138,7 @@ import {
   useMailAssistanceLifetime,
 } from './mail-assistance-lifetime.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
+import { useMailboxList } from './mailbox-state.ts';
 import {
   useComposerNavigation,
   useDraftStore,
@@ -130,6 +147,7 @@ import {
 } from './mailbox.tsx';
 import { AssistanceContext } from './message-summary.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import { SendMenu } from './send-reminder.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
@@ -163,12 +181,16 @@ const styles = StyleSheet.create({
   padControls: { zIndex: 1 },
 });
 
-// On iPhone the body text starts 20pt in and just below From, with body's 22pt lines at 17pt
-// in the primary text colour, as the sheet's frames draw it.
-const phoneInsets =
-  Platform.OS !== 'ios' || Platform.isPad
-    ? ''
-    : `document.documentElement.style.cssText = '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})';`;
+// The body as the sheet's frames draw it. In the compact layout the text starts 20pt in, in body's
+// 22pt lines at 17pt, and a short body of paragraphs ends its last line 122pt below the page's top,
+// so its first line moves up as lines are added until it reaches the top; in the regular layout
+// 36.8pt in and 24pt below the format bar, in 25pt lines, as the current composer's body. Both
+// draw in the primary text colour, with no space between paragraphs beyond their lines, and the
+// caret in the accent fill.
+const pageStyle = (size: 'compact' | 'regular') =>
+  Platform.OS === 'ios'
+    ? `document.documentElement.style.cssText = '${size === 'regular' ? `--draft-inset-top: 24px; --draft-inset-x: ${padInset}px; --draft-line-height: calc(25 / 17)` : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px))'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
+    : '';
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];
 
@@ -196,10 +218,10 @@ function usePagePrompt({
   return prompt;
 }
 
-// The Slash Command Menu, as in the current composer: its rows follow the body and selection the
-// page reports, with the Writing tools the page runs, and the page hands it its keys while it
-// shows.
-function usePageSlashMenu(
+// The Slash Command Menu and the Body Recipient Shortcut's Recipient Suggestions, as in the current
+// composer: their rows follow the body and selection the page reports, the Slash Command Menu's with
+// the Writing tools the page runs, and the page hands them their keys while they show.
+function usePageMenus(
   draft: Draft,
   page: PageState | undefined,
   {
@@ -216,8 +238,10 @@ function usePageSlashMenu(
 ) {
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
-  const menu = useSlashMenu(draft, page?.selection ?? { start: 0, end: 0 }, {
-    paused: closing === 'saving' || sending,
+  const selection = page?.selection ?? { start: 0, end: 0 };
+  const paused = closing === 'saving' || sending;
+  const slash = useSlashMenu(draft, selection, {
+    paused,
     pausedNow: busy,
     tools: (body, query) =>
       slashTools(body, query, {
@@ -226,17 +250,33 @@ function usePageSlashMenu(
         reply: canSuggestReply(draft),
       }),
   });
+  const recipients = useBodyRecipients(draft, selection, {
+    paused,
+    pausedNow: busy,
+  });
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats these menus.
   const ready = page !== undefined;
-  const shown = menu.shown !== undefined;
+  // No Matches takes Escape alone, so Return and Tab still edit.
+  let handed: boolean | 'escape' =
+    recipients.shown === undefined ? false : 'escape';
+  if (slash.shown !== undefined || recipients.choosing) {
+    handed = true;
+  }
   useEffect(() => {
     if (ready) {
-      run({ type: 'menu', open: shown });
+      run({ type: 'menu', open: handed });
     }
-  }, [ready, run, shown]);
+  }, [ready, run, handed]);
+  const close = () => {
+    slash.close();
+    recipients.close();
+  };
   return {
-    ...menu,
-    // Moving the caret without an edit, or into a table, closes the menu, as in the current
-    // composer; a scroll reports the same selection.
+    slash,
+    recipients,
+    close,
+    // Moving the caret without an edit, or into a table, closes them, as in the current composer; a
+    // scroll reports the same selection.
     moved: (
       before: PageState | undefined,
       after: PageState,
@@ -249,12 +289,12 @@ function usePageSlashMenu(
           (was?.start !== after.selection.start ||
             was.end !== after.selection.end))
       ) {
-        menu.close();
+        close();
       }
     },
     // After the page reports `next` in place of the `previous` body, edited at its selection: a typed
-    // / opens the menu, and typing filters or closes it. What was typed includes what it replaced,
-    // as in the current composer; an Undo or Redo types nothing.
+    // / or @ opens its menu, and typing filters or closes it. What was typed includes what it
+    // replaced, as in the current composer; an Undo or Redo types nothing.
     reported: (
       previous: Readonly<{
         body: SemanticDocument;
@@ -269,42 +309,49 @@ function usePageSlashMenu(
       const before = displayOf(previous.body).text;
       const after = displayOf(next.body).text;
       const at = previous.selection ?? next.selection;
-      menu.typed(
-        next.body,
-        next.selection,
-        next.restored
-          ? ''
-          : after.slice(at.start, at.end + after.length - before.length),
-      );
+      const inserted = next.restored
+        ? ''
+        : after.slice(at.start, at.end + after.length - before.length);
+      slash.typed(next.body, next.selection, inserted);
+      recipients.typed(next.body, next.selection, inserted);
     },
   };
+  // fallow-ignore-end code-duplication
 }
 
-// The page's Slash Command Menu under the caret's line, or over it when only there is room for it,
+// A menu under the line the page reports for its query, or over it when only there is room for it,
 // staying inside the editor's `viewport` less `reserve` at its bottom, as the current composer
-// places it. The editor calls `placeRef` as it scrolls or resizes.
-function PageSlashMenu({
+// places it. The editor calls `placeRef` as it scrolls or resizes. `children` draws the menu from
+// where it grows, the height it may take, a report of its rows' height and the line's width; `left`
+// moves it from the line's leading edge.
+function PageMenuAnchor({
   page,
   viewport,
   placeRef,
   reserve,
-  shown,
-  ...panel
-}: Omit<
-  ComponentProps<typeof SlashMenuPanel>,
-  'shown' | 'origin' | 'maxHeight' | 'onContentHeight'
-> & {
+  left = 0,
+  children,
+}: {
   readonly page: PageState | undefined;
   readonly viewport: Readonly<{ current: ViewInstance | null }>;
   readonly placeRef: { current: (() => void) | undefined };
   readonly reserve: number;
-  readonly shown: ComponentProps<typeof SlashMenuPanel>['shown'] | undefined;
+  readonly left?: number;
+  readonly children: (
+    place: Readonly<{
+      origin: string;
+      maxHeight: number | undefined;
+      onContentHeight: (height: number) => void;
+      width: number | undefined;
+    }>,
+  ) => ReactNode;
 }) {
-  const { size } = use(ComposerLayoutContext);
   const line = useRef<ViewInstance>(null);
   const [rows, setRows] = useState(0);
   const [room, setRoom] =
-    useState<Readonly<{ below: number; above: number; lift: number }>>();
+    useState<
+      Readonly<{ below: number; above: number; lift: number; width: number }>
+    >();
   const measure = () => {
     const view = viewport.current?.getBoundingClientRect();
     const at = line.current?.getBoundingClientRect();
@@ -317,6 +364,7 @@ function PageSlashMenu({
         below: floor - at.bottom - 24,
         above: at.bottom - lift - view.top - spacing.s - 24,
         lift,
+        width: at.width,
       });
     }
   };
@@ -327,7 +375,7 @@ function PageSlashMenu({
     };
   });
   const caret = page?.caret;
-  if (shown === undefined || caret === undefined) {
+  if (caret === undefined) {
     return null;
   }
   const flipped =
@@ -345,23 +393,85 @@ function PageSlashMenu({
           flipped
             ? [styles.slashMenuAbove, { bottom: room.lift }]
             : styles.slashMenuBelow,
-          // On iPad the panel keeps the native fields' inset; the page's text starts 16pt in, and
-          // the menu 8pt left of it.
-          size !== 'compact' && { left: 16 - spacing.s - padFieldInset },
+          left !== 0 && { left },
         ]}>
-        <SlashMenuPanel
-          {...panel}
-          shown={shown}
-          origin={flipped ? 'bottom left' : 'top left'}
-          maxHeight={
+        {children({
+          origin: flipped ? 'bottom left' : 'top left',
+          maxHeight:
             room === undefined
               ? undefined
-              : Math.max(flipped ? room.above : room.below, 0)
-          }
-          onContentHeight={setRows}
-        />
+              : Math.max(flipped ? room.above : room.below, 0),
+          onContentHeight: setRows,
+          width: room?.width,
+        })}
       </View>
     </View>
+  );
+}
+
+type MenuPlace = Omit<ComponentProps<typeof PageMenuAnchor>, 'children'>;
+
+// The page's Slash Command Menu under the caret's line.
+function PageSlashMenu({
+  shown,
+  titleOf,
+  onChoose,
+  ...anchor
+}: Pick<ComponentProps<typeof SlashMenuPanel>, 'titleOf' | 'onChoose'> &
+  MenuPlace & {
+    readonly shown: ComponentProps<typeof SlashMenuPanel>['shown'] | undefined;
+  }) {
+  const { size } = use(ComposerLayoutContext);
+  if (shown === undefined) {
+    return null;
+  }
+  return (
+    <PageMenuAnchor
+      {...anchor}
+      // On iPad the panel keeps the native fields' inset; the page's text starts 16pt in, and the
+      // menu 8pt left of it.
+      left={size === 'compact' ? 0 : padInset - spacing.s - padFieldInset}>
+      {({ origin, maxHeight, onContentHeight }) => (
+        <SlashMenuPanel
+          shown={shown}
+          titleOf={titleOf}
+          onChoose={onChoose}
+          origin={origin}
+          maxHeight={maxHeight}
+          onContentHeight={onContentHeight}
+        />
+      )}
+    </PageMenuAnchor>
+  );
+}
+
+// The page's Recipient Suggestions under the line of their @, whose left edge the page reports.
+function PageRecipientMenu({
+  shown,
+  onAccept,
+  ...anchor
+}: Pick<ComponentProps<typeof BodyRecipientPanel>, 'onAccept'> &
+  MenuPlace & {
+    readonly shown:
+      | ComponentProps<typeof BodyRecipientPanel>['shown']
+      | undefined;
+  }) {
+  const left = anchor.page?.caret?.left;
+  if (shown === undefined || left === undefined) {
+    return null;
+  }
+  return (
+    <PageMenuAnchor {...anchor}>
+      {(place) => (
+        <BodyRecipientPanel
+          shown={shown}
+          onAccept={onAccept}
+          textInset={padInset}
+          indent={left - padInset}
+          {...place}
+        />
+      )}
+    </PageMenuAnchor>
   );
 }
 
@@ -384,6 +494,56 @@ function useKeeping(saved: boolean) {
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save Draft on Close, as in Mail; Delete Draft removes the Draft.
 // Unsaved edits are journaled to a composer recovery record, as in the current composer (ADR 0077).
+// Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send…. Send
+// Now, with a `delay` of 0, is dimmed while Send can't send; Send refuses with its reason.
+function PageSend({
+  draft,
+  saving,
+  reminder,
+  onSend,
+  onRemind,
+}: {
+  readonly draft: Draft;
+  readonly saving: boolean;
+  readonly reminder: SendReminder | undefined;
+  readonly onSend: (delay?: number) => void;
+  readonly onRemind: (dueAt: number, timeZone: string) => void;
+}) {
+  const { t } = useLocalization();
+  const store = useDraftStore();
+  const running = useSyncExternalStore(store.subscribe, store.getImports);
+  // This editor asks no question about files that were not added, so they keep Send from sending.
+  const outbox = useOutbox();
+  const mailboxList = useMailboxList();
+  const blocked = useSyncExternalStore(mailboxList.subscribe, () =>
+    outbox.refusal(finishedEntries(draft)),
+  );
+  const waiting = addingAsset(draft, running);
+  return (
+    <SendMenu
+      popover={use(ComposerLayoutContext).size === 'regular'}
+      stored={reminder?.dueAt}
+      disabled={saving}
+      sendNow={sendNowOf(blocked, saving, waiting)}
+      onSendNow={() => {
+        onSend(0);
+      }}
+      onRemind={onRemind}>
+      <SendButton
+        disabled={saving || waiting !== undefined}
+        hint={
+          waiting === undefined
+            ? undefined
+            : t('drafts.assets.stillImporting', { name: waiting.name })
+        }
+        onPress={() => {
+          onSend();
+        }}
+      />
+    </SendMenu>
+  );
+}
+
 function EvaluationEditor({
   page,
   initial,
@@ -404,7 +564,6 @@ function EvaluationEditor({
   readonly onExpand?: (() => void) | undefined;
 }) {
   const store = useDraftStore();
-  const running = useSyncExternalStore(store.subscribe, store.getImports);
   const state = useDrafts();
   const outbox = useOutbox();
   const colors = usePalette();
@@ -429,7 +588,20 @@ function EvaluationEditor({
       unsaved.current = false;
     }
   }, [saved]);
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this.
   const [draft, setDraft] = useState(opening);
+  const draftReminder = useDraftReminder(draft.id, draft.connection);
+  // Follows the Draft a Send, Delete Draft or an empty Close removes, to remove its reminder too.
+  const reminderCleanup = () =>
+    draftReminder.cleanup(() => authored.current.id);
+  // Removes the stored Draft, only an empty one when `onlyIfEmpty`, and then its reminder.
+  const removeDraft = async (onlyIfEmpty: boolean) => {
+    const cleanup = reminderCleanup();
+    const removed = await store
+      .discard(cleanup.target, { onlyIfEmpty, expected: () => stored.current })
+      .finally(cleanup.forget);
+    return removed;
+  };
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
   const pageNow = useRef<PageState>(undefined);
@@ -439,6 +611,7 @@ function EvaluationEditor({
   // prop `never` (react-native-webview#3970); `object` adds none.
   const view = useRef<WebView<object>>(null);
   const pageStopped = useRef(false);
+  // fallow-ignore-end code-duplication
   const [open, setOpen] = useState<Open>();
   const hide = useCallback(() => {
     setOpen(undefined);
@@ -455,7 +628,10 @@ function EvaluationEditor({
   const [sending, setSending] = useState(false);
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
-  const paused = useRef<((ready: boolean) => void) | undefined>(undefined);
+  // Answers the running freeze with the request a frozen report names, or false.
+  const paused = useRef<((reply: number | false) => void) | undefined>(
+    undefined,
+  );
   // Answers the open Save question; one question at a time, and none once the editor is gone.
   const asking = useRef<((answer: undefined) => void) | undefined>(undefined);
   const [stopped, setStopped] = useState(false);
@@ -549,19 +725,27 @@ function EvaluationEditor({
     forget();
     setStopped(true);
   };
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this replacement guard.
+  // Whether a replacement waits for the page's next body report, which names only its base
+  // revision.
+  const replacing = useRef(false);
   const run = useCallback((command: Command) => {
     if (mounted.current && !pageStopped.current) {
+      replacing.current ||= command.type === 'replace';
       view.current?.injectJavaScript(commandScript(command));
     }
   }, []);
-  // An edit in this editor only; the store learns of it on Save Draft or Send.
-  const change = (next: Draft) => {
+  // fallow-ignore-end code-duplication
+  // An edit in this editor only; the store learns of it on Save Draft or Send. The body a frozen
+  // report carries, even one that arrives late, leaves a failed finish's notice in place.
+  // fallow-ignore-next-line complexity -- The lifecycle and composer suites cover each branch.
+  const change = (next: Draft, frozen = false) => {
     if (busy.current && paused.current === undefined) {
       return;
     }
     authored.current = next;
     setDraft(next);
-    if (!busy.current) {
+    if (!busy.current && !frozen) {
       setClosing(undefined);
       setRefused(undefined);
     }
@@ -769,6 +953,7 @@ function EvaluationEditor({
     connection: draft.connection,
     getDraft,
     onInsert: (template) => {
+      // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this insertion.
       const reported = pageNow.current;
       if (
         !mounted.current ||
@@ -776,8 +961,8 @@ function EvaluationEditor({
         reported === undefined ||
         reported.table === true ||
         reported.revision !== bodyRevision.current ||
-        // Another insertion waits for the page's report, which names only its base revision.
-        templateSubject.current !== undefined
+        // The page's report could not tell this insertion from another replacement.
+        replacing.current
       ) {
         return;
       }
@@ -803,6 +988,7 @@ function EvaluationEditor({
         }),
         selection: applied.edit.selection ?? reported.selection,
       });
+      // fallow-ignore-end code-duplication
     },
   });
   const afterTemplate = (replaced: number | undefined) => {
@@ -817,12 +1003,13 @@ function EvaluationEditor({
       change({ ...authored.current, subject: filled.subject });
     }
   };
-  const slashMenu = usePageSlashMenu(draft, pageState, {
+  const menus = usePageMenus(draft, pageState, {
     closing,
     sending,
     busy,
     run,
   });
+  const { slash: slashMenu, recipients: recipientMenu } = menus;
   // An Insert command's picker or a Writing tool chosen in the menu, which runs once the page
   // reports the edit the choice's replacement made; a page that refused it as stale runs neither.
   const slashNext =
@@ -890,25 +1077,176 @@ function EvaluationEditor({
       pending.run();
     }
   };
-  // The keys the page hands over while the menu shows.
+  // The keys the page hands over while the Slash Command Menu shows, but Escape.
   const slashKey = (key: PageKey) => {
     const reported = pageNow.current;
-    if (key === 'Escape') {
-      slashMenu.close();
-    } else if (key === 'Enter' || key === 'Tab') {
+    if (key === 'Enter' || key === 'Tab') {
       chooseSlash();
     } else if (reported !== undefined && slashMenu.moving) {
       slashMenu.move(key, textOf(authored.current.body), reported.selection);
     }
   };
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats these recipient choices.
+  // A choice of Recipient Suggestions whose replacement waits for the page's report, and the
+  // revision it was made from.
+  const recipientNext =
+    useRef<
+      Readonly<{ revision: number; recipient: Recipient; inserted: string }>
+    >(undefined);
+  // Each choice that added its person to To, by the revision its replacement was computed from, so
+  // that the page's Undo of that replacement removes the To entry it added and its Redo adds the
+  // person again. `applied` while the page shows the choice; `inserted` while its To entry stands.
+  const recipientEdits = useRef<
+    Array<{
+      readonly revision: number;
+      readonly recipient: Recipient;
+      applied: boolean;
+      inserted: boolean;
+    }>
+  >([]);
+  // Choosing a person for the @ replaces it with the greeting, or in written text the name, in the
+  // body revision the page reported, as one edit in the page. A person not yet on the Draft joins To
+  // once the page reports that edit, so a page that refused it as stale changes neither.
+  const chooseRecipient = (recipient: Recipient) => {
+    const reported = pageNow.current;
+    const latest = authored.current;
+    const query =
+      reported &&
+      recipientMenu.choosable(latest, reported.selection, recipient.address);
+    if (
+      !mounted.current ||
+      busy.current ||
+      reported === undefined ||
+      reported.revision !== bodyRevision.current ||
+      // The page's report could not tell this replacement from another.
+      replacing.current ||
+      query === undefined
+    ) {
+      return;
+    }
+    recipientMenu.close();
+    const greeting = recipientMenu.greeting(recipient);
+    const name = recipientMenu.name(recipient);
+    const result = addBodyRecipient(latest, {
+      query,
+      recipient,
+      greeting,
+      name,
+    });
+    recipientNext.current = {
+      revision: reported.revision,
+      recipient,
+      inserted: onlyQueryIn(latest.body, query) ? greeting : name,
+    };
+    run({
+      type: 'replace',
+      revision: reported.revision,
+      document: result.draft.body,
+      selection: result.selection,
+    });
+  };
+  // Once the page reports a choice's edit, its person joins To unless already on the Draft. The
+  // page's Undo of that edit removes the To entry it added, and its Redo adds the person again
+  // unless already on the Draft.
+  const afterRecipient = (
+    next: Readonly<{ replaced?: number; replacements?: readonly number[] }>,
+  ) => {
+    const pending = recipientNext.current;
+    recipientNext.current = undefined;
+    if (pending !== undefined && pending.revision === next.replaced) {
+      const latest = authored.current;
+      const present =
+        recipientRole(latest, pending.recipient.address) !== undefined;
+      if (!present) {
+        change({ ...latest, to: [...latest.to, pending.recipient] });
+        recipientEdits.current.push({
+          revision: pending.revision,
+          recipient: pending.recipient,
+          applied: true,
+          inserted: true,
+        });
+      }
+      AccessibilityInfo.announceForAccessibility(
+        recipientMenu.added(pending.recipient, present, pending.inserted),
+      );
+      return;
+    }
+    const { replacements } = next;
+    if (replacements === undefined) {
+      return;
+    }
+    // Only the choices this Undo or Redo reverted or restored.
+    const toggled = recipientEdits.current.filter(
+      (edit) => replacements.includes(edit.revision) !== edit.applied,
+    );
+    for (const edit of toggled) {
+      const latest = authored.current;
+      const { recipient } = edit;
+      edit.applied = !edit.applied;
+      if (!edit.applied && edit.inserted) {
+        edit.inserted = false;
+        // Only the entry the choice added, not the same person added again by hand.
+        change({
+          ...latest,
+          to: latest.to.filter((each) => each !== recipient),
+        });
+      } else if (edit.applied) {
+        edit.inserted = recipientRole(latest, recipient.address) === undefined;
+        if (edit.inserted) {
+          change({ ...latest, to: [...latest.to, recipient] });
+        }
+      }
+    }
+  };
+  // The menus read the page's edit report as typing; an edit this editor's replacement made, such
+  // as a template, a link or a recipient choice, is not, even when it inserts a / or @.
+  const reportedEdit = (
+    replaced: number | undefined,
+    ...[previous, next]: Parameters<typeof menus.reported>
+  ) => {
+    if (replaced === undefined) {
+      menus.reported(previous, next);
+    } else {
+      menus.close();
+    }
+  };
+  // fallow-ignore-end code-duplication
+  // A hardware keyboard's Up and Down move the highlight; Return and Tab choose it.
+  const recipientKey = (key: PageKey) => {
+    const reported = pageNow.current;
+    if (reported === undefined) {
+      return;
+    }
+    if (key === 'Enter' || key === 'Tab') {
+      const highlighted = recipientMenu.highlighted(
+        authored.current,
+        reported.selection,
+      );
+      if (highlighted !== undefined) {
+        chooseRecipient(highlighted);
+      }
+    } else if (recipientMenu.moving) {
+      recipientMenu.move(key, authored.current, reported.selection);
+    }
+  };
+  // The keys the page hands over while a menu shows; Escape closes it.
+  const menuKey = (key: PageKey) => {
+    if (key === 'Escape') {
+      menus.close();
+    } else if (recipientMenu.shown === undefined) {
+      slashKey(key);
+    } else {
+      recipientKey(key);
+    }
+  };
   // The page's requests other than edit reports: a paste carrying images, which native code reads
-  // from the pasteboard, and the menu's keys. iPhone and iPad give native code no access to files
+  // from the pasteboard, and the menus' keys. iPhone and iPad give native code no access to files
   // dropped on the page.
   const request = (message: Exclude<PageMessage, { type: 'update' }>) => {
     if (message.type === 'paste') {
       void add('paste', true);
     } else if (message.type === 'key') {
-      slashKey(message.key);
+      menuKey(message.key);
     }
   };
   // The page loads once with the opened body; later edits never reload it.
@@ -917,8 +1255,19 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${phoneInsets} true;`,
+      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(layout.size)} true;`,
   );
+  // A resize between the iPad and iPhone layouts restyles the page's body once it is ready, and
+  // has an open menu follow its rewrapped line.
+  const styled = useRef(layout.size);
+  useEffect(() => {
+    if (ready && styled.current !== layout.size) {
+      styled.current = layout.size;
+      view.current?.injectJavaScript(
+        `${pageStyle(layout.size)} window.dispatchEvent(new Event('resize')); true;`,
+      );
+    }
+  }, [ready, layout.size]);
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
     let finished = authored.current;
@@ -945,15 +1294,15 @@ function EvaluationEditor({
     let closed = false;
     try {
       // A WebKit edit may still be queued when a native control is pressed. Freeze the page and
-      // receive its final document before storing or admitting exactly that version.
+      // receive its final document before storing or admitting exactly that version. Without a
+      // view, or without its answer in time, the finish fails and editing resumes.
       const pageReady =
-        pageStopped.current || pageNow.current === undefined
-          ? true
-          : // oxlint-disable-next-line promise/avoid-new -- The page acknowledges its ordered edit flush.
-            await new Promise<boolean>((resolve) => {
-              paused.current = resolve;
-              run({ type: 'editable', editable: false });
-            });
+        pageStopped.current ||
+        pageNow.current === undefined ||
+        (view.current !== null &&
+          (await frozenPage((answer) => {
+            paused.current = answer;
+          }, run)));
       paused.current = undefined;
       closed = pageReady && (await finish());
     } catch {
@@ -982,35 +1331,33 @@ function EvaluationEditor({
   // Stores this editor's version, then saves it; a Draft that changed elsewhere since it was
   // opened becomes a conflicting copy. One the store declines, as one moving into another Mail
   // Profile, stays unstored, so the editor and its recovery record stay open.
-  const saveDraft = () =>
-    finishing(async () => {
-      if (!finishEntries()) {
-        setClosing('recipients');
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this save.
+  const storeAndSave = async () => {
+    if (!finishEntries()) {
+      setClosing('recipients');
+      return false;
+    }
+    if (authored.current !== stored.current) {
+      if (store.declines(authored.current, stored.current)) {
         return false;
       }
-      if (authored.current !== stored.current) {
-        if (store.declines(authored.current, stored.current)) {
-          return false;
-        }
-        void store.update(authored.current, stored.current, rebind);
-        stored.current = authored.current;
-        setShownStored(stored.current);
-        unsaved.current = true;
-        setKeeping(true);
-      }
-      if (!(await store.save())) {
-        return false;
-      }
-      unsaved.current = false;
-      return true;
-    });
+      void store.update(authored.current, stored.current, rebind);
+      stored.current = authored.current;
+      setShownStored(stored.current);
+      unsaved.current = true;
+      setKeeping(true);
+    }
+    if (!(await store.save())) {
+      return false;
+    }
+    unsaved.current = false;
+    return true;
+  };
+  // fallow-ignore-end code-duplication
+  const saveDraft = () => finishing(storeAndSave);
   // Any failure, including a stopped page or a storage rejection, offers to try discarding again.
   const deleteDraft = async () => {
-    const deleted = await finishing(() =>
-      store.discard(() => authored.current.id, {
-        expected: () => stored.current,
-      }),
-    );
+    const deleted = await finishing(() => removeDraft(false));
     if (!deleted) {
       setClosing((current) =>
         current === 'blocked' ? 'discard-blocked' : current,
@@ -1018,9 +1365,39 @@ function EvaluationEditor({
     }
     return deleted;
   };
+  // Saves the Draft as Save Draft does, keeping the editor open, then stores its reminder at
+  // `dueAt`.
+  const remind = (dueAt: number, timeZone: string) => {
+    if (busy.current) {
+      return;
+    }
+    void draftReminder.remind(dueAt, timeZone, async () => {
+      let id: string | undefined = undefined;
+      await finishing(async () => {
+        if (await storeAndSave()) {
+          journalNow();
+          ({ id } = authored.current);
+        }
+        setClosing((current) => (current === 'saving' ? undefined : current));
+        return false;
+      });
+      // A page that stopped before acknowledging the freeze reports the reminder as not set, to
+      // choose again, rather than offering Save Draft's Try Again.
+      setClosing((current) => (current === 'blocked' ? undefined : current));
+      return id;
+    });
+  };
+  // Waits for no pending Save Draft, Send or reminder change, so the reminder stored is the one
+  // shown.
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this.
+  const removeReminder = () => {
+    if (!busy.current) {
+      void draftReminder.remove();
+    }
+  };
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open.
-  const send = () =>
+  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
+  const send = (delay?: number) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing(undefined);
@@ -1038,11 +1415,18 @@ function EvaluationEditor({
         unsaved.current = true;
         setKeeping(true);
       }
-      const refusal = await outbox.send(() => ({
-        ...shown,
-        id: authored.current.id,
-        ...(authored.current.conflict ? { conflict: true as const } : {}),
-      }));
+      const cleanup = reminderCleanup();
+      const refusal = await outbox
+        .send(
+          () => ({
+            ...shown,
+            id: cleanup.target(),
+            ...(authored.current.conflict ? { conflict: true as const } : {}),
+          }),
+          undefined,
+          delay,
+        )
+        .finally(cleanup.forget);
       if (refusal === undefined) {
         return true;
       }
@@ -1057,6 +1441,7 @@ function EvaluationEditor({
       setRefused(refusal);
       return false;
     });
+  // fallow-ignore-end code-duplication
   // An empty Draft is removed and an unchanged one closes. Changes, including WebKit edits that
   // arrive while the page freezes, are asked about in a system alert: after Close showed no menu,
   // or before leaving for another destination.
@@ -1072,10 +1457,7 @@ function EvaluationEditor({
         return false;
       }
       return isEmptyDraft(authored.current) && isEmptyDraft(stored.current)
-        ? store.discard(() => authored.current.id, {
-            onlyIfEmpty: true,
-            expected: () => stored.current,
-          })
+        ? removeDraft(true)
         : true;
     });
     if (!changes) {
@@ -1170,8 +1552,8 @@ function EvaluationEditor({
         <View style={s.fill}>
           <EditorHeader
             subject={draft.subject}
+            presentation={presentationOf(layout.size === 'regular', draft)}
             busy={closing === 'saving'}
-            waiting={addingAsset(draft, running)}
             asks={changed(draft, shownStored, keeping)}
             closeItems={[
               {
@@ -1206,9 +1588,17 @@ function EvaluationEditor({
             onClose={() => {
               void close();
             }}
-            onSend={() => {
-              void send();
-            }}
+            send={
+              <PageSend
+                draft={draft}
+                saving={closing === 'saving'}
+                reminder={draftReminder.reminder}
+                onSend={(delay) => {
+                  void send(delay);
+                }}
+                onRemind={remind}
+              />
+            }
           />
           {retained.pad === undefined ? null : (
             <View
@@ -1248,6 +1638,14 @@ function EvaluationEditor({
                 onKeepEditing={() => {
                   setClosing(undefined);
                 }}
+              />
+              <DraftReminder
+                reminder={draftReminder.reminder}
+                failed={draftReminder.failed}
+                popover={layout.size === 'regular'}
+                disabled={closing === 'saving'}
+                onRemind={remind}
+                onRemove={removeReminder}
               />
               {stopped ? (
                 <Text
@@ -1309,12 +1707,13 @@ function EvaluationEditor({
                         attachments: attached = [],
                         type: _,
                         frozen,
+                        request: freeze,
                         ...next
                       } = message;
                       const flushed =
                         frozen && next.revision === bodyRevision.current;
                       const was = pageNow.current?.selection;
-                      slashMenu.moved(
+                      menus.moved(
                         pageNow.current,
                         next,
                         reported !== undefined,
@@ -1322,12 +1721,13 @@ function EvaluationEditor({
                       pageNow.current = next;
                       setPageState(next);
                       if (reported === undefined || flushed) {
-                        if (frozen) {
-                          paused.current?.(true);
+                        if (freeze !== undefined) {
+                          paused.current?.(freeze);
                         }
                         return;
                       }
                       bodyRevision.current = next.revision;
+                      replacing.current = false;
                       // Editing again retires captured text, as in the current composer.
                       forget();
                       const previous = authored.current;
@@ -1335,22 +1735,27 @@ function EvaluationEditor({
                         document: reported,
                         attachments: attached,
                       });
-                      change({
-                        ...previous,
-                        body,
-                        ...(attachments.length === 0 &&
-                        previous.attachments === undefined
-                          ? {}
-                          : { attachments }),
-                      });
-                      slashMenu.reported(
+                      change(
+                        {
+                          ...previous,
+                          body,
+                          ...(attachments.length === 0 &&
+                          previous.attachments === undefined
+                            ? {}
+                            : { attachments }),
+                        },
+                        frozen,
+                      );
+                      reportedEdit(
+                        next.replaced,
                         { body: textOf(previous.body), selection: was },
                         { ...next, body: textOf(body) },
                       );
                       afterSlash(next.replaced);
                       afterTemplate(next.replaced);
-                      if (frozen) {
-                        paused.current?.(true);
+                      afterRecipient(next);
+                      if (freeze !== undefined) {
+                        paused.current?.(freeze);
                       }
                     }}
                     // Only the page itself loads; every navigation it could start is cancelled.
@@ -1378,6 +1783,17 @@ function EvaluationEditor({
                     shown={slashMenu.shown}
                     titleOf={slashMenu.titleOf}
                     onChoose={chooseSlash}
+                  />
+                  <PageRecipientMenu
+                    page={pageState}
+                    viewport={viewport}
+                    placeRef={placeSlash}
+                    reserve={Math.max(
+                      phoneControlsInset(phone, open),
+                      spacing.s,
+                    )}
+                    shown={recipientMenu.shown}
+                    onAccept={chooseRecipient}
                   />
                 </View>
               )}

@@ -9,6 +9,8 @@
     "footer": "Sample messages · Encrypted on this device",
     "row": "{{sender}}. {{subject}}",
     "unreadRow": "Unread. {{sender}}. {{subject}}",
+    "row_attachment": "{{sender}}. {{subject}}. Attachment",
+    "unreadRow_attachment": "Unread. {{sender}}. {{subject}}. Attachment",
     "gmail": "Gmail",
     "allInboxes": "All Inboxes",
     "unifiedTitle": "All Inboxes",
@@ -127,7 +129,13 @@
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",
     "actualSize": "Actual Size",
-    "zoomAll": "Use {{value}}% for All Messages"
+    "zoomAll": "Use {{value}}% for All Messages",
+    "print": "Print…",
+    "printFailed": "This message couldn’t be printed",
+    "printFailedDetail": "The print panel didn’t open. Try again.",
+    "exportPDF": "Export as PDF…",
+    "exportPDFFailed": "This message couldn’t be exported",
+    "exportPDFFailedDetail": "The PDF wasn’t saved. Try again."
   },
   "markRead": {
     "profile": "Mark as Read for {{name}}",
@@ -170,13 +178,22 @@
     "file": "File",
     "newMessage": "New Message",
     "newWindow": "New Window",
+    "reply": "Reply",
+    "replyAll": "Reply All",
+    "forward": "Forward",
     "closeWindow": "Close Window",
+    "print": "Print…",
+    "send": "Send",
     "edit": "Edit",
     "undo": "Undo",
     "cut": "Cut",
     "copy": "Copy",
     "paste": "Paste",
     "selectAll": "Select All",
+    "archive": "Archive",
+    "delete": "Delete",
+    "pin": "Pin",
+    "search": "Search",
     "format": "Format",
     "increaseIndent": "Increase Indent",
     "decreaseIndent": "Decrease Indent",
@@ -189,7 +206,12 @@
     "hideSidebar": "Hide Sidebar",
     "view": "View",
     "commands": "Commands…",
+    "moveTo": "Move to…",
     "refresh": "Refresh",
+    "nextMessage": "Next Message",
+    "previousMessage": "Previous Message",
+    "extendSelection": "Extend Selection",
+    "allInboxes": "All Inboxes",
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",
     "actualSize": "Actual Size",
@@ -350,6 +372,11 @@
     "connectedProfileUpdated": "{{provider}} · {{profile}} · {{updated}}",
     "add": "Add Another Gmail Mailbox",
     "addConnection": "Add Account…",
+    "addTitle": "Add a Mailbox",
+    "addDescription": "to {{profile}}. You will sign in with your provider in Safari.",
+    "addTo": "Add a Mailbox to {{profile}}",
+    "addChoose": "Choose your provider. You will sign in with the provider in your browser.",
+    "continue": "Continue",
     "addMicrosoft": "Add a Microsoft Mailbox",
     "allow": "Allow {{provider}} Access for {{address}}",
     "remove": "Remove {{address}}",
@@ -1212,6 +1239,7 @@
     "createLabelDetail": "Created in Gmail, then applied",
     "matchingLabels": "Matching labels",
     "newLabelFooter": "A slash makes a nested label, as in Gmail. Labels already on this Thread stay as they are.",
+    "newLabelFooterPad": "A slash makes a nested label, as in Gmail. Labels already on this conversation stay as they are.",
     "applyLabel": "Apply",
     "labelCaseTitle": "“{{label}}” wasn’t created",
     "labelCaseDetail": "Gmail already has a label with this name in a different case. Nothing was applied.",
@@ -1816,7 +1844,9 @@
       },
       "microsoft": {
         "name": "Microsoft 365 and Outlook",
-        "detail": "Work, school and Outlook.com"
+        "detail": "Work, school and Outlook.com",
+        "detail_iphone": "Work, school and Outlook.com",
+        "detail_ipad": "Work, school and Outlook.com accounts"
       },
       "fastmail": {
         "name": "Fastmail",
@@ -1824,7 +1854,9 @@
       },
       "other": {
         "name": "Other IMAP Account",
-        "detail": "Compatible IMAP and SMTP providers"
+        "detail": "Compatible IMAP and SMTP providers",
+        "detail_iphone": "Any provider with IMAP and SMTP",
+        "detail_ipad": "Any provider with IMAP and SMTP"
       }
     }
   },
@@ -2105,11 +2137,41 @@
     "signInDetail": "{{sender}} unsubscribes by email from {{address}}. {{provider}} needs you to sign in again before this address can send.",
     "signIn": "Sign In…",
     "receiveOnlyDetail": "{{sender}} unsubscribes by email, but {{address}} has no outgoing server, so Unwired can’t send it. It won’t use another address.",
-    "mailboxSettings": "Mailbox Settings…"
+    "mailboxSettings": "Mailbox Settings…",
+    "listCount_one": "{{count}} message in this Inbox in the last 30 days.",
+    "listCount_other": "{{count}} messages in this Inbox in the last 30 days."
   },
   "pins": {
     "pinFailed": "This Thread couldn’t be pinned",
     "unpinFailed": "This Thread couldn’t be unpinned",
-    "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again."
+    "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again.",
+    "pinFailedCount_one": "{{count}} Thread couldn’t be pinned",
+    "pinFailedCount_other": "{{count}} Threads couldn’t be pinned",
+    "unpinFailedCount_one": "{{count}} Thread couldn’t be unpinned",
+    "unpinFailedCount_other": "{{count}} Threads couldn’t be unpinned",
+    "tryAgainCount_one": "That change wasn’t saved on this device; the other Threads changed. Try again.",
+    "tryAgainCount_other": "Those changes weren’t saved on this device; the other Threads changed. Try again."
+  },
+  "selection": {
+    "selectMessages": "Select Messages",
+    "select": "Select",
+    "selectAll": "Select All",
+    "deselectAll": "Deselect All",
+    "done": "Done",
+    "count": "{{count}} Selected",
+    "status": "{{selected}} of {{total}} selected",
+    "status_more": "{{selected}} of {{total}} selected · ",
+    "selected_one": "{{count}} Message Selected",
+    "selected_other": "{{count}} Messages Selected",
+    "tapHint": "Tap a row to add or remove it",
+    "hint": "⇧-click to extend · ⌘A selects all",
+    "changed_read_one": "Marked {{count}} Message as Read",
+    "changed_read_other": "Marked {{count}} Messages as Read",
+    "changed_unread_one": "Marked {{count}} Message as Unread",
+    "changed_unread_other": "Marked {{count}} Messages as Unread",
+    "changed_archive_one": "Archived {{count}} Message",
+    "changed_archive_other": "Archived {{count}} Messages",
+    "changed_trash_one": "Moved {{count}} Message to Trash",
+    "changed_trash_other": "Moved {{count}} Messages to Trash"
   }
 }

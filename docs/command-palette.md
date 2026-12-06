@@ -33,8 +33,9 @@ results never appear in the palette. The vocabulary lives in the
   which asks first as the toolbar's Discard does. Each is listed while its control
   can act, and none while Save or Send is pending. A New Message window lists only
   its Draft commands, with no Selected Message section; an Inbox window lists them
-  above the open message's commands. The palette shows no keyboard shortcuts
-  beside them until the composer has bindings
+  above the open message's commands. Command-Return runs Send
+  ([#3440](https://github.com/unwired-dev/product/issues/3440)), but the palette
+  shows no keyboard shortcuts beside the commands yet
   ([#849](https://github.com/unwired-dev/product/issues/849)).
 - **App commands:** New Message (while a mailbox can send; on iPhone and iPad,
   search must also be closed) and Search Mail, which opens search and focuses the
@@ -78,7 +79,9 @@ results never appear in the palette. The vocabulary lives in the
   the reader meanwhile shows No longer available instead of acting on another.
 - Move to… opens its folder or label picker inside the palette; typing narrows
   it, Back (or Escape on the Mac) returns to the command list, and nothing moves
-  until a destination is chosen.
+  until a destination is chosen. On the Mac, V opens the palette straight at
+  this picker for the open message, only while the reader offers Move to…
+  ([#3446](https://github.com/unwired-dev/product/issues/3446)).
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or
@@ -113,8 +116,9 @@ results never appear in the palette. The vocabulary lives in the
   Account page's title,
   which stay put while the content scrolls) opens the palette; swipes that start in the content scroll
   it as usual. The composer is a system sheet whose downward swipe asks to close it, so it offers no
-  palette, as the app's other sheets do not
-  ([#2610](https://github.com/unwired-dev/product/issues/2610)). There is no visible entry button. Settings pages pushed over the list
+  palette swipe, as the app's other sheets do not
+  ([#2610](https://github.com/unwired-dev/product/issues/2610)); a hardware
+  keyboard's Command-K opens the sheet's palette. There is no visible entry button. Settings pages pushed over the list
   show the system navigation bar's title, which takes no swipe; their Back returns to
   the list's title. A one-time hint at the top of the
   Inbox list, scrolling with the messages so that larger text never leaves them
@@ -138,14 +142,14 @@ results never appear in the palette. The vocabulary lives in the
   ([#2133](https://github.com/unwired-dev/product/issues/2133)) a reader or
   Thread shown alone puts it in the navigation bar after the
   system Back with the mailbox's unread count, and the subject keeps its own
-  row. Its palette attaches to the top of the window, as on iPhone, since UIKit
+  row; it ends in the ⌘K key cap. Its palette attaches to the top of the window, as on iPhone, since UIKit
   moves the bar's input out of the layout React measures, and starts beneath
   the bar's row, where iPadOS draws the window's controls. The composer there is the system sheet
   ([#2645](https://github.com/unwired-dev/product/issues/2645)). Its
   downward swipe leaves the composer, as Close does, asking Save Draft or
   Delete Draft when the Draft has changes. That question, however leaving
   asks it, closes the sheet's palette first. Its header offers no palette swipe; the input ends the From row as
-  the command symbol alone, a 44pt target labelled Open Command Palette, which
+  the command symbol and the ⌘K key cap, a 44pt target labelled Open Command Palette, which
   opens the palette attached to the sheet's top, as on iPhone, even over a
   window palette left open beneath the sheet. The sheet covers the window its
   commands act on, such as Account, so a command chosen there first leaves the
@@ -154,9 +158,21 @@ results never appear in the palette. The vocabulary lives in the
   again from its notification. The
   sheet sliding away still shows the closed composer, which no longer asks
   about leaving. Elsewhere, tapping the input or
-  the header swipe opens the palette. Command-K from a hardware keyboard is
-  deferred to [#2670](https://github.com/unwired-dev/product/issues/2670): React Native exposes no key commands on iOS without a native
-  module, and the Mac host owns the only keyboard entry today.
+  the header swipe opens the palette. Command-K from a hardware keyboard opens
+  it as tapping the input does, with or without a field focused: beneath the
+  input shown last, attached to the top from the navigation bar's input or with
+  none, and while a composer sheet shows, the sheet's palette
+  ([#3484](https://github.com/unwired-dev/product/issues/3484)). A native key
+  view around each window and each sheet's content takes the key, and with no
+  field focused the window's root view controller hands it to them, so a
+  popover keeps its own Escape; a page with a palette of its own,
+  such as Settings over the Inbox, takes Command-K from the Inbox's, whichever
+  view has focus. An iPad
+  input its column hides measures no width, so the palette then attaches to the
+  top. Only the compact window's navigation-bar and From-row inputs show the ⌘K
+  key cap, as the approved frames draw it
+  ([#2670](https://github.com/unwired-dev/product/issues/2670)); the
+  regular-width inputs show the symbol and Commands alone.
 - On iPhone and iPad the palette is a panel attached to the top of the screen
   with the input focused, the software keyboard shown when needed, and the
   commands beneath; any command can be tapped without typing. Commands the

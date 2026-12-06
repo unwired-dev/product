@@ -27,8 +27,11 @@ each opening its own setup:
 Choosing an IMAP provider asks for no Google or Microsoft grant. Saved Gmail and
 Microsoft mailboxes that all need authorization again are still authorized again right
 after sign-in; an IMAP password is only ever entered again in Settings' **Email Accounts**. Once
-any mailbox is connected, Settings' **Email Accounts** also offers **Add an
-IMAP Mailbox**.
+any mailbox is connected, Settings' **Email Accounts** also adds one: on iPhone and iPad
+**Add Account…** opens **Add a Mailbox**, where **iCloud Mail** and **Other IMAP Account**
+open the form (a Fastmail address fills in Fastmail's servers there): at once on iPhone, and
+after **Continue** on iPad, whose rows only choose the provider. On Mac
+**Add an IMAP Mailbox** lists the IMAP providers.
 
 ## Endpoints and passwords
 
@@ -181,6 +184,22 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   the encrypted cache also refuses that unestablished identity.
   An unreadable cache document stays intact and shows an unavailable Inbox;
   synchronization does not replace it with an empty listing.
+- Each listed message's envelope read also fetches its top-level Content-Type, in the
+  same `HEADER.FIELDS` section as References, so no request is added
+  ([#3504](https://github.com/unwired-dev/product/issues/3504), part of
+  [#2646](https://github.com/unwired-dev/product/issues/2646)). A message whose
+  media type is `multipart/mixed`, compared case-insensitively without its
+  parameters, shows the Message Row's `paperclip`. The sign is approximate: inline
+  images sent as `multipart/mixed`, list footers and invitations show one, while an
+  attachment under `multipart/related` or `multipart/signed`, or a message that is a
+  single file, shows none; the reader lists the exact attachments. A read that drops its
+  header fields, below, shows no paperclip, nor do rows saved before it was kept
+  until they are listed again.
+- The same section also fetches `List-Id`, whose Mailing List Identity the Unsubscribe
+  banner counts the list's Inbox messages by
+  ([#3567](https://github.com/unwired-dev/product/issues/3567); see
+  [Unsubscribe](unsubscribe.md#counting-the-lists-messages)). A read that drops its
+  header fields leaves the list unknown.
 - Each listed message's envelope read also fetches its References field, and the
   Message-ID, In-Reply-To and first References id name its Thread
   ([#3326](https://github.com/unwired-dev/product/issues/3326), part of
@@ -189,7 +208,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   the Thread of the Inbox message it answers. References fields past the read's
   header budget, 256 KiB for each message it names, or one past the 40 MiB literal
   limit end that read and its connection; the folder is examined again and the
-  envelopes read without References, so one message cannot stall its folder.
+  envelopes read without References, Content-Type or List-Id, so one message cannot stall
+  its folder.
   An id that is not one RFC 5322 msg-id is passed over, and a message naming none,
   or listed before Threads were kept,
   stays a Thread of its own until it is listed again. A Thread never spans
@@ -244,6 +264,12 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   search result. Beside them the row keeps `sentAt`: the envelope's date or, where it
   names none from the years 1970 to 9999, INTERNALDATE. Any folder's row also keeps the
   `\Draft` flag, which each read of the cached folder brings up to date.
+- The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read
+  from every cached folder and every folder's history segments, by message ID. A folder whose
+  cache and history disagree about UIDVALIDITY counts only the newer. Mail of the Drafts folder
+  never counts, nor does a message whose latest saved row is flagged `\Draft`, nor one whose
+  downloaded row a read or move marked as gone (`left`). As for the latest Sent message, a
+  message no row of which was cached counts as downloaded until its folder's next expunge check.
 - The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address)
   is answered as for Gmail, from the cached Sent folder and that folder's history segments,
   asking neither the mail server nor the product backend. Messages are ordered and dated
@@ -255,8 +281,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   connection without exactly one Sent folder, or whose Sent folder is also its `\All`
   folder, answers nothing. When the cached folder and the history name different
   UIDVALIDITYs, only the rows of the higher one count. A read of the folder that finds a
-  cached row gone, or its `\Draft` flag changed, also updates the row in Sent's
-  downloaded history, as does a move or a flag change the server answers for a message
+  cached row gone, or its `\Draft` flag changed, also updates the row in the folder's
+  downloaded history, as in every folder, as does a move or a flag change the server answers for a message
   that moved or is gone. A `\Draft` flag that only the history row holds stays until
   a read finds the cached row's changed, which can only leave the message out. A missing or damaged history segment holds up none
   of these, and the lookup fails while the history names it; a locked store leaves the
@@ -366,7 +392,8 @@ failure pauses both kinds of work until the next Inbox synchronization.
   document, committed with the folder's checkpoint: its UIDVALIDITY, the UID cursor,
   the UIDNEXT the pass started from and the server's message count. An interrupted
   read or a relaunch resumes from the last committed cursor. A changed UIDVALIDITY
-  discards that folder's history and restarts only that folder.
+  discards that folder's history and restarts only that folder; a read of the cached
+  folder that finds one discards the history in the same commit.
 - When a pass reaches the oldest UID, messages that arrived since the pass started
   are read in a further pass. When the downloaded count then exceeds the server's
   message count, every segment is checked against the server, at most 500 known UIDs
@@ -520,6 +547,15 @@ then loses it. Each later opening of the Inbox repeats those moves in order unti
 storage keeps them, also after relaunch; until then the Pin stays under the old UID and
 the moved message shows unpinned, and once storage keeps the move no Pin stays under the
 old UID ([#2340](https://github.com/unwired-dev/product/issues/2340)).
+Inboxes of one connection in the same process share those held moves
+(`createImapReceipts`), and so does the Inbox that reopens after the connection needed
+authorization, until the connection, its address or its Product Account leaves: each
+hands a move only after the earlier move that brought its message, also one another
+Inbox answered while its cache was locked, and none hands a move while a move of the
+connection still waits for the server's answer, which may come before it. An answer that
+arrives after its Inbox closed still counts. A later move another Inbox made first
+therefore no longer finds no Pin and drops it
+([#2385](https://github.com/unwired-dev/product/issues/2385)).
 The folder listing keeps the server's hierarchy delimiter, so the Move picker nests
 `Parent/Child` folders and shows a container that holds only folders (`\Noselect`) as
 unavailable.
@@ -552,7 +588,22 @@ the server in order:
   survives relaunch; discarding makes no additional move.
 - **Undo** withdraws a move the server has not received, or moves the message back from
   the UID the server reported for it (COPYUID). A move whose new UID is unknown offers no
-  Undo after it is applied.
+  Undo after it is applied. A refresh that already chose a withdrawn move to send leaves it
+  unsent ([#3225](https://github.com/unwired-dev/product/issues/3225)).
+
+The store can also make one change to several IMAP messages at once
+([#3498](https://github.com/unwired-dev/product/issues/3498)), as Gmail's and Microsoft's
+can ([Organizing mail](gmail-inbox.md#organizing-mail)), for the bulk selection of
+[#849](https://github.com/unwired-dev/product/issues/849); no host offers it yet. Each
+message's change is its own saved change, sent in the order given behind the connection's
+earlier ones, so a refusal settles only that message. One notice names the change and every
+message. Its one **Undo** withdraws the moves the server has not received and moves every
+other message back from the UID the server reported, as one change with no **Undo** of its
+own; after Not Spam it moves them back to Spam. Undo is offered only while each move can
+still be withdrawn or reversed, as for one message.
+A selection that also lists other connections' mail asks this store for its own part
+([#3514](https://github.com/unwired-dev/product/issues/3514); see
+[Organizing mail](gmail-inbox.md#organizing-mail)).
 
 Read state and the star are kept in the cache once applied; a moved message leaves its
 folder's cache, and a cached destination folder is read again so a message moved back shows
@@ -679,7 +730,8 @@ Message-ID and appends the message in the same session only when no copy is ther
 Every metadata read (envelopes, flags, sizes, the history page and the prefetch
 preflight) receives at most one FETCH reply per message it names, or 200 for a
 UID-range read, counting unsolicited replies, and no streamed section except the
-preflight's header fields, at most 256 KiB per reply across its sections and per
+envelope read's References, Content-Type and List-Id fields and the preflight's header
+fields, at most 256 KiB per reply across its sections and per
 named message in all. SwiftMail
 checks each reply and each section's declared size before keeping it; a server that
 sends more fails the read as too large and loses that connection, without waiting for
@@ -713,7 +765,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter swi
 ```
 
 The shared organizing tests (`test/imap-organize.test.ts`) cover role mapping and
-capability limits, read state, archive with Undo, an outage across relaunch, unknown
+capability limits, read state, archive with Undo, changes made to several messages at
+once with their one notice and Undo, an outage across relaunch, unknown
 move outcomes, durable COPY continuation, concurrent removals, a new UIDVALIDITY,
 changed roles, a removed destination, settled folder views, search scope and limits,
 and IDLE interruption and recovery. The shared tests use a controlled provider fixture
@@ -733,7 +786,7 @@ presentation authorizes them, cache restoration and Never, loads ending with the
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
-is the latest. `test/imap-attachments.test.ts` lists an attachment without a server
+is the latest; `test/thread-mail.test.ts` lists the saved mail of pinned Threads. `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
 cancellation that aborts the source read and frees its load once the read ends, a new
@@ -953,8 +1006,8 @@ password manager by running
    by selector, such as `press 'label="Paste"'`; these save no screenshot. While a field shows the value, step 4 applies instead.
 2. Open the edit menu and press **Paste**: in Google's sign-in sheet, long-press the
    field; in the app, tap the focused field again. The keyboard's own Paste key pastes
-   nothing into the app's fields. On iPad, scroll **Recovery Key** clear of the software
-   keyboard and take step 4's snapshot before the copy
+   nothing into the app's fields. On iPad, focus **Recovery Key**, which scrolls it clear of
+   the software keyboard, and take step 4's snapshot before the copy
    ([#2743](https://github.com/unwired-dev/product/issues/2743)).
 3. `simulator-credentials.zsh clear <udid>` empties the pasteboard at once.
 4. When the field shows its text, as **Recovery Key** does, nothing may read the screen

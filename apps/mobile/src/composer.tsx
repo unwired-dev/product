@@ -6,6 +6,10 @@ import type {
   TextTool,
 } from '@private-email/mail-core/assistance';
 import type {
+  MenuItem,
+  MenuSection,
+} from '@private-email/mail-core/context-menu';
+import type {
   AssetPreview,
   BodyRecipientQuery,
   Draft,
@@ -115,8 +119,8 @@ import {
   imagesOf,
   imageWidthOf,
   editableLinkAt,
+  holdsListItems,
   indentList,
-  isListKind,
   listIndentAt,
   marksAt,
   clip,
@@ -291,7 +295,7 @@ const pillReserve = 44 + 2 * spacing.xs + 2 * spacing.s;
 const inset = 20;
 const fieldInset = 16;
 const fieldLabelWidth = 80;
-const padInset = 32 * ipadListScale;
+export const padInset = 32 * ipadListScale;
 export const padFieldInset = spacing.xxl * ipadListScale;
 const padBodyMenuWidth = 320 * ipadListScale;
 const padLabelWidth = 64 * ipadListScale;
@@ -453,12 +457,12 @@ const styles = StyleSheet.create({
     ...textStyles.body,
     minHeight: 160,
     paddingHorizontal: inset,
-    paddingTop: spacing.m,
     paddingBottom: spacing.m,
   },
   // The #850 frames draw the signature right after the body's last line, so the body keeps no
   // empty lines of its own and the space after the signature grows instead.
   signedBody: { minHeight: 0, flexGrow: 0 },
+  paragraphGap: { lineHeight: spacing.m },
   // The toggle's 44pt target already leaves the frames' gap above the quote (#3258).
   quoted: { marginHorizontal: inset, marginBottom: spacing.m },
   // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
@@ -678,7 +682,8 @@ export const layoutStyles = {
   // Body recipient tokens. An entry stays beside recipients while 60pt fit.
   compact: StyleSheet.create({
     content: { flexGrow: 1 },
-    body: { flexGrow: 1 },
+    // With the notices' 8pt, the first line starts 12pt below From, as the frames draw it.
+    body: { flexGrow: 1, paddingTop: spacing.m - spacing.s },
     // At the body's inset, its 12pt bottom padding apart from the body's last line.
     signature: { paddingHorizontal: inset },
     quoted: {},
@@ -802,8 +807,16 @@ export const layoutStyles = {
     },
     token: { paddingVertical: fieldSlop.regular },
     tokenButton: { marginVertical: -fieldSlop.regular },
-    tokenFill: {},
-    tokenText: {},
+    // The frames' 23.6pt token: the list's body type, 2.3pt and 9.2pt in, 6.9pt corners. A short
+    // name's token still makes a 44pt wide target.
+    tokenFill: {
+      minWidth: 44,
+      justifyContent: 'center',
+      paddingVertical: 2 * ipadListScale,
+      paddingHorizontal: spacing.s * ipadListScale,
+      borderRadius: radius.control * ipadListScale,
+    },
+    tokenText: typography.ipadList.body,
     // Cc/Bcc's 44pt target overhangs the 41.4pt row rather than growing it.
     trailing: { height: padFieldHeight, justifyContent: 'center' },
     assetChip: {},
@@ -1649,14 +1662,6 @@ export function Recipients({
                           ]}>
                           {recipient.name ?? recipient.address}
                         </Text>
-                        {/* iPhone's tokens are their name alone, as its frames draw them. */}
-                        {size === 'compact' ? null : (
-                          <SFSymbol
-                            name="xmark"
-                            size={10}
-                            color={colors.textSecondary}
-                          />
-                        )}
                       </View>
                     </View>
                   </RNHostView>
@@ -2384,7 +2389,7 @@ export const textToolSymbols: Readonly<Record<TextTool, string>> = {
 
 // The Draft with the entries still being typed in To, Cc and Bcc finished, as Send finishes them;
 // invalid text stays in its field.
-const finishedEntries = (draft: Draft) => {
+export const finishedEntries = (draft: Draft) => {
   let finished = draft;
   for (const field of ['to', 'cc', 'bcc'] as const) {
     finished = addRecipients(finished, {
@@ -2472,7 +2477,7 @@ const blockedMessage = (
 // cannot send, and the notices the rest; a docked reply asks for a recipient on one line above
 // Send instead of under To.
 // Send Now as Send's menu offers it: unavailable while Send is, naming a file still being added.
-const sendNowOf = (
+export const sendNowOf = (
   blocked: SendRefusal | undefined,
   saving: boolean,
   adding: Asset | undefined,
@@ -3109,8 +3114,10 @@ const templateId = () => {
 };
 
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
-// when the composer opens and after it saves one, and saving the Draft as `getDraft` gives it, when
-// chosen, as a new template under the name asked for. The Draft itself does not change.
+// when the composer opens, after it saves one and on Try Again when they could not be, and saving
+// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
+// Draft itself does not change.
+// fallow-ignore-start code-duplication -- The Mac composer reads its templates the same way: the apps share no UI package.
 export function useTemplateItems({
   connection,
   getDraft,
@@ -3123,10 +3130,10 @@ export function useTemplateItems({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
-  const [templates, setTemplates] = useState<{
-    readonly profile: string;
-    readonly list: readonly StoredMailTemplate[];
-  }>();
+  // Each Profile's templates read, undefined when they could not be.
+  const [templates, setTemplates] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
   const mounted = useRef(true);
@@ -3142,8 +3149,13 @@ export function useTemplateItems({
       reads.current += 1;
       const at = reads.current;
       const list = await store.templates(owner).catch(() => undefined);
-      if (at === reads.current && list !== undefined) {
-        setTemplates({ profile: owner, list });
+      if (at === reads.current) {
+        // A failed read keeps the Profile's last list.
+        setTemplates((last) =>
+          list === undefined && last.get(owner) !== undefined
+            ? last
+            : new Map(last).set(owner, list),
+        );
       }
     },
     [store],
@@ -3156,6 +3168,7 @@ export function useTemplateItems({
   useLayoutEffect(() => {
     profileNow.current = profile;
   });
+  // fallow-ignore-end code-duplication
   const notSaved = (detail: string) => {
     SystemAlert.alert(t('drafts.templates.notSaved'), detail, [
       { text: t('common.ok') },
@@ -3207,29 +3220,60 @@ export function useTemplateItems({
       'plain-text',
     );
   };
+  // None show until the first read settles.
+  const list = templates.has(profile) ? templates.get(profile) : [];
+  const unavailable =
+    list === undefined ? t('drafts.templates.unavailable') : undefined;
+  const items =
+    list === undefined
+      ? [
+          {
+            key: 'try-again',
+            title: t('drafts.templates.tryAgain'),
+            symbol: 'arrow.clockwise',
+            run: () => {
+              void read(profile);
+            },
+          },
+        ]
+      : list.map((template) => ({
+          key: `template-${template.id}`,
+          title: template.name,
+          symbol: 'doc.on.doc',
+          subtitle:
+            template.subject.trim() === ''
+              ? t('drafts.templates.bodyOnly')
+              : t('drafts.templates.subject', { subject: template.subject }),
+          run: () => {
+            onInsert(template);
+          },
+        }));
+  const saveItem = {
+    key: 'new-template',
+    title: t('drafts.templates.newFromMessage'),
+    symbol: 'plus',
+    run: save,
+  };
   return {
-    templates: (templates?.profile === profile ? templates.list : []).map(
-      (template) => ({
-        key: `template-${template.id}`,
-        title: template.name,
-        symbol: 'doc.on.doc',
-        subtitle:
-          template.subject.trim() === ''
-            ? t('drafts.templates.bodyOnly')
-            : t('drafts.templates.subject', { subject: template.subject }),
-        run: () => {
-          onInsert(template);
-        },
-      }),
-    ),
-    save: {
-      key: 'new-template',
-      title: t('drafts.templates.newFromMessage'),
-      symbol: 'plus',
-      run: save,
-    },
+    // The templates' section title when they could not be read.
+    unavailable,
+    // iPad's section title, which otherwise says Insert Template.
+    heading: unavailable ?? t('drafts.templates.insert'),
+    templates: items,
+    save: saveItem,
   };
 }
+
+// iPad's Templates menu: the template `rows`, or with none New Template from This Message… alone,
+// under the `heading` title.
+export const padTemplateSections = (
+  heading: string,
+  rows: readonly MenuItem[],
+  save: MenuItem,
+): MenuSection[] =>
+  rows.length === 0
+    ? [{ title: heading, items: [save] }]
+    : [{ title: heading, items: rows }, { items: [save] }];
 
 // The Link Editor and Generate a Draft's prompt, kept above the composer's layouts so an open one
 // outlives a resize between them. On iPhone the Link Editor's sheet opens from the Format panel,
@@ -3261,7 +3305,7 @@ function useOpenPresenters({
 
 // iPhone's window-filling composer, the iPad New Message card, or an iPad reply docked beneath
 // the message it answers.
-type Presentation = 'compact' | 'card' | 'docked';
+export type Presentation = 'compact' | 'card' | 'docked';
 
 // Each presentation's header and title additions.
 const headerStyles = {
@@ -3302,7 +3346,10 @@ const sheetStyles = (sheet: boolean) =>
       }
     : { header: null, title: null, fromRow: null };
 
-const presentationOf = (regular: boolean, draft: Draft): Presentation => {
+export const presentationOf = (
+  regular: boolean,
+  draft: Draft,
+): Presentation => {
   if (!regular) {
     return 'compact';
   }
@@ -3314,7 +3361,8 @@ const presentationOf = (regular: boolean, draft: Draft): Presentation => {
 // text sizes the iPad card's From takes its own row too, so Expand and Send stay in view. The
 // Authorization Needed banner stays in view under From; at those sizes it would crowd out the
 // Draft, so it scrolls with it among the notices (`signInNotice`). A docked reply's
-// ReplyFooter places From and the banner.
+// ReplyFooter places From and the banner, except at those sizes, where its From takes the card's
+// row: beside Send it would break the address a letter or two to a line and fill the reply.
 const placeSender = ({
   sender,
   draft,
@@ -3328,7 +3376,7 @@ const placeSender = ({
   readonly large: boolean;
   readonly rowStyle: StyleProp<ViewStyle>;
 }) => {
-  if (presentation === 'docked') {
+  if (presentation === 'docked' && !large) {
     return { header: sender, row: null, signInNotice: false };
   }
   const compact = presentation === 'compact';
@@ -3450,11 +3498,14 @@ function HeaderControls({
 function ReplyFooter({
   draft,
   sender,
+  signIn,
   send,
   reason,
 }: {
   readonly draft: Draft;
   readonly sender: ReactNode;
+  // Whether the Authorization Needed banner shows here rather than among the notices.
+  readonly signIn: boolean;
   readonly send: ReactNode;
   // Why Send waits for a recipient, on one line above it as the iPad frame draws it.
   readonly reason: string | undefined;
@@ -3472,10 +3523,12 @@ function ReplyFooter({
         <View style={styles.grow} />
         {send}
       </View>
-      <SignInBanner
-        draft={draft}
-        style={styles.dockedSignIn}
-      />
+      {signIn ? (
+        <SignInBanner
+          draft={draft}
+          style={styles.dockedSignIn}
+        />
+      ) : null}
     </>
   );
 }
@@ -3754,15 +3807,33 @@ export function useRecoveryOffer(
   return { recovered: restored?.record, follow };
 }
 
-// The Mail Profile owning Draft `draft` on `connection`, and so its Send Reminder, and that
-// reminder once read: one read before the editor moved to a conflict copy or another Profile
-// belongs to that Draft.
-function useDraftReminder(draft: string, connection: Draft['connection']) {
+// fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
+// An editor's Send Reminder for the Draft `draft` sent from `connection`, which belongs to the Mail
+// Profile owning that connection: the stored one, read again after each stored change such as one
+// another device synchronized, and the reminder change that last failed. One read before the
+// editor moved to a conflict copy or another Profile belongs to that Draft. The editor guards each
+// change against its own Save Draft, Send and Discard.
+export function useDraftReminder(
+  draft: string,
+  connection: Draft['connection'],
+) {
   const sendReminders = useSendReminders();
+  const store = useDraftStore();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
   const [read, setRead] = useState<SendReminder>();
-  // Read again after each stored change, such as one another device synchronized; only the
-  // latest read applies.
+  const [failed, setFailed] = useState<'set' | 'remove'>();
+  // A pending Remove Reminder, which a reminder change waits for.
+  const removing = useRef(false);
+  // A pending reminder change, which another change waits for.
+  const setting = useRef(false);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // Only the latest read applies.
   useEffect(() => {
     let latest = 0;
     const load = async () => {
@@ -3782,11 +3853,96 @@ function useDraftReminder(draft: string, connection: Draft['connection']) {
   }, [sendReminders, profile, draft]);
   const reminder =
     read?.draft === draft && read.profile === profile ? read : undefined;
-  return { sendReminders, profile, reminder, setRead };
+  return {
+    reminder,
+    failed,
+    removing,
+    // Stores the reminder at `dueAt` once `save` saved the Draft and answered its id, while
+    // storage still holds that Draft: an unchanged one another editor removed saves nothing.
+    remind: async (
+      dueAt: number,
+      timeZone: string,
+      save: () => Promise<string | undefined>,
+    ) => {
+      if (removing.current || setting.current) {
+        return;
+      }
+      setting.current = true;
+      setFailed(undefined);
+      let set: SendReminder | undefined = undefined;
+      try {
+        const saved = await save();
+        const state = store.getSnapshot();
+        if (
+          saved !== undefined &&
+          state.kind === 'ready' &&
+          draftOf(state, saved) !== undefined
+        ) {
+          const next = { draft: saved, dueAt, timeZone };
+          if (await sendReminders.remind(profile, next)) {
+            set = { ...next, profile };
+          }
+        }
+      } catch {
+        // An unexpected storage rejection leaves the reminder as it was, to set again.
+      }
+      setting.current = false;
+      if (mounted.current) {
+        if (set === undefined) {
+          setFailed('set');
+        } else {
+          setRead(set);
+        }
+      }
+    },
+    // Removes the reminder shown.
+    remove: async () => {
+      if (reminder === undefined || removing.current || setting.current) {
+        return;
+      }
+      setFailed(undefined);
+      removing.current = true;
+      let removed = false;
+      try {
+        removed = await sendReminders.cancel(reminder.profile, reminder.draft);
+      } catch {
+        // An unexpected storage rejection keeps the reminder, to remove again.
+      }
+      removing.current = false;
+      if (mounted.current) {
+        if (removed) {
+          setRead(undefined);
+        } else {
+          setFailed('remove');
+        }
+      }
+    },
+    // A Draft that Send, Discard or an empty Close removed needs no reminder. `target` reads the
+    // Draft id `current` names for the store, which removes the one read last; a rebinding after
+    // that moves the editor to a conflict copy keeping its own reminder. `forget` runs whatever
+    // the operation resolved, as a removal stored before a later write failed still removed the
+    // Draft. One storage could not remove stays harmless, as it names a Draft that no longer
+    // exists.
+    cleanup: (current: () => string) => {
+      let id = current();
+      return {
+        target: () => {
+          id = current();
+          return id;
+        },
+        forget: () => {
+          const state = store.getSnapshot();
+          if (state.kind === 'ready' && draftOf(state, id) === undefined) {
+            void sendReminders.cancel(profile, id);
+          }
+        },
+      };
+    },
+  };
 }
 
 // The Draft's Send Reminder banner, and the reminder change that last failed.
-function DraftReminder({
+export function DraftReminder({
   reminder,
   failed,
   ...banner
@@ -3841,11 +3997,12 @@ function bodySuggestions(
     contacts,
   });
 }
+// fallow-ignore-end code-duplication
 
 // The Body Recipient Shortcut in an editor's body. Typing @ at a paragraph start or after
 // whitespace opens Recipient Suggestions under it; a space, a caret move, leaving the body or a choice closes
 // them, keeping the typed text.
-function useBodyRecipients(
+export function useBodyRecipients(
   draft: Draft,
   selection: Selection,
   {
@@ -4065,6 +4222,27 @@ function atIndent(laid: LaidText, offset: number) {
 // editor's `viewport`, scrolling inside when taller, and opens over the line when it sits too low
 // for it and more room is above. The editor calls `placeRef` as it scrolls or resizes. `children`
 // draws the menu from where it grows, the height it may take and a report of its rows' height.
+type BodyLine = ReturnType<typeof displayOf>['lines'][number];
+const written = (line: BodyLine | undefined) =>
+  line !== undefined &&
+  (line.marker !== '' || line.spans.some(({ text }) => text !== ''));
+// The iPhone frames space paragraphs 12pt apart, so there an empty line between two written lines
+// draws that gap rather than a whole line.
+const bodyLineStyle = (
+  lines: readonly BodyLine[],
+  index: number,
+  compact: boolean,
+) => {
+  const line = lines[index];
+  const style = line === undefined ? null : kindStyles[line.kind];
+  return compact &&
+    !written(line) &&
+    written(lines[index - 1]) &&
+    written(lines[index + 1])
+    ? [style, styles.paragraphGap]
+    : style;
+};
+
 function BodyMenuAnchor({
   start,
   end,
@@ -4098,6 +4276,7 @@ function BodyMenuAnchor({
   ) => ReactNode;
 }) {
   const appearance = useAppearance();
+  const compact = use(ComposerLayoutContext).size === 'compact';
   const queryLine = useRef<ViewInstance>(null);
   const [room, setRoom] =
     useState<
@@ -4171,10 +4350,12 @@ function BodyMenuAnchor({
       <Text
         // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
         key={index}
-        style={kindStyles[line.kind]}>
+        style={bodyLineStyle(display.lines, index, compact)}>
         {line.marker}
         {spanCopy(line.spans)}
         {index < each.length - 1 ? '\n' : ''}
+        {/* An empty last line measures in its own line height only with a character in it. */}
+        {index === each.length - 1 && !written(line) ? '\u200B' : ''}
       </Text>
     ));
   const last = lines.at(-1);
@@ -4257,7 +4438,6 @@ function BodyRecipientMenu({
   readonly shown: ReturnType<typeof useBodyRecipients>['shown'];
   readonly onAccept: (recipient: Recipient) => void;
 }) {
-  const { size } = use(ComposerLayoutContext);
   if (shown === undefined) {
     return null;
   }
@@ -4266,35 +4446,67 @@ function BodyRecipientMenu({
       start={shown.sections.query.start}
       end={shown.sections.query.end}
       {...anchor}>
-      {({ origin, maxHeight, onContentHeight, indent, width }) => (
-        <SuggestionMenu
-          {...shown}
+      {(place) => (
+        <BodyRecipientPanel
+          shown={shown}
           onAccept={onAccept}
-          origin={origin}
-          monograms={size === 'compact'}
-          style={[
-            layoutStyles[size].bodySuggestions,
-            // On iPad under the @, kept inside the editor near its trailing edge.
-            size === 'regular' && {
-              marginLeft:
-                padFieldInset +
-                Math.max(
-                  0,
-                  Math.min(
-                    indent,
-                    (width ?? 0) - 2 * padFieldInset - padBodyMenuWidth,
-                  ),
-                ),
-            },
-          ]}
-          scroll={{
-            query: shown.sections.query.text,
-            maxHeight,
-            onContentHeight,
-          }}
+          textInset={padInset}
+          {...place}
         />
       )}
     </BodyMenuAnchor>
+  );
+}
+
+// The body's Recipient Suggestions, growing from `origin`. On iPad they start under the @ `indent`
+// from the start of the text, which starts `textInset` into a line `width` wide, and stay inside
+// that line with the same margin at both edges.
+export function BodyRecipientPanel({
+  shown,
+  onAccept,
+  origin,
+  maxHeight,
+  onContentHeight,
+  indent,
+  textInset,
+  width,
+}: {
+  readonly shown: NonNullable<ReturnType<typeof useBodyRecipients>['shown']>;
+  readonly onAccept: (recipient: Recipient) => void;
+  readonly origin: string;
+  readonly maxHeight: number | undefined;
+  readonly onContentHeight: (height: number) => void;
+  readonly indent: number;
+  readonly textInset: number;
+  readonly width: number | undefined;
+}) {
+  const { size } = use(ComposerLayoutContext);
+  // The menu's rows line up with the text, so its edge sits this far before the text's.
+  const margin = textInset - (padInset - padFieldInset);
+  return (
+    <SuggestionMenu
+      {...shown}
+      onAccept={onAccept}
+      origin={origin}
+      monograms={size === 'compact'}
+      style={[
+        layoutStyles[size].bodySuggestions,
+        // On iPad under the @, kept inside the editor near its trailing edge.
+        size === 'regular' && {
+          marginLeft:
+            margin +
+            Math.max(
+              0,
+              Math.min(indent, (width ?? 0) - 2 * margin - padBodyMenuWidth),
+            ),
+        },
+      ]}
+      scroll={{
+        query: shown.sections.query.text,
+        maxHeight,
+        onContentHeight,
+      }}
+    />
   );
 }
 
@@ -4732,10 +4944,10 @@ const bodyMenuKeys = (
   handleEscape: slash.shown === undefined ? undefined : slash.close,
 });
 
-// A hardware keyboard's Tab and Shift-Tab indent and outdent a list's items, and outside a list
-// on iPad Tab moves into the signature, unless Tab chooses a Recipient Suggestion.
-const bodyTabs = (kind: BlockKind, choosing: boolean, signed: boolean) =>
-  !choosing && (isListKind(kind) || (ipad && signed && 'forward'));
+// A hardware keyboard's Tab and Shift-Tab indent and outdent the selected list items, and outside a
+// list on iPad Tab moves into the signature, unless Tab chooses a Recipient Suggestion.
+const bodyTabs = (listed: boolean, choosing: boolean, signed: boolean) =>
+  !choosing && (listed || (ipad && signed && 'forward'));
 
 // On iPhone the Draft fills the editor's visible area and Subject, To and Cc follow below it: the
 // body, or the space after quoted text, grows until the fields start below the fold, and up to the
@@ -5076,22 +5288,19 @@ function Editor({
   const sendingNow = useRef(false);
   // A control that also waits while Send is pending.
   const lockedUnless = (available: boolean) => sending || !available;
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const outbox = useOutbox();
-  const {
-    sendReminders,
-    profile: draftProfile,
-    reminder,
-    setRead: setReadReminder,
-  } = useDraftReminder(history.present.id, history.present.connection);
-  // Which reminder change last failed.
-  const [reminderFailed, setReminderFailed] = useState<'set' | 'remove'>();
-  // A pending Remove Reminder, which a reminder change waits for.
-  const removingReminder = useRef(false);
+  const draftReminder = useDraftReminder(
+    history.present.id,
+    history.present.connection,
+  );
+  const { reminder } = draftReminder;
   const caret = useRef<number | undefined>(undefined);
   const typingField = useRef<string | undefined>(undefined);
   const subjectSelection = useRef<Selection>({ start: 0, end: 0 });
   const subjectCaret = useRef<number | undefined>(undefined);
   const draft = history.present;
+  // fallow-ignore-end code-duplication
   const signed = useSignatureShown(draft, offered);
   const [closeRecord, journalNow, settleJournal] = useRecoveryJournal(
     draft,
@@ -5321,6 +5530,7 @@ function Editor({
     if (sendingNow.current) {
       return;
     }
+    const before = displayOf(textOf(authored.current.body)).text.length;
     // fallow-ignore-next-line code-duplication -- Undo and Redo bring back the signature banner as on the Mac: the apps share no UI package.
     commitHistory((current) => keepIdentity(step(current)));
     placeTyping(undefined);
@@ -5328,7 +5538,17 @@ function Editor({
     if (offers.current.has(historyNow.current.present)) {
       setOffered(offers.current.get(historyNow.current.present));
     }
+    // The field keeps a caret as far from the end when Undo or Redo replaces its text, and reports
+    // no move, so Tab follows it here.
+    const at = selectionNow.current;
+    if (at.start === at.end) {
+      const after = displayOf(textOf(authored.current.body)).text.length;
+      const kept = Math.max(0, after - before + at.start);
+      selectionNow.current = { start: kept, end: kept };
+      setSelection(selectionNow.current);
+    }
   };
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   // Choosing a person for the @ replaces it with the greeting, or in written text the name, and
   // adds a person not yet on the Draft to To, as one edit.
   const chooseRecipient = (recipient: Recipient) => {
@@ -5344,7 +5564,7 @@ function Editor({
     const greeting = recipientMenu.greeting(recipient);
     const name = recipientMenu.name(recipient);
     const present = recipientRole(latest, recipient.address) !== undefined;
-    const inserted = onlyQueryIn(textOf(latest.body), query) ? greeting : name;
+    const inserted = onlyQueryIn(latest.body, query) ? greeting : name;
     const result = addBodyRecipient(latest, {
       query,
       recipient,
@@ -5361,6 +5581,7 @@ function Editor({
       recipientMenu.added(recipient, present, inserted),
     );
   };
+  // fallow-ignore-end code-duplication
   // Captures authored text for an explicitly requested translation, text tool, reply suggestion or
   // generated draft.
   const capture = (text: (draft: Draft) => CapturedDraftText) => {
@@ -5633,6 +5854,8 @@ function Editor({
     change({ ...latest, body: withText(latest.body, result.document) });
     selectionNow.current = result.selection ?? at;
     setPlaced(result.selection);
+    // Tab follows the selection the indent placed, which the text view does not report.
+    setSelection(selectionNow.current);
   };
   const editLink = (link: Link, text: string, href?: string) => {
     if (sendingNow.current) {
@@ -5718,32 +5941,15 @@ function Editor({
     return true;
   };
   const saveDraft = () => finish(storeAndSave);
-  // A Draft that Send, Discard or an empty Close removed needs no reminder. `target` reads the
-  // Draft id for the store, which removes the one read last; a rebinding after that moves the
-  // editor to a conflict copy keeping its own reminder. `forget` runs whatever the operation
-  // resolved, as a removal stored before a later write failed still removed the Draft. One storage
-  // could not remove stays harmless, as it names a Draft that no longer exists.
-  const reminderCleanup = () => {
-    let { id } = authored.current;
-    return {
-      target: () => {
-        ({ id } = authored.current);
-        return id;
-      },
-      forget: () => {
-        const drafts = store.getSnapshot();
-        if (drafts.kind === 'ready' && draftOf(drafts, id) === undefined) {
-          void sendReminders.cancel(draftProfile, id);
-        }
-      },
-    };
-  };
+  // Follows the Draft a Send, Discard or an empty Close removes, to remove its reminder too.
+  const reminderCleanup = () =>
+    draftReminder.cleanup(() => authored.current.id);
   // Saves the Draft as Save Draft does, keeping it open, then stores its reminder at `dueAt`.
   const remind = async (dueAt: number, timeZone: string) => {
     if (
       discarded.current ||
       lifetime.current.finishing > 0 ||
-      removingReminder.current
+      draftReminder.removing.current
     ) {
       return;
     }
@@ -5751,54 +5957,21 @@ function Editor({
       setClosing('recipients');
       return;
     }
-    setReminderFailed(undefined);
     lifetime.current.finishing += 1;
-    let set: SendReminder | undefined = undefined;
-    try {
-      if (await storeAndSave()) {
-        journalNow();
-        const next = { draft: authored.current.id, dueAt, timeZone };
-        if (await sendReminders.remind(draftProfile, next)) {
-          set = { ...next, profile: draftProfile };
-        }
+    await draftReminder.remind(dueAt, timeZone, async () => {
+      if (!(await storeAndSave())) {
+        return undefined;
       }
-    } catch {
-      // An unexpected storage rejection leaves the reminder as it was, to set again.
-    }
+      journalNow();
+      return authored.current.id;
+    });
     finishOperation();
-    if (lifetime.current.mounted) {
-      if (set === undefined) {
-        setReminderFailed('set');
-      } else {
-        setReadReminder(set);
-      }
-    }
   };
   // Waits for no pending Save Draft, Send or reminder change, so the reminder stored is the one
   // shown.
   const removeReminder = async () => {
-    if (
-      reminder === undefined ||
-      lifetime.current.finishing > 0 ||
-      removingReminder.current
-    ) {
-      return;
-    }
-    setReminderFailed(undefined);
-    removingReminder.current = true;
-    let removed = false;
-    try {
-      removed = await sendReminders.cancel(reminder.profile, reminder.draft);
-    } catch {
-      // An unexpected storage rejection keeps the reminder, to remove again.
-    }
-    removingReminder.current = false;
-    if (lifetime.current.mounted) {
-      if (removed) {
-        setReadReminder(undefined);
-      } else {
-        setReminderFailed('remove');
-      }
+    if (lifetime.current.finishing === 0) {
+      await draftReminder.remove();
     }
   };
   const discard = () =>
@@ -5959,6 +6132,7 @@ function Editor({
   const active = typing ?? marksAt(textOf(draft.body), selection);
   const kind = blockKindAt(textOf(draft.body), selection.start);
   const indents = listIndentAt(textOf(draft.body), selection);
+  const listed = holdsListItems(textOf(draft.body), selection);
   const copiesShown = copiesShownOf(draft);
   // An edit in Cc or Bcc keeps both shown for the Draft, even once they are empty.
   const changeCopies = (next: Draft, word: boolean, field: string) => {
@@ -6122,21 +6296,11 @@ function Editor({
       void choose(from, inline);
     },
   }));
-  const templateSections = [
-    {
-      items: [
-        {
-          key: 'heading',
-          title: t('drafts.templates.insert'),
-          symbol: '',
-          disabled: true,
-          run: () => undefined,
-        },
-        ...templates.templates,
-      ],
-    },
-    { items: [templates.save] },
-  ];
+  const templateSections = padTemplateSections(
+    templates.heading,
+    templates.templates,
+    templates.save,
+  );
   const formatBar = (
     <FormatBar
       active={active}
@@ -6277,7 +6441,10 @@ function Editor({
                   title: t('drafts.assets.insertTemplate'),
                   symbol: 'doc.on.doc',
                   sections: [
-                    { items: templates.templates },
+                    {
+                      title: templates.unavailable,
+                      items: templates.templates,
+                    },
                     { items: [templates.save] },
                   ],
                 },
@@ -6409,7 +6576,7 @@ function Editor({
             />
             <DraftReminder
               reminder={reminder}
-              failed={reminderFailed}
+              failed={draftReminder.failed}
               popover={regular}
               disabled={lockedUnless(closing !== 'saving')}
               onRemind={(dueAt, timeZone) => {
@@ -6467,7 +6634,7 @@ function Editor({
                 }
               }}
               tabs={bodyTabs(
-                kind,
+                listed,
                 menuKeys.choosing,
                 draft.signature !== undefined,
               )}
@@ -6480,7 +6647,7 @@ function Editor({
                 travel(again ? redo : undo);
               }}
               onTab={(shift) => {
-                if (isListKind(kind)) {
+                if (listed) {
                   indent(shift ? 'outdent' : 'indent');
                 } else {
                   signatureInput.current?.focus();
@@ -6546,7 +6713,7 @@ function Editor({
                     // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
                     key={index}
                     style={[
-                      kindStyles[line.kind],
+                      bodyLineStyle(display.lines, index, !regular),
                       line.kind === 'quote'
                         ? { color: colors.textSecondary }
                         : null,
@@ -6752,7 +6919,8 @@ function Editor({
         {docked ? (
           <ReplyFooter
             draft={draft}
-            sender={sender}
+            sender={senderPlace.header}
+            signIn={!senderPlace.signInNotice}
             send={sendControl(true)}
             reason={blocked.line}
           />

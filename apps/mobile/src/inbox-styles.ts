@@ -11,6 +11,8 @@ import { textStyles } from './theme.ts';
 export const ipad = Platform.OS === 'ios' && Platform.isPad;
 export const emptySymbolSize = ipad ? 36 * ipadListScale : 45;
 const scale = ipad ? ipadListScale : 1;
+// iPad's gutter for a selecting row's circle.
+export const selectionGutter = 24 * scale;
 const body = ipad ? typography.ipadList.body : textStyles.subheadline;
 const subheadline = ipad
   ? typography.ipadList.subheadline
@@ -22,6 +24,8 @@ const listTop = ipad ? 0 : 12 + spacing.s;
 
 // The bar's title keeps clear of its 44pt Back, and of the same width at the trailing edge.
 export const barInset = spacing.l + 44 + spacing.m;
+// The same with More (…) beside Back, as the Inbox's bar shows it.
+export const barMenuInset = barInset + 44 + spacing.m;
 
 // iPad keeps the scaled Mac list recipe in both orientations; iPhone uses its touch layout.
 export const styles = StyleSheet.create({
@@ -37,6 +41,7 @@ export const styles = StyleSheet.create({
   },
   headingText: { flex: 1, alignItems: ipad ? 'flex-start' : 'center' },
   barTitle: { position: 'absolute', alignItems: 'center' },
+  barCount: { paddingBottom: spacing.s },
   // iPad's command input takes its own row above the heading, across the list column as the
   // frames place it, so the heading's top padding is the gap beneath it.
   commandRow: {
@@ -47,6 +52,10 @@ export const styles = StyleSheet.create({
     marginTop: spacing.l * scale,
   },
   commands: { flex: 1 },
+  // iPad's Select, Done and Select All centre on their row.
+  select: { alignSelf: 'center' },
+  // The Bulk Selection frames set Done 3pt from the command input.
+  selectDone: { marginLeft: 3 - spacing.s },
   title: {
     ...(ipad ? typography.ipadList.title3Emphasized : textStyles.headline),
   },
@@ -80,6 +89,8 @@ export const styles = StyleSheet.create({
     flexGrow: 1,
   },
   listFooter: { flexGrow: 1 },
+  // The capsule's own room stretches across the notices, as it did without this wrapper.
+  listNotice: { alignSelf: 'stretch' },
   // The hint and notices lead the list's content at the full width and place they had above it.
   listLead: {
     marginHorizontal: -listSide,
@@ -99,6 +110,27 @@ export const styles = StyleSheet.create({
     borderRadius: radius.row * scale,
     borderCurve: 'continuous',
   },
+  // While selecting on iPhone, the selection circle leads the row, before the unread dot and text,
+  // as the Select Messages frames draw them.
+  // A selected row's quiet fill takes their 14pt corners.
+  // On iPad the circle leads a 24pt gutter before the row, which keeps its insets and
+  // corners, as the Bulk Selection frames draw it (#3547).
+  rowSelecting: ipad
+    ? { marginLeft: selectionGutter }
+    : { paddingLeft: 50, borderRadius: 14 },
+  // A selected iPhone row's 1pt edge takes a point of its bottom inset.
+  rowChecked: ipad ? {} : { borderBottomWidth: 1, paddingBottom: 11 },
+  selectionCircle: ipad
+    ? {
+        position: 'absolute',
+        left: -selectionGutter,
+        width: 18 * scale,
+        top: 0,
+        bottom: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }
+    : { position: 'absolute', left: 16, top: 14 },
   // The iPhone row's lifted preview: the card's 16pt insets on both sides.
   rowPreview: { paddingLeft: spacing.l, paddingRight: spacing.l },
   separator: {
@@ -108,6 +140,8 @@ export const styles = StyleSheet.create({
     bottom: ipad ? 2 : 2 - spacing.s,
     height: StyleSheet.hairlineWidth,
   },
+  // iPad's seam between two selected rows, across the row's full width.
+  seam: { position: 'absolute', left: 0, right: 0, bottom: 0, height: scale },
   rowHeading: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -129,6 +163,7 @@ export const styles = StyleSheet.create({
     height: ipad ? 8 * scale : 9,
     borderRadius: ipad ? 4 * scale : 4.5,
   },
+  unreadSelecting: ipad ? {} : { left: 38 },
   preview: { ...body },
   divider: {
     flexDirection: 'row',
@@ -138,6 +173,7 @@ export const styles = StyleSheet.create({
     paddingBottom: ipad ? spacing.s * scale : 10 + spacing.s,
     paddingHorizontal: ipad ? 10 * scale : spacing.xs,
   },
+  dividerSelecting: ipad ? { marginLeft: selectionGutter } : {},
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
   dividerLabel: {
     ...(ipad ? typography.ipadList.subheadline : textStyles.footnote),

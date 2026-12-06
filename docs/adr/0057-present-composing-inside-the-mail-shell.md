@@ -21,6 +21,10 @@ still takes the composer over the whole window, and the Mac's bottom overlay at
 70 percent is unchanged. [The Draft guide](../drafts.md#composing) already
 describes this placement, which the iPad app has.
 
+Following that decision, #3540 moved the card to 30 points below the status bar
+and 36 points above the bottom edge or docked keyboard, where the approved #2071
+frames draw it.
+
 ## Compact sheet amendment, 2026-11-13
 
 The owner decided on 13 November 2026 that the approved frames win over this

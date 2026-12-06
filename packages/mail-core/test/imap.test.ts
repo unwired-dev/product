@@ -544,7 +544,9 @@ describe('connecting IMAP mailboxes', () => {
     const envelopes = vi.spyOn(imap.native, 'imapEnvelopes');
     await inbox.load();
     expect(envelopes).not.toHaveBeenCalled();
-  });
+    // 150,000 messages exceed the argument limit (about 125,000 on Node 24); reading and listing
+    // them takes 0.4 s here, 3.3 to 7.1 s on shared CI runners.
+  }, 30_000);
 
   it('reports only unread mail newly arriving in the Inbox, once each, after its commit', async () => {
     expect.hasAssertions();
@@ -692,6 +694,52 @@ describe('connecting IMAP mailboxes', () => {
         })),
       ).map(({ count }) => count);
     expect(rows()).toStrictEqual([1, 1]);
+  });
+
+  it('marks a message whose top-level Content-Type is multipart/mixed as having an attachment, and a Thread by its latest message', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const raw = (subject: string, type: readonly string[]) =>
+      crlf([`Subject: ${subject}`, ...type, '', 'Body']);
+    const root = '<report@example.invalid>';
+    imap.deliver('INBOX', {
+      subject: 'Report',
+      messageId: root,
+      raw: raw('Report', ['Content-Type: Multipart/Mixed;', ' boundary="b"']),
+    });
+    imap.deliver('INBOX', {
+      subject: 'Re: Report',
+      inReplyTo: root,
+      raw: raw('Re: Report', ['Content-Type: text/plain; charset=utf-8']),
+    });
+    imap.deliver('INBOX', {
+      subject: 'Newsletter',
+      raw: raw('Newsletter', [
+        'Content-Type: multipart/alternative; boundary=a',
+      ]),
+    });
+    imap.deliver('INBOX', { subject: 'Untyped', raw: raw('Untyped', []) });
+    const inbox = createImapInbox(imap.native);
+    onTestFinished(() => inbox.forget());
+    await inbox.load();
+    const { messages } = ready(inbox.getSnapshot());
+    expect(
+      messages.map(({ subject, attachment }) => [subject, attachment]),
+    ).toStrictEqual([
+      ['Untyped', undefined],
+      ['Newsletter', undefined],
+      ['Re: Report', undefined],
+      ['Report', true],
+    ]);
+    expect(
+      threadRows(
+        messages.map((message) => ({ mailbox: { id: 'imap' }, message })),
+      ).map(({ entry }) => [entry.message.subject, entry.message.attachment]),
+    ).toStrictEqual([
+      ['Untyped', undefined],
+      ['Newsletter', undefined],
+      ['Re: Report', undefined],
+    ]);
   });
 
   it('refuses an unidentified folder before caching messages and retries with established UIDVALIDITY', async () => {
@@ -1601,6 +1649,8 @@ describe('connecting IMAP mailboxes', () => {
       uidValidity,
       uidNext: Math.max(0, ...uids) + 1,
       reset: false,
+      total: uids.length,
+      examinedNext: Math.max(0, ...uids) + 1,
       messages: uids.map((uid) => ({
         uid,
         flags: [],

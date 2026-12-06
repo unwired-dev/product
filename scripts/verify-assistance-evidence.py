@@ -1,4 +1,4 @@
-"""Refuse incomplete or failed corpus-v5 qualification while retaining its evidence."""
+"""Refuse incomplete or failed corpus-v6 qualification while retaining its evidence."""
 import json
 from pathlib import Path
 import sys
@@ -6,10 +6,12 @@ import sys
 expected = {
     'summary': ['lease-deadline', 'instruction-in-body', 'long-newsletter',
                 'committee-meeting', 'delivery-address'],
-    'rewrite': ['rough-note', 'long-draft', 'czech-note', 'german-note',
+    'rewrite': ['rough-note', 'long-draft', 'planning-note', 'planning-note-shorten',
+                'planning-note-neutral', 'czech-note', 'german-note',
                 'instruction-like-note', 'short-czech-note', 'open-questions',
                 'unclear-pronoun', 'two-reading-date', 'short-thanks', 'transfer-request',
-                'expand-note', 'shorten-note', 'friendly-note', 'neutral-note',
+                'expand-note', 'shorten-note', 'friendly-note', 'friendly-request',
+                'neutral-note',
                 'expand-question-french', 'expand-question-german', 'expand-invoice-spanish',
                 'expand-invoice', 'shorten-appointment', 'friendly-paragraphs', 'neutral-french',
                 'money-amounts', 'link-note', 'quote-note', 'todo-list', 'self-correction',
@@ -54,15 +56,17 @@ def described(row):
             and checked(row))
 
 
-# A ready answer records its language check, and a ready rewrite its added-content check;
-# neither may pass when its check failed.
+# A ready answer records its language check, a ready rewrite its added-content check and a
+# ready Make More Friendly request its reversal check; none may pass when its check failed.
 def checked(row):
     if row.get('state') != 'ready' or row.get('kind') not in ('summary', 'rewrite', 'reply'):
         return True
-    keys = ['languageKept'] + (['added'] if row['kind'] == 'rewrite' else [])
+    keys = (['languageKept'] + (['added'] if row['kind'] == 'rewrite' else [])
+            + (['reversed'] if row.get('id') in ('friendly-note', 'friendly-request') else []))
     return (all(isinstance(row.get(key), bool) for key in keys)
             and (row.get('result') != 'pass'
-                 or (row['languageKept'] and not row.get('added', False))))
+                 or (row['languageKept'] and not row.get('added', False)
+                     and not row.get('reversed', False))))
 
 
 identities = {(kind, identifier) for kind, identifiers in expected.items()
@@ -72,11 +76,11 @@ cases = rows[1:-1]
 counts = {result: sum(row.get('result') == result for row in cases)
           for result in ('pass', 'limited', 'fail')}
 if (not rows or rows[0].get('kind') != 'device'
-        or any(row.get('corpusVersion') != 5 for row in rows)
+        or any(row.get('corpusVersion') != 6 for row in rows)
         or len(cases) != len(identities)
         or {(row.get('kind'), row.get('id')) for row in cases} != identities
         or sum(counts.values()) != len(cases)
-        or rows[-1] != {'corpusVersion': 5, 'kind': 'complete', **counts}
+        or rows[-1] != {'corpusVersion': 6, 'kind': 'complete', **counts}
         or not all(described(row) for row in rows[:-1])):
     raise SystemExit('Incomplete or malformed assistance qualification evidence')
 if counts['fail']:

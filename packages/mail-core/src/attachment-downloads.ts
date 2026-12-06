@@ -62,10 +62,13 @@ export interface NativeAttachments {
   // `{ cancelled: true }`, or, on the Mac, once writing to the chosen folder failed, with
   // `{ failed: folder }`. On the Mac a copy saved in Downloads also carries `downloads: true`, and
   // saving straight to Downloads resolves `{ exists: folder }` when it refuses a name already there.
+  // A `request` repeated after a renewed generation refused it presents from its first window.
+  // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
   readonly presentAttachment: (
     mailbox: Readonly<{ address: string; generation: string }>,
     file: string,
     action: AttachmentAction,
+    request: string,
   ) => Promise<unknown>;
 }
 
@@ -126,6 +129,11 @@ export const sameAttachment = (left: Descriptor, right: Descriptor) =>
 // Folder-derived message IDs can contain any delimiter, so prefix them with their length.
 const attachmentKey = (id: string, locator: string) =>
   `${id.length}:${id}${locator}`;
+
+// How often a presentation rejected for a renewed generation looks for the Inbox to open it.
+const renewalPoll = 250;
+// Names each presentation for native code, which keeps a refused one's window by name.
+let presentations = 0;
 
 // Hears a download's bytes received so far of its listed size.
 export type DownloadProgress = (received: number, size: number) => void;
@@ -196,6 +204,12 @@ export function createAttachmentDownloads<S extends Scope, E>(
   const waiting = new Map<string, Readonly<{ scope: S; file: string }>>();
   // Previews and share sheets the system has not shown yet, by saved file.
   const presenting = new Map<string, Promise<void>>();
+  // Saved files with a presentation waiting for a renewed generation, which native code repeats
+  // from the window it was asked in; another request for one meanwhile is not presented.
+  const renewing = new Set<string>();
+  // Whether the Inbox's latest attempt to open its cache failed for a reason other than a pending
+  // restore; a presentation waiting for a renewed generation gives up meanwhile.
+  let unopened = false;
   const discardSaved = (
     saved: Readonly<{ scope: S; file: string }> | undefined,
   ) => {
@@ -382,41 +396,96 @@ export function createAttachmentDownloads<S extends Scope, E>(
   };
 
   // Hands a Downloaded Attachment to the system, succeeding with the native reply, or undefined
-  // when it was not presented. A file the device no longer has, or one saved before the mailbox
-  // changed, is downloaded again.
+  // when it was not presented. A file the device no longer has, or one saved for another mailbox,
+  // is downloaded again. One saved before a foreground restore renewed the same mailbox's
+  // generation is presented through the current generation, which native code checks. Native
+  // code renews the generation before the Inbox opens it again, so a request rejected for that
+  // waits for the Inbox to open the renewed generation and is presented once more, from the
+  // window it was asked in.
   const present = (id: string, locator: string, action: AttachmentAction) => {
     const saved = downloads.get(attachmentKey(id, locator));
     const opened = scope();
     const file = saved?.saved;
-    if (file === undefined || opened === undefined || !readable(id)) {
+    if (
+      file === undefined ||
+      opened === undefined ||
+      !readable(id) ||
+      renewing.has(file.file)
+    ) {
       return Effect.void;
     }
+    const reading = owner();
+    presentations += 1;
+    const request = String(presentations);
+    const kept = () => downloads.get(attachmentKey(id, locator)) === saved;
     const stale = () =>
       Effect.sync(() => {
-        if (downloads.get(attachmentKey(id, locator)) === saved) {
+        if (kept()) {
           setDownload(id, locator, undefined);
           discardSaved(file);
         }
       });
-    if (!savedIn(file, opened)) {
-      return stale().pipe(Effect.as(undefined));
-    }
-    return Effect.tryPromise({
-      try: () => native.presentAttachment(opened, file.file, action),
-      catch: (cause) => rejected(cause, 'failed'),
-    }).pipe(
-      // Only a file the device no longer has, or one from another mailbox generation, is
-      // downloaded again; a presenter that could not show the file keeps it.
-      Effect.catchTag('SyncFailure', ({ kind, cause, diagnostic }) =>
-        Effect.logError('Attachment could not be presented:', diagnostic).pipe(
-          Effect.andThen(
-            kind === 'invalidated' ||
-              rejectionCode(cause) === 'attachment-missing'
-              ? stale()
-              : Effect.void,
-          ),
-          Effect.as(undefined),
-        ),
+    // The open mailbox once its generation is no longer `previous`, or undefined once this Inbox
+    // closes or cannot open its cache, or its message no longer keeps the file.
+    const renewed = Effect.fnUntraced(function* (previous: S) {
+      for (;;) {
+        yield* Effect.sleep(renewalPoll);
+        const next = scope();
+        if (owner() !== reading || next === undefined || !kept()) {
+          return undefined;
+        }
+        if (next.generation !== previous.generation) {
+          return next;
+        }
+        if (unopened) {
+          return undefined;
+        }
+      }
+    });
+    // Whether this request waits for a renewed generation, which holds off other requests for the
+    // file until it settles.
+    let claimed = false;
+    const attempt = (through: S): Effect.Effect<unknown> =>
+      file.scope.address === through.address
+        ? Effect.tryPromise({
+            try: () =>
+              native.presentAttachment(through, file.file, action, request),
+            catch: (cause) => rejected(cause, 'failed'),
+          }).pipe(
+            // Only a file the device no longer has is downloaded again; a presenter that could
+            // not show the file keeps it.
+            Effect.catchTag('SyncFailure', ({ kind, cause, diagnostic }) =>
+              kind === 'invalidated' && (claimed || !renewing.has(file.file))
+                ? Effect.sync(() => {
+                    claimed = true;
+                    renewing.add(file.file);
+                  }).pipe(
+                    Effect.andThen(renewed(through)),
+                    Effect.flatMap((next) =>
+                      next === undefined ? Effect.undefined : attempt(next),
+                    ),
+                  )
+                : Effect.logError(
+                    'Attachment could not be presented:',
+                    diagnostic,
+                  ).pipe(
+                    Effect.andThen(
+                      rejectionCode(cause) === 'attachment-missing'
+                        ? stale()
+                        : Effect.void,
+                    ),
+                    Effect.as(undefined),
+                  ),
+            ),
+          )
+        : stale().pipe(Effect.as(undefined));
+    return attempt(opened).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (claimed) {
+            renewing.delete(file.file);
+          }
+        }),
       ),
     );
   };
@@ -574,6 +643,11 @@ export function createAttachmentDownloads<S extends Scope, E>(
           discardSaved(discarded);
         },
       };
+    },
+    // The Inbox opened its cache, or could not: while it cannot, a presentation waiting for a
+    // renewed generation fails and keeps its file for another try.
+    cacheOpened: (unreadable: boolean) => {
+      unopened = unreadable;
     },
     // Drops the downloads of one message, or of every message, deleting their saved files. With
     // a reason, their rows say why they cannot be downloaded again.

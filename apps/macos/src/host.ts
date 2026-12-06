@@ -66,6 +66,7 @@ export const {
   followBadge,
   followReminderNotifications,
   followNotificationActions,
+  followOutboxNotifications,
   notifications,
 } = createHost(native, {
   reportingNative,

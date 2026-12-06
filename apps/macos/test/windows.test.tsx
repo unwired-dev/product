@@ -1,6 +1,13 @@
 import { ok } from 'node:assert/strict';
 
-import type { MailboxConnection } from '@private-email/mail-core/registration';
+import type {
+  Outbox,
+  OutboxSnapshotEntry,
+} from '@private-email/mail-core/outbox';
+import type {
+  MailboxConnection,
+  Registration,
+} from '@private-email/mail-core/registration';
 import type { ComponentProps, ReactNode } from 'react';
 import type { AppStateStatus, TurboModule } from 'react-native';
 
@@ -8,6 +15,7 @@ import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
 import {
   createDrafts,
   draftOf,
+  draftsOf,
   ownerOf,
 } from '@private-email/mail-core/drafts';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -25,6 +33,7 @@ import {
   profilesOf,
 } from '@private-email/mail-core/registration';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { emptyDocument } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
   createSyntheticGmail,
@@ -47,6 +56,8 @@ import {
   within,
   waitFor,
 } from '@testing-library/react-native';
+import * as Predicate from 'effect/Predicate';
+import * as Struct from 'effect/Struct';
 import {
   AccessibilityInfo,
   Alert,
@@ -56,6 +67,7 @@ import {
   ScrollView,
   Settings,
   StyleSheet,
+  TextInput,
   TurboModuleRegistry,
   View,
 } from 'react-native';
@@ -64,6 +76,7 @@ import type { mailboxes } from '../src/private-storage.ts';
 import type { usePalette } from '../src/theme.ts';
 
 import { BlockedSendersContext } from '../src/blocked-senders.tsx';
+import { MailboxesContext } from '../src/mailbox-list.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { InboxPreferencesContext } from '../src/preview-lines.tsx';
@@ -160,6 +173,39 @@ const bothMailboxes = (lists: readonly MailboxList[]) => {
   };
 };
 
+// A mailbox list whose mailboxes `move` to another Mail Profile, as the Settings window does.
+const movableMailboxes = (list: MailboxList) => {
+  const listeners = new Set<() => void>();
+  let profile = defaultProfile;
+  let source: ReturnType<MailboxList['getSnapshot']> | undefined = undefined;
+  let shown: ReturnType<MailboxList['getSnapshot']> = [];
+  return {
+    getSnapshot: () => {
+      const next = list.getSnapshot();
+      if (next !== source || shown[0]?.profile !== profile) {
+        source = next;
+        shown = next.map((mailbox) => ({ ...mailbox, profile }));
+      }
+      return shown;
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      const stop = list.subscribe(listener);
+      return () => {
+        listeners.delete(listener);
+        stop();
+      };
+    },
+    load: list.load,
+    move: (to: string) => {
+      profile = to;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+};
+
 // Substitute only the native menu boundary; other native lookups keep their host behavior.
 const commandModule = (menu: TurboModule) => {
   const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
@@ -168,6 +214,45 @@ const commandModule = (menu: TurboModule) => {
     .mockImplementation((name) =>
       name === 'UnwiredCommands' ? menu : get(name),
     );
+};
+
+// The native menu boundary of a window AppKit opened for `link`, which it hands over once; the
+// result reads the link AppKit still holds.
+const mailLinkModule = (link: string) => {
+  let kept: string | null = link;
+  const host: TurboModule &
+    Readonly<{
+      addListener: () => void;
+      removeListeners: () => void;
+      setWindowProfile: () => void;
+      guardClose: () => void;
+      setComposerIndents: () => void;
+      forgetComposerTyping: () => void;
+      showComposerSelection: () => void;
+      takeMailLink: () => Promise<string | null>;
+    }> = {
+    addListener: () => undefined,
+    removeListeners: () => undefined,
+    setWindowProfile: () => undefined,
+    // The New Message composer reports its close guard, indents and typing marks.
+    guardClose: () => undefined,
+    setComposerIndents: () => undefined,
+    forgetComposerTyping: () => undefined,
+    showComposerSelection: () => undefined,
+    takeMailLink: async () => {
+      const taken = kept;
+      kept = null;
+      return taken;
+    },
+  };
+  commandModule(host);
+  return () => kept;
+};
+
+// The Product Account signed in to `store`, if any.
+const signedInAccount = (store: Registration) => {
+  const { snapshot } = store.getSnapshot();
+  return snapshot.kind === 'signed-out' ? undefined : snapshot.productAccountId;
 };
 
 // Opens a window's Profile Switcher and chooses a Profile Menu item, as a click would.
@@ -209,6 +294,9 @@ function fills(row: Parameters<typeof fireEvent.press>[0]) {
 
 const maya = 'Unread. Maya Chen. A little more room to think';
 const oliver = 'Unread. Oliver Park. Saturday, by the river?';
+// These multipart Gmail fixtures attach notes.txt, so their rows say so.
+const gmailMaya = `${maya}. Attachment`;
+const gmailOliver = `${oliver}. Attachment`;
 
 function Windows({
   first,
@@ -1709,6 +1797,63 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect(app.getByRole('button', { name: 'Hide Sidebar' })).toBeVisible();
   });
 
+  it('shows All Inboxes and focuses the search field from the menu bar, in its own window only', async () => {
+    expect.hasAssertions();
+    const app = await render(
+      <Windows
+        first
+        second
+      />,
+    );
+    const first = within(await app.findByTestId('inbox-window-first'));
+    const second = within(await app.findByTestId('inbox-window-second'));
+    const choose = async (event: 'allInboxes' | 'search', window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit(event, { window: `inbox-window-${window}` });
+        await Promise.resolve();
+      });
+    };
+    const allInboxes = (window: typeof first) =>
+      window.getByRole('button', { name: 'All Inboxes' });
+    await fireEvent.press(
+      await first.findByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    await fireEvent.press(
+      await second.findByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    expect(allInboxes(first)).not.toBeSelected();
+    // View › All Inboxes, Command-1, selects it in the window it was chosen in, as its row does.
+    await choose('allInboxes', 'first');
+    expect(allInboxes(first)).toBeSelected();
+    expect(allInboxes(second)).not.toBeSelected();
+    // Edit › Search, Command-F, focuses that window's search field, told apart by its query.
+    await fireEvent.changeText(
+      first.getByLabelText('Search senders and subjects'),
+      'first',
+    );
+    await fireEvent.changeText(
+      second.getByLabelText('Search senders and subjects'),
+      'second',
+    );
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    // The queries of the search fields given focus.
+    const focused = () =>
+      focus.mock.contexts
+        .filter(
+          (input: TextInput) =>
+            input.props.accessibilityLabel === 'Search senders and subjects',
+        )
+        .map((input: TextInput) => input.props.value);
+    try {
+      await choose('search', 'other');
+      expect(focused()).toStrictEqual([]);
+      await choose('search', 'second');
+      expect(focused()).toStrictEqual(['second']);
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
   it('shows saved search matches with the default row preview and result count', async () => {
     expect.hasAssertions();
     const app = await render(
@@ -2356,7 +2501,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(first.getByRole('header', { name: 'Archive' })).toBeVisible();
       // The row names its connection even when the Profile has only one.
       const receipt = await first.findByRole('button', {
-        name: /Kept receipt\. In alex@example\.invalid/u,
+        name: /Kept receipt\. Attachment\. In alex@example\.invalid/u,
       });
       expect(
         within(receipt).getByText('In alex@example.invalid'),
@@ -2505,6 +2650,564 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  /* oxlint-disable vitest/max-expects -- One journey proves selecting, the pane, the change and its one Undo. */
+  it('selects messages by click, Shift-click and Select All, and archives them with one toast and one Undo (#3527)', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        setInboxSelecting: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      setInboxSelecting: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({
+      subject: 'Invoice 42',
+      from: 'Ana Ruiz <ana@example.invalid>',
+    });
+    gmail.deliver({ subject: 'Trip plans' });
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      const lunch = /Lunch on Friday/u;
+      await fireEvent.press(await app.findByRole('button', { name: lunch }));
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      // Selecting replaces the reader, and a click selects a row in place of opening it.
+      expect(app.queryByRole('header', { name: 'Lunch on Friday' })).toBeNull();
+      expect(app.getByText('0 of 3 selected ·')).toBeVisible();
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      // Newer mail listed above the clicked row leaves Shift-click extending from that row.
+      gmail.deliver({ subject: 'Weekend hike' });
+      await act(() => list.load());
+      await app.findByRole('button', { name: /Weekend hike/u });
+      await fireEvent.press(app.getByRole('button', { name: /Invoice 42/u }), {
+        nativeEvent: { shiftKey: true },
+      });
+      expect(app.getByText('2 of 4 selected ·')).toBeVisible();
+      expect(
+        app.getByRole('header', { name: '2 Messages Selected' }),
+      ).toBeVisible();
+      expect(app.getByText('Maya Chen, Ana Ruiz')).toBeVisible();
+      expect(app.getByRole('button', { name: 'Mark as Read' })).toBeVisible();
+      // Edit › Select All selects every listed message.
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '4 Messages Selected' }),
+      ).toBeVisible();
+      expect(app.queryByRole('button', { name: 'Select All' })).toBeNull();
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      await fireEvent.press(app.getByRole('button', { name: 'Archive' }));
+      await expect(
+        app.findByText('Archived 3 Messages'),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+      expect(app.getByRole('button', { name: /Trip plans/u })).toBeVisible();
+      await waitFor(() => {
+        expect(app.queryByRole('button', { name: lunch })).toBeNull();
+      });
+      // Opening Lunch on Friday read it; the selection archived all three in one batch.
+      expect(gmail.modifies.slice(1).map(({ remove }) => remove)).toStrictEqual(
+        [['INBOX'], ['INBOX'], ['INBOX']],
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Undo' }));
+      await expect(
+        app.findByRole('button', { name: lunch }),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: /Invoice 42/u })).toBeVisible();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  it('extends the selection with Shift-Down and Shift-Up and ends it with Escape (#3576)', async () => {
+    expect.hasAssertions();
+    const setInboxSelecting = jest.fn<undefined, [string, boolean]>();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        setInboxSelecting: typeof setInboxSelecting;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      setInboxSelecting,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Invoice 42' });
+    gmail.deliver({ subject: 'Trip plans' });
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    const menu = async (
+      event: 'extendSelection' | 'clearSelection',
+      direction?: 'next' | 'previous',
+    ) => {
+      await act(async () => {
+        DeviceEventEmitter.emit(event, {
+          window: 'inbox-window-first',
+          direction,
+        });
+        await Promise.resolve();
+      });
+    };
+    try {
+      // The list reads Trip plans, Invoice 42, Lunch on Friday.
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Invoice 42/u }),
+      );
+      await app.findByRole('header', { name: 'Invoice 42' });
+      // Outside selecting, Shift-Down selects the open message and the one below, in the reader's
+      // place.
+      await menu('extendSelection', 'next');
+      expect(app.getByText('2 of 3 selected ·')).toBeVisible();
+      expect(app.queryByRole('header', { name: 'Invoice 42' })).toBeNull();
+      expect(setInboxSelecting).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        true,
+      );
+      // Shift-Up extends from Lunch on Friday, the row last selected: Invoice 42 is selected
+      // already, and then Trip plans joins.
+      await menu('extendSelection', 'previous');
+      expect(app.getByText('2 of 3 selected ·')).toBeVisible();
+      await menu('extendSelection', 'previous');
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Past the first row nothing changes.
+      await menu('extendSelection', 'previous');
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // The open Command Palette takes Escape first, as when one of its rows has keyboard focus.
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window: 'inbox-window-first',
+        });
+        await Promise.resolve();
+      });
+      expect(app.getByPlaceholderText('Type a command')).toBeVisible();
+      await menu('clearSelection');
+      expect(app.queryByPlaceholderText('Type a command')).toBeNull();
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Escape ends selecting as Done does, and AppKit no longer offers it.
+      await menu('clearSelection');
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+      expect(
+        app.queryByRole('header', { name: '3 Messages Selected' }),
+      ).toBeNull();
+      expect(setInboxSelecting).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        false,
+      );
+      // With no open message, Shift-Up starts with the last message row.
+      await menu('extendSelection', 'previous');
+      expect(app.getByText('1 of 3 selected ·')).toBeVisible();
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      // Shift-Down on the last row's open message selects it alone, in the reader's place.
+      await menu('clearSelection');
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await app.findByRole('header', { name: 'Lunch on Friday' });
+      await menu('extendSelection', 'next');
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      expect(app.queryByRole('header', { name: 'Lunch on Friday' })).toBeNull();
+      // Keys repeated before the list renders each add a row.
+      await menu('clearSelection');
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await app.findByRole('header', { name: 'Trip plans' });
+      await act(async () => {
+        for (const _ of [1, 2]) {
+          DeviceEventEmitter.emit('extendSelection', {
+            window: 'inbox-window-first',
+            direction: 'next',
+          });
+        }
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Shift-Down right after Select All keeps every row selected.
+      await menu('clearSelection');
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        DeviceEventEmitter.emit('extendSelection', {
+          window: 'inbox-window-first',
+          direction: 'next',
+        });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Shift-Down right after Escape starts again with the first row.
+      await act(async () => {
+        DeviceEventEmitter.emit('clearSelection', {
+          window: 'inbox-window-first',
+        });
+        DeviceEventEmitter.emit('extendSelection', {
+          window: 'inbox-window-first',
+          direction: 'next',
+        });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+    }
+  });
+
+  it('forgets a selected message that leaves the list, so it returns unselected (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      expect(app.getByText(/^2 of 2 selected/u)).toBeVisible();
+      gmail.setLabel(lunch, 'INBOX', false);
+      await act(() => list.load());
+      expect(app.getByText(/^1 of 1 selected/u)).toBeVisible();
+      gmail.setLabel(lunch, 'INBOX', true);
+      await act(() => list.load());
+      await app.findByRole('button', { name: /Lunch on Friday/u });
+      expect(app.getByText('1 of 2 selected ·')).toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('ends selecting once storage keeps a Pin, also when a selected message left the list meanwhile (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    const list = singleMailbox(createInboxStore(gmail.native), alex);
+    showMailboxes(list);
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      await app.findByRole('button', { name: /Trip plans/u });
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until a message leaves.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      commitPins.mockImplementationOnce(async (owner, revision) => {
+        await held;
+        return { owner, revision: revision + 1 };
+      });
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      gmail.setLabel(lunch, 'INBOX', false);
+      await act(() => list.load());
+      expect(app.getByText(/^1 of 1 selected/u)).toBeVisible();
+      await act(async () => {
+        release();
+        await held;
+      });
+      await expect(
+        app.findByRole('button', { name: 'Select' }),
+      ).resolves.toBeVisible();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('lets only the latest Pin of a selection narrow it (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      await app.findByRole('button', { name: /Trip plans/u });
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until Pin is pressed again.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      // Storage holds the first Pin's first Thread and refuses the second Pin's, pressed meanwhile;
+      // the first Pin then succeeds, but the second's refused Thread stays selected.
+      commitPins
+        .mockImplementationOnce(async (owner, revision) => {
+          await held;
+          return { owner, revision: revision + 1 };
+        })
+        .mockRejectedValueOnce(
+          Object.assign(new Error('conflict'), { code: 'conflict' }),
+        );
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      await fireEvent.press(app.getByRole('button', { name: 'Pin' }));
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: '1 Thread couldn’t be pinned',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      await waitFor(() => {
+        expect(app.getByText(/^1 of 2 selected/u)).toBeVisible();
+      });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    // Taps are followed for the Product Account signed in, whose mailbox the window lists.
+    const host = jest.requireMock<{ registration: object }>(
+      '../src/registration.ts',
+    );
+    const signedIn = jest.replaceProperty(host, 'registration', {
+      ...host.registration,
+      getSnapshot: () => ({
+        snapshot: {
+          kind: 'connected',
+          productAccountId: 'synthetic-product-account',
+          signInProvider: 'google',
+          mailboxes: connectedMailboxes,
+        },
+        busy: false,
+        failed: false,
+      }),
+    });
+    // The native host hands the window one tap, then waits.
+    let tap: (opened: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the native tap until the test taps.
+    const tapped = new Promise<unknown>((resolve) => {
+      tap = resolve;
+    });
+    const native = TurboModuleRegistry.getEnforcing<TurboModule>(
+      'UnwiredRegistration',
+    );
+    // A null after the tap ends the window's reader.
+    Object.assign(native, {
+      nextOpenedNotification: jest
+        .fn()
+        .mockReturnValueOnce(tapped)
+        .mockResolvedValue(null),
+    });
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    try {
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(app.getByRole('button', { name: /Trip plans/u }), {
+        nativeEvent: {},
+      });
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      await act(async () => {
+        tap({
+          account: 'synthetic-product-account',
+          connection: alex,
+          epoch: 'legacy',
+          message: lunch,
+        });
+        await Promise.resolve();
+      });
+      await expect(
+        app.findByRole('header', { name: 'Lunch on Friday' }),
+      ).resolves.toBeVisible();
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+    } finally {
+      await app.unmount();
+      Reflect.deleteProperty(native, 'nextOpenedNotification');
+      signedIn.restore();
+    }
+  });
+
+  it('counts a selection’s change in another window, whose Undo returns every message, and drops its Undo when the mailbox leaves the Profile (#3527)', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setInboxSelecting: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setInboxSelecting: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Trip plans' });
+    // The mailbox list, whose only mailbox can move to the Work Profile.
+    const list = movableMailboxes(
+      singleMailbox(createInboxStore(gmail.native), alex),
+    );
+    showMailboxes(list);
+    const app = await render(
+      <Windows
+        first
+        second
+      />,
+    );
+    try {
+      const first = within(app.getByTestId('inbox-window-first'));
+      const second = within(app.getByTestId('inbox-window-second'));
+      const archiveBoth = async () => {
+        await fireEvent.press(first.getByRole('button', { name: 'Select' }));
+        await fireEvent.press(
+          first.getByRole('button', { name: /Lunch on Friday/u }),
+          { nativeEvent: {} },
+        );
+        await fireEvent.press(
+          first.getByRole('button', { name: /Trip plans/u }),
+          { nativeEvent: {} },
+        );
+        await fireEvent.press(first.getByRole('button', { name: 'Archive' }));
+        await first.findByText('Archived 2 Messages');
+      };
+      await first.findByRole('button', { name: /Trip plans/u });
+      await archiveBoth();
+      expect(second.getByText('Archived 2 Messages')).toBeVisible();
+      await fireEvent.press(second.getByRole('button', { name: 'Undo' }));
+      await expect(
+        first.findByRole('button', { name: /Lunch on Friday/u }),
+      ).resolves.toBeVisible();
+      expect(first.getByRole('button', { name: /Trip plans/u })).toBeVisible();
+      await archiveBoth();
+      const archived = gmail.modifies.length;
+      await act(async () => {
+        list.move('work');
+        await Promise.resolve();
+      });
+      expect(first.queryByRole('button', { name: 'Undo' })).toBeNull();
+      await act(async () => {
+        DeviceEventEmitter.emit('undo', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      expect(gmail.modifies).toHaveLength(archived);
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  /* oxlint-enable vitest/max-expects */
+
   it('undoes the latest organizing action when Edit › Undo is chosen in a window', async () => {
     expect.hasAssertions();
     const host: TurboModule &
@@ -2563,6 +3266,142 @@ describe('mac windows over a connected Gmail mailbox', () => {
         [[], ['INBOX']],
         [['INBOX'], []],
       ]);
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  it('archives, deletes and pins only the open message of the window Edit’s hidden Archive, Delete and Pin are chosen in', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const now = Date.now();
+    gmail.deliver({
+      subject: 'Lunch on Friday',
+      at: now - 1000,
+      unread: false,
+    });
+    gmail.deliver({
+      subject: 'Dinner on Saturday',
+      at: now - 2000,
+      unread: false,
+    });
+    gmail.deliver({
+      subject: 'Breakfast on Sunday',
+      at: now - 3000,
+      unread: false,
+    });
+    const receipt = gmail.deliver({ subject: 'Old receipt', unread: false });
+    gmail.archive(receipt);
+    gmail.label(receipt, 'TRASH');
+    const { registration } = await connectedRegistration();
+    const { pins } = pinStorage(registration);
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <PinsContext value={pins}>
+        <RegistrationGate
+          store={started(registration)}
+          preview={false}>
+          <Windows
+            first
+            second
+          />
+        </RegistrationGate>
+      </PinsContext>,
+    );
+    const choose = async (window: string, action: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('organize', { window, direction: action });
+        await Promise.resolve();
+      });
+    };
+    const modified = () =>
+      gmail.modifies.map(({ add, remove }) => [add, remove]);
+    try {
+      const first = within(await app.findByTestId('inbox-window-first'));
+      // A window with no open message offers none of them.
+      await first.findByRole('button', { name: /Lunch on Friday/u });
+      for (const action of ['archive', 'trash', 'pin']) {
+        await choose('inbox-window-first', action);
+      }
+      // The Gmail changes and Pins after each step.
+      const steps = [modified()];
+      await fireEvent.press(
+        first.getByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await first.findByRole('button', { name: 'Archive' });
+      // The second window's Trash reader offers neither Archive nor Delete, and leaves the first
+      // window's open message alone.
+      const second = within(app.getByTestId('inbox-window-second'));
+      await fireEvent.press(
+        await second.findByRole('button', {
+          name: /^Trash\. In (?!All Mailboxes)/u,
+        }),
+      );
+      await fireEvent.press(
+        await second.findByRole('button', { name: /Old receipt/u }),
+      );
+      await second.findByRole('button', { name: 'Move to Inbox' });
+      for (const action of ['archive', 'trash']) {
+        await choose('inbox-window-second', action);
+      }
+      await choose('inbox-window-other', 'archive');
+      steps.push(modified());
+      await choose('inbox-window-first', 'archive');
+      await first.findByLabelText('Archived: “Lunch on Friday”.');
+      steps.push(modified());
+      await fireEvent.press(
+        first.getByRole('button', { name: /Dinner on Saturday/u }),
+      );
+      await first.findByRole('button', { name: 'Delete' });
+      await choose('inbox-window-first', 'trash');
+      await first.findByText('No Thread Selected');
+      steps.push(modified());
+      // Pin pins the open message's Thread, and pins it no more when chosen again.
+      const breakfast = /Breakfast on Sunday/u;
+      await fireEvent.press(first.getByRole('button', { name: breakfast }));
+      await first.findByRole('button', { name: 'Pin' });
+      await choose('inbox-window-first', 'pin');
+      await first.findByRole('button', { name: 'Unpin' });
+      const pinned = await pins.pins([alex]);
+      await choose('inbox-window-first', 'pin');
+      await first.findByRole('button', { name: 'Pin' });
+      expect({
+        steps,
+        pinned,
+        unpinned: await pins.pins([alex]),
+      }).toStrictEqual({
+        steps: [
+          [],
+          [],
+          [[[], ['INBOX']]],
+          [
+            [[], ['INBOX']],
+            [['TRASH'], ['INBOX']],
+          ],
+        ],
+        pinned: [expect.objectContaining({ connection: alex })],
+        unpinned: [],
+      });
     } finally {
       await app.unmount();
       module.mockRestore();
@@ -2813,8 +3652,12 @@ describe('mac windows over a connected Gmail mailbox', () => {
     );
     const first = within(await app.findByTestId('inbox-window-first'));
     const second = within(app.getByTestId('inbox-window-second'));
-    await fireEvent.press(await first.findByRole('button', { name: maya }));
-    await fireEvent.press(await second.findByRole('button', { name: oliver }));
+    await fireEvent.press(
+      await first.findByRole('button', { name: gmailMaya }),
+    );
+    await fireEvent.press(
+      await second.findByRole('button', { name: gmailOliver }),
+    );
     expect(first.getByText('maya@example.invalid')).toBeVisible();
     expect(second.getByText('oliver@example.invalid')).toBeVisible();
     // Searching one window does not wait for the shared provider listing; its mail server search,
@@ -2825,7 +3668,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     );
     expect(first.getByLabelText('Searching mail servers')).toBeVisible();
     expect(first.queryByText(/^No saved mail in /u)).toBeNull();
-    expect(second.getByRole('button', { name: oliver })).toBeVisible();
+    expect(second.getByRole('button', { name: gmailOliver })).toBeVisible();
     await fireEvent.changeText(
       first.getByLabelText('Search senders and subjects'),
       '',
@@ -2834,18 +3677,18 @@ describe('mac windows over a connected Gmail mailbox', () => {
     // Each window reads its own message's body; a body another window opened is not read again.
     await expect(first.findByText('Synthetic body.')).resolves.toBeVisible();
     await expect(second.findByText('Synthetic body.')).resolves.toBeVisible();
-    await fireEvent.press(second.getByRole('button', { name: maya }));
+    await fireEvent.press(second.getByRole('button', { name: gmailMaya }));
     expect(second.getByText('maya@example.invalid')).toBeVisible();
     expect(second.getByText('Synthetic body.')).toBeVisible();
     expect(
       gmail.requests.filter(({ query }) => query.get('format') === 'full'),
     ).toHaveLength(2);
-    await fireEvent.press(second.getByRole('button', { name: oliver }));
+    await fireEvent.press(second.getByRole('button', { name: gmailOliver }));
     for (const window of [first, second]) {
       expect(window.queryByRole('button', { name: 'Archive' })).toBeNull();
       expect(window.queryByRole('button', { name: 'Folders' })).toBeNull();
       // Pin is product state, so it does not wait for Gmail access.
-      expect(window.getByRole('button', { name: maya })).toHaveProp(
+      expect(window.getByRole('button', { name: gmailMaya })).toHaveProp(
         'accessibilityActions',
         [{ name: 'pin', label: 'Pin' }],
       );
@@ -2856,8 +3699,8 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await list.load();
     });
     // Once Gmail access verifies, each window's open message is read.
-    const readMaya = 'Maya Chen. A little more room to think';
-    const readOliver = 'Oliver Park. Saturday, by the river?';
+    const readMaya = 'Maya Chen. A little more room to think. Attachment';
+    const readOliver = 'Oliver Park. Saturday, by the river?. Attachment';
     expect(first.getByRole('button', { name: 'Folders' })).toBeVisible();
     expect(second.getByRole('button', { name: 'Folders' })).toBeVisible();
     // Archiving in one window closes its reader and updates the other, which keeps its selection;
@@ -3019,7 +3862,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     );
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
-      const row = await window.findByRole('button', { name: oliver });
+      const row = await window.findByRole('button', { name: gmailOliver });
       // Issue #905 requires destructive actions last, superseding the Mac frame's grouping.
       expect(menuSections(contextMenuOf(row))).toStrictEqual([
         ['Archive'],
@@ -3094,7 +3937,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       // Opening the message marks it read, which renames its row.
       const day = () => ({
@@ -3176,7 +4019,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       const sender = contextMenuOf(
         await window.findByText('Oliver@Example.invalid'),
@@ -3499,8 +4342,8 @@ describe('mac windows over a connected Gmail mailbox', () => {
         </RegistrationGate>
       </PinsContext>,
     );
-    const row = 'Oliver Park. Saturday, by the river?';
-    const replyRow = 'Oliver Park. Re: Saturday, by the river?';
+    const row = 'Oliver Park. Saturday, by the river?. Attachment';
+    const replyRow = 'Oliver Park. Re: Saturday, by the river?. Attachment';
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       const press = async (name: string) => {
@@ -3588,6 +4431,130 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('pins and unpins a selection’s Threads, keeping selected only those storage refuses (#3527)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins, commitPins } = pinStorage(registration);
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <PinsContext value={pins}>
+        <RegistrationGate
+          store={started(registration)}
+          preview={false}>
+          <InboxWindow windowId="first" />
+        </RegistrationGate>
+      </PinsContext>,
+    );
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await window.findByRole('button', { name: /Trip plans/u });
+      // Storage refuses one Thread's change; only its message stays selected, to try again.
+      const change = async (
+        name: string,
+        refused: string,
+        detail = 'That change wasn’t saved on this device; the other Threads changed. Try again.',
+      ) => {
+        await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+        for (const subject of [/Lunch on Friday/u, /Trip plans/u]) {
+          await fireEvent.press(window.getByRole('button', { name: subject }), {
+            nativeEvent: {},
+          });
+        }
+        commitPins.mockRejectedValueOnce(
+          Object.assign(new Error('conflict'), { code: 'conflict' }),
+        );
+        await act(async () => {
+          await fireEvent.press(window.getByRole('button', { name }));
+        });
+        await waitFor(() => {
+          expect(sheetShown()).toMatchObject({ title: refused, detail });
+        });
+        await act(async () => {
+          chooseSheetButton('OK');
+        });
+        expect(
+          window.getByRole('header', { name: '1 Message Selected' }),
+        ).toBeVisible();
+        await act(async () => {
+          await fireEvent.press(window.getByRole('button', { name }));
+        });
+        await expect(
+          window.findByRole('button', { name: 'Select' }),
+        ).resolves.toBeVisible();
+      };
+      await change('Pin', '1 Thread couldn’t be pinned');
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
+      await change('Unpin', '1 Thread couldn’t be unpinned');
+      await expect(pins.pins([alex])).resolves.toStrictEqual([]);
+      // A Pin storage answers late leaves the selection made meanwhile alone.
+      let release = () => undefined as unknown;
+      // oxlint-disable-next-line promise/avoid-new -- Hold storage's answer until a new selection is made.
+      const held = new Promise<void>((resolve) => {
+        release = () => {
+          resolve();
+        };
+      });
+      commitPins.mockImplementationOnce(async () => {
+        await held;
+        throw Object.assign(new Error('conflict'), { code: 'conflict' });
+      });
+      await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(
+        window.getByRole('button', { name: /Trip plans/u }),
+        { nativeEvent: {} },
+      );
+      await fireEvent.press(window.getByRole('button', { name: 'Pin' }));
+      await fireEvent.press(window.getByRole('button', { name: 'Done' }));
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        release();
+        await held;
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This Thread couldn’t be pinned',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      expect(
+        window.getByRole('header', { name: '2 Messages Selected' }),
+      ).toBeVisible();
+      // Pin writes only the Threads not yet pinned: with Lunch pinned, Trip plans alone, which stays
+      // selected and offers Pin when storage refuses it.
+      await fireEvent.press(window.getByRole('button', { name: 'Done' }));
+      await fireEvent.press(window.getByRole('button', { name: 'Select' }));
+      await fireEvent.press(
+        window.getByRole('button', { name: /Lunch on Friday/u }),
+        { nativeEvent: {} },
+      );
+      await act(async () => {
+        await fireEvent.press(window.getByRole('button', { name: 'Pin' }));
+      });
+      await window.findByRole('button', { name: 'Select' });
+      await change(
+        'Pin',
+        'This Thread couldn’t be pinned',
+        'The change wasn’t saved on this device, so nothing changed. Try again.',
+      );
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it('pins and unpins a Gmail server search result no cached view lists', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -3631,7 +4598,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         window.getByLabelText('Search senders and subjects'),
         'Garden',
       );
-      const result = 'Oliver Park. Garden plans';
+      const result = 'Oliver Park. Garden plans. Attachment';
       const found = await window.findByRole('button', { name: result });
       expect(menuSections(contextMenuOf(found))).toStrictEqual([['Pin']]);
       expect(found).toHaveProp('accessibilityActions', [
@@ -3701,14 +4668,16 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       const more = await window.findByRole('button', { name: 'More' });
       expect(window.queryByRole('button', { name: 'Labels' })).toBeNull();
       await fireEvent.press(more);
-      // Mark as Read and Move to are the toolbar's own buttons, so More holds Move to Spam, Labels
-      // and Message Zoom…, which a plain-text message dims.
+      // Mark as Read and Move to are the toolbar's own buttons, so More holds Print…, Export as
+      // PDF…, Move to Spam, Labels and Message Zoom…, which a plain-text message dims.
       expect(menuItems()).toMatchObject([
+        { title: 'Print…' },
+        { title: 'Export as PDF…' },
         { title: 'Move to Spam' },
         {
           title: 'Labels',
@@ -3752,6 +4721,84 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('opens Move to…’s folder choice for the open message when View’s hidden Move to… is chosen in its window', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const travel = gmail.createLabel('Travel');
+    const id = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    const { registration } = await connectedRegistration();
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const choose = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window,
+          command: 'move',
+        });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      const row = await window.findByRole('button', { name: gmailOliver });
+      // With no open message the reader offers no Move to…, so the palette stays closed.
+      await choose('inbox-window-first');
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+      expect(window.queryByPlaceholderText('Type a command')).toBeNull();
+      await fireEvent.press(row);
+      await window.findByRole('button', { name: 'Folders' });
+      // Another window's choice opens nothing here.
+      await choose('inbox-window-other');
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+      await choose('inbox-window-first');
+      const palette = within(window.getByTestId('command-palette'));
+      expect(window.getByPlaceholderText('Choose a folder')).toBeVisible();
+      expect(palette.getByText('Saturday, by the river?')).toBeOnTheScreen();
+      await act(async () => {
+        await fireEvent.press(palette.getByRole('button', { name: 'Travel' }));
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(id)).not.toContain('INBOX');
+      });
+      expect(gmail.labelsOf(id)).toContain(travel);
+      expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+    }
+  });
+
   it('zooms the open message alone from More and the View menu, and drops it with the message', async () => {
     expect.hasAssertions();
     // The stored Message zoom is 100% until Use … for All Messages keeps another.
@@ -3762,11 +4809,13 @@ describe('mac windows over a connected Gmail mailbox', () => {
         removeListeners: () => void;
         setWindowProfile: () => void;
         setMessageZoomable: ReturnType<typeof jest.fn>;
+        setMessagePrintable: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
       setMessageZoomable: jest.fn(),
+      setMessagePrintable: () => undefined,
     };
     const commands = commandModule(host);
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -3809,7 +4858,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       await expect(zoomed()).resolves.toBe(1);
       // View offers the zoom items while the window's reader shows formatted mail.
@@ -3866,7 +4915,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       // Another message opens at the stored Message zoom, and so does this one when it returns.
       await fireEvent.press(
         await window.findByRole('button', {
-          name: 'Unread. Mara Novak. Invoice 2026-114',
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
         }),
       );
       await waitFor(() => {
@@ -3897,6 +4946,300 @@ describe('mac windows over a connected Gmail mailbox', () => {
         'inbox-window-first',
         false,
       );
+    } finally {
+      await app.unmount();
+      commands.mockRestore();
+    }
+  });
+
+  it('prints the open message from More and File › Print… in its own window only', async () => {
+    expect.hasAssertions();
+    const setMessagePrintable = jest.fn<undefined, [string, boolean]>();
+    const printMessage = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockResolvedValue(null);
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessageZoomable: () => void;
+        setMessagePrintable: typeof setMessagePrintable;
+        printMessage: typeof printMessage;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessageZoomable: () => undefined,
+      setMessagePrintable,
+      printMessage,
+    };
+    const commands = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan <B> & more',
+      content: { text: 'Saturday at <ten>.' },
+    });
+    gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const { registration } = await connectedRegistration();
+    const list = createMailboxes(
+      syntheticConnections({ [alex]: { native: gmail.native } }),
+      registration,
+    );
+    showMailboxes(list);
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const printed = () => ({
+      window: printMessage.mock.lastCall?.[0],
+      html: String(printMessage.mock.lastCall?.[1]),
+      title: printMessage.mock.lastCall?.[2],
+    });
+    const choose = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('print', { window });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', {
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
+        }),
+      );
+      await app.findByTestId('message-webview');
+      // File offers Print… once the body has loaded.
+      expect(setMessagePrintable).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        true,
+      );
+      // More's first group is Print….
+      await fireEvent.press(
+        await window.findByRole('button', { name: 'More' }),
+      );
+      expect(menuItems()[0]).toMatchObject({
+        title: 'Print…',
+        symbol: 'printer',
+        disabled: false,
+      });
+      await chooseMenuItem('Print…');
+      await waitFor(() => {
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(printMessage).toHaveBeenCalledTimes(1);
+      });
+      // The page carries the reader's header above the sanitized body; the remote image the reader
+      // has not loaded stays a placeholder, so nothing is fetched.
+      const formatted = printed();
+      expect(formatted.window).toBe('inbox-window-first');
+      expect(formatted.title).toBe('Invoice 2026-114');
+      expect(formatted.html).toContain('>Invoice 2026-114</h1>');
+      expect(formatted.html).toContain('<strong>Mara Novak</strong>');
+      expect(formatted.html).toContain('mara@example.invalid');
+      expect(formatted.html).toContain('48 000 CZK');
+      expect(formatted.html).toContain('class="blocked-image" data-remote="0"');
+      expect(formatted.html).not.toContain('https://images.example.invalid');
+      expect(formatted.html).toContain("default-src 'none'");
+      expect(formatted.html.indexOf('</header>')).toBeLessThan(
+        formatted.html.indexOf('48 000 CZK'),
+      );
+
+      // Another window's Print… prints nothing here; this window's prints the open message.
+      await choose('inbox-window-other');
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(printMessage).toHaveBeenCalledTimes(1);
+      await fireEvent.press(
+        await window.findByRole('button', { name: /Oliver Park/u }),
+      );
+      await waitFor(() => {
+        expect(
+          window.getByRole('header', { name: 'Plan <B> & more' }),
+        ).toBeVisible();
+      });
+      await choose('inbox-window-first');
+      await waitFor(() => {
+        expect(printMessage).toHaveBeenCalledTimes(2);
+      });
+      // Plain text is escaped into a page that loads nothing.
+      const plain = printed();
+      expect(plain.title).toBe('Plan <B> & more');
+      expect(plain.html).toContain('>Plan &lt;B&gt; &amp; more</h1>');
+      expect(plain.html).toContain('<p>Saturday at &lt;ten&gt;.</p>');
+      expect(plain.html).toContain(
+        `content="default-src 'none'; style-src 'unsafe-inline'"`,
+      );
+
+      // A page the Mac cannot prepare is explained.
+      printMessage.mockRejectedValueOnce(new Error('Synthetic'));
+      await choose('inbox-window-first');
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This message couldn’t be printed',
+          detail: 'The print panel didn’t open. Try again.',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      await app.unmount();
+      expect(setMessagePrintable).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        false,
+      );
+    } finally {
+      await app.unmount();
+      commands.mockRestore();
+    }
+  });
+
+  it('exports the open message as a PDF from More, one panel at a time', async () => {
+    expect.hasAssertions();
+    const printMessage = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockResolvedValue(null);
+    let saved: (value: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The save panel stays open until the test saves.
+    const panel = new Promise((resolve) => {
+      saved = resolve;
+    });
+    let unwritten: (reason: unknown) => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The PDF is written after the test opens another message.
+    const writing = new Promise((_resolve, reject) => {
+      unwritten = reject;
+    });
+    const exportMessagePDF = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockReturnValueOnce(panel)
+      .mockReturnValueOnce(writing);
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessageZoomable: () => void;
+        setMessagePrintable: () => void;
+        printMessage: typeof printMessage;
+        exportMessagePDF: typeof exportMessagePDF;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessageZoomable: () => undefined,
+      setMessagePrintable: () => undefined,
+      printMessage,
+      exportMessagePDF,
+    };
+    const commands = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Plan for Saturday',
+      content: { text: 'Saturday at ten.' },
+    });
+    gmail.deliver({
+      from: 'Mara Novak <mara@example.invalid>',
+      subject: 'Invoice 2026-114',
+      content: {
+        html: '<p>Total <b>48 000 CZK</b>.</p><img src="https://images.example.invalid/logo.png" alt="Logo">',
+      },
+    });
+    const { registration } = await connectedRegistration();
+    const list = createMailboxes(
+      syntheticConnections({ [alex]: { native: gmail.native } }),
+      registration,
+    );
+    showMailboxes(list);
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    const more = async () => {
+      await fireEvent.press(
+        await within(await app.findByTestId('inbox-window-first')).findByRole(
+          'button',
+          { name: 'More' },
+        ),
+      );
+    };
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', {
+          name: 'Unread. Mara Novak. Invoice 2026-114. Attachment',
+        }),
+      );
+      await app.findByTestId('message-webview');
+      // Export as PDF… follows Print… in More's first group.
+      await more();
+      expect(menuItems()[1]).toMatchObject({
+        title: 'Export as PDF…',
+        symbol: 'doc.richtext',
+        disabled: false,
+      });
+      await chooseMenuItem('Export as PDF…');
+      await waitFor(() => {
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(exportMessagePDF).toHaveBeenCalledTimes(1);
+      });
+      // It saves the page Print… prints, named after the subject, and fetches nothing.
+      const html = String(exportMessagePDF.mock.lastCall?.[1]);
+      expect(exportMessagePDF.mock.lastCall?.[0]).toBe('inbox-window-first');
+      expect(exportMessagePDF.mock.lastCall?.[2]).toBe('Invoice 2026-114');
+      expect(html).toContain('>Invoice 2026-114</h1>');
+      expect(html).toContain('<strong>Mara Novak</strong>');
+      expect(html).toContain('48 000 CZK');
+      expect(html).not.toContain('https://images.example.invalid');
+
+      // While its save panel is open, neither Print… nor another export starts.
+      await act(async () => {
+        DeviceEventEmitter.emit('print', { window: 'inbox-window-first' });
+        await Promise.resolve();
+      });
+      await more();
+      await chooseMenuItem('Export as PDF…');
+      expect(printMessage).not.toHaveBeenCalled();
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(exportMessagePDF).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        saved(null);
+        await Promise.resolve();
+      });
+
+      // A PDF the Mac cannot write is explained, also once the message has left the reader.
+      await more();
+      await chooseMenuItem('Export as PDF…');
+      await fireEvent.press(window.getByRole('button', { name: 'Archive' }));
+      await expect(
+        window.findByRole('header', { name: 'No Thread Selected' }),
+      ).resolves.toBeVisible();
+      await act(async () => {
+        unwritten(new Error('Synthetic'));
+        await Promise.resolve();
+      });
+      await waitFor(() => {
+        expect(sheetShown()).toMatchObject({
+          title: 'This message couldn’t be exported',
+          detail: 'The PDF wasn’t saved. Try again.',
+        });
+      });
+      await act(async () => {
+        chooseSheetButton('OK');
+      });
+      expect(exportMessagePDF).toHaveBeenCalledTimes(2);
     } finally {
       await app.unmount();
       commands.mockRestore();
@@ -3953,7 +5296,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     try {
       const window = within(await app.findByTestId('inbox-window-first'));
       await fireEvent.press(
-        await window.findByRole('button', { name: oliver }),
+        await window.findByRole('button', { name: gmailOliver }),
       );
       const more = await window.findByRole('button', { name: 'More' });
       // New Label… opens Labels below the toolbar; Apply creates the label in Gmail and applies it.
@@ -4176,7 +5519,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         <InboxWindow windowId="first" />
       </RegistrationGate>,
     );
-    const row = await app.findByRole('button', { name: maya });
+    const row = await app.findByRole('button', { name: gmailMaya });
     // Native code purges this device when the write's Trusted Device check finds it removed.
     await synthetic.vault.purge('revoked');
     gmail.failModify({ code: 'mailbox-revoked' });
@@ -4671,6 +6014,368 @@ describe('mac windows of different Mail Profiles', () => {
       prompt.mockRestore();
       read.mockRestore();
       replaced.restore();
+    }
+  });
+
+  it('shows a clicked Outbox notification’s Profile Outbox in the window it reaches (#3550)', async () => {
+    expect.hasAssertions();
+    const { vault, work } = await createTwoProfileRegistration();
+    const store = createRegistration(vault);
+    await store.restore();
+    const owner = signedInAccount(store);
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      outbox: Outbox;
+    }>('../src/registration.ts');
+    const replaced = jest.replaceProperty(
+      registrationModule,
+      'registration',
+      store,
+    );
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    showMailboxes(singleMailbox(inbox, alex));
+    // A refused send in each Profile, so each lists its Outbox.
+    const refused = mailboxesOf(store.getSnapshot().snapshot).map(
+      ({ id: connection }): OutboxSnapshotEntry => ({
+        id: `refused-${connection}`,
+        draft: {
+          id: `refused-${connection}`,
+          connection,
+          from: 'alex@example.invalid',
+          to: [{ address: 'sam@example.invalid' }],
+          cc: [],
+          bcc: [],
+          subject: 'Refused',
+          body: emptyDocument,
+          updatedAt: 0,
+        },
+        message: { segments: [], size: 0 },
+        sendAt: 0,
+        state: 'failed',
+        problem: 'refused',
+        check: 'idle',
+      }),
+    );
+    const outbox = jest.replaceProperty(registrationModule, 'outbox', {
+      ...registrationModule.outbox,
+      getSnapshot: () => refused,
+      subscribe: () => () => undefined,
+    });
+    // Native code hands each clicked notification to the window reading it.
+    const taps: Array<(tap: unknown) => void> = [];
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & Record<string, unknown>
+    >('UnwiredRegistration');
+    Object.assign(nativeRegistration, {
+      nextOpenedNotification: () =>
+        // oxlint-disable-next-line promise/avoid-new -- A tap arrives when the test clicks.
+        new Promise((resolve) => {
+          taps.push(resolve);
+        }),
+      stopOpenedNotifications: () => Promise.resolve(null),
+      restoreOpenedNotification: () => Promise.resolve(null),
+    });
+    const click = async (profile: string) => {
+      await waitFor(() => {
+        expect(taps).toHaveLength(1);
+      });
+      await act(async () => {
+        taps.shift()?.({ account: owner, action: 'open-outbox', profile });
+        await Promise.resolve();
+      });
+    };
+    try {
+      const app = await render(<RegisteredWindow windowId="tapped" />);
+      await expect(
+        app.findByLabelText('Profile, Primary Profile'),
+      ).resolves.toBeVisible();
+      expect(app.queryByRole('header', { name: 'Outbox' })).toBeNull();
+
+      // The window's own Profile shows its Outbox in place.
+      await click(defaultProfile);
+      await expect(
+        app.findByRole('header', { name: 'Outbox' }),
+      ).resolves.toBeVisible();
+
+      // Another Profile's notification switches the window to that Profile's Outbox.
+      await click(work);
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      expect(app.getByRole('header', { name: 'Outbox' })).toBeVisible();
+    } finally {
+      for (const name of [
+        'nextOpenedNotification',
+        'stopOpenedNotifications',
+        'restoreOpenedNotification',
+      ]) {
+        Reflect.deleteProperty(nativeRegistration, name);
+      }
+      outbox.restore();
+      replaced.restore();
+    }
+  });
+
+  // The saved registration with the `id` connection saved without SMTP, as a receive-only one.
+  const withoutSmtp = (saved: unknown, id: string) =>
+    Predicate.hasProperty(saved, 'mailboxes') && Array.isArray(saved.mailboxes)
+      ? {
+          ...saved,
+          mailboxes: saved.mailboxes.map(
+            (mailbox: Readonly<{ id: string; smtp?: unknown }>) =>
+              mailbox.id === id ? Struct.omit(mailbox, ['smtp']) : mailbox,
+          ),
+        }
+      : saved;
+
+  it('starts a Draft from a mailto link in a new window of the Startup Profile (#3438)', async () => {
+    expect.hasAssertions();
+    const {
+      vault,
+      work,
+      imap,
+      registration: previous,
+    } = await createTwoProfileRegistration();
+    await previous.connectImap({
+      address: 'imap@example.invalid',
+      host: 'imap.example.invalid',
+      port: 993,
+      username: 'imap',
+      password: imap.password,
+      smtp: {
+        host: 'smtp.example.invalid',
+        port: 465,
+        security: 'tls',
+        username: 'imap',
+      },
+    });
+    const receiveOnly = mailboxesOf(previous.getSnapshot().snapshot).find(
+      ({ address }) => address === 'imap@example.invalid',
+    )?.id;
+    ok(receiveOnly !== undefined);
+    await previous.moveMailbox(receiveOnly, work);
+    // The Work Profile's IMAP connection was saved without SMTP, so it only receives.
+    const store = createRegistration({
+      ...vault,
+      registration: async () =>
+        withoutSmtp(await vault.registration(), receiveOnly),
+    });
+    await store.restore();
+    const { snapshot } = store.getSnapshot();
+    ok(snapshot.kind !== 'signed-out');
+    const owner = snapshot.productAccountId;
+    const backend = createSyntheticDrafts(() => owner).native;
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold Drafts loading while an Inbox is selected.
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const drafts = createDrafts(
+      {
+        ...backend,
+        openDrafts: async () => {
+          await hold;
+          return backend.openDrafts();
+        },
+      },
+      store,
+    );
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      drafts: typeof drafts;
+    }>('../src/registration.ts');
+    jest.replaceProperty(registrationModule, 'registration', store);
+    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    // The Work Profile's window lists the receive-only connection.
+    const list = singleMailbox(
+      createInboxStore(createSyntheticGmail().native),
+      receiveOnly,
+    );
+    let listed = list.getSnapshot();
+    let shown = listed.map((each) => ({ ...each, profile: work }));
+    showMailboxes({
+      ...list,
+      getSnapshot: () => {
+        const next = list.getSnapshot();
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- A stable snapshot until the Inbox changes.
+        if (next !== listed) {
+          listed = next;
+          shown = next.map((each) => ({ ...each, profile: work }));
+        }
+        return shown;
+      },
+    });
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
+      Promise.resolve({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Startup Profile is saved.
+        value: key === `startup-profile:${owner}` ? work : null,
+      }),
+    );
+    mailLinkModule(
+      'mailto:maya@example.com?cc=ana@example.com&subject=Garden%20plan&body=See%20you%20soon',
+    );
+    try {
+      const app = await render(
+        <RegisteredWindow
+          windowId="link"
+          mailLink
+        />,
+      );
+      // Selecting the receive-only Inbox while Drafts load does not keep the link waiting.
+      await fireEvent.press(
+        await app.findByRole('button', { name: `Inbox. In ${receiveOnly}` }),
+      );
+      await act(async () => {
+        release();
+        await drafts.load();
+      });
+      // The Startup Profile's Default Sending Identity sends it, changeable in From.
+      await expect(
+        app.findByRole('button', { name: 'Send from other@example.invalid' }),
+      ).resolves.toBeEnabled();
+      expect(app.getByLabelText('Profile, Work')).toBeVisible();
+      await act(async () => {
+        await drafts.save();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        {
+          from: 'other@example.invalid',
+          to: [{ address: 'maya@example.com' }],
+          cc: [{ address: 'ana@example.com' }],
+          bcc: [],
+          subject: 'Garden plan',
+          body: [{ kind: 'paragraph', spans: [{ text: 'See you soon' }] }],
+        },
+      ]);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      // The shared store keeps the last choices it read; read the device's again.
+      await act(async () => {
+        await profileChoices.load(owner);
+      });
+    }
+  });
+
+  type Leave = (
+    app: Awaited<ReturnType<typeof render>>,
+    store: Registration,
+    recoveryKey: string | undefined,
+  ) => Promise<void>;
+  // Another Product Account signs in, or the window shows another Profile, before Drafts load.
+  const signOut: Leave = async (app, store, recoveryKey) => {
+    await act(async () => {
+      await store.signOut();
+      await store.register('apple');
+      await store.addMailbox();
+      ok(recoveryKey !== undefined);
+      await store.confirmRecoveryKey(recoveryKey.slice(-4));
+    });
+    await fireEvent.press(
+      await app.findByRole('button', { name: 'Open Inbox' }),
+    );
+  };
+
+  const chooseAnother: Leave = async (app) => {
+    await chooseProfile(app.getByLabelText('Profile, Work'), 'Primary Profile');
+  };
+
+  it.each([
+    ['its Product Account signs out', signOut],
+    ['another Profile is chosen in its window', chooseAnother],
+  ])('drops a waiting mailto link when %s (#3438)', async (_, leave) => {
+    expect.hasAssertions();
+    const {
+      vault,
+      work,
+      device,
+      registration: previous,
+    } = await createTwoProfileRegistration();
+    // A cold launch: the window opens before the registration restores.
+    const store = createRegistration({
+      ...vault,
+      registration: () => vault.registration(),
+    });
+    const { snapshot } = previous.getSnapshot();
+    ok(snapshot.kind !== 'signed-out');
+    const owner = snapshot.productAccountId;
+    const backend = createSyntheticDrafts(() => signedInAccount(store)).native;
+    // Drafts load only after the next Product Account signs in, so the link waits until then.
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold Drafts loading until the next sign-in.
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const drafts = createDrafts(
+      {
+        ...backend,
+        openDrafts: async () => {
+          await hold;
+          return backend.openDrafts();
+        },
+      },
+      store,
+    );
+    const registrationModule = jest.requireMock<{
+      registration: typeof store;
+      drafts: typeof drafts;
+    }>('../src/registration.ts');
+    jest.replaceProperty(registrationModule, 'registration', store);
+    jest.replaceProperty(registrationModule, 'drafts', drafts);
+    const inbox = createInboxStore(createSyntheticGmail().native);
+    const list = singleMailbox(inbox, alex);
+    showMailboxes(list);
+    const nativeRegistration = TurboModuleRegistry.getEnforcing<
+      TurboModule & { preference: (key: string) => Promise<unknown> }
+    >('UnwiredRegistration');
+    jest.spyOn(nativeRegistration, 'preference').mockImplementation((key) =>
+      Promise.resolve({
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Startup Profile is saved.
+        value: key === `startup-profile:${owner}` ? work : null,
+      }),
+    );
+    const held = mailLinkModule(
+      'mailto:maya@example.com?subject=Garden%20plan',
+    );
+    try {
+      // The account page that signing in shows lists every Profile's mailboxes.
+      const app = await render(
+        <MailboxesContext value={list}>
+          <RegisteredWindow
+            windowId="link"
+            mailLink
+          />
+        </MailboxesContext>,
+      );
+      await act(async () => {
+        await store.restore();
+      });
+      await expect(app.findByLabelText('Profile, Work')).resolves.toBeVisible();
+      await leave(app, store, device.productSync.vault?.recoveryKey);
+      // AppKit no longer holds the dropped link either.
+      expect(held()).toBeNull();
+      await act(async () => {
+        release();
+        await drafts.load();
+      });
+      // The window still starts its New Message, without the link's fields.
+      await expect(
+        app.findByRole('button', { name: /^Send from /u }),
+      ).resolves.toBeEnabled();
+      await act(async () => {
+        await drafts.save();
+      });
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        { to: [], subject: '' },
+      ]);
+      await app.unmount();
+    } finally {
+      jest.restoreAllMocks();
+      // The shared store keeps the last choices it read; read the device's again.
+      await act(async () => {
+        await profileChoices.load(owner);
+      });
     }
   });
 

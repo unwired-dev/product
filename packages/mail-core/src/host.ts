@@ -29,7 +29,7 @@ import type { ReadProgress } from './mailbox-read.ts';
 import type { Mailboxes, NativeGmailMailboxes } from './mailboxes.ts';
 import type { NativeNotifications } from './notifications.ts';
 import type { NativeDeliveryClaim } from './outbox.ts';
-import type { NativePins } from './pins.ts';
+import type { NativePins, NativePinSync } from './pins.ts';
 import type { NativeRegistrationVault } from './registration-vault.ts';
 import type { NativeRemoteContent } from './remote-content.ts';
 import type {
@@ -54,6 +54,7 @@ import { createMailboxes } from './mailboxes.ts';
 import {
   createNotifications,
   followNotificationActions,
+  followOutboxNotifications,
 } from './notifications.ts';
 import { createOutbox } from './outbox.ts';
 import { createPins } from './pins.ts';
@@ -129,6 +130,7 @@ export interface NativeHostModule
     NativeReadingPreferences,
     NativeReadingPreferenceSync,
     NativePins,
+    NativePinSync,
     NativeDeliveryClaim,
     NativeWakes,
     NativeRemoteContent,
@@ -272,6 +274,8 @@ export function createHost(
     refreshMailbox: (connection) => native().refreshMailbox(connection),
     signInMailbox: (connection, suggest, provider) =>
       native().signInMailbox(connection, suggest, provider),
+    authorizeMailboxSettings: (connection, access) =>
+      native().authorizeMailboxSettings(connection, access),
     verifyMailbox: () => native().verifyMailbox(),
     connectImap: (setup) => native().connectImap(setup),
     discoverImap: (domain) => native().discoverImap(domain),
@@ -396,7 +400,8 @@ export function createHost(
     },
   );
 
-  // Each pinned Thread, stored encrypted on this device.
+  // Each pinned Thread, stored encrypted on this device and synchronized through Product Sync with
+  // its other Trusted Devices.
   const pins = createPins(
     {
       openPins: () => native().openPins(),
@@ -404,6 +409,14 @@ export function createHost(
         native().commitPins(owner, expectedRevision, document),
     },
     registration,
+    {
+      removed,
+      adoptKeyRotation: () => registration.adoptKeyRotation(),
+      native: {
+        pullPins: (owner, known) => native().pullPins(owner, known),
+        pushPins: (owner, record) => native().pushPins(owner, record),
+      },
+    },
   );
 
   // Each Mail Profile's Inbox preferences, such as its Thread-list density, stored encrypted on this
@@ -552,8 +565,9 @@ export function createHost(
         native().saveAttachment(mailbox, attachment),
       discardAttachment: (mailbox, file) =>
         native().discardAttachment(mailbox, file),
-      presentAttachment: (mailbox, file, action) =>
-        native().presentAttachment(mailbox, file, action),
+      // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
+      presentAttachment: (mailbox, file, action, request) =>
+        native().presentAttachment(mailbox, file, action, request),
       openRemoteContent: (mailbox, resource) =>
         native().openRemoteContent(mailbox, resource),
       touchRemoteContent: (mailbox, resource) =>
@@ -712,8 +726,20 @@ export function createHost(
   let followingActions = false;
   let followingBadge = false;
   let followingReminders = false;
+  let followingOutbox = false;
   return {
-    registration,
+    // Removing connections everywhere, alone or with their Profile, forgets their sections.
+    registration: {
+      ...registration,
+      removeMailbox: (connection: string) =>
+        inboxPreferences.forgetRemoved([connection], () =>
+          registration.removeMailbox(connection),
+        ),
+      removeProfile: (profile: string, confirmed: readonly string[] = []) =>
+        inboxPreferences.forgetRemoved(confirmed, () =>
+          registration.removeProfile(profile, confirmed),
+        ),
+    },
     gmailMailboxes,
     drafts,
     mailTemplates,
@@ -781,9 +807,30 @@ export function createHost(
         void notifications.load();
       }
     },
+    // Posts a notification for each send that reaches refused or unknown while `active` says the
+    // application is not, for the life of the process, and hands `posting` each post until it
+    // settles; a later call starts no second follower.
+    followOutboxNotifications: (
+      active: () => boolean,
+      posting: (posted: Promise<unknown>) => void = () => undefined,
+    ) => {
+      if (!followingOutbox) {
+        followingOutbox = true;
+        followOutboxNotifications(
+          {
+            postOutboxNotification: (notification) => {
+              const posted = native().postOutboxNotification(notification);
+              posting(posted);
+              return posted;
+            },
+          },
+          { outbox, registration, translate, active },
+        );
+      }
+    },
     // Reads the actions chosen on notifications for the life of the process: Archive, Mark as
     // Read, and a typed reply, whose Open Draft `openDraft` opens; `admitted` hears each typed
-    // reply the Outbox admits.
+    // reply the Outbox admits, and a tapped Outbox notification's Profile `openOutbox` opens.
     followNotificationActions: (
       openDraft: (
         draft: string,
@@ -791,6 +838,8 @@ export function createHost(
         current: () => string | undefined,
       ) => void = () => undefined,
       admitted: () => void = () => undefined,
+      openOutbox: (profile: string, current: () => boolean) => void = () =>
+        undefined,
     ) => {
       if (!followingActions) {
         followingActions = true;
@@ -814,7 +863,14 @@ export function createHost(
                 .getConnections()
                 .find(({ id }) => id === connection),
             showSaved: gmailMailboxes.showSaved,
-            replies: { drafts, outbox, translate, openDraft, admitted },
+            replies: {
+              drafts,
+              outbox,
+              translate,
+              openDraft,
+              admitted,
+              openOutbox,
+            },
           },
         );
       }

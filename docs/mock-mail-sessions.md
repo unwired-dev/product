@@ -173,6 +173,8 @@ evidence.
 In `registration-performance`, the synthetic Gmail and Microsoft mailboxes each
 also list 125 older Inbox Threads of one message, Gmail update 001 to 125 and
 Outlook update 001 to 125, each with its own body. Every other Gmail body is HTML.
+Its Gmail mail server search for `zzqx` answers after 30 seconds, so the German
+strings journeys capture Searching.
 The Mac [performance journey](native-journeys.md#mac-performance-journey)
 connects both mailboxes and times its interactions over them; the Mac
 [keyboard and accessibility journey](native-journeys.md#mac-keyboard-and-accessibility-journey)
@@ -195,7 +197,12 @@ In `registration-forward`, that INBOX also lists Jordan Park's Site photo, with 
 ([#2815](https://github.com/unwired-dev/product/issues/2815)).
 In `registration-unsubscribe`, the synthetic Gmail Inbox also lists three newsletters,
 from Trail Notes, Market Weekly and City Bulletin, each with a one-click
-[unsubscribe offer](unsubscribe.md). Every mock build's one-click request answers
+[unsubscribe offer](unsubscribe.md), received a day before the session started, so
+each banner [counts](unsubscribe.md#counting-the-lists-messages) one message
+([#3555](https://github.com/unwired-dev/product/issues/3555)). Its synthetic Microsoft Inbox
+lists Field Notes' newsletter the same way, so a Microsoft mailbox connected by hand
+shows the count too ([#3581](https://github.com/unwired-dev/product/issues/3581)).
+Every mock build's one-click request answers
 with the last segment of its URL (`sent`, `failed` or `uncertain`), and `failed`
 for any other URL, without reaching a server.
 In `registration-forward`, the synthetic Gmail Inbox also lists Priya Natarajan's
@@ -209,7 +216,10 @@ slowly: Gmail reports the mailbox's message count, lists two messages, then hold
 the next page for two minutes and fails it once with a server error before listing
 the rest. The Expo native journey signs in like Google registration and audits the
 Inbox's [Sync Status Capsule](gmail-inbox.md#sync-status-capsule) while it shows
-progress, then after the failure, when it asks for attention. Try Again downloads
+progress, then after the failure, when it asks for attention. After the first audit,
+whose Dynamic Type check changes the text size and returns it, the iPhone Command
+Palette hint's **Dismiss** must still be on screen
+([#3263](https://github.com/unwired-dev/product/issues/3263)). Try Again downloads
 the rest and hides the capsule. CI does not run this scenario; it is local native
 evidence for iPhone and iPad in Light and Dark (`UNWIRED_APPEARANCE`).
 In `registration-invitation`, the synthetic Gmail mailbox also lists Lena Fischer's

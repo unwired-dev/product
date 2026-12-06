@@ -34,10 +34,12 @@ import type {
 import type { Registration } from './registration.ts';
 import type {
   Asset,
+  Block,
   BlockKind,
   Edit,
   Selection,
   SemanticDocument,
+  TableDocument,
 } from './semantic-document.ts';
 
 import {
@@ -81,6 +83,7 @@ import {
   emptyDocument,
   clip,
   displayOf,
+  imageCharacter,
   insertImage,
   marksAt,
   canonicalDocument,
@@ -348,6 +351,63 @@ export function addRecipients(
   };
 }
 
+const percentDecoded = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+};
+
+const lineParagraph = (line: string): Block => ({
+  kind: 'paragraph',
+  spans: line === '' ? [] : [{ text: line }],
+});
+
+// `draft` holding a `mailto:` link's (RFC 6068) recipients, subject and body, or undefined when
+// `link` is no mailto link. Only to, cc, bcc, subject and body are read: other fields, such as
+// from or in-reply-to, would choose the sender or the answered message. A value that does not
+// decode is left out, and recipients are added as typed ones are: invalid text stays in its field.
+export function withMailLink(draft: Draft, link: string): Draft | undefined {
+  // Positional captures: Hermes leaves `groups` unset on some named-group results.
+  const [, path, query = ''] =
+    /^mailto:(?<path>[^?#]*)(?:\?(?<query>[^#]*))?/iu.exec(link) ?? [];
+  if (path === undefined) {
+    return undefined;
+  }
+  // Each path address decodes on its own, so one that does not decode leaves out only itself.
+  const addresses = path.split(',').map((address) => `to=${address}`);
+  const fields = [...addresses, ...query.split('&')].flatMap((field) => {
+    const [name = '', ...value] = field.split('=');
+    const key = percentDecoded(name)?.toLowerCase();
+    const text = percentDecoded(value.join('='));
+    return key === undefined || text === undefined ? [] : [{ key, text }];
+  });
+  const valuesOf = (key: string) =>
+    fields.filter((field) => field.key === key).map(({ text }) => text);
+  let filled = draft;
+  for (const field of ['to', 'cc', 'bcc'] as const) {
+    const text = valuesOf(field).join(', ');
+    filled = addRecipients(filled, { field, text, all: true }).draft;
+  }
+  const [subject = draft.subject] = valuesOf('subject');
+  filled = {
+    ...filled,
+    subject: subject.replaceAll(/[\r\n\u2028\u2029]+/gu, ' '),
+  };
+  const [body] = valuesOf('body');
+  if (body === undefined) {
+    return filled;
+  }
+  const [first = '', ...rest] = body
+    .replaceAll(imageCharacter, '')
+    .split(/\r\n|[\r\n]/u);
+  return {
+    ...filled,
+    body: [lineParagraph(first), ...rest.map(lineParagraph)],
+  };
+}
+
 // A correspondent as a recipient, named unless the name only repeats the address.
 const correspondentOf = ({
   sender,
@@ -480,12 +540,10 @@ export function bodyRecipientQuery(
 }
 
 // Whether the authored body holds only the query and whitespace. The signature and quoted
-// history are kept apart from it; text and inline images are content.
-export const onlyQueryIn = (
-  body: SemanticDocument,
-  query: BodyRecipientQuery,
-) =>
-  body
+// history are kept apart from it; text, inline images and tables are content.
+export const onlyQueryIn = (body: TableDocument, query: BodyRecipientQuery) =>
+  body.every((part) => part.kind !== 'table') &&
+  textOf(body)
     .flatMap(({ spans }) => spans.map(({ text }) => text))
     .join('')
     .trim() === `@${query.text}`;
@@ -682,7 +740,7 @@ export function addBodyRecipient(
   const edit = replaceSelection(
     body,
     query,
-    onlyQueryIn(body, query) ? `${greeting}\n\n` : name,
+    onlyQueryIn(draft.body, query) ? `${greeting}\n\n` : name,
   );
   const present = recipientRole(draft, recipient.address) !== undefined;
   return {
@@ -2181,7 +2239,21 @@ export function createDrafts(
       if (!live(current) || state.kind !== 'ready') {
         return undefined;
       }
-      const { latest, skipped } = readRecords(synced, pulled);
+      const { latest: pulledLatest, skipped } = readRecords(synced, pulled);
+      // The record after one this device removed but had not published is its removal, as when the
+      // push's reply was lost: it keeps the evidence `removed` reads.
+      const listed = new Set(state.drafts.map(({ id }) => id));
+      const priors = new Map(synced.map((entry) => [entry.id, entry]));
+      const latest = pulledLatest.map((entry) => {
+        const prior = priors.get(entry.id);
+        return entry.draft === null &&
+          prior !== undefined &&
+          prior.draft !== null &&
+          entry.version === prior.version + 1 &&
+          !listed.has(entry.id)
+          ? { ...entry, removedHere: true as const }
+          : entry;
+      });
       const merged = yield* mergeSyncedDrafts(synced, state.drafts, latest);
       const moved = !sameDrafts(merged.drafts, state.drafts);
       if (!moved && equivalentSynced(latest, synced)) {
@@ -3482,6 +3554,22 @@ export function createDrafts(
 
   return {
     getSnapshot: () => state,
+    // Whether this device removed Draft `id`, as Send or Discard does, and the open Drafts no longer
+    // list it: Product Sync's record still holds it, or is the removal this device published. A
+    // removal adopted from another device is no evidence, as Undo Send can return the same Draft
+    // there. Undefined when Product Sync never knew the Draft.
+    removed: (id: string) => {
+      if (
+        state.kind !== 'ready' ||
+        state.drafts.some((draft) => draft.id === id)
+      ) {
+        return false;
+      }
+      const entry = synced.find((each) => each.id === id);
+      return entry === undefined
+        ? undefined
+        : entry.draft !== null || entry.removedHere === true;
+    },
     // The Outbox of the open Product Account, oldest Send first.
     getOutbox: () => outbox,
     // The latest sends confirmed for the open Product Account.

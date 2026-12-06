@@ -302,6 +302,9 @@ const readRecord = (
     version,
     updatedAt,
     ...retainedPending(prior, version),
+    ...(prior?.removedHere === true && version === prior.version
+      ? { removedHere: true }
+      : {}),
   };
 };
 export const syncedDrafts = (entries: readonly Synced[]) =>
@@ -449,6 +452,7 @@ const pushing = Effect.fnUntraced(function* (
       return yield* local.record(current, account, {
         ...entry,
         updatedAt: pushed.updatedAt,
+        ...(entry.draft === null ? { removedHere: true } : {}),
       });
     }
     conflicted = true;

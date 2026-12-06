@@ -12,6 +12,7 @@ import type { ImapInbox } from './imap-inbox.ts';
 import type { ImapAction } from './imap-model.ts';
 import type { GmailInbox } from './inbox-store.ts';
 import type { GmailMessage } from './mailbox-message.ts';
+import type { OutboxSnapshotEntry } from './outbox-copy.ts';
 import type {
   MailboxConnection,
   MailGrantProvider,
@@ -20,11 +21,27 @@ import type {
 import type { Registration } from './registration.ts';
 
 import { logNote, rejectionDiagnostic, runLogged } from './diagnostics.ts';
-import { draftOf, draftSaveProblem, isEmptyDraft } from './drafts.ts';
+import {
+  draftOf,
+  draftSaveProblem,
+  isEmptyDraft,
+  profileOf,
+} from './drafts.ts';
 import { gmailAction } from './gmail-actions.ts';
 import { imapRoleFolder } from './imap-actions.ts';
 import { listedMessage } from './inbox-store.ts';
-import { mailboxesOf, unavailableProfile } from './registration-snapshot.ts';
+import {
+  noOutboxNotices,
+  outboxNotices,
+  outboxSend,
+  outboxStanding,
+} from './outbox-copy.ts';
+import {
+  defaultProfile,
+  mailboxesOf,
+  profilesOf,
+  unavailableProfile,
+} from './registration-snapshot.ts';
 import { canOpenInbox } from './registration.ts';
 import { typedBody, typedReply } from './responses.ts';
 import { createSubscribable } from './subscribable.ts';
@@ -86,11 +103,23 @@ const Opened = Schema.Struct({
   action: Schema.optional(Schema.Literal('reply')),
 });
 export type OpenedNotification = typeof Opened.Type;
+// On the Mac a tapped Outbox notification reaches a window like a tapped message: it names its
+// Mail Profile and the Product Account that owns it.
+const OpenedOutbox = Schema.Struct({
+  account: Schema.NonEmptyString,
+  action: Schema.Literal('open-outbox'),
+  profile: Schema.NonEmptyString,
+});
+type OpenedOutboxNotification = typeof OpenedOutbox.Type;
+const decodeOpened = Schema.decodeUnknownOption(
+  Schema.Union([Opened, OpenedOutbox]),
+);
 
 // Archive or Mark as Read, a reply typed into the Reply field, Undo or Open Draft on that reply's
-// own notification, chosen without opening the application, or a tap on a Send Reminder, which
-// names its Draft and the Product Account that owns it. Native code finishes the system's handler
-// once `id` completes.
+// own notification, chosen without opening the application, a tap on a Send Reminder, which
+// names its Draft and the Product Account that owns it, or a tap on an Outbox notification, which
+// names its Mail Profile and that Product Account. Native code finishes the system's handler once
+// `id` completes.
 const Chosen = {
   ...Mailbox.fields,
   message: Schema.NonEmptyString,
@@ -113,6 +142,12 @@ const Action = Schema.Union([
     account: Schema.NonEmptyString,
     action: Schema.Literal('open-reminder'),
     draft: Schema.NonEmptyString,
+  }),
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    account: Schema.NonEmptyString,
+    action: Schema.Literal('open-outbox'),
+    profile: Schema.NonEmptyString,
   }),
 ]);
 
@@ -187,7 +222,7 @@ export interface NativeNotifications {
     reader: string,
   ) => Promise<unknown>;
   readonly restoreOpenedNotification: (
-    opened: OpenedNotification,
+    opened: OpenedNotification | OpenedOutboxNotification,
   ) => Promise<unknown>;
   // The next action chosen on a notification, or null once a reloaded JavaScript context replaced
   // this reader.
@@ -203,6 +238,16 @@ export interface NativeNotifications {
   readonly withdrawNotification: (id: string) => Promise<unknown>;
   // Removes every typed reply's sending notification from Notification Center.
   readonly withdrawSendingReplies: () => Promise<unknown>;
+  // Posts the Product Account `owner`'s Outbox notification, replacing one under `id`. It shows
+  // only `body`, the outcome; its tap opens the Mail Profile `profile`'s Outbox.
+  readonly postOutboxNotification: (
+    notification: Readonly<{
+      id: string;
+      owner: string;
+      profile: string;
+      body: string;
+    }>,
+  ) => Promise<unknown>;
 }
 
 // A native call that failed; its cause is logged only as a diagnostic.
@@ -314,6 +359,7 @@ export function createNotifications(
     | 'nextOpenedNotification'
     | 'stopOpenedNotifications'
     | 'restoreOpenedNotification'
+    | 'postOutboxNotification'
     | 'nextNotificationAction'
     | 'completeNotificationAction'
     | 'postReplyNotification'
@@ -597,9 +643,20 @@ export const openedTarget = (
     : { id: message, mailbox: connection, profile: mailbox.profile };
 };
 
+// Whether the Product Account `owner` is signed in and still has the Mail Profile `profile`.
+const holdsProfile = (
+  account: RegistrationSnapshot,
+  { account: owner, profile }: Readonly<{ account: string; profile: string }>,
+) =>
+  account.kind !== 'signed-out' &&
+  account.productAccountId === owner &&
+  (profile === defaultProfile ||
+    profilesOf(account).some(({ id }) => id === profile));
+
 // Hands each tapped notification to `open`, one at a time, until a reloaded JavaScript context
-// replaces this reader; `reply` asks the opened message for a reply. A malformed reply ends
-// nothing: it is skipped.
+// replaces this reader; `reply` asks the opened message for a reply. A tapped Outbox notification
+// goes to `openOutbox` while its Product Account still has the Mail Profile. A malformed reply
+// ends nothing: it is skipped.
 let nextReader = 0;
 export function followOpenedNotifications(
   native: Pick<
@@ -613,6 +670,7 @@ export function followOpenedNotifications(
     snapshot,
     leave,
     open,
+    openOutbox = () => undefined,
   }: Readonly<{
     snapshot: () => RegistrationSnapshot;
     leave: () => Promise<boolean>;
@@ -621,6 +679,7 @@ export function followOpenedNotifications(
       reply: boolean,
       current: () => boolean,
     ) => void;
+    openOutbox?: (profile: string, current: () => boolean) => void;
   }>,
 ) {
   nextReader += 1;
@@ -628,17 +687,23 @@ export function followOpenedNotifications(
   let stopped = false;
   // One tap: a retired reader hands it back; otherwise the composer may leave first, and the
   // target must still be valid afterwards.
-  const handle = async (opened: OpenedNotification) => {
-    if (!stopped && openedTarget(snapshot(), opened) !== undefined) {
-      const allowed = await leave();
-      const target =
-        allowed && !stopped ? openedTarget(snapshot(), opened) : undefined;
-      if (target !== undefined) {
-        open(
-          target,
-          opened.action === 'reply',
-          () => openedTarget(snapshot(), opened) !== undefined,
-        );
+  const handle = async (
+    opened: OpenedNotification | OpenedOutboxNotification,
+  ) => {
+    const current = () =>
+      opened.action === 'open-outbox'
+        ? holdsProfile(snapshot(), opened)
+        : openedTarget(snapshot(), opened) !== undefined;
+    if (!stopped && current() && (await leave()) && !stopped) {
+      if (opened.action === 'open-outbox') {
+        if (current()) {
+          openOutbox(opened.profile, current);
+        }
+      } else {
+        const target = openedTarget(snapshot(), opened);
+        if (target !== undefined) {
+          open(target, opened.action === 'reply', current);
+        }
       }
     }
     if (stopped) {
@@ -660,7 +725,7 @@ export function followOpenedNotifications(
       if (received === null) {
         return;
       }
-      const decoded = Schema.decodeUnknownOption(Opened)(received);
+      const decoded = decodeOpened(received);
       if (Option.isSome(decoded)) {
         // A tap that fails is logged; the taps after it still open.
         await handle(decoded.value).catch((error: unknown) =>
@@ -755,6 +820,9 @@ type Replies = Readonly<{
   ) => void;
   // A typed reply the Outbox admitted, which iPhone and iPad give background delivery time.
   admitted: () => void;
+  // Shows the Mail Profile `profile`'s Outbox while `current` says the notification's Product
+  // Account is still signed in and has that Profile.
+  openOutbox: (profile: string, current: () => boolean) => void;
 }>;
 
 // The listed message `id`, with the body and headers a reply starts from once its body reads.
@@ -1178,6 +1246,13 @@ async function act(
   }>,
   chosen: typeof Action.Type,
 ) {
+  if (chosen.action === 'open-outbox') {
+    const current = () => holdsProfile(snapshot(), chosen);
+    if (current()) {
+      replies.openOutbox(chosen.profile, current);
+    }
+    return;
+  }
   if (chosen.action === 'open-reminder') {
     // A tap can launch the application before its Drafts open.
     await replies.drafts.load();
@@ -1326,4 +1401,60 @@ export async function followNotificationActions(
       }
     }
   }
+}
+
+// Tells of each send that reaches refused or unknown while the application is not active, where
+// no toast can, with a notification of its outcome only; the toasts' rule decides which sends
+// count. The operating system shows it only where notifications are allowed.
+export function followOutboxNotifications(
+  native: Pick<NativeNotifications, 'postOutboxNotification'>,
+  {
+    outbox,
+    registration,
+    translate,
+    active,
+  }: Readonly<{
+    outbox: Readonly<{
+      getSnapshot: () => readonly OutboxSnapshotEntry[];
+      subscribe: (listener: () => void) => () => void;
+    }>;
+    registration: Pick<Registration, 'getSnapshot'>;
+    translate: () => Translate;
+    active: () => boolean;
+  }>,
+) {
+  let before = outboxStanding(outbox.getSnapshot());
+  return outbox.subscribe(() => {
+    const entries = outbox.getSnapshot();
+    const now = outboxStanding(entries);
+    const reached = outboxNotices(noOutboxNotices, before, now);
+    before = now;
+    const { snapshot } = registration.getSnapshot();
+    if (active() || snapshot.kind === 'signed-out') {
+      return;
+    }
+    for (const outcome of ['failed', 'unknown'] as const) {
+      for (const entry of entries) {
+        const send = outboxSend(entry);
+        if (reached[outcome].includes(send)) {
+          void runLogged(
+            logged(
+              'Outbox notification could not be posted:',
+              call(() =>
+                native.postOutboxNotification({
+                  id: `outbox-notice.${send}`,
+                  owner: snapshot.productAccountId,
+                  profile: profileOf(
+                    entry.draft.connection,
+                    mailboxesOf(snapshot),
+                  ),
+                  body: translate()(`outbox.notice.${outcome}`),
+                }),
+              ),
+            ),
+          );
+        }
+      }
+    }
+  });
 }

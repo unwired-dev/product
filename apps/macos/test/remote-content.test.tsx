@@ -1,5 +1,6 @@
 import type { ImapInbox } from '@private-email/mail-core/imap-inbox';
 import type { RemoteContentSettingsStore } from '@private-email/mail-core/remote-content';
+import type { TurboModule } from 'react-native';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
@@ -10,13 +11,16 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
 import {
   AccessibilityInfo,
+  DeviceEventEmitter,
   Pressable,
   ScrollView,
   Text,
+  TurboModuleRegistry,
   View,
 } from 'react-native';
 
 import { MessageBody, ReaderScrollView } from '../src/message-body.tsx';
+import { MessagePrintScope } from '../src/message-print.tsx';
 import { setMessageZoom } from '../src/reading.ts';
 import {
   RemoteContentContext,
@@ -100,8 +104,24 @@ async function openReader(
   await act(() => {
     fireEvent(scroll, 'layout', { nativeEvent: { layout: { height: 600 } } });
   });
-  return { gmail, app, scroll };
+  return { gmail, inbox, app, scroll };
 }
+
+// A width change reaches the view that holds the message's WebView.
+const resize = async (
+  webview: ReturnType<typeof screen.getByTestId>,
+  width: number,
+) => {
+  const frame = webview.parent;
+  if (frame?.props.onLayout === undefined) {
+    throw new Error('Expected the WebView inside a measured view');
+  }
+  await act(() => {
+    fireEvent(frame, 'layout', {
+      nativeEvent: { layout: { width, height: 400 } },
+    });
+  });
+};
 
 const finishMeasurement = (queued: Array<(...values: number[]) => void>) => {
   const callback = queued.shift();
@@ -110,6 +130,18 @@ const finishMeasurement = (queued: Array<(...values: number[]) => void>) => {
   }
   // oxlint-disable-next-line promise/prefer-await-to-callbacks -- Exercise React Native’s actual deferred layout callback.
   callback(0, 200, 320, 400);
+};
+
+// Substitute only the native menu and window boundary that Print… uses.
+const commandModule = (
+  host: TurboModule & Readonly<Record<string, unknown>>,
+) => {
+  const get = TurboModuleRegistry.get.bind(TurboModuleRegistry);
+  jest
+    .spyOn(TurboModuleRegistry, 'get')
+    .mockImplementation((name) =>
+      name === 'UnwiredCommands' ? host : get(name),
+    );
 };
 
 // Rendered host/store journeys: only WebKit's measurement and the image server are substituted.
@@ -260,6 +292,104 @@ describe('remote message content in the reader', () => {
         first: [source],
         scrolled: [source, later],
       });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('withdraws queued images when a width change replaces the document', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const always = settingsWith('{"policy":"always","overrides":{}}');
+    await always.load();
+    const sources = Array.from(
+      { length: 7 },
+      (_, index) => `https://images.example/photo-${index}.png`,
+    );
+    const { gmail, inbox, app } = await openReader(
+      always,
+      sources.map((url) => `<img src="${url}" alt="Photo">`).join(''),
+    );
+    const loads = jest.spyOn(inbox, 'loadRemoteImages');
+    try {
+      gmail.pauseRemote();
+      const webview = await screen.findByTestId('message-webview');
+      await resize(webview, 320);
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', {
+          nativeEvent: {
+            contentSize: { width: 320, height: 4000 },
+            remoteImages: sources.map((_, index) => ({
+              index,
+              top: 0,
+              bottom: 100,
+            })),
+          },
+        });
+      });
+      // Six fetches run per message; the seventh waits its turn.
+      expect(gmail.remoteFetches).toHaveLength(6);
+      await resize(webview, 400);
+      await act(async () => {
+        gmail.resumeRemote();
+        // Each request settles once its sources, the queued one included, have ended.
+        await Promise.all(loads.mock.results.map(({ value }) => value));
+      });
+      expect(gmail.remoteFetches).toStrictEqual(sources.slice(0, 6));
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('ignores a late scroll from the view a width change replaced', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const settings = settingsWith('{"policy":"always","overrides":{}}');
+    await settings.load();
+    const later = 'https://images.example/later.png';
+    const { gmail, app, scroll } = await openReader(
+      settings,
+      `<p>Weekly news</p><img src="${source}" alt="Photo"><img src="${later}" alt="Later">`,
+    );
+    gmail.serveRemote(later, { data: photo });
+    // A document taller than the 20,000-point view; the later image is past its cap.
+    const size = {
+      nativeEvent: {
+        contentSize: { width: 320, height: 30_000 },
+        remoteImages: [
+          { index: 0, top: 0, bottom: 100 },
+          { index: 1, top: 25_000, bottom: 25_100 },
+        ],
+      },
+    };
+    try {
+      const retired = await screen.findByTestId('message-webview');
+      await resize(retired, 320);
+      await act(() => {
+        fireEvent(retired, 'contentSizeChange', size);
+      });
+      // Native events already queued for the retired view still reach its handler.
+      const { onScroll: lateScroll } = retired.props;
+      await resize(retired, 400);
+      const replacement = screen.getByTestId('message-webview');
+      expect(replacement).not.toBe(retired);
+      await act(() => {
+        fireEvent(replacement, 'contentSizeChange', size);
+      });
+      // The retired view's scroll to its end arrives late, and the reader then scrolls to where
+      // that view's lower part would be.
+      await act(() => {
+        lateScroll({ nativeEvent: { contentOffset: { x: 0, y: 10_000 } } });
+      });
+      await act(() => {
+        fireEvent.scroll(scroll, {
+          nativeEvent: {
+            contentOffset: { y: 14_600 },
+            layoutMeasurement: { height: 600 },
+          },
+        });
+      });
+      expect(gmail.remoteFetches).toStrictEqual([source]);
     } finally {
       await app.unmount();
     }
@@ -445,6 +575,84 @@ describe('remote message content in the reader', () => {
       await app.unmount();
       await act(() => finishMeasurement(queued));
       expect(gmail.remoteFetches).toStrictEqual([]);
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('prints the remote images the reader loaded and leaves the others blocked', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const printMessage = jest
+      .fn<Promise<unknown>, [string, string, string]>()
+      .mockResolvedValue(null);
+    commandModule({
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setMessagePrintable: () => undefined,
+      printMessage,
+    });
+    const settings = settingsWith('{"policy":"always","overrides":{}}');
+    await settings.load();
+    const gmail = createSyntheticGmail();
+    const far = 'https://images.example/far.png';
+    gmail.serveRemote(source, { data: photo });
+    gmail.serveRemote(far, { data: photo });
+    const id = gmail.deliver({
+      content: {
+        html: `<p>Weekly news</p><img src="${source}" alt="Photo"><img src="${far}" alt="Far">`,
+      },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const app = await render(
+      <RemoteContentContext value={settings}>
+        <ReaderScrollView>
+          <MessagePrintScope>
+            <MessageBody
+              inbox={inbox}
+              id={id}
+              subject="Weekly news"
+              message={{
+                name: 'News Desk',
+                address: 'news@example.invalid',
+                receivedAt: 0,
+              }}
+              connection="connection-a"
+            />
+          </MessagePrintScope>
+        </ReaderScrollView>
+      </RemoteContentContext>,
+    );
+    try {
+      await act(() => {
+        fireEvent(readerRoot(), 'layout', {
+          nativeEvent: { layout: { height: 600 } },
+        });
+      });
+      const webview = await screen.findByTestId('message-webview');
+      // The first image is in view and loads; the second is far below and stays blocked.
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', {
+          nativeEvent: {
+            contentSize: { width: 320, height: 4000 },
+            remoteImages: [
+              { index: 0, top: 0, bottom: 100 },
+              { index: 1, top: 3800, bottom: 3900 },
+            ],
+          },
+        });
+      });
+      expect(gmail.remoteFetches).toStrictEqual([source]);
+      await act(async () => {
+        DeviceEventEmitter.emit('print', { window: 'inbox-window-' });
+        await Promise.resolve();
+      });
+      const html = String(printMessage.mock.lastCall?.[1]);
+      expect(html).toContain(`src="data:image/png;base64,${photo}"`);
+      expect(html).toContain('class="blocked-image" data-remote="1"');
+      expect(html).not.toContain('images.example');
+      expect(gmail.remoteFetches).toStrictEqual([source]);
     } finally {
       await app.unmount();
     }

@@ -33,8 +33,9 @@ account and its Inbox:
 
 Each outcome keeps the Product Account and offers retry or another provider,
 including after relaunch. Once connected, Settings' **Email Accounts**
-lists Gmail and Microsoft connections together and offers **Add a Microsoft Mailbox**.
-That action also requires Microsoft mail to be configured for this build.
+lists Gmail and Microsoft connections together and offers **Add a Microsoft Mailbox**
+on the Mac and, on iPhone and iPad, **Microsoft 365 and Outlook** under **Add Account…**.
+Either also requires Microsoft mail to be configured for this build.
 A connection whose grant Microsoft refuses later shows **Microsoft needs your
 permission again** and **Allow Microsoft Access for** its address. Authorizing it
 again suggests that account and must name the same Microsoft account; another
@@ -61,11 +62,23 @@ the newest delta link Graph returns even when nothing changed. Graph reads a
 message a delta round names by its ID wherever it is now, so the folder it names
 decides whether it left the Inbox or the folder being read. An
 interrupted delta round resumes after relaunch. Losing a message from a full cache
-admits the next older one. Expired delta state restarts synchronization while
+admits the next older one, and mail moved in from before the cache's oldest
+message lists the Inbox again so no newer message is skipped. Expired delta state restarts synchronization while
 saved mail stays visible; repeated expiry offers retry. A long or repeated delta
 continuation pauses with its saved progress available for the next retry. Older
 mail downloads separately through the
 [Historical Metadata Backfill](#historical-metadata-backfill).
+The Inbox listing and its delta reads also select `internetMessageHeaders`,
+keeping only each message's Mailing List Identity for the
+[Unsubscribe banner's count](unsubscribe.md#counting-the-lists-messages).
+Only the Inbox listing that completes a delta round saves `lists` on the checkpoint, and delta reads keep it; an
+Inbox cached before then counts nothing until its next such listing, such as
+after its delta link expires.
+
+Listing, delta and search reads ask Graph for `hasAttachments`. A row shows the
+[attachment indicator](gmail-inbox.md#received-attachments) when it is true, without
+another request; Graph reports false for a message with only inline attachments. A row
+saved before the indicator shows none until Graph lists the message again.
 
 Opening a message reads its decoded HTML or text body, reply headers and paginated
 attachment metadata. Only visible, sanitized Content-ID references fetch inline
@@ -122,6 +135,20 @@ dropped. The list is empty when the message names no address; a Sent Items row w
 it was saved before [#3227](https://github.com/unwired-dev/product/issues/3227), or read
 from a page of a listing begun before it, so its recipients are unknown and it is not
 listed again for them.
+
+The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read as for
+Gmail, from the saved folders and every folder's history. A Draft is mail of the Drafts folder,
+or a message Graph reports as a draft (`isDraft`), which every listing, search and read of a
+message a delta round names asks for ([#3556](https://github.com/unwired-dev/product/issues/3556)).
+A row saved before then, or listed outside Sent Items from a page link issued before then, carries
+no such mark; in Sent Items such a draft is still known by its empty recipients. A saved folder's
+row does not count once that folder's history recorded it leaving the folder, which marks the row
+when a fold or a new pass writes that record, so neither brings it back; nor when that history last
+saw it as a draft, nor once the history drops the folder because the mailbox no longer has it. The
+folder shows the row until its own next read replaces or drops it; a moved message counts where it
+went. A move Graph confirms is recorded in its destination folder's history, as a draft when
+its source folder's history last read one or it left Sent Items addressed to nobody, so an older removal there no longer hides it; a confirmed
+flag change, such as Mark as Read, leaves the folder's history as its last read found it.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
@@ -225,8 +252,8 @@ that read stays as that client left it; a change made between the read and the
 write can be overwritten. A change whose list Outlook could not store, such as
 one with a name over 255 characters, is refused and the categories stay as
 Microsoft has them. The write uses the existing `Mail.ReadWrite` grant.
-The hosts don't offer categories yet: the approved Categories panel, the category
-list in Settings and its `MailboxSettings` consent are later #1684 slices.
+The hosts don't offer categories yet: the approved Categories panel and the
+category list in Settings are later #1684 slices.
 
 Mail-core also reads the mailbox's category list, Outlook's master list of names
 and colours ([#3091](https://github.com/unwired-dev/product/issues/3091)). The
@@ -266,8 +293,21 @@ shows them yet.
 - **Grant.** The read needs delegated `MailboxSettings.Read` or `MailboxSettings.ReadWrite`,
   and the save `MailboxSettings.ReadWrite`; the sign-in asks for neither. The owner decided on 26 November 2026 that Microsoft is asked for it only
   when the person opens the feature, and for `MailboxSettings.ReadWrite` only on an
-  explicit edit; both are later slices. A refresh keeps a settings scope that the
-  connection was granted.
+  explicit edit. A refresh keeps a settings scope that the connection was granted.
+- **Asking for it.** The registration store's
+  `authorizeMailboxSettings(connection, access)`
+  ([#3594](https://github.com/unwired-dev/product/issues/3594)) runs a saved Microsoft
+  connection's sign-in again, with its address as the hint, asking for the mail scopes
+  plus `MailboxSettings.Read` (`read`) or `MailboxSettings.ReadWrite` (`write`). It
+  renews the verified grant on that connection in place, as a refresh does, in one
+  native operation, and resolves true only when the grant holds the asked access; the
+  open Inbox's next category or automatic-replies request uses it. It neither renews
+  the Product Sign-In nor runs Product Sync. A Gmail, IMAP or removed connection, or a
+  removed device, asks nothing. A cancelled, declined or failed request, a grant
+  without that scope or without reading mail, or another account resolves false and
+  changes nothing: the connection keeps its grant and address, mail stays available
+  and no failure shows. The first sign-in and authorizing a connection again still ask
+  for no settings scope. No screen calls it yet.
 - **Read.** The open Inbox's `outOfOffice()` asks Graph for
   `/me/mailboxSettings/automaticRepliesSetting`, the only mailbox setting native code
   lets a Graph read reach. The answer is decoded as Graph stores it: the status
@@ -377,8 +417,8 @@ UNWIRED_MICROSOFT_CLIENT_ID='<application (client) ID>' \
   mise exec -- pnpm native:generate
 ```
 
-The variable is optional: without it the hosts offer neither the **Microsoft 365
-and Outlook** row nor **Add a Microsoft Mailbox**. Mock builds always offer Microsoft mail. TestFlight uploads
+The variable is optional: without it the hosts offer no **Microsoft 365 and Outlook**
+row (the Mac host no **Add a Microsoft Mailbox**). Mock builds always offer Microsoft mail. TestFlight uploads
 read it from the root `.env.local` or the `MICROSOFT_GRAPH_CLIENT_ID` repository secret.
 
 ## Deterministic evidence

@@ -154,7 +154,11 @@ registration store already offers these operations:
 - **Order and Color**
   ([#1986](https://github.com/unwired-dev/product/issues/1986)) need Private Sync.
   Arranging a Profile's connections takes an order naming every connection it owns
-  and no other; an empty order resets them to the order they were added. The snapshot
+  and no other; an empty order resets them to the order they were added. A device
+  that has only some of the Profile's connections places its own in the positions
+  they held and renumbers the Profile's arranged connections without ties, so every
+  Trusted Device reads the arranged connections in the same order
+  ([#2652](https://github.com/unwired-dev/product/issues/2652)). The snapshot
   lists each Profile's arranged connections first, then the rest in the order they
   were added, and gives a connection the Profile Color key it was given. Each
   incarnation keeps one record of both, with its position counted only within the
@@ -591,8 +595,9 @@ The account's **Pins**
 ([#2272](https://github.com/unwired-dev/product/issues/2272)) are kept like its
 Inbox preferences, in their own sealed document that no other document opens as.
 TypeScript decodes each Pin's Mailbox Connection, Thread and date; another account
-reads none, and every account purge removes the document. They are not
-synchronized yet; see [Pins](architecture/product/organization.md#pins).
+reads none, and every account purge removes the document. Each connection's Pins
+synchronize through Private Sync as its own sealed record; see
+[Pins](architecture/product/organization.md#pins).
 
 The account's **sent unsubscribe requests**
 ([#2823](https://github.com/unwired-dev/product/issues/2823)) are kept like its

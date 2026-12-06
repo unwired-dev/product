@@ -1,9 +1,9 @@
 import { inspect } from 'node:util';
 
-import type { GmailInboxState } from '../src/inbox-store.ts';
+import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
 import { gmailAction } from '../src/gmail-actions.ts';
-import { createInboxStore } from '../src/inbox-store.ts';
+import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 const ready = (state: GmailInboxState) => {
@@ -50,6 +50,10 @@ describe('synchronizing a Gmail Inbox', () => {
       receivedAt: expect.stringMatching(/^2026-09-01T\d\d:\d\d:00\.000Z$/u),
       unread: true,
       labels: ['INBOX', 'UNREAD'],
+      // The synthetic message attaches notes.txt, so its top-level type is multipart/mixed.
+      attachment: true,
+      // It names no mailing list.
+      list: '',
     });
     // Each page reached the interface as it was committed, before the listing finished.
     expect(listRequests(gmail)).toHaveLength(3);
@@ -96,6 +100,55 @@ describe('synchronizing a Gmail Inbox', () => {
     );
     // The relaunch read history only; it never listed the Inbox again.
     expect(listRequests(gmail)).toHaveLength(3);
+  });
+
+  it('marks listed, arriving, found and Thread messages whose top-level type is multipart/mixed', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const single = { text: 'Plain text.', single: true } as const;
+    const attached = gmail.deliver({ subject: 'Attached' });
+    const plain = gmail.deliver({ subject: 'Plain', content: single });
+    const archived = gmail.deliver({ subject: 'Budget', thread: 'a1' });
+    gmail.archive(archived);
+    const reply = gmail.deliver({
+      subject: 'Re: Budget',
+      thread: 'a1',
+      content: single,
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const arrived = gmail.deliver({ subject: 'Arrived' });
+    gmail.requests.length = 0;
+    await inbox.load();
+    expect(gmail.requests.map(({ path }) => path)).toContain('history');
+    // Listing and history ask for no more than the envelope, the top-level Content-Type and the
+    // List-Id.
+    expect(
+      new Set(
+        gmail.requests
+          .filter(({ path }) => path.startsWith('messages/'))
+          .map(({ query }) => query.getAll('metadataHeaders').join(',')),
+      ),
+    ).toStrictEqual(new Set(['From,Subject,To,Cc,Bcc,Content-Type,List-Id']));
+    const flags = (messages: readonly GmailMessage[]) =>
+      messages.map(({ id, attachment }) => [id, attachment]);
+    expect(flags(ready(inbox.getSnapshot()).messages)).toStrictEqual([
+      [arrived, true],
+      [reply, undefined],
+      [plain, undefined],
+      [attached, true],
+    ]);
+
+    // The older message of a Thread keeps its own flag; the Thread's newest has none.
+    await expect(inbox.findThread(reply)).resolves.toBe('complete');
+    expect(flags(threadMessages(inbox.getSnapshot(), reply))).toStrictEqual([
+      [reply, undefined],
+      [archived, true],
+    ]);
+    await inbox.searchGmail('Budget');
+    const { found } = ready(inbox.getSnapshot());
+    assert.ok(found);
+    expect(flags(found)).toContainEqual([archived, true]);
   });
 
   it('reads sender names when regular expression results carry no named groups, as on Hermes', async () => {

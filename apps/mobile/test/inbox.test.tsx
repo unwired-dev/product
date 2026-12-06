@@ -79,6 +79,7 @@ import { InboxProvider, ProfileScope } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
+import { SelectionPaneHost } from '../src/selection-pane.tsx';
 import { SidebarToggleContext } from '../src/sidebar-toggle.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
@@ -1043,30 +1044,47 @@ async function renderConnected(
         preview={false}>
         <InboxProvider mailboxes={mailboxes}>
           <CommandPaletteProvider>
-            <Mailboxes
-              view={view}
-              onView={setView}
-              onProfile={() => undefined}
-            />
-            <Inbox
-              onClose={() => {
-                setSelected(undefined);
-              }}
-              onSelect={setSelected}
-              onView={setView}
-              selected={selected}
-              view={view}
-              covered={covered}
-              {...(toolbar ? { bar: true, onCompose: () => undefined } : {})}
-            />
-            <MessageDetail
-              id={selected?.id}
-              mailbox={selected?.mailbox}
-              folder={selected?.folder}
-              onClose={() => {
-                setSelected(undefined);
-              }}
-            />
+            <View testID="list-column">
+              <Mailboxes
+                view={view}
+                onView={setView}
+                onProfile={() => undefined}
+              />
+              <Inbox
+                onClose={() => {
+                  setSelected(undefined);
+                }}
+                onSelect={setSelected}
+                onView={setView}
+                selected={selected}
+                view={view}
+                covered={covered}
+                {...(toolbar ? { bar: true, onCompose: () => undefined } : {})}
+              />
+            </View>
+            {/* The reading column, where the app shows the list's selection over the reader. */}
+            <View>
+              <MessageDetail
+                id={selected?.id}
+                mailbox={selected?.mailbox}
+                folder={selected?.folder}
+                onClose={() => {
+                  setSelected(undefined);
+                }}
+              />
+              {windowBar === undefined ? null : (
+                <SelectionPaneHost windowBar={windowBar} />
+              )}
+            </View>
+            {/* As in the app, the window's bar stands within the Inbox's providers. */}
+            {windowBar === undefined ? null : (
+              <WindowBarHost
+                windowBar={windowBar}
+                readerWidth={500}
+                bottom={20}
+                keyboardLift={0}
+              />
+            )}
           </CommandPaletteProvider>
         </InboxProvider>
       </RegistrationGate>
@@ -1085,17 +1103,7 @@ async function renderConnected(
   }
   await render(
     <WindowBarContext value={windowBar}>
-      <View testID="list-column">
-        <Connected />
-      </View>
-      {windowBar === undefined ? null : (
-        <WindowBarHost
-          windowBar={windowBar}
-          readerWidth={500}
-          bottom={20}
-          keyboardLift={0}
-        />
-      )}
+      <Connected />
     </WindowBarContext>,
   );
   return {
@@ -1249,6 +1257,36 @@ describe('connected Gmail Inbox', () => {
         list.queryByRole('button', { name: '1 account needs attention' }),
       ).toBeNull();
     });
+  });
+
+  it('lets the end of the list scroll clear of the floating account notice (#3173)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Saved mail remains available' });
+    const connected = await renderConnected(gmail.native);
+    await screen.findByText('Saved mail remains available');
+    let list = screen.getByLabelText('Inbox messages');
+    while (list.props.contentContainerStyle === undefined) {
+      list = list.parent!;
+    }
+    const bottom = () =>
+      StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom;
+    const clear = bottom();
+    gmail.fail({ code: 'unavailable' });
+    await act(connected.store().load);
+    let capsule = within(screen.getByTestId('list-notice')).getByRole(
+      'button',
+      { name: '1 account needs attention' },
+    );
+    expect(capsule).toBeVisible();
+    while (capsule.parent?.props.testID !== 'list-notice') {
+      capsule = capsule.parent!;
+    }
+    // The notice grows with the text size; the list's end clears all of it.
+    await fireEvent(capsule, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 180 } },
+    });
+    expect(bottom()).toBe(clear + 180);
   });
 
   it('says saved mail can’t be shown when the mailbox fails to open, and Try Again shows it', async () => {
@@ -1670,7 +1708,7 @@ describe('connected Gmail Inbox', () => {
     const store = connected.store();
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     expect(screen.getByText(/^alex@example\.invalid ·/u)).toBeVisible();
@@ -1970,6 +2008,178 @@ describe('connected Gmail Inbox', () => {
     expect(screen.queryByTestId('sync-status-details')).toBeNull();
     // Closing the Inbox ends the pause and its wait.
     store.forget();
+  });
+
+  it('selects messages from iPhone’s Inbox More menu and archives them with one toast and one Undo', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+    const lisbon = gmail.deliver({ subject: 'Tickets for Lisbon' });
+    gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+    await renderConnected(gmail.native, 'gmail', { toolbar: true });
+    await screen.findByRole('button', { name: /Lunch on Friday/u });
+    // The Inbox's kept bar, which names its Back.
+    const chrome = screen.container
+      .queryAll(({ type }) => type === 'UnwiredNavigationChrome')
+      .find(({ props }) => props.backLabel !== undefined);
+    const [toolbar] = screen.container.queryAll(
+      ({ type }) => type === 'UnwiredSearchToolbar',
+    );
+    ok(chrome);
+    ok(toolbar);
+    expect(chrome.props.menuSections).toMatchObject([
+      { items: [{ title: 'Select Messages' }] },
+    ]);
+    await act(async () => {
+      await fireEvent(chrome, 'menuSelect', { nativeEvent: { id: 'select' } });
+    });
+
+    // Select All and Done take Back and More; the toolbar offers nothing until a message is chosen.
+    expect(chrome.props).toMatchObject({
+      selectAllLabel: 'Select All',
+      doneLabel: 'Done',
+    });
+    expect(screen.getByText('0 Selected')).toBeVisible();
+    expect(toolbar.props.selectionItems).toStrictEqual([
+      expect.objectContaining({ label: 'Mark as Read', enabled: false }),
+      expect.objectContaining({ label: 'Archive', enabled: false }),
+      expect.objectContaining({ label: 'Delete', enabled: false }),
+    ]);
+
+    // A tap selects a row instead of opening it.
+    for (const subject of [/Lunch on Friday/u, /Tickets for Lisbon/u]) {
+      await fireEvent.press(screen.getByRole('button', { name: subject }));
+    }
+    expect(screen.getByText('2 Selected')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /Lunch on Friday/u }),
+    ).toBeSelected();
+    expect(screen.getByText('No Thread Selected')).toBeVisible();
+    expect(
+      toolbar.props.selectionItems.map(
+        ({ enabled }: { enabled: boolean }) => enabled,
+      ),
+    ).toStrictEqual([true, true, true]);
+
+    // Archive asks Gmail once, ends selecting, and one toast reports both with one Undo.
+    await act(async () => {
+      await fireEvent(toolbar, 'selectionItem', {
+        nativeEvent: { id: 'archive' },
+      });
+    });
+    expect(chrome.props.doneLabel).toBeUndefined();
+    await waitFor(() => {
+      expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
+    });
+    expect(gmail.labelsOf(lisbon)).not.toContain('INBOX');
+    const notice = within(screen.getByTestId('list-notice'));
+    expect(notice.getByText('Archived 2 Messages')).toBeVisible();
+    expect(notice.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    await act(async () => {
+      await fireEvent.press(notice.getByRole('button', { name: 'Undo' }));
+    });
+    await waitFor(() => {
+      expect(gmail.labelsOf(lunch)).toContain('INBOX');
+    });
+    expect(gmail.labelsOf(lisbon)).toContain('INBOX');
+    await expect(
+      screen.findByRole('button', { name: /Tickets for Lisbon/u }),
+    ).resolves.toBeOnTheScreen();
+  });
+
+  it('selects messages beside iPad’s reader with Select and archives them from the selection pane with one toast and one Undo', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      const lunch = gmail.deliver({
+        subject: 'Lunch on Friday',
+        from: 'Ana Kovač <ana@example.invalid>',
+      });
+      const lisbon = gmail.deliver({
+        subject: 'Tickets for Lisbon',
+        from: 'Jonas Weber <jonas@example.invalid>',
+      });
+      gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      await fireEvent.press(
+        await screen.findByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await expect(
+        screen.findByRole('header', { name: 'Lunch on Friday' }),
+      ).resolves.toBeVisible();
+
+      // Select closes the reader, whose place the selection pane takes.
+      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+      expect(
+        screen.queryByRole('header', { name: 'Lunch on Friday' }),
+      ).toBeNull();
+      expect(screen.getByRole('button', { name: 'Done' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Select All' })).toBeVisible();
+      expect(screen.getByText('0 of 3 selected')).toBeVisible();
+      const pane = within(screen.getByTestId('selection-pane'));
+      expect(pane.getByText('0 Messages Selected')).toBeVisible();
+      expect(pane.getByText('Tap a row to add or remove it')).toBeVisible();
+      for (const name of ['Mark as Read', 'Archive', 'Delete']) {
+        expect(pane.getByRole('button', { name })).toBeDisabled();
+      }
+
+      // A tap selects a row instead of opening it; Select All then deselects every row.
+      for (const subject of [/Lunch on Friday/u, /Tickets for Lisbon/u]) {
+        await fireEvent.press(screen.getByRole('button', { name: subject }));
+      }
+      expect(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeSelected();
+      expect(screen.getByText('2 of 3 selected')).toBeVisible();
+      expect(pane.getByText('2 Messages Selected')).toBeVisible();
+      expect(pane.getByText('Jonas Weber, Ana Kovač')).toBeVisible();
+      await fireEvent.press(screen.getByRole('button', { name: 'Select All' }));
+      expect(screen.getByText('3 of 3 selected')).toBeVisible();
+      // A row the Unread filter hides leaves the selection and does not come back selected.
+      const filter = () => screen.getByRole('togglebutton', { name: 'Filter' });
+      await fireEvent.press(filter());
+      // Opening Lunch on Friday read it, so Unread lists Tickets for Lisbon alone.
+      expect(screen.getByText('1 of 1 selected')).toBeVisible();
+      await fireEvent.press(filter());
+      expect(screen.getByText('1 of 3 selected')).toBeVisible();
+      await fireEvent.press(screen.getByRole('button', { name: 'Select All' }));
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Deselect All' }),
+      );
+      expect(screen.getByText('0 of 3 selected')).toBeVisible();
+      for (const subject of [/Lunch on Friday/u, /Tickets for Lisbon/u]) {
+        await fireEvent.press(screen.getByRole('button', { name: subject }));
+      }
+
+      // Archive asks Gmail once, ends selecting, and one toast reports both with one Undo.
+      await act(async () => {
+        await fireEvent.press(pane.getByRole('button', { name: 'Archive' }));
+      });
+      expect(screen.queryByTestId('selection-pane')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Select' })).toBeVisible();
+      await waitFor(() => {
+        expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
+      });
+      expect(gmail.labelsOf(lisbon)).not.toContain('INBOX');
+      expect(screen.getByText('Archived 2 Messages')).toBeVisible();
+      expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+      await act(async () => {
+        await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(lunch)).toContain('INBOX');
+      });
+      expect(gmail.labelsOf(lisbon)).toContain('INBOX');
+    } finally {
+      platform.restore();
+    }
   });
 
   it('opens the sync status details in a popover on the capsule in a regular-width window', async () => {
@@ -2299,7 +2509,7 @@ describe('connected Gmail Inbox', () => {
     const store = connected.store();
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     expect(screen.getByText('oliver@example.invalid')).toBeVisible();
@@ -2308,7 +2518,7 @@ describe('connected Gmail Inbox', () => {
     // Pin is product state, so it does not wait for Gmail access.
     expect(
       screen.getByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).toHaveProp('accessibilityActions', [{ name: 'pin', label: 'Pin' }]);
     // Search answers from saved mail while the cached Inbox is synchronizing; its mail server
@@ -2335,7 +2545,7 @@ describe('connected Gmail Inbox', () => {
     // Once Gmail access verifies, the open message is read, without announcing it.
     await expect(
       screen.findByRole('button', {
-        name: 'Oliver Park. Saturday, by the river?',
+        name: 'Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).resolves.toBeVisible();
     expect(
@@ -2418,7 +2628,7 @@ describe('connected Gmail Inbox', () => {
     await waitFor(() => {
       expect(
         screen.getByRole('button', {
-          name: 'Oliver Park. Saturday, by the river?',
+          name: 'Oliver Park. Saturday, by the river?. Attachment',
         }),
       ).toBeVisible();
     });
@@ -2429,7 +2639,7 @@ describe('connected Gmail Inbox', () => {
 
     // VoiceOver offers the same actions on each row; removing the open message closes the reader.
     const lisbon = screen.getByRole('button', {
-      name: 'Unread. Maya Chen. Tickets for Lisbon',
+      name: 'Unread. Maya Chen. Tickets for Lisbon. Attachment',
     });
     await fireEvent.press(lisbon);
     expect(
@@ -2469,7 +2679,7 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await fireEvent(
         screen.getByRole('button', {
-          name: 'Oliver Park. Saturday, by the river?',
+          name: 'Oliver Park. Saturday, by the river?. Attachment',
         }),
         'accessibilityAction',
         { nativeEvent: { actionName: 'archive' } },
@@ -2489,7 +2699,7 @@ describe('connected Gmail Inbox', () => {
     // Foreground verification can close saving after the reader offered Archive.
     await fireEvent.press(
       screen.getByRole('button', {
-        name: 'Oliver Park. Saturday, by the river?',
+        name: 'Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     held.becomeCacheOnly();
@@ -3050,6 +3260,26 @@ describe('connected Gmail Inbox', () => {
     ).toBeVisible();
   });
 
+  it('names a Microsoft row’s attachment but not an inline image', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
+    const file = { name: 'notes.txt', contentType: 'text/plain', bytes: [1] };
+    graph.deliver({ subject: 'Garden plans', attachments: [file] });
+    graph.deliver({
+      subject: 'Logo',
+      attachments: [{ ...file, isInline: true, contentId: 'logo@example' }],
+    });
+    await renderConnected(graph.native, 'microsoft-graph');
+    await expect(
+      screen.findByRole('button', {
+        name: 'Unread. Rowan Hale. Garden plans. Attachment',
+      }),
+    ).resolves.toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Unread. Rowan Hale. Logo' }),
+    ).toBeVisible();
+  });
+
   it('runs only the action chosen from More, which opens no panel', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
@@ -3105,7 +3335,7 @@ describe('connected Gmail Inbox', () => {
         await fireEvent.press(await screen.findByRole('button', { name }));
       });
     };
-    await press('Unread. Alza.cz. Black Friday');
+    await press('Unread. Alza.cz. Black Friday. Attachment');
     await screen.findByText('This week only.');
     // The banner names the list, and More offers the same request.
     expect(screen.getByText('Alza.cz newsletter')).toBeVisible();
@@ -3150,12 +3380,88 @@ describe('connected Gmail Inbox', () => {
       'Unsubscribe…',
     );
     // A message without an offer shows neither.
-    await press('Unread. Oliver Park. Saturday, by the river?');
+    await press('Unread. Oliver Park. Saturday, by the river?. Attachment');
     await screen.findByText('oliver@example.invalid');
     expect(screen.queryByText('Unsubscribe request sent')).toBeNull();
     expect(menuSections(screen.getByLabelText('More')).flat()).not.toContain(
       'Unsubscribe…',
     );
+  });
+
+  it('counts the list’s messages in this Inbox over the last 30 days in the Unsubscribe banner', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const day = 86_400_000;
+    for (const [subject, ago] of [
+      ['Black Friday', 1],
+      ['Cyber Monday', 2],
+      ['Summer sale', 40],
+    ] as const) {
+      gmail.deliver({
+        from: 'Alza.cz <news@alza.example>',
+        subject,
+        at: Date.now() - ago * day,
+        headers: {
+          'List-Id': 'Alza.cz newsletter <newsletter.alza.example>',
+          'List-Unsubscribe': '<https://alza.example/u/42>',
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+        content: { text: 'This week only.' },
+      });
+    }
+    await renderConnected(gmail.native, 'gmail', {
+      unsubscribe: {
+        sentRequest: () => Promise.resolve(undefined),
+        request: () => Promise.resolve('sent'),
+        record: () => Promise.resolve(true),
+      },
+    });
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', {
+          name: 'Unread. Alza.cz. Black Friday. Attachment',
+        }),
+      );
+    });
+    await screen.findByText('This week only.');
+    expect(screen.getByText('Alza.cz newsletter')).toBeVisible();
+    await expect(
+      screen.findByText('2 messages in this Inbox in the last 30 days.'),
+    ).resolves.toBeVisible();
+  });
+
+  it('leaves the count out of the Unsubscribe banner for an offer without a Mailing List Identity', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Alza.cz <news@alza.example>',
+      subject: 'Black Friday',
+      at: Date.now() - 86_400_000,
+      headers: {
+        'List-Unsubscribe': '<https://alza.example/u/42>',
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      content: { text: 'This week only.' },
+    });
+    await renderConnected(gmail.native, 'gmail', {
+      unsubscribe: {
+        sentRequest: () => Promise.resolve(undefined),
+        request: () => Promise.resolve('sent'),
+        record: () => Promise.resolve(true),
+      },
+    });
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', {
+          name: 'Unread. Alza.cz. Black Friday. Attachment',
+        }),
+      );
+    });
+    await screen.findByText('This week only.');
+    await expect(
+      screen.findByRole('button', { name: 'Unsubscribe…' }),
+    ).resolves.toBeVisible();
+    expect(screen.queryByText(/in the last 30 days/u)).toBeNull();
   });
 
   it('shows a list the Profile asked to leave as sent on that date, even after a failed request', async () => {
@@ -3195,7 +3501,7 @@ describe('connected Gmail Inbox', () => {
         await fireEvent.press(await screen.findByRole('button', { name }));
       });
     };
-    await press('Unread. Alza.cz. Black Friday');
+    await press('Unread. Alza.cz. Black Friday. Attachment');
     await press('Unsubscribe…');
     await press('Unsubscribe');
     await expect(
@@ -3208,8 +3514,8 @@ describe('connected Gmail Inbox', () => {
       sentAt: Date.UTC(2026, 10, 8, 9),
     };
     // Opened again, the message shows the stored request in place of the failure.
-    await press('Unread. Oliver Park. Saturday, by the river?');
-    await press('Alza.cz. Black Friday');
+    await press('Unread. Oliver Park. Saturday, by the river?. Attachment');
+    await press('Alza.cz. Black Friday. Attachment');
     await expect(
       screen.findByText(
         'To Alza.cz on Nov 8. If their mail keeps coming after 14 days, you can try again.',
@@ -3440,7 +3746,7 @@ describe('connected Gmail Inbox', () => {
     });
     const { synthetic } = await renderConnected(gmail.native);
     const row = await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
     });
     // Native code purges this device when the write's Trusted Device check finds it removed.
     await synthetic.vault.purge('revoked');
@@ -4109,7 +4415,7 @@ describe('command palette', () => {
     });
     await renderConnected(gmail.native);
     const row = await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
     });
     // Nothing open: the mail commands stay listed, disabled, with the reason.
     await openPalette(screen.getByRole('header', { name: 'Inbox' }));
@@ -4194,7 +4500,7 @@ describe('command palette', () => {
     const connected = await renderConnected(gmail.native);
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4229,7 +4535,7 @@ describe('command palette', () => {
     await renderConnected(gmail.native);
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4255,7 +4561,7 @@ describe('command palette', () => {
     await renderConnected(gmail.native);
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4284,7 +4590,7 @@ describe('command palette', () => {
     });
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4314,7 +4620,7 @@ describe('command palette', () => {
     });
     await fireEvent.press(
       await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     );
     await openPalette(
@@ -4340,7 +4646,7 @@ describe('command palette', () => {
     });
     await renderConnected(gmail.native);
     await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
     });
     const press = async (name: string) => {
       await act(async () => {
@@ -4401,7 +4707,7 @@ describe('command palette', () => {
     expect(screen.queryByRole('header', { name: 'Settings' })).toBeNull();
     await expect(
       screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).resolves.toBeVisible();
     // The list's Back closes Settings over what it covered.
@@ -4410,7 +4716,7 @@ describe('command palette', () => {
     expect(screen.queryByRole('header', { name: 'Settings' })).toBeNull();
     expect(
       screen.getByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).toBeVisible();
   });
@@ -4638,12 +4944,49 @@ describe('context menus', () => {
 });
 
 describe('pinning', () => {
-  const row = 'Oliver Park. Saturday, by the river?';
-  const replyRow = 'Oliver Park. Re: Saturday, by the river?';
+  const row = 'Oliver Park. Saturday, by the river?. Attachment';
+  const replyRow = 'Oliver Park. Re: Saturday, by the river?. Attachment';
 
-  // A Thread of two Gmail messages, its first open in the reader, with Pin storage on this device
-  // that refuses the next write while `storage.refusing`. `another` writes that storage without
-  // telling the reader's Pins, as storage that was locked for the reader's read.
+  // Pin storage on this device that refuses the next write while `storage.refusing`, and holds its
+  // write numbered `storage.held.at` (counted in `storage.writes`) until `storage.held.until`.
+  // `another` writes that storage without telling the app's Pins, as storage that was locked for
+  // its read.
+  function devicePins() {
+    const saved = { revision: 0, document: null as string | null };
+    const storage: {
+      refusing: boolean;
+      writes: number;
+      held?: Readonly<{ at: number; until: Promise<void> }>;
+    } = { refusing: false, writes: 0 };
+    const opened: { pins?: Pins; another?: () => Pins } = {};
+    const pinsFor = (registration: Registration) => {
+      const native: NativePins = {
+        openPins: () =>
+          Promise.resolve({
+            owner: ownerOf(registration.getSnapshot().snapshot),
+            ...saved,
+          }),
+        commitPins: async (owner, revision, document) => {
+          storage.writes += 1;
+          if (storage.held?.at === storage.writes) {
+            await storage.held.until;
+          }
+          if (storage.refusing) {
+            storage.refusing = false;
+            throw Object.assign(new Error('conflict'), { code: 'conflict' });
+          }
+          Object.assign(saved, { revision: revision + 1, document });
+          return { owner, revision: saved.revision };
+        },
+      };
+      opened.pins = createPins(native, registration);
+      opened.another = () => createPins(native, registration);
+      return opened.pins;
+    };
+    return { storage, pinsFor, opened };
+  }
+
+  // A Thread of two Gmail messages, its first open in the reader, with `devicePins` storage.
   async function openThread() {
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
     const first = gmail.deliver({
@@ -4658,40 +5001,13 @@ describe('pinning', () => {
       unread: false,
       thread: first,
     });
-    const saved = { revision: 0, document: null as string | null };
-    const storage = { refusing: false };
-    let pins: Pins | undefined = undefined;
-    let another: (() => Pins) | undefined = undefined;
-    await renderConnected(gmail.native, 'gmail', {
-      pinsFor: (registration) => {
-        const native: NativePins = {
-          openPins: () =>
-            Promise.resolve({
-              owner: ownerOf(registration.getSnapshot().snapshot),
-              ...saved,
-            }),
-          commitPins: (owner, revision, document) => {
-            if (storage.refusing) {
-              storage.refusing = false;
-              return Promise.reject(
-                Object.assign(new Error('conflict'), { code: 'conflict' }),
-              );
-            }
-            Object.assign(saved, { revision: revision + 1, document });
-            return Promise.resolve({ owner, revision: saved.revision });
-          },
-        };
-        pins = createPins(native, registration);
-        another = () => createPins(native, registration);
-        return pins;
-      },
-    });
+    const { storage, pinsFor, opened } = devicePins();
+    await renderConnected(gmail.native, 'gmail', { pinsFor });
+    const { pins, another } = opened;
     ok(pins !== undefined && another !== undefined);
-    const stored: Pins = pins;
-    const elsewhere: () => Pins = another;
     await fireEvent.press(await screen.findByRole('button', { name: row }));
     await screen.findByRole('button', { name: 'Folders' });
-    return { gmail, first, reply, pins: stored, another: elsewhere, storage };
+    return { gmail, first, reply, pins, another, storage };
   }
 
   it('says when Pin storage refuses a Pin, and changes nothing', async () => {
@@ -4792,5 +5108,146 @@ describe('pinning', () => {
     await expect(
       screen.findByRole('button', { name: `${row}. Pinned` }),
     ).resolves.toBeVisible();
+  });
+
+  // Lunch on Friday and Tickets for Lisbon, both selected beside iPad's reader, with `devicePins`
+  // storage, after `before` has run on it; `rowsPinned` counts their rows that show a Pin.
+  async function selectBesideReader(
+    before: (pins: Pins, threads: readonly string[]) => Promise<unknown>,
+  ) {
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const threads = [
+      gmail.deliver({ subject: 'Lunch on Friday' }),
+      gmail.deliver({ subject: 'Tickets for Lisbon' }),
+    ];
+    const { storage, pinsFor, opened } = devicePins();
+    await renderConnected(gmail.native, 'gmail', {
+      windowBar: createWindowBar(),
+      pinsFor,
+    });
+    const { pins } = opened;
+    ok(pins !== undefined);
+    const subjects = [/Lunch on Friday/u, /Tickets for Lisbon/u] as const;
+    await screen.findByRole('button', { name: subjects[0] });
+    await act(async () => {
+      await before(pins, threads);
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+    const pane = within(screen.getByTestId('selection-pane'));
+    const pin = pane.getByRole('button', { name: /^(?:Pin|Unpin)$/u });
+    const disabledBeforeSelecting = pin.props.accessibilityState?.disabled;
+    for (const subject of subjects) {
+      await fireEvent.press(screen.getByRole('button', { name: subject }));
+    }
+    const rowsPinned = () =>
+      subjects.filter((subject) =>
+        screen
+          .getByRole('button', { name: subject })
+          .props.accessibilityLabel.endsWith('. Pinned'),
+      ).length;
+    return { storage, pins, pane, disabledBeforeSelecting, rowsPinned };
+  }
+
+  it('pins the messages selected beside iPad’s reader, keeping those storage refused selected', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    const failed = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    try {
+      const { storage, pins, pane, disabledBeforeSelecting, rowsPinned } =
+        await selectBesideReader(() => Promise.resolve());
+      // Pin follows Mark as Read, and waits for a selected message.
+      expect({
+        disabledBeforeSelecting,
+        buttons: pane
+          .getAllByRole('button')
+          .map(({ props }) => props.accessibilityLabel),
+      }).toStrictEqual({
+        disabledBeforeSelecting: true,
+        buttons: ['Mark as Read', 'Pin', 'Archive', 'Delete'],
+      });
+
+      // Storage refuses one Thread: its message stays selected and one alert counts it.
+      storage.refusing = true;
+      await act(async () => {
+        await fireEvent.press(pane.getByRole('button', { name: 'Pin' }));
+      });
+      await waitFor(() => {
+        expect(failed.mock.calls).toStrictEqual([
+          [
+            '1 Thread couldn’t be pinned',
+            'That change wasn’t saved on this device; the other Threads changed. Try again.',
+            [{ text: 'OK' }],
+          ],
+        ]);
+      });
+      expect([rowsPinned(), screen.getByText('1 of 2 selected')]).toStrictEqual(
+        [1, expect.anything()],
+      );
+
+      // Pin again pins the rest and ends selecting.
+      await act(async () => {
+        await fireEvent.press(pane.getByRole('button', { name: 'Pin' }));
+      });
+      await waitFor(() => {
+        expect([
+          rowsPinned(),
+          screen.queryByTestId('selection-pane'),
+        ]).toStrictEqual([2, null]);
+      });
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
+    } finally {
+      failed.mockRestore();
+      platform.restore();
+    }
+  });
+
+  it('unpins every Thread selected beside iPad’s reader, ignoring another press while it writes', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const { storage, pins, pane, rowsPinned } = await selectBesideReader(
+        (stored, threads) =>
+          stored.changeEach(
+            threads.map((thread) => ({ connection: alex, thread })),
+            false,
+          ),
+      );
+      // Both Threads are pinned, so the pane offers Unpin. While its second write is pending, the
+      // pane keeps Unpin and ignores another press.
+      const { promise: until, resolve: release } =
+        Promise.withResolvers<undefined>();
+      storage.held = { at: storage.writes + 2, until };
+      await act(async () => {
+        await fireEvent.press(pane.getByRole('button', { name: 'Unpin' }));
+      });
+      await waitFor(() => {
+        expect(rowsPinned()).toBe(1);
+      });
+      await act(async () => {
+        await fireEvent.press(pane.getByRole('button', { name: 'Unpin' }));
+      });
+      expect(pane.queryByRole('button', { name: 'Pin' })).toBeNull();
+      await act(async () => {
+        release(undefined);
+        await until;
+      });
+      await waitFor(() => {
+        expect([
+          rowsPinned(),
+          screen.queryByTestId('selection-pane'),
+        ]).toStrictEqual([0, null]);
+      });
+      await expect(pins.pins([alex])).resolves.toStrictEqual([]);
+    } finally {
+      platform.restore();
+    }
   });
 });

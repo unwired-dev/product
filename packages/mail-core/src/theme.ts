@@ -37,6 +37,8 @@ export const radius = {
   // iPhone's Move to… sheet: its search field.
   searchField: 18,
   settingsDetail: 17,
+  // The Mac selection pane's symbol tile.
+  paneTile: 16,
 };
 
 export const palette = {
@@ -142,6 +144,8 @@ export const palette = {
     scrimMac: 'rgba(0, 0, 0, 0.18)',
     // Menus, popovers and sheets, which float above the content.
     menuShadow: '0px 8px 24px rgba(0, 0, 0, 0.16)',
+    // The iPad New Message card, which the #2071 frames draw as a 1.15× Mac Sheet.
+    cardShadow: '0px 25.3px 80.5px rgba(0, 0, 0, 0.22)',
     // The Mac toast's glass keeps the material's own shadow, as the frames draw it.
     toastShadow: '0px 2px 8px rgba(0, 0, 0, 0.08)',
   },
@@ -218,6 +222,7 @@ export const palette = {
     scrimTouch: 'rgba(0, 0, 0, 0.4)',
     scrimMac: 'rgba(0, 0, 0, 0.4)',
     menuShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
+    cardShadow: '0px 25.3px 80.5px rgba(0, 0, 0, 0.22)',
     toastShadow: '0px 18px 48px rgba(0, 0, 0, 0.45)',
   },
 };
@@ -255,6 +260,7 @@ const style = (
 export const typography = {
   macos: {
     largeTitle: style(26, 32, '400'),
+    title2: style(17, 22, '400'),
     title3: style(15, 20, '400'),
     title3Emphasized: style(15, 20, '600'),
     body: style(13, 16, '400'),
@@ -275,6 +281,8 @@ export const typography = {
     title3Emphasized: style(20, 25, '600'),
   },
   ipadList: {
+    // The Bulk Selection frames' reading pane count (#3547).
+    title2: style(20, 25, '400'),
     title3Emphasized: style(17, 23, '600'),
     body: style(15, 18, '400'),
     subheadline: style(13, 16, '400'),

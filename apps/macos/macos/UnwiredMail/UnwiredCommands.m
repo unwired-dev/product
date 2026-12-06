@@ -1,20 +1,48 @@
 #import <React/RCTBridgeModule.h>
 #import <React/RCTConvert.h>
 #import <React/RCTEventEmitter.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <WebKit/WebKit.h>
 #if UNWIRED_NATIVE_TESTING
 #import <React/RCTSurfacePresenterStub.h>
 #endif
 
-// The Commands… menu item, Command-K, tells the key window's JavaScript to open its Command Palette.
+// The Commands… menu item, Command-K, tells the key window's JavaScript to open its Command Palette;
+// View's hidden Move to…, V, opens it at Move to…'s folder choice.
 NSNotificationName const UnwiredOpenCommandPalette = @"UnwiredOpenCommandPalette";
 // View › Refresh, Command-R, tells the key window's JavaScript to synchronize its Inbox.
 NSNotificationName const UnwiredRefresh = @"UnwiredRefresh";
 // View › Zoom In, Zoom Out and Actual Size tell the key window's JavaScript to zoom its open message.
 NSNotificationName const UnwiredZoom = @"UnwiredZoom";
+// File › Print…, Command-P, tells an Inbox window's JavaScript to print its open message.
+NSNotificationName const UnwiredPrint = @"UnwiredPrint";
+// View › Next Message (J) and Previous Message (K) tell an Inbox window's JavaScript to open the
+// message row below or above its selected one.
+NSNotificationName const UnwiredMoveSelection = @"UnwiredMoveSelection";
+// Shift-Down and Shift-Up, View's hidden Extend Selection, tell an Inbox window's JavaScript to
+// select the message row below or above the last one it selected.
+NSNotificationName const UnwiredExtendSelection = @"UnwiredExtendSelection";
+// Escape, which the app takes from its key events, tells a selecting Inbox window's JavaScript to end selecting.
+NSNotificationName const UnwiredClearSelection = @"UnwiredClearSelection";
+// Edit's hidden Archive, Delete and Pin tell an Inbox window's JavaScript to organize its open
+// message.
+NSNotificationName const UnwiredOrganize = @"UnwiredOrganize";
+// Edit › Select All, Command-A, outside text tells an Inbox window's JavaScript to select every
+// listed message.
+NSNotificationName const UnwiredSelectAll = @"UnwiredSelectAll";
+// Command-1, View's hidden All Inboxes, tells an Inbox window's JavaScript to show All Inboxes.
+NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
+// Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
+NSNotificationName const UnwiredSearch = @"UnwiredSearch";
+// File's hidden Reply (R), Reply All (Shift-R) and Forward (F) tell an Inbox window's JavaScript to
+// respond to its open message.
+NSNotificationName const UnwiredRespond = @"UnwiredRespond";
 // File › New Message, Command-N, tells an Inbox window's JavaScript to start a Draft.
 NSNotificationName const UnwiredNewMessage = @"UnwiredNewMessage";
 // Edit › Undo, Command-Z, tells an Inbox window's JavaScript to undo its last organizing action.
 NSNotificationName const UnwiredUndo = @"UnwiredUndo";
+// Command-Return, File's hidden Send, tells a window's JavaScript to send its open Draft.
+NSNotificationName const UnwiredSendDraft = @"UnwiredSendDraft";
 // Format › Increase Indent and Decrease Indent tell a composer body's JavaScript to nest its
 // selected list items.
 NSNotificationName const UnwiredIndent = @"UnwiredIndent";
@@ -70,6 +98,160 @@ BOOL UnwiredMessageZoomable(NSString *identifier)
   return identifier != nil && [zoomableWindows() containsObject:identifier];
 }
 
+// The Inbox windows whose reader can print its open message, which File › Print… prints.
+static NSMutableSet<NSString *> *printableWindows(void)
+{
+  static NSMutableSet<NSString *> *windows;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ windows = [NSMutableSet set]; });
+  return windows;
+}
+
+BOOL UnwiredMessagePrintable(NSString *identifier)
+{
+  return identifier != nil && [printableWindows() containsObject:identifier];
+}
+
+// The Inbox windows selecting messages in their list, whose Escape ends selecting.
+static NSMutableSet<NSString *> *selectingWindows(void)
+{
+  static NSMutableSet<NSString *> *windows;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ windows = [NSMutableSet set]; });
+  return windows;
+}
+
+BOOL UnwiredInboxSelecting(NSString *identifier)
+{
+  return identifier != nil && [selectingWindows() containsObject:identifier];
+}
+
+// One printed message: an offscreen WebKit view lays out the page JavaScript prepared, then the
+// system print panel prints it as a sheet on the window, or, for Export as PDF…, it is saved as a
+// PDF where the save panel chose. The page loads nothing: its own policy allows only inline styles
+// and data images, the view runs no page JavaScript, keeps no data and cancels every navigation
+// after the page itself.
+@interface UnwiredMessagePrint : NSObject <WKNavigationDelegate>
+@end
+
+@implementation UnwiredMessagePrint {
+  WKWebView *_view;
+  NSWindow *_window;
+  NSString *_title;
+  // Where Export as PDF… saves the page; nil when it prints.
+  NSURL *_destination;
+  RCTPromiseResolveBlock _resolve;
+  RCTPromiseRejectBlock _reject;
+}
+
+// The print panel does not retain its delegate.
+static NSMutableSet<UnwiredMessagePrint *> *openPrints(void)
+{
+  static NSMutableSet<UnwiredMessagePrint *> *prints;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ prints = [NSMutableSet set]; });
+  return prints;
+}
+
++ (void)print:(NSString *)html title:(NSString *)title destination:(NSURL *)destination
+       window:(NSWindow *)window resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject
+{
+  UnwiredMessagePrint *print = [UnwiredMessagePrint new];
+  print->_window = window;
+  print->_title = [title copy];
+  print->_destination = destination;
+  print->_resolve = resolve;
+  print->_reject = reject;
+  WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+  configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+  configuration.defaultWebpagePreferences.allowsContentJavaScript = NO;
+  configuration.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
+  // The width between the default margins of the person's paper.
+  NSPrintInfo *info = NSPrintInfo.sharedPrintInfo;
+  CGFloat width = info.paperSize.width - info.leftMargin - info.rightMargin;
+  print->_view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, MAX(width, 1), 1) configuration:configuration];
+  print->_view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  print->_view.navigationDelegate = print;
+  [openPrints() addObject:print];
+  [print->_view loadHTMLString:html baseURL:nil];
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
+{
+  BOOL page = action.navigationType == WKNavigationTypeOther && action.targetFrame.isMainFrame &&
+      [action.request.URL.absoluteString isEqualToString:@"about:blank"];
+  decisionHandler(page ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation
+{
+  // The window may have closed, or opened another sheet, while the page laid out; a PDF needs no
+  // panel on it.
+  if (_destination == nil && (!_window.isVisible || _window.attachedSheet != nil)) {
+    [self finish:nil];
+    return;
+  }
+  NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy];
+  info.horizontalPagination = NSPrintingPaginationModeFit;
+  info.verticallyCentered = NO;
+  // No header or footer with the page's internal address or a date, whatever the print settings.
+  info.dictionary[NSPrintHeaderAndFooter] = @NO;
+  if (_destination != nil) {
+    info.jobDisposition = NSPrintSaveJob;
+    info.dictionary[NSPrintJobSavingURL] = _destination;
+  }
+  NSPrintOperation *operation = [_view printOperationWithPrintInfo:info];
+  // WebKit prints blank pages from a view that was never sized for printing.
+  operation.view.frame = _view.bounds;
+  // The subject names the job and a PDF saved from the panel.
+  operation.jobTitle = _title;
+  operation.showsPrintPanel = _destination == nil;
+  operation.showsProgressPanel = _destination == nil;
+  [operation runOperationModalForWindow:_window delegate:self
+                         didRunSelector:@selector(printOperationDidRun:success:contextInfo:) contextInfo:NULL];
+}
+
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error
+{
+  [self finish:error];
+}
+
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error
+{
+  [self finish:error];
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView
+{
+  [self finish:[NSError errorWithDomain:WKErrorDomain code:WKErrorWebContentProcessTerminated userInfo:nil]];
+}
+
+// WebKit prints on its own thread, where AppKit may call this.
+// A print the person cancelled succeeds; a PDF that was not written fails.
+- (void)printOperationDidRun:(NSPrintOperation *)operation success:(BOOL)success contextInfo:(void *)contextInfo
+{
+  NSError *error = success || _destination == nil
+      ? nil : [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+  dispatch_async(dispatch_get_main_queue(), ^{ [self finish:error]; });
+}
+
+- (void)finish:(NSError *)error
+{
+  if (_resolve == nil) return;
+  if (error == nil) {
+    _resolve(nil);
+  } else {
+    _reject(@"unavailable", nil, nil);
+  }
+  _resolve = nil;
+  _reject = nil;
+  _view.navigationDelegate = nil;
+  [openPrints() removeObject:self];
+}
+
+@end
+
 // Which of Decrease Indent and Increase Indent each composer body's selected list items allow.
 static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *composerIndents(void)
 {
@@ -100,6 +282,7 @@ NSString *UnwiredGuardedWindow(void)
 - (void)openBlockDomainInWindow:(NSString *)identifier sender:(NSDictionary *)sender;
 - (void)fitSheet:(NSString *)identifier height:(double)height;
 - (void)closeSheet:(NSString *)identifier;
+- (NSString *)takeMailLink:(NSString *)identifier;
 @end
 
 #if UNWIRED_NATIVE_TESTING
@@ -128,7 +311,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"newMessage", @"undo", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"extendSelection", @"clearSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"selectAll", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -138,10 +321,30 @@ RCT_EXPORT_MODULE()
       name:UnwiredRefresh object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(zoom:)
       name:UnwiredZoom object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(print:)
+      name:UnwiredPrint object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(moveSelection:)
+      name:UnwiredMoveSelection object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(extendSelection:)
+      name:UnwiredExtendSelection object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clearSelection:)
+      name:UnwiredClearSelection object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(organize:)
+      name:UnwiredOrganize object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(selectAll:)
+      name:UnwiredSelectAll object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(allInboxes:)
+      name:UnwiredAllInboxes object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(search:)
+      name:UnwiredSearch object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(respond:)
+      name:UnwiredRespond object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(newMessage:)
       name:UnwiredNewMessage object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(undo:)
       name:UnwiredUndo object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sendDraft:)
+      name:UnwiredSendDraft object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(indent:)
       name:UnwiredIndent object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowShouldClose:)
@@ -157,7 +360,10 @@ RCT_EXPORT_MODULE()
 
 - (void)openCommandPalette:(NSNotification *)notification
 {
-  [self sendEventWithName:@"openCommandPalette" body:@{@"window": notification.object ?: @""}];
+  NSMutableDictionary *body = [NSMutableDictionary dictionaryWithObject:notification.object ?: @"" forKey:@"window"];
+  // View's hidden Move to… (V) names the command whose choices the palette opens at.
+  body[@"command"] = notification.userInfo[@"command"];
+  [self sendEventWithName:@"openCommandPalette" body:body];
 }
 
 - (void)refresh:(NSNotification *)notification
@@ -171,6 +377,55 @@ RCT_EXPORT_MODULE()
       @"direction": notification.userInfo[@"direction"]}];
 }
 
+- (void)print:(NSNotification *)notification
+{
+  [self sendEventWithName:@"print" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)moveSelection:(NSNotification *)notification
+{
+  [self sendEventWithName:@"moveSelection" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)extendSelection:(NSNotification *)notification
+{
+  [self sendEventWithName:@"extendSelection" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)clearSelection:(NSNotification *)notification
+{
+  [self sendEventWithName:@"clearSelection" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)organize:(NSNotification *)notification
+{
+  [self sendEventWithName:@"organize" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)selectAll:(NSNotification *)notification
+{
+  [self sendEventWithName:@"selectAll" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)allInboxes:(NSNotification *)notification
+{
+  [self sendEventWithName:@"allInboxes" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)search:(NSNotification *)notification
+{
+  [self sendEventWithName:@"search" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)respond:(NSNotification *)notification
+{
+  [self sendEventWithName:@"respond" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
+}
+
 - (void)newMessage:(NSNotification *)notification
 {
   [self sendEventWithName:@"newMessage" body:@{@"window": notification.object ?: @""}];
@@ -179,6 +434,11 @@ RCT_EXPORT_MODULE()
 - (void)undo:(NSNotification *)notification
 {
   [self sendEventWithName:@"undo" body:@{@"window": notification.object ?: @""}];
+}
+
+- (void)sendDraft:(NSNotification *)notification
+{
+  [self sendEventWithName:@"sendDraft" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)indent:(NSNotification *)notification
@@ -263,6 +523,12 @@ RCT_EXPORT_METHOD(openComposer:(NSString *)draft profile:(NSString *)profile ori
   [(id<UnwiredComposerWindows>)NSApp.delegate openComposerForDraft:draft profile:profile origin:origin];
 }
 
+// The `mailto:` link the Inbox window was opened for, once; null afterwards.
+RCT_EXPORT_METHOD(takeMailLink:(NSString *)identifier resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+{
+  resolve([(id<UnwiredComposerWindows>)NSApp.delegate takeMailLink:identifier] ?: (id)kCFNull);
+}
+
 // A New Message window's Draft returns to a new Inbox window of its Mail Profile.
 RCT_EXPORT_METHOD(openInbox:(NSString *)profile draft:(NSString *)draft)
 {
@@ -345,6 +611,79 @@ RCT_EXPORT_METHOD(setMessageZoomable:(NSString *)identifier zoomable:(BOOL)zooma
   } else {
     [zoomableWindows() removeObject:identifier];
   }
+}
+
+// An Inbox window's reader reports whether it can print its open message, and not once it closes.
+RCT_EXPORT_METHOD(setMessagePrintable:(NSString *)identifier printable:(BOOL)printable)
+{
+  if (printable) {
+    [printableWindows() addObject:identifier];
+  } else {
+    [printableWindows() removeObject:identifier];
+  }
+}
+
+// An Inbox window reports while its list is selecting messages, and not once it ends.
+RCT_EXPORT_METHOD(setInboxSelecting:(NSString *)identifier selecting:(BOOL)selecting)
+{
+  if (selecting) {
+    [selectingWindows() addObject:identifier];
+  } else {
+    [selectingWindows() removeObject:identifier];
+  }
+}
+
+// Print… for the reader's open message: the system print panel as a sheet on the window, for the
+// page JavaScript prepared. Resolves once the panel closes, printed or cancelled, and at once
+// while another sheet is open; rejects when the page could not be laid out.
+RCT_EXPORT_METHOD(printMessage:(NSString *)identifier html:(NSString *)html title:(NSString *)title
+                  resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSWindow *window = windowNamed(identifier);
+  if (window == nil || !window.isVisible) {
+    reject(@"unavailable", nil, nil);
+    return;
+  }
+  if (window.attachedSheet != nil) {
+    resolve(nil);
+    return;
+  }
+  [UnwiredMessagePrint print:html title:title destination:nil window:window resolver:resolve rejecter:reject];
+}
+
+// Export as PDF… for the reader's open message: the system save panel as a sheet on the window,
+// named after `title`, then the page JavaScript prepared saved there as a paginated PDF. Resolves
+// once the PDF is written or the panel is cancelled, and at once while another sheet is open;
+// rejects when the page could not be laid out or written.
+RCT_EXPORT_METHOD(exportMessagePDF:(NSString *)identifier html:(NSString *)html title:(NSString *)title
+                  resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSWindow *window = windowNamed(identifier);
+  if (window == nil || !window.isVisible) {
+    reject(@"unavailable", nil, nil);
+    return;
+  }
+  if (window.attachedSheet != nil) {
+    resolve(nil);
+    return;
+  }
+  NSSavePanel *panel = [NSSavePanel savePanel];
+  panel.allowedContentTypes = @[UTTypePDF];
+  // A file name cannot hold a slash or a colon, and a subject such as "Contract.docx" keeps its own
+  // ending before the PDF's.
+  NSCharacterSet *separators = [NSCharacterSet characterSetWithCharactersInString:@"/:"];
+  NSString *name = [[title componentsSeparatedByCharactersInSet:separators] componentsJoinedByString:@"-"];
+  if (name.length > 0 && [name.pathExtension caseInsensitiveCompare:@"pdf"] != NSOrderedSame) {
+    name = [name stringByAppendingString:@".pdf"];
+  }
+  panel.nameFieldStringValue = name;
+  [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    if (response != NSModalResponseOK || panel.URL == nil) {
+      resolve(nil);
+      return;
+    }
+    [UnwiredMessagePrint print:html title:title destination:panel.URL window:window resolver:resolve rejecter:reject];
+  }];
 }
 
 // Where the body shows a character, for a menu opened under it; null once it is gone.

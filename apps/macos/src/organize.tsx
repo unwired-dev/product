@@ -1,4 +1,5 @@
 import type { Translate } from '@private-email/localization';
+import type { SelectionMade } from '@private-email/mail-core/bulk-selection';
 import type { CommandTarget } from '@private-email/mail-core/commands';
 import type { GmailAction } from '@private-email/mail-core/gmail-actions';
 import type {
@@ -8,7 +9,9 @@ import type {
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { PersistentInbox } from '@private-email/mail-core/persistent-inbox';
 import type { ReactNode, Ref, RefObject } from 'react';
+import type { ViewStyle } from 'react-native';
 
+import { selectionOutcome } from '@private-email/mail-core/bulk-selection';
 import {
   commandTarget,
   organizeCommands,
@@ -37,6 +40,8 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 import {
+  createContext,
+  use,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -60,7 +65,13 @@ import {
   useWindowIdentifier,
 } from './command-palette.tsx';
 import { PopUp } from './composer-controls.tsx';
-import { GlassGroup, Notice, Toast, ToolbarButton } from './design.tsx';
+import {
+  GlassGroup,
+  Notice,
+  SFSymbol,
+  Toast,
+  ToolbarButton,
+} from './design.tsx';
 import { useLocalization } from './localization.ts';
 import {
   useInbox,
@@ -70,6 +81,7 @@ import {
   useProviderName,
 } from './mailbox.tsx';
 import { useMarkRead } from './mark-read.tsx';
+import { usePrintMenu } from './message-print.tsx';
 import { useZoomMenu } from './message-zoom.tsx';
 import { NewLabel } from './new-label.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
@@ -103,37 +115,66 @@ const styles = StyleSheet.create({
   status: { paddingHorizontal: spacing.xl, paddingBottom: spacing.s },
 });
 
-// A keyboard-focusable control that shows where focus is.
-function ActionButton({
+// A control's focus ring: its border while it has keyboard focus.
+export function useFocusRing() {
+  const colors = usePalette();
+  const [focused, setFocused] = useState(false);
+  return {
+    border: focused ? colors.accentInk : 'transparent',
+    handleFocus: () => {
+      setFocused(true);
+    },
+    handleBlur: () => {
+      setFocused(false);
+    },
+  };
+}
+
+// A keyboard-focusable control that shows where focus is, with its symbol when it has one.
+export function ActionButton({
   label,
+  icon,
+  iconSize = 11,
+  iconWidth,
+  style,
   onPress,
 }: {
   readonly label: string;
+  readonly icon?: string;
+  readonly iconSize?: number;
+  // A slot wider than the symbol's point size, the symbol centred in it.
+  readonly iconWidth?: number;
+  readonly style?: ViewStyle;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
-  const [focused, setFocused] = useState(false);
+  const ring = useFocusRing();
   return (
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
       focusable
-      onBlur={() => {
-        setFocused(false);
-      }}
-      onFocus={() => {
-        setFocused(true);
-      }}
+      onBlur={ring.handleBlur}
+      onFocus={ring.handleFocus}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        style,
         {
           backgroundColor: pressed
             ? colors.accentSelectionSubtle
             : colors.fillQuiet,
-          borderColor: focused ? colors.accentInk : 'transparent',
+          borderColor: ring.border,
         },
       ]}>
+      {icon === undefined ? null : (
+        <SFSymbol
+          name={icon}
+          size={iconSize}
+          color={colors.textPrimary}
+          style={iconWidth === undefined ? undefined : { width: iconWidth }}
+        />
+      )}
       <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
     </Pressable>
   );
@@ -405,9 +446,14 @@ function Toolbar({
   readonly ref?: Ref<View>;
 }) {
   const { t } = useLocalization();
-  // Message Zoom… follows More's other items, after a separator.
+  // Print… leads More in its own section; Message Zoom… follows More's other items, after a
+  // separator.
+  const print = usePrintMenu();
   const zoom = useZoomMenu();
-  const sections = [{ items: more }, { items: zoom.items }];
+  // An empty group would leave a second separator.
+  const sections = [print, more, zoom.items]
+    .filter((items) => items.length > 0)
+    .map((items) => ({ items }));
   const button = ({ name, label, onPress }: Named) => (
     <ToolbarButton
       key={name}
@@ -416,6 +462,14 @@ function Toolbar({
       onPress={onPress}
     />
   );
+  // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) press the matching button, while
+  // the toolbar offers it; Pin also unpins.
+  useMenuCommand('organize', (action) => {
+    const found = [...actions, ...(pin === undefined ? [] : [pin])].find(
+      ({ name }) => name === action || (action === 'pin' && name === 'unpin'),
+    );
+    found?.onPress();
+  });
   const placing = actions.filter(
     ({ name }) => name === 'archive' || name === 'trash',
   );
@@ -451,7 +505,7 @@ function Toolbar({
       <GlassGroup style={styles.group}>
         {pin === undefined ? null : button(pin)}
         {rest.map(button)}
-        {more.length + zoom.items.length === 0 ? null : (
+        {sections.length === 0 ? null : (
           <PopUp
             accessibilityLabel={t('message.more')}
             icon="ellipsis"
@@ -999,22 +1053,52 @@ const moving: ReadonlySet<string> = new Set([
   'restore',
 ]);
 
+type Moved = Parameters<typeof gmailActionCopy>[1] &
+  Readonly<{ batch?: readonly object[] }>;
+
+// A selection's part of several messages counts them, as the selection's own toast does, in
+// another window or after another part failed.
+const countedCopy = (t: Translate, notice: Moved) => {
+  const count = notice.batch?.length ?? 1;
+  const { kind } = notice.action;
+  return notice.kind === 'done' &&
+    count > 1 &&
+    (kind === 'archive' || kind === 'trash')
+    ? t('selection.changed', { context: kind, count })
+    : undefined;
+};
+
+// Whether a status speaks `notice` now: once, however many windows show it. While a selection's
+// toast reports a connection's part, the part waits until its connection shows it.
+const speaks = (notice: Moved, reported: boolean) => {
+  if (reported || announced.has(notice)) {
+    return false;
+  }
+  announced.add(notice);
+  return true;
+};
+
 // The latest move, for the toast, with its Undo when it has one. An IMAP move's Undo is also
 // offered while the move is under way, and then waits (`ready`) for where the server put it.
 function useMoved() {
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad read the latest move the same way.
   const state = useInbox();
   const store = useInboxActions();
   const { t } = useLocalization();
   const provider = useProviderName();
-  if (state.kind !== 'ready') {
+  // A selection's toast reports its part instead.
+  const reported = useReportedBySelection();
+  if (state.kind !== 'ready' || reported) {
     return undefined;
   }
-  const shown = (notice: Parameters<typeof gmailActionCopy>[1]) =>
+  // fallow-ignore-end code-duplication
+  const shown = (notice: Moved) =>
     notice.kind === 'done' && moving.has(notice.action.kind)
       ? {
           notice,
           symbol: icons[notice.action.kind] ?? 'folder',
-          message: gmailActionCopy(t, notice, provider),
+          message:
+            countedCopy(t, notice) ?? gmailActionCopy(t, notice, provider),
         }
       : undefined;
   if ('imap' in state && 'openFolder' in store) {
@@ -1037,13 +1121,17 @@ function useMoved() {
   }
   const { notice } = state;
   const moved = notice && shown(notice);
-  const undo = notice && undoOf(notice);
-  return moved !== undefined && notice !== undefined && undo !== undefined
+  // Undo returns every message of the notice, so only when it can tell where each one was.
+  return moved !== undefined &&
+    notice !== undefined &&
+    (notice.batch ?? [notice.message]).every(
+      (message) => undoOf({ ...notice, message }) !== undefined,
+    )
     ? {
         ...moved,
         ready: true,
         undo: () => {
-          void store.organize(notice.message, undo, { undoing: true });
+          void store.undo(notice);
         },
       }
     : moved;
@@ -1095,6 +1183,98 @@ export function OrganizeToast() {
   );
 }
 
+// The connections whose latest outcome is their part of a change to a selection (#3527): its one
+// toast reports them, not each connection's own toast and status.
+export const SelectionReportsContext = createContext<ReadonlySet<string>>(
+  new Set(),
+);
+
+function useReportedBySelection() {
+  const id = useMailbox()?.id;
+  return id !== undefined && use(SelectionReportsContext).has(id);
+}
+
+// What a selection's toast says of `made` while every part of it stands.
+const selectionToastOf = (t: Translate, made: SelectionMade | undefined) => {
+  const outcome = made === undefined ? undefined : selectionOutcome(made);
+  return made === undefined || outcome === undefined
+    ? undefined
+    : {
+        made,
+        message: t('selection.changed', {
+          context: outcome.change,
+          count: outcome.count,
+        }),
+        symbol: icons[outcome.change] ?? 'checkmark',
+        undo: outcome.undo !== undefined,
+        ready: outcome.undo?.ready === true,
+        run: outcome.undo?.run,
+      };
+};
+
+// A change to a selection's one outcome while every part of it stands: how many messages it
+// changed, with one Undo when every connection offers one. Edit › Undo (Command-Z) undoes it too.
+export function SelectionToast({
+  made,
+}: {
+  readonly made: SelectionMade | undefined;
+}) {
+  const { t } = useLocalization();
+  const shown = selectionToastOf(t, made);
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad show a selection's toast the same way.
+  // The words outlast the toast so it can fade out.
+  const [said, setSaid] = useState(shown);
+  if (
+    shown !== undefined &&
+    (shown.made !== said?.made ||
+      shown.message !== said.message ||
+      shown.undo !== said.undo)
+  ) {
+    setSaid(shown);
+  }
+  const ready = shown?.ready === true;
+  const run = shown?.run;
+  const undo =
+    shown === undefined || run === undefined
+      ? undefined
+      : () => {
+          if (ready) {
+            void run();
+          } else {
+            pressed.add(shown.made);
+          }
+        };
+  useOfferedUndo(undo === undefined ? undefined : made, undo);
+  useEffect(() => {
+    if (
+      made !== undefined &&
+      ready &&
+      run !== undefined &&
+      pressed.delete(made)
+    ) {
+      void run();
+    }
+  }, [made, ready, run]);
+  const message = shown?.message;
+  useEffect(() => {
+    if (made !== undefined && message !== undefined && !announced.has(made)) {
+      announced.add(made);
+      AccessibilityInfo.announceForAccessibility(message);
+    }
+  }, [made, message]);
+  const last = shown ?? said;
+  return last === undefined ? null : (
+    <Toast
+      open={shown !== undefined}
+      symbol={last.symbol}
+      message={last.message}
+      action={last.undo ? t('gmailActions.undo') : undefined}
+      onAction={undo}
+    />
+  );
+  // fallow-ignore-end code-duplication
+}
+
 // The latest organizing outcome for the mailbox's provider, unless the toast shows it, and changes
 // that still wait for it.
 export function OrganizeStatus() {
@@ -1112,17 +1292,17 @@ function ImapOrganizeStatus({ inbox }: { readonly inbox: ImapInbox }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const moved = useMoved() !== undefined;
+  const reported = useReportedBySelection();
+  const moved = useMoved() !== undefined || reported;
   const imap = state.kind === 'ready' && 'imap' in state ? state : undefined;
   const notice = imap?.notice;
   useEffect(() => {
-    if (notice !== undefined && !announced.has(notice)) {
-      announced.add(notice);
+    if (notice !== undefined && speaks(notice, reported)) {
       AccessibilityInfo.announceForAccessibility(
-        imapActionCopy(t, notice, provider),
+        countedCopy(t, notice) ?? imapActionCopy(t, notice, provider),
       );
     }
-  }, [notice, provider, t]);
+  }, [notice, provider, t, reported]);
   if (imap === undefined) {
     return null;
   }
@@ -1167,19 +1347,19 @@ function GmailOrganizeStatus() {
   const colors = usePalette();
   const { t } = useLocalization();
   const provider = useProviderName();
-  const moved = useMoved() !== undefined;
+  const reported = useReportedBySelection();
+  const moved = useMoved() !== undefined || reported;
   const notice =
     state.kind === 'ready' && 'sync' in state ? state.notice : undefined;
   // VoiceOver announces the outcome once, however many windows show it; the action that caused it
-  // may have closed the reader.
+  // may have closed the reader. A selection's toast announces its own.
   useEffect(() => {
-    if (notice !== undefined && !announced.has(notice)) {
-      announced.add(notice);
+    if (notice !== undefined && speaks(notice, reported)) {
       AccessibilityInfo.announceForAccessibility(
-        gmailActionCopy(t, notice, provider),
+        countedCopy(t, notice) ?? gmailActionCopy(t, notice, provider),
       );
     }
-  }, [notice, provider, t]);
+  }, [notice, provider, t, reported]);
   if (
     state.kind !== 'ready' ||
     !('sync' in state) ||

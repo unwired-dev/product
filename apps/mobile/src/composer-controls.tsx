@@ -186,8 +186,6 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     gap: spacing.xs * ipadListScale,
   },
-  // The narrow bar's frame sets its buttons side by side.
-  narrowRail: { gap: 0 },
   overflow: {
     width: scaledToolbar.width,
     minHeight: 44,
@@ -264,6 +262,16 @@ const styles = StyleSheet.create({
   popUpButton: { flexShrink: 1, maxWidth: '100%' },
   popUpText: { ...textStyles.subheadline, flexShrink: 1 },
   popUpPrefix: { flexShrink: 0 },
+});
+
+// The full format bar's rail scrolls. The folded bar's rail keeps its controls' width, overriding
+// a horizontal ScrollView's own flexShrink, so a long Text style title truncates rather than
+// pushing them off the bar (#2892); its frame sets the buttons side by side.
+const fullBar = StyleSheet.create({ textStyle: {}, rail: {}, railContent: {} });
+const foldedBar = StyleSheet.create({
+  textStyle: { flexShrink: 1 },
+  rail: { flex: 0, flexGrow: 1, flexShrink: 0 },
+  railContent: { gap: 0 },
 });
 
 export const kindStyles: Record<BlockKind, TextStyle> = {
@@ -556,6 +564,7 @@ export function FormatBar({
   const { t } = useLocalization();
   const [width, setWidth] = useState<number>();
   const narrow = width !== undefined && width < fullFormatBar;
+  const bar = narrow ? foldedBar : fullBar;
   const numbered = {
     disabled,
     icon: 'list.number',
@@ -589,7 +598,7 @@ export function FormatBar({
       <MenuButton
         accessibilityLabel={t('drafts.textStyle')}
         disabled={disabled}
-        style={styles.formatTarget}
+        style={[styles.formatTarget, bar.textStyle]}
         sections={[
           {
             items: textStyleKinds.map((value) => ({
@@ -625,11 +634,8 @@ export function FormatBar({
       <ScrollView
         horizontal
         keyboardShouldPersistTaps="always"
-        style={[styles.formatRail, styles.formatTarget]}
-        contentContainerStyle={[
-          styles.formatRailContent,
-          narrow && styles.narrowRail,
-        ]}>
+        style={[styles.formatRail, styles.formatTarget, bar.rail]}
+        contentContainerStyle={[styles.formatRailContent, bar.railContent]}>
         <ScaledToolbar value>
           <View
             style={[styles.divider, { backgroundColor: colors.separator }]}
@@ -746,7 +752,7 @@ function FormatChoice({
         styles.formatChoice,
         style,
         selected && { backgroundColor: colors.accentFill },
-        disabled && { opacity: 0.4 },
+        disabled && { opacity: 0.35 },
       ]}>
       {children(selected ? colors.accentOnFill : colors.textPrimary)}
     </Pressable>

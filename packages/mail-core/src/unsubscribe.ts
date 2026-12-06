@@ -16,7 +16,7 @@ import {
 } from './diagnostics.ts';
 import { malformed, native as stored, ownerMismatch } from './draft-native.ts';
 import { ownerOf } from './drafts.ts';
-import { withoutComments } from './message-body.ts';
+import { bracketedOf, mailingListOf, withoutComments } from './message-body.ts';
 
 // What a message offers for leaving its mailing list: an RFC 8058 one-click HTTPS request, or else
 // an RFC 2369 mailto message to one address. `list` names the list for the person, and `identity`
@@ -48,10 +48,6 @@ const isOneClickUrl = (uri: string) => {
 const mailtoUrl = /^mailto:(?<address>[^?,]+)(?:\?(?<query>.*))?$/iu;
 const addressPattern =
   /^[^\s@<>()[\]\\,;:"]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]{2,}$/u;
-// An RFC 2919 list identifier: dot-atom text with a label and a namespace, which no URI with a
-// scheme matches.
-const listIdentifier =
-  /^[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)+$/u;
 
 const decoded = (value: string) => {
   try {
@@ -122,15 +118,8 @@ const phraseOf = (header: string) => {
   );
 };
 
-// A header's last bracketed part, or the whole header without brackets.
-const bracketedOf = (header: string) =>
-  header
-    .slice(header.lastIndexOf('<') + 1)
-    .replace(/>.*$/su, '')
-    .trim();
-
 // The list's name: the List-Id's phrase, else the sender's display name or address. Its identity:
-// the List-Id's identifier without case; a sender's address is not one, since several lists can
+// the List-Id's Mailing List Identity; a sender's address is not one, since several lists can
 // share it. Each read is linear in the sender-controlled header.
 const listOf = (headers: NonNullable<BodyDocument['headers']>) => {
   const listId = withoutComments(headers.listId ?? '', ' ');
@@ -140,22 +129,10 @@ const listOf = (headers: NonNullable<BodyDocument['headers']>) => {
     phraseOf(listId) ||
     phraseOf(from) ||
     (addressPattern.test(address) ? address : '');
-  // RFC 2919 lets whitespace sit around the identifier's dots; it is no part of the identifier.
-  // Elsewhere, as where a comment was, it leaves the identifier invalid.
-  const identifier = listId.includes('<')
-    ? bracketedOf(listId)
-        .split('.')
-        .map((atom) => atom.trim())
-        .join('.')
-    : '';
+  const identity = mailingListOf(headers.listId ?? '');
   return name === ''
     ? undefined
-    : {
-        list: name,
-        ...(listIdentifier.test(identifier)
-          ? { identity: identifier.toLowerCase() }
-          : {}),
-      };
+    : { list: name, ...(identity === undefined ? {} : { identity }) };
 };
 
 // The message's unsubscribe offer, or undefined when its headers name no usable mechanism.

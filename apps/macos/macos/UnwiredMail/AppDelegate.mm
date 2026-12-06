@@ -20,6 +20,10 @@ extern "C" NSString *UnwiredWindowProfile(NSString *identifier);
 extern "C" void UnwiredRecordWindowProfile(NSString *identifier, NSString *profile);
 // UnwiredCommands.m: whether an Inbox window's reader shows formatted mail, which zooms.
 extern "C" BOOL UnwiredMessageZoomable(NSString *identifier);
+// UnwiredCommands.m: whether an Inbox window's reader can print its open message.
+extern "C" BOOL UnwiredMessagePrintable(NSString *identifier);
+// UnwiredCommands.m: whether an Inbox window's list is selecting messages.
+extern "C" BOOL UnwiredInboxSelecting(NSString *identifier);
 // UnwiredCommands.m: whether a composer body's selected list items allow Increase or Decrease Indent.
 extern "C" BOOL UnwiredComposerIndents(NSString *body, BOOL indent);
 // ComposerFormatting.m: the key window's focused composer body.
@@ -53,6 +57,8 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // Each Inbox window's place token, by its identifier: AppKit saves it with the window, and the
 // window's JavaScript keeps its chosen view and message under it in encrypted storage.
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *windowPlaces;
+// The `mailto:` link each Inbox window was opened for, until its JavaScript takes it.
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *mailLinks;
 @property(nonatomic, strong) NSNumber *settingsRequestSerial;
 @property(nonatomic) NSUInteger nextWindowNumber;
 @property(nonatomic) NSUInteger nextComposerNumber;
@@ -70,7 +76,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 - (NSWindow *)openWindowWithProfile:(NSString *)profile;
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft;
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
-    place:(NSString *)place;
+    place:(NSString *)place link:(NSString *)link;
 @end
 
 @implementation AppDelegate
@@ -93,17 +99,35 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   self.reactFactory = [[RCTReactNativeFactory alloc] initWithDelegate:self];
   self.inboxWindows = [NSMutableArray new];
   self.windowPlaces = [NSMutableDictionary new];
+  self.mailLinks = [NSMutableDictionary new];
   self.composerWindows = [NSMutableArray new];
   self.sheets = [NSMutableDictionary new];
   self.sheetParents = [NSMutableDictionary new];
+  // Here, so a link that launches the application arrives too.
+  [[NSAppleEventManager sharedAppleEventManager] setEventHandler:self
+      andSelector:@selector(handleURL:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
   [(Class<UnwiredErrorReporting>)NSClassFromString(@"UnwiredErrorReporting") start];
-  [[NSAppleEventManager sharedAppleEventManager] setEventHandler:self
-      andSelector:@selector(handleGoogleURL:reply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
   [self installMenus];
+  // Escape ends the key Inbox window's selecting, as its Done does, and is taken only then: with no
+  // open sheet and outside typing, so sheets, popovers and text fields otherwise keep it. AppKit
+  // sends no menu item Escape as a key equivalent, so it is taken here; JavaScript listens for the
+  // window.
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+    NSWindow *window = NSApp.keyWindow;
+    NSEventModifierFlags modifiers = NSEventModifierFlagShift | NSEventModifierFlagControl |
+        NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    if (![event.charactersIgnoringModifiers isEqualToString:@"\033"] || (event.modifierFlags & modifiers) != 0 ||
+        !UnwiredInboxSelecting(window.identifier) || window.sheetParent != nil ||
+        window.attachedSheet != nil || UnwiredTypingFocus(window)) {
+      return event;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredClearSelection" object:window.identifier];
+    return nil;
+  }];
   UnwiredInstallComposerFormatting();
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateLanguage:)
       name:UnwiredLanguageDidChange object:nil];
@@ -148,9 +172,17 @@ extern "C" void UnwiredInstallComposerFormatting(void);
       complete:^(NSString *result) {}];
 }
 
-- (void)handleGoogleURL:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply
+// A `mailto:` link opens a new Inbox window of the Startup Profile, as File › New Message does with
+// no Inbox window open, and its New Message holds the link's fields; any other URL is a Google
+// sign-in callback.
+- (void)handleURL:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply
 {
   NSString *value = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
+  if ([value.lowercaseString hasPrefix:@"mailto:"]) {
+    [self openWindowWithProfile:nil newMessage:NO draft:nil place:nil link:value];
+    [NSApp activateIgnoringOtherApps:YES];
+    return;
+  }
   NSURL *url = value ? [NSURL URLWithString:value] : nil;
   if (url) [[GIDSignIn sharedInstance] handleURL:url];
 }
@@ -183,7 +215,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   NSString *profile = [state decodeObjectOfClass:NSString.class forKey:@"profile"];
   NSString *place = [state decodeObjectOfClass:NSString.class forKey:@"place"];
   completionHandler(
-      [(AppDelegate *)NSApp.delegate openWindowWithProfile:profile newMessage:NO draft:nil place:place], nil);
+      [(AppDelegate *)NSApp.delegate openWindowWithProfile:profile newMessage:NO draft:nil place:place link:nil], nil);
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app
@@ -221,12 +253,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 // opens that Draft.
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
 {
-  return [self openWindowWithProfile:profile newMessage:newMessage draft:draft place:nil];
+  return [self openWindowWithProfile:profile newMessage:newMessage draft:draft place:nil link:nil];
 }
 
-// A restored window keeps the place token AppKit saved; any other gets a new one.
+// A restored window keeps the place token AppKit saved; any other gets a new one. With `link`, a
+// `mailto:` link, its JavaScript takes the link through UnwiredCommands, never as an initial
+// property, which Debug builds log, and starts a Draft holding the link's fields.
 - (NSWindow *)openWindowWithProfile:(NSString *)profile newMessage:(BOOL)newMessage draft:(NSString *)draft
-    place:(NSString *)place
+    place:(NSString *)place link:(NSString *)link
 {
   self.nextWindowNumber += 1;
   NSString *windowID = [NSString stringWithFormat:@"%lu", (unsigned long)self.nextWindowNumber];
@@ -254,6 +288,10 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   if (profile != nil) properties[@"profile"] = profile;
   if (newMessage) properties[@"newMessage"] = @YES;
   if (draft != nil) properties[@"draft"] = draft;
+  if (link != nil) {
+    self.mailLinks[window.identifier] = link;
+    properties[@"mailLink"] = @YES;
+  }
   NSView *rootView = [self.reactFactory.rootViewFactory viewWithModuleName:@"UnwiredMail"
       initialProperties:properties];
   NSViewController *content = [NSViewController new];
@@ -446,6 +484,14 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOpenCommandPalette" object:window.identifier];
 }
 
+// Move to… (V) opens the key Inbox window's Command Palette at Move to…'s folder choice; its
+// JavaScript opens it only while the reader offers Move to….
+- (void)chooseMoveDestination:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOpenCommandPalette" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"command": @"move"}];
+}
+
 // Command-N starts a Draft in the key Inbox window, as its New Message button does; its JavaScript
 // listens for the window. Chosen in another window, it first brings an Inbox forward as Show Inbox
 // does, or opens one that starts the Draft itself. An open sheet is answered first.
@@ -465,6 +511,20 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredNewMessage" object:window.identifier];
 }
 
+// Command-P prints the key Inbox window's open message, as More's Print… does; its JavaScript listens
+// for the window. A custom action, so a focused text or web view does not print itself instead.
+- (void)printMessage:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredPrint" object:NSApp.keyWindow.identifier];
+}
+
+// Command-Return, File's hidden Send, sends the key window's open Draft as its Send button does;
+// its JavaScript listens for the window.
+- (void)sendDraft:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSendDraft" object:NSApp.keyWindow.identifier];
+}
+
 // Command-Z undoes the key Inbox window's last organizing action, as its Undo notice does; its
 // JavaScript listens for the window.
 - (void)undoOrganizing:(id)sender
@@ -472,10 +532,60 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredUndo" object:NSApp.keyWindow.identifier];
 }
 
+// Reply (R), Reply All (Shift-R) and Forward (F) respond to the key Inbox window's open message, as
+// its reader toolbar buttons do; its JavaScript listens for the window.
+- (void)respond:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRespond" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
+}
+
+// Whether the window's focus takes typing: a text field, text view or web view (a formatted message
+// body or the Draft editor page). It keeps the keys a menu item without a modifier would take.
+static BOOL UnwiredTypingFocus(NSWindow *window)
+{
+  if ([window.firstResponder isKindOfClass:NSText.class]) return YES;
+  Class webView = NSClassFromString(@"WKWebView");
+  for (NSView *view = (NSView *)window.firstResponder; [view isKindOfClass:NSView.class];
+       view = view.superview) {
+    if ([view isKindOfClass:webView]) return YES;
+  }
+  return NO;
+}
+
 // Undo is offered only in an Inbox window with no open sheet, never in the sheet itself. A focused
 // text field or text view keeps Command-Z: the item is unavailable, so the key reaches the field.
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
+  // Select All reaches the app only when no text takes it, and selects messages in an Inbox window
+  // with no open sheet.
+  if (item.action == @selector(selectAll:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil;
+  }
+  // Move to… is offered in an Inbox window with no open sheet, outside typing.
+  if (item.action == @selector(chooseMoveDestination:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil && !UnwiredTypingFocus(window);
+  }
+  // Send is offered in an Inbox or New Message window with no open sheet; the window's Draft sends
+  // only while its own Send can.
+  if (item.action == @selector(sendDraft:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return ([window.identifier hasPrefix:@"inbox-window-"] || [window.identifier hasPrefix:@"composer-window-"]) &&
+        window.sheetParent == nil && window.attachedSheet == nil;
+  }
+  // Reply, Reply All, Forward, Archive, Delete, Pin, Next Message and Previous Message are offered
+  // in an Inbox window with no open sheet, outside typing (a text field, text view or web view keeps
+  // their keys).
+  if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:) ||
+      item.action == @selector(moveSelection:) || item.action == @selector(extendSelection:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil && !UnwiredTypingFocus(window);
+  }
   if (item.action == @selector(increaseIndent:) || item.action == @selector(decreaseIndent:)) {
     return UnwiredComposerIndents(UnwiredFocusedComposerBody(), item.action == @selector(increaseIndent:));
   }
@@ -484,8 +594,18 @@ extern "C" void UnwiredInstallComposerFormatting(void);
     return UnwiredMessageZoomable(NSApp.mainWindow.identifier) &&
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
   }
-  if (item.action != @selector(undoOrganizing:)) return YES;
+  // All Inboxes and Search are offered in an Inbox window with no open sheet.
+  if (item.action == @selector(showAllInboxes:) || item.action == @selector(searchInbox:)) {
+    NSWindow *window = NSApp.keyWindow;
+    return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
+        window.attachedSheet == nil;
+  }
   NSWindow *window = NSApp.keyWindow;
+  // Print… is offered while the key Inbox window's reader can print, with no sheet open on it.
+  if (item.action == @selector(printMessage:)) {
+    return UnwiredMessagePrintable(window.identifier) && window.attachedSheet == nil;
+  }
+  if (item.action != @selector(undoOrganizing:)) return YES;
   return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
       window.attachedSheet == nil && ![window.firstResponder isKindOfClass:NSText.class];
 }
@@ -517,6 +637,52 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   NSWindow *window = NSApp.keyWindow;
   if (window.identifier == nil) return;
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredRefresh" object:window.identifier];
+}
+
+// View › Next Message (J) and Previous Message (K) open the message row below or above the key
+// Inbox window's selected one; its JavaScript listens for the window.
+- (void)moveSelection:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredMoveSelection" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
+}
+
+// View's hidden Extend Selection (Shift-Down, Shift-Up) selects the message row below or above the
+// last one the key Inbox window selected; its JavaScript listens for the window.
+- (void)extendSelection:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredExtendSelection" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
+}
+
+// Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) archive, delete, or pin or unpin the
+// key Inbox window's open message, as its reader toolbar's buttons do; its JavaScript listens for
+// the window.
+- (void)organizeMessage:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredOrganize" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
+}
+
+// Edit › Select All (Command-A), when no text in the key window takes it, selects every message the
+// key Inbox window lists, as its list's Select All does; its JavaScript listens for the window.
+- (void)selectAll:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSelectAll" object:NSApp.keyWindow.identifier];
+}
+
+// Command-1, View's hidden All Inboxes, shows All Inboxes in the key Inbox window, as its sidebar
+// row does; its JavaScript listens for the window.
+- (void)showAllInboxes:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredAllInboxes" object:NSApp.keyWindow.identifier];
+}
+
+// Command-F, Edit's hidden Search, focuses the key Inbox window's search field, as the Command
+// Palette's Search command does; its JavaScript listens for the window.
+- (void)searchInbox:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSearch" object:NSApp.keyWindow.identifier];
 }
 
 // View › Zoom In (Command-+ or Command-=), Zoom Out (Command-−) and Actual Size (Command-0) zoom
@@ -582,6 +748,13 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   if ([self.quittingWindow isEqualToString:notification.object]) self.quittingWindow = nil;
 }
 
+- (NSString *)takeMailLink:(NSString *)identifier
+{
+  NSString *link = self.mailLinks[identifier];
+  [self.mailLinks removeObjectForKey:identifier];
+  return link;
+}
+
 - (void)windowWillClose:(NSNotification *)notification
 {
   NSWindow *window = notification.object;
@@ -593,6 +766,7 @@ extern "C" void UnwiredInstallComposerFormatting(void);
     [self forgetSheet:identifier];
   }
   [NSApp removeWindowsItem:window];
+  [self.mailLinks removeObjectForKey:window.identifier];
   if (window == self.settingsWindow.window) {
     NSNumber *closedRequestSerial = self.settingsRequestSerial;
     self.settingsWindow = nil;
@@ -691,7 +865,27 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   NSMenuItem *newItem = [file addItemWithTitle:UnwiredNativeText(@"newWindow") action:@selector(newWindow:) keyEquivalent:@"n"];
   newItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   newItem.target = self;
+  // Reply (R), Reply All (Shift-R) and Forward (F) are hidden: the approved menu frames draw none,
+  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. Without a modifier they are
+  // offered only outside typing: see validateMenuItem:.
+  for (NSArray<NSString *> *response in @[@[@"reply", @"r"], @[@"replyAll", @"R"], @[@"forward", @"f"]]) {
+    NSMenuItem *item = [file addItemWithTitle:UnwiredNativeText(response[0]) action:@selector(respond:) keyEquivalent:response[1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = self;
+    item.representedObject = response[0];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
+  }
   [file addItemWithTitle:UnwiredNativeText(@"closeWindow") action:@selector(performClose:) keyEquivalent:@"w"];
+  [file addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *print = [file addItemWithTitle:UnwiredNativeText(@"print") action:@selector(printMessage:) keyEquivalent:@"p"];
+  print.target = self;
+  // Send (Command-Return) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts
+  // sheet (a later #849 slice) lists it.
+  NSMenuItem *send = [file addItemWithTitle:UnwiredNativeText(@"send") action:@selector(sendDraft:) keyEquivalent:@"\r"];
+  send.target = self;
+  send.hidden = YES;
+  send.allowsKeyEquivalentWhenHidden = YES;
 
   NSMenuItem *editItem = [main addItemWithTitle:UnwiredNativeText(@"edit") action:nil keyEquivalent:@""];
   NSMenu *edit = [[NSMenu alloc] initWithTitle:UnwiredNativeText(@"edit")];
@@ -706,6 +900,26 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   [edit addItemWithTitle:UnwiredNativeText(@"copy") action:@selector(copy:) keyEquivalent:@"c"];
   [edit addItemWithTitle:UnwiredNativeText(@"paste") action:@selector(paste:) keyEquivalent:@"v"];
   [edit addItemWithTitle:UnwiredNativeText(@"selectAll") action:@selector(selectAll:) keyEquivalent:@"a"];
+  // Archive (E), Delete (Delete) and Pin (Shift-L) are hidden: the approved menu frames draw none,
+  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. They carry no Command, so
+  // they are offered only outside text: see validateMenuItem:.
+  NSString *backspace = [NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter];
+  for (NSArray *organize in @[@[@"archive", @"e", @0], @[@"delete", backspace, @0],
+                              @[@"pin", @"l", @(NSEventModifierFlagShift)]]) {
+    NSMenuItem *item = [edit addItemWithTitle:UnwiredNativeText(organize[0]) action:@selector(organizeMessage:)
+                                keyEquivalent:organize[1]];
+    item.keyEquivalentModifierMask = [organize[2] unsignedIntegerValue];
+    item.target = self;
+    item.representedObject = [organize[0] isEqualToString:@"delete"] ? @"trash" : organize[0];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
+  }
+  // Search (Command-F) and View's All Inboxes (Command-1) are hidden: the approved menu frames
+  // draw neither, and the Keyboard Shortcuts sheet (a later #849 slice) lists them.
+  NSMenuItem *search = [edit addItemWithTitle:UnwiredNativeText(@"search") action:@selector(searchInbox:) keyEquivalent:@"f"];
+  search.target = self;
+  search.hidden = YES;
+  search.allowsKeyEquivalentWhenHidden = YES;
 
   NSMenuItem *formatItem = [main addItemWithTitle:UnwiredNativeText(@"format") action:nil keyEquivalent:@""];
   NSMenu *format = [[NSMenu alloc] initWithTitle:UnwiredNativeText(@"format")];
@@ -720,8 +934,40 @@ extern "C" void UnwiredInstallComposerFormatting(void);
   viewItem.submenu = view;
   NSMenuItem *commands = [view addItemWithTitle:UnwiredNativeText(@"commands") action:@selector(showCommands:) keyEquivalent:@"k"];
   commands.target = self;
+  // Move to… (V) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts sheet
+  // (a later #849 slice) lists it. Without a modifier it is offered only outside typing: see
+  // validateMenuItem:.
+  NSMenuItem *move = [view addItemWithTitle:UnwiredNativeText(@"moveTo") action:@selector(chooseMoveDestination:) keyEquivalent:@"v"];
+  move.keyEquivalentModifierMask = 0;
+  move.target = self;
+  move.hidden = YES;
+  move.allowsKeyEquivalentWhenHidden = YES;
   NSMenuItem *refresh = [view addItemWithTitle:UnwiredNativeText(@"refresh") action:@selector(refresh:) keyEquivalent:@"r"];
   refresh.target = self;
+  NSMenuItem *allInboxes = [view addItemWithTitle:UnwiredNativeText(@"allInboxes") action:@selector(showAllInboxes:) keyEquivalent:@"1"];
+  allInboxes.target = self;
+  allInboxes.hidden = YES;
+  allInboxes.allowsKeyEquivalentWhenHidden = YES;
+  [view addItem:[NSMenuItem separatorItem]];
+  // J and K carry no modifier, so they are offered only outside text: see validateMenuItem:.
+  for (NSArray<NSString *> *move in @[@[@"nextMessage", @"j", @"next"], @[@"previousMessage", @"k", @"previous"]]) {
+    NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(move[0]) action:@selector(moveSelection:) keyEquivalent:move[1]];
+    item.keyEquivalentModifierMask = 0;
+    item.target = self;
+    item.representedObject = move[2];
+  }
+  // Extend Selection (Shift-Down, Shift-Up) is hidden: the approved menu frames draw none, and the
+  // Keyboard Shortcuts sheet (a later #849 slice) lists it. It is offered only outside typing: see
+  // validateMenuItem:.
+  for (NSArray *extend in @[@[@(NSDownArrowFunctionKey), @"next"], @[@(NSUpArrowFunctionKey), @"previous"]]) {
+    NSString *key = [NSString stringWithFormat:@"%C", (unichar)[extend[0] unsignedShortValue]];
+    NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(@"extendSelection") action:@selector(extendSelection:) keyEquivalent:key];
+    item.keyEquivalentModifierMask = NSEventModifierFlagShift;
+    item.target = self;
+    item.representedObject = extend[1];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
+  }
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.
   NSArray<NSArray<NSString *> *> *zooms = @[@[@"zoomIn", @"+", @"in"], @[@"zoomIn", @"=", @"in"],

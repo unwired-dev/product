@@ -1,12 +1,13 @@
 import type { Translate } from '@private-email/localization';
 import type { Message } from '@private-email/mail-core';
+import type { SelectedRow } from '@private-email/mail-core/bulk-selection';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { OutboxSnapshotEntry } from '@private-email/mail-core/outbox';
 import type { MailProvider } from '@private-email/mail-core/registration';
 import type { ComponentProps, ContextType, ReactNode, RefObject } from 'react';
-import type { TextInput } from 'react-native';
+import type { HostInstance, TextInput } from 'react-native';
 
 import { lastUpdated } from '@private-email/localization';
 import { inboxCommands } from '@private-email/mail-core/commands';
@@ -34,6 +35,7 @@ import {
   use,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -94,7 +96,12 @@ import {
   useSavedBodies,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
-import { OrganizeStatus, OrganizeToast } from './organize.tsx';
+import {
+  OrganizeStatus,
+  OrganizeToast,
+  SelectionReportsContext,
+  SelectionToast,
+} from './organize.tsx';
 import {
   OutboxRow,
   forgetRetired,
@@ -104,6 +111,13 @@ import {
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import {
+  SelectAllLink,
+  SelectToggle,
+  SelectionPaneContext,
+  useEndedByOpening,
+  useInboxSelection,
+} from './selection.tsx';
 import {
   checking,
   offline,
@@ -1023,7 +1037,8 @@ export function Inbox({
   const [readerToast, showReaderToast] = useReaderToastPlace();
   // The view a Pin or Unpin that storage refused explains itself on.
   const pinAnchor = useRef<View>(null);
-  const pinned = usePinned(mailboxes.map(({ id }) => id));
+  const mailboxIds = mailboxes.map(({ id }) => id);
+  const pinned = usePinned(mailboxIds);
   const pinAction = usePinAction(pinAnchor);
   const leave = useLeaveComposer();
   const select = async (selection: Selection) => {
@@ -1166,6 +1181,56 @@ export function Inbox({
     online,
     searching: results !== undefined,
   });
+  // The listed messages a selection can hold, in list order, with the section listing each.
+  const selectableRows = sections.flatMap(({ key, data }) =>
+    data.flatMap((item) =>
+      'outbox' in item || 'draft' in item
+        ? []
+        : [{ ...item, server: key === 'gmail', section: key }],
+    ),
+  );
+  // A listed message as a selection's change takes it: its store and its quick actions there.
+  const selectedRowOf = (
+    mailbox: InboxMailbox,
+    message: Message | GmailMessage | ImapMessage,
+  ): SelectedRow | undefined => {
+    const { state, inbox } = mailbox;
+    if (state.kind !== 'ready') {
+      return undefined;
+    }
+    if ('openFolder' in inbox && 'imap' in state && 'folder' in message) {
+      return {
+        message,
+        store: inbox,
+        imap: true,
+        offers: imapQuickActions(t, message, state),
+      };
+    }
+    return 'resolvePending' in inbox &&
+      'organize' in state &&
+      state.organize &&
+      'threadId' in message
+      ? {
+          message,
+          store: inbox,
+          offers: quickActions(t, message, {
+            provider: mailbox.provider ?? 'gmail',
+            unavailableActions: state.unavailableActions,
+            view: folderOf(mailbox.id, message.id),
+          }),
+        }
+      : undefined;
+  };
+  const selection = useInboxSelection({
+    listed: selectableRows,
+    mailboxes: mailboxIds,
+    scope: JSON.stringify([profile, scope, folder, view, searched]),
+    rowOf: selectedRowOf,
+    pinned,
+    pinAnchor,
+    onClose,
+  });
+  useEndedByOpening(selected, selection.end);
   // Rows an organizing outcome takes away keep leaving, and rows it brings back return.
   const motion = useRowMotion({
     sections,
@@ -1186,12 +1251,192 @@ export function Inbox({
   });
   // The rows the list shows, with leaving rows beside their former neighbours.
   const placed = motion.place();
+  const list =
+    useRef<
+      SectionList<
+        (typeof placed)[number]['data'][number],
+        (typeof placed)[number]
+      >
+    >(null);
+  // The message rows shown, by section and row, which Next Message and Previous Message measure.
+  const rendered = useRef(new Map<string, HostInstance>());
+  // The sections the list last rendered, in which a scroll finds its row.
+  const listedSections = useRef(placed);
+  useEffect(() => {
+    listedSections.current = placed;
+  });
+  // The row last scrolled to, by section and row, which a scroll to a row not measured yet tries
+  // again.
+  const revealing = useRef<{
+    section: string;
+    row: string;
+    top: boolean;
+    tries: number;
+  }>(undefined);
+  // Scrolls to that row, unless it left the list. A section's header takes its first index. A row
+  // scrolled to the bottom clears the floating search bar.
+  const scrollToRow = (pending: NonNullable<typeof revealing.current>) => {
+    const sectionIndex = listedSections.current.findIndex(
+      ({ key }) => key === pending.section,
+    );
+    const itemIndex =
+      listedSections.current[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === pending.row,
+      ) ?? -1;
+    if (itemIndex === -1) {
+      revealing.current = undefined;
+      return;
+    }
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: itemIndex + 1,
+      viewPosition: pending.top ? 0 : 1,
+      viewOffset: pending.top ? 0 : -styles.list.paddingBottom,
+    });
+  };
+  // The message row last opened, by section and row, as a search can list a message twice: saved
+  // and on the server.
+  const opened = useRef('');
+  // Opens a message row as clicking it does; a server result names no folder.
+  const openRow = (
+    item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
+    section: string,
+  ) => {
+    opened.current = `${section}\n${rowKey(item)}`;
+    // An earlier scroll still trying again no longer moves the list away from this row.
+    revealing.current = undefined;
+    motion.interrupt();
+    void select({
+      mailbox: item.mailbox.id,
+      id: item.message.id,
+      ...(section === 'gmail'
+        ? {}
+        : selectionOf(item.mailbox.id, item.message.id)),
+    });
+  };
+  // Whether a listed message row shows the reader's open message.
+  const isOpen = (index: number) => {
+    const row = selectableRows[index];
+    return (
+      row !== undefined &&
+      selected?.mailbox === row.mailbox.id &&
+      selected.id === row.message.id
+    );
+  };
+  // The listed message row the reader's message was opened from, else the first listing it; -1 when
+  // the list shows none.
+  const openIndex = () => {
+    const last = selectableRows.findIndex(
+      (row, index) =>
+        `${row.section}\n${rowKey(row)}` === opened.current && isOpen(index),
+    );
+    return last === -1
+      ? selectableRows.findIndex((_, index) => isOpen(index))
+      : last;
+  };
+  // Scrolls a listed message row into view; one not rendered yet scrolls to the top when `up`. A
+  // later reveal replaces it, even before its measures answer.
+  const reveal = (target: (typeof selectableRows)[number], up: boolean) => {
+    const pending = {
+      section: target.section,
+      row: rowKey(target),
+      top: up,
+      tries: 0,
+    };
+    revealing.current = pending;
+    const scroll = (top: boolean) => {
+      if (revealing.current === pending) {
+        pending.top = top;
+        scrollToRow(pending);
+      }
+    };
+    const row = rendered.current.get(`${target.section}\n${rowKey(target)}`);
+    if (row === undefined) {
+      scroll(up);
+      return;
+    }
+    // A row wholly above the floating search bar stays where it is.
+    row.measureInWindow((...[, top, , height]) => {
+      list.current
+        ?.getScrollResponder()
+        ?.getNativeScrollRef()
+        ?.measureInWindow((...[, start, , visible]) => {
+          if (top < start) {
+            scroll(true);
+          } else if (
+            top + height >
+            start + visible - styles.list.paddingBottom
+          ) {
+            scroll(false);
+          }
+        });
+    });
+  };
+  // View › Next Message (J) and Previous Message (K) open the message row below or above the
+  // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
+  useMenuCommand('moveSelection', (direction) => {
+    if (selection.selecting) {
+      return;
+    }
+    const step = direction === 'next' ? 1 : -1;
+    const at = openIndex();
+    if (at === -1 && step === -1) {
+      return;
+    }
+    // A message listed twice opens once.
+    let to = at === -1 ? 0 : at + step;
+    while (isOpen(to)) {
+      to += step;
+    }
+    const target = selectableRows[to];
+    if (target === undefined) {
+      return;
+    }
+    openRow(target, target.section);
+    reveal(target, at === -1 || step === -1);
+  });
+  // Shift-Down and Shift-Up, View's hidden Extend Selection, select the message row below or above
+  // the last one selected, starting from the open message outside selecting.
+  useMenuCommand('extendSelection', (direction) => {
+    selection.extend(
+      direction === 'next' ? 1 : -1,
+      selection.selecting ? -1 : openIndex(),
+    );
+  });
+  // Once it renders, the row Extend Selection selected scrolls into view, and the reader closes as
+  // Select closes it. Ending or otherwise changing that selection stops a scroll still under way.
+  const onExtended = useEffectEvent((up: boolean) => {
+    const target = selectableRows[selection.last];
+    if (target !== undefined) {
+      onClose?.();
+      reveal(target, up);
+    }
+  });
+  useEffect(() => {
+    if (selection.extended === undefined) {
+      revealing.current = undefined;
+    } else {
+      onExtended(selection.extended.up);
+    }
+  }, [selection.extended]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
     [selected, saved, composing],
   );
+  useMenuCommand('selectAll', () => {
+    selection.start(true);
+  });
   const ready = shown.some(({ state }) => state.kind === 'ready');
+  useMenuCommand('allInboxes', () => {
+    onView(allInboxes);
+  });
+  // As the Command Palette's Search command, Search does nothing until the Inbox can search.
+  useMenuCommand('search', () => {
+    if (ready) {
+      composeSearch.reveal();
+    }
+  });
   const syncing = shown.some(({ state }) => checking(state));
   // Synchronizing clears a recovered connection's status; a listed IMAP folder is read again after
   // it, since the folder read hides an evicted folder's rows from the synchronization's body prune.
@@ -1253,7 +1498,9 @@ export function Inbox({
     signIn,
   });
   const { emptyScope } = listHeading;
-  const { title, subtitle } = outboxView ?? listHeading;
+  const { title, subtitle: heading } = outboxView ?? listHeading;
+  // While selecting, the subtitle counts the selection.
+  const subtitle = selection.subtitle(heading);
   // A listed message's actions at its provider; one that takes the open message away closes it.
   const rowActions = (
     mailbox: InboxMailbox,
@@ -1362,29 +1609,62 @@ export function Inbox({
         <WindowControlsRow>{leading}</WindowControlsRow>
         <View style={styles.headingRow}>
           <View
-            accessible
+            // While selecting, Select All in the subtitle is a button of its own.
+            accessible={!selection.selecting}
             accessibilityRole="header"
             accessibilityLabel={t('inbox.heading', {
               title,
               subtitle,
             })}
             style={styles.heading}>
-            <Text
+            {/* While selecting, the title and the count are read on their own. */}
+            <View
+              accessible={selection.selecting}
               accessibilityRole="header"
-              numberOfLines={1}
-              style={[styles.title, { color: colors.textPrimary }]}>
-              {title}
-            </Text>
-            <View style={styles.subtitle}>
+              accessibilityLabel={title}>
               <Text
-                accessibilityLiveRegion="polite"
+                accessibilityRole="header"
                 numberOfLines={1}
-                style={[styles.subtitleText, { color: colors.textSecondary }]}>
-                {subtitle}
+                style={[styles.title, { color: colors.textPrimary }]}>
+                {title}
               </Text>
             </View>
+            <View style={styles.subtitle}>
+              <View
+                accessible={selection.selecting}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={subtitle}
+                style={styles.subtitleLabel}>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  numberOfLines={1}
+                  style={[
+                    styles.subtitleText,
+                    { color: colors.textSecondary },
+                  ]}>
+                  {subtitle}
+                </Text>
+              </View>
+              <SelectAllLink
+                shown={selection.more}
+                onPress={() => {
+                  selection.selectAll();
+                }}
+              />
+            </View>
           </View>
+          <SelectToggle
+            selecting={selection.selecting}
+            listed={selection.listed}
+            onStart={() => {
+              selection.start(false);
+            }}
+            onEnd={() => {
+              selection.end();
+            }}
+          />
         </View>
+
         <View
           ref={pinAnchor}
           collapsable={false}
@@ -1422,7 +1702,11 @@ export function Inbox({
             <MailboxScope
               key={mailbox.id}
               id={mailbox.id}>
-              <MailboxStatus address={several ? mailbox.address : undefined} />
+              <SelectionReportsContext value={selection.reported}>
+                <MailboxStatus
+                  address={several ? mailbox.address : undefined}
+                />
+              </SelectionReportsContext>
             </MailboxScope>
           ))}
           {waiting.map((mailbox) =>
@@ -1448,6 +1732,23 @@ export function Inbox({
           )}
         </View>
         <SectionList
+          ref={list}
+          // A far row is not measured yet: scroll near it by the average row height, and try again
+          // once the rows there render.
+          onScrollToIndexFailed={({ averageItemLength, index }) => {
+            list.current
+              ?.getScrollResponder()
+              ?.scrollTo({ y: averageItemLength * index });
+            const pending = revealing.current;
+            if (pending !== undefined && pending.tries < 10) {
+              pending.tries += 1;
+              setTimeout(() => {
+                if (revealing.current === pending) {
+                  scrollToRow(pending);
+                }
+              }, 100);
+            }
+          }}
           accessibilityLabel={t('inbox.messages')}
           maintainVisibleContentPosition={keepPosition}
           onScroll={({ nativeEvent }) => {
@@ -1477,13 +1778,15 @@ export function Inbox({
             return section.key === 'saved' ||
               first === undefined ||
               !('message' in first) ? null : (
-              <DateDivider
-                receivedAt={first.message.receivedAt}
-                now={now}
-              />
+              <View style={selection.selecting && styles.selectingDivider}>
+                <DateDivider
+                  receivedAt={first.message.receivedAt}
+                  now={now}
+                />
+              </View>
             );
           }}
-          extraData={rows}
+          extraData={[rows, selection.selecting, selection.chosen]}
           keyExtractor={rowKey}
           ListHeaderComponent={onCompose === undefined ? null : <DraftList />}
           ListFooterComponent={
@@ -1533,6 +1836,15 @@ export function Inbox({
               />
             ) : (
               <MovingRow
+                ref={(node) => {
+                  const at = `${section.key}\n${rowKey(item)}`;
+                  if (node !== null) {
+                    rendered.current.set(at, node);
+                  }
+                  return () => {
+                    rendered.current.delete(at);
+                  };
+                }}
                 motion={motion.motionOf(rowKey(item))}
                 onSettled={() => {
                   motion.settle(rowKey(item));
@@ -1567,20 +1879,26 @@ export function Inbox({
                     ) === true
                   }
                   now={now}
-                  onSelect={() => {
-                    motion.interrupt();
-                    void select({
-                      mailbox: item.mailbox.id,
-                      id: item.message.id,
-                      ...(section.key === 'gmail'
-                        ? {}
-                        : selectionOf(item.mailbox.id, item.message.id)),
-                    });
+                  onSelect={(extend) => {
+                    if (selection.selecting) {
+                      selection.toggle(
+                        {
+                          mailbox: item.mailbox.id,
+                          message: item.message.id,
+                          server: section.key === 'gmail',
+                        },
+                        extend,
+                      );
+                    } else {
+                      openRow(item, section.key);
+                    }
                   }}
                   selected={
+                    !selection.selecting &&
                     selected?.mailbox === item.mailbox.id &&
                     selected.id === item.message.id
                   }
+                  checked={selection.checked(item.mailbox.id, item.message.id)}
                   status={
                     section.key === 'gmail' || results === undefined
                       ? undefined
@@ -1592,7 +1910,11 @@ export function Inbox({
           }}
         />
       </View>
-      <ReaderToastContext value={showReaderToast}>{reader}</ReaderToastContext>
+      <ReaderToastContext value={showReaderToast}>
+        <SelectionPaneContext value={selection.pane}>
+          {reader}
+        </SelectionPaneContext>
+      </ReaderToastContext>
       <FloatingBar
         hidden={composeSearch.hidden}
         search={search}
@@ -1623,9 +1945,12 @@ export function Inbox({
               <MailboxScope
                 key={id}
                 id={id}>
-                <OrganizeToast />
+                <SelectionReportsContext value={selection.reported}>
+                  <OrganizeToast />
+                </SelectionReportsContext>
               </MailboxScope>
             ))}
+            <SelectionToast made={selection.made} />
             {outboxNotice}
           </>
         }

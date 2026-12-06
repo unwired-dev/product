@@ -44,7 +44,9 @@ import type {
 } from './message-body.ts';
 import type { ChosenFolders } from './registration-snapshot.ts';
 import type { NativeRemoteContentCache } from './remote-content-loader.ts';
+import type { SavedMail } from './saved-mail.ts';
 import type { LatestSent } from './sent-history.ts';
+import type { ThreadMail } from './thread-mail.ts';
 
 import {
   createAttachmentDownloads,
@@ -111,6 +113,7 @@ import {
   createBodyLoads,
   downloadFailure,
   foregroundPermit,
+  listCount,
   reportArrivals,
   sendRejection,
 } from './inbox-store.ts';
@@ -140,7 +143,9 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
-import { latestSentIn, savedImapSent } from './sent-history.ts';
+import { answerFromSaved } from './saved-mail.ts';
+import { latestSentTo, savedImapSent } from './sent-history.ts';
+import { savedImapThreads, threadMail } from './thread-mail.ts';
 
 export { applyFolderRead, inboxFolder } from './imap-model.ts';
 export type {
@@ -348,6 +353,9 @@ export type ImapNotice = Readonly<{
   action: ImapAction;
   // The message as shown when the change was made.
   message: ImapMessage;
+  // Every message of a change made to several at once, in the order given; `message` is the
+  // first.
+  batch?: readonly ImapMessage[];
   // The change is itself an Undo, which offers none.
   undoing?: true;
   // Undo reverses the change, at once or after the move under way ends.
@@ -705,6 +713,106 @@ const followMoves = (receipts: readonly ImapRelocation[]) => {
   return [...ordered];
 };
 
+// The moves one connection's Inboxes in this process share, so a later move another Inbox made
+// is handed to `relocated` only after the earlier move of its message. `relocated` is called once
+// the server moved message `from`, Undo's moves included, with the ID it has now, or undefined
+// when the server did not say its new UID; it resolves whether it kept that. One it did not keep
+// is called again, in order, after an Inbox next opens, also after relaunch.
+export const createImapReceipts = (
+  relocated?: (from: string, to: string | undefined) => Promise<boolean>,
+) => {
+  // Applied moves `relocated` has not kept yet, oldest first.
+  let held: readonly ImapRelocation[] = [];
+  // Moves still waiting for the server's answer, which may come before the held ones.
+  let answering = 0;
+  // Set once the moves' owner left, after which none is kept.
+  let retired = false;
+  let handing = false;
+  // A request that arrived while handing, which runs once it ends.
+  let requested = false;
+  // A rejection keeps the move for the next handing.
+  const kept = async (
+    keeps: NonNullable<typeof relocated>,
+    { from, to }: ImapRelocation,
+  ) => {
+    try {
+      return await keeps(from, to);
+    } catch {
+      return false;
+    }
+  };
+  // Hands each held move to `relocated` in order, until one it does not keep or while a move
+  // waits for its answer. The last Inbox's leaving empties `held`.
+  const handHeld = async (
+    keeps: NonNullable<typeof relocated>,
+  ): Promise<void> => {
+    const [head] = held;
+    if (head !== undefined && answering === 0 && (await kept(keeps, head))) {
+      held = held.filter(({ from }) => from !== head.from);
+      return handHeld(keeps);
+    }
+  };
+  const hand = async () => {
+    if (relocated === undefined) {
+      return;
+    }
+    if (handing) {
+      requested = true;
+      return;
+    }
+    handing = true;
+    try {
+      do {
+        requested = false;
+        await handHeld(relocated);
+      } while (requested);
+    } finally {
+      handing = false;
+    }
+  };
+  return {
+    follows: relocated !== undefined,
+    // Saved with each commit, so a move answered while storage is locked still counts.
+    held: () => held,
+    // A move the server applied, after the move that brought its message there, also one answered
+    // after its Inbox closed.
+    add: (relocation: ImapRelocation) => {
+      if (!retired) {
+        held = followMoves([...held, relocation]);
+      }
+    },
+    // Keeps the moves an opened cache saved, in their order, then the others; returns those
+    // others, which the cache does not hold yet.
+    restore: (saved: readonly ImapRelocation[]) => {
+      const known = new Set(saved.map(({ from }) => from));
+      const unsaved = held.filter(({ from }) => !known.has(from));
+      held = followMoves([...saved, ...unsaved]);
+      return unsaved;
+    },
+    hand: () => {
+      void hand();
+    },
+    // Runs a move, handing nothing until its answer says where it left its message.
+    answer: <A, E, R>(move: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          answering += 1;
+        }),
+        () => move,
+        () =>
+          Effect.sync(() => {
+            answering -= 1;
+            void hand();
+          }),
+      ),
+    retire: () => {
+      retired = true;
+      held = [];
+    },
+  } as const;
+};
+type ImapReceipts = ReturnType<typeof createImapReceipts>;
+
 // The ID a move the server mapped to a new UID gave the message, Undo's included.
 const movedId = ({ action }: ImapPending, answer: Answer) =>
   answer.outcome === 'moved' &&
@@ -906,6 +1014,7 @@ export function createImapInbox(
     connection = '',
     chosen: initiallyChosen,
     relocated,
+    receipts: given,
   }: Readonly<{
     // Called after native code purged this device because another device removed it.
     removed?: (() => void) | undefined;
@@ -921,14 +1030,16 @@ export function createImapInbox(
     connection?: string;
     // The Spam and Trash folders the person chose for this connection.
     chosen?: ChosenFolders | undefined;
-    // Called once the server moved message `from`, Undo's moves included, with the ID it has now,
-    // or undefined when the server did not say its new UID; resolves whether it kept that. One it
-    // did not keep is called again, in order, after the Inbox next opens, also after relaunch.
+    // See createImapReceipts; an Inbox given `receipts` follows moves with theirs.
     relocated?:
       | ((from: string, to: string | undefined) => Promise<boolean>)
       | undefined;
+    // Shared by the connection's Inboxes in this process, which retires them once its owner
+    // leaves; otherwise the Inbox's own, retired when it is forgotten.
+    receipts?: ImapReceipts;
   }> = {},
 ) {
+  const receipts = given ?? createImapReceipts(relocated);
   const semaphore = Semaphore.makeUnsafe(1);
   const foreground = foregroundPermit(semaphore);
   const speculativeLane = Semaphore.makeUnsafe(1);
@@ -989,37 +1100,6 @@ export function createImapInbox(
   let document: ImapDocument | undefined = undefined;
   let forgotten = false;
   let lifetime = 0;
-  // Applied moves `relocated` has not kept yet, oldest first. Each commit saves them, and they
-  // outlive closed access, so a move answered while storage is locked still counts.
-  let relocations: readonly ImapRelocation[] = [];
-  let relocating = false;
-  // A request that arrived while `relocated` was still answering, which runs once it has.
-  let requested = false;
-  // Hands each relocation to `relocated` in order, until one it does not keep.
-  const handRelocations = async () => {
-    if (relocated === undefined) {
-      return;
-    }
-    if (relocating) {
-      requested = true;
-      return;
-    }
-    relocating = true;
-    try {
-      do {
-        requested = false;
-        let [head] = relocations;
-        // Forgetting the Inbox empties `relocations`.
-        while (head !== undefined && (await relocated(head.from, head.to))) {
-          const kept = head;
-          relocations = relocations.filter(({ from }) => from !== kept.from);
-          [head] = relocations;
-        }
-      } while (requested);
-    } finally {
-      relocating = false;
-    }
-  };
   const closedFolder = { kind: 'failed' } as const;
   // Folder snapshots read before any view is recorded stay the same object across reads, as
   // React's external stores require; a cached listing keeps its view while its messages do.
@@ -1050,8 +1130,9 @@ export function createImapInbox(
   const speculative = new Map<string, Deferred.Deferred<undefined>>();
   // Changes made in this process and not yet saved with the cache; saving moves them to its queue.
   let queued: readonly ImapPending[] = [];
-  // Undo can withdraw an intent while its first cache commit is still in flight.
-  const withdrawals = new Set<string>();
+  // Changes Undo withdrew, which the next save removes before anything else is sent; also an
+  // intent whose first cache commit is still in flight.
+  let withdrawals: ReadonlySet<string> = new Set();
   let shownStatus: Sync = 'current';
   let authenticationRejected = false;
   // Whether a restore invalidated the shown Inbox's generation since it last opened.
@@ -1079,27 +1160,44 @@ export function createImapInbox(
   let sending: string | undefined = undefined;
   let notice: ImapNotice | undefined = undefined;
   let originalIds: ReadonlyMap<string, string> = new Map();
+  // Folders a move delivered a message to, until they are read again.
+  const movedInto = new Set<string>();
   // Undo changes, until the folder they move a message back to is read again.
   const restoring = new Map<
     string,
     Readonly<{ message: string; destination: string }>
   >();
-  // The change the notice reports, and where the server moved its message, which Undo reverses.
+  // The changes the notice reports, in order, and where the server moved each message, which Undo
+  // reverses.
   let noticed:
-    | Readonly<{ id: string; original: ImapMessage; restore?: ImapMessage }>
+    | ReadonlyArray<
+        Readonly<{ id: string; original: ImapMessage; restore?: ImapMessage }>
+      >
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
-  // Saved and queued changes, the same array while neither changes.
+  // Saved and queued changes not withdrawn, the same array while none of them changes.
   let changeList: Readonly<{
     durable: readonly ImapPending[] | undefined;
     queued: readonly ImapPending[];
+    withdrawn: ReadonlySet<string>;
     all: readonly ImapPending[];
-  }> = { durable: undefined, queued, all: [] };
+  }> = { durable: undefined, queued, withdrawn: withdrawals, all: [] };
   const changes = () => {
     const durable = document?.pending;
-    if (changeList.durable !== durable || changeList.queued !== queued) {
-      changeList = { durable, queued, all: [...(durable ?? []), ...queued] };
+    if (
+      changeList.durable !== durable ||
+      changeList.queued !== queued ||
+      changeList.withdrawn !== withdrawals
+    ) {
+      changeList = {
+        durable,
+        queued,
+        withdrawn: withdrawals,
+        all: [...(durable ?? []), ...queued].filter(
+          ({ id }) => !withdrawals.has(id),
+        ),
+      };
     }
     return changeList.all;
   };
@@ -1389,7 +1487,7 @@ export function createImapInbox(
     notice?.kind === 'done' &&
     notice.undoable === true &&
     noticed !== undefined &&
-    (noticed.restore !== undefined || unsent(noticed.id));
+    noticed.every(({ id, restore }) => restore !== undefined || unsent(id));
   // What row motion reads: messages whose organizing work is unfinished, and the ID each verified
   // move started from.
   const motionFacts = () => {
@@ -1419,7 +1517,8 @@ export function createImapInbox(
       folders: roleFolders(document.folders),
       marked: markedRoles(document.folders),
       capabilities: document.capabilities,
-      pending: changes().length,
+      // An Undo's withdrawals count until saved.
+      pending: changes().length + withdrawals.size,
       blocked: blockedChange()?.id,
       ...(notice === undefined ? {} : { notice }),
       ...motionFacts(),
@@ -1451,7 +1550,9 @@ export function createImapInbox(
   };
 
   // Opens the cache through `read`: the connection's own open, or one several connections share.
-  const openWith = Effect.fnUntraced(function* (read: () => Promise<unknown>) {
+  const openCacheWith = Effect.fnUntraced(function* (
+    read: () => Promise<unknown>,
+  ) {
     const cache = yield* decodeCache(yield* call(read)).pipe(
       Effect.mapError(malformed),
     );
@@ -1496,6 +1597,21 @@ export function createImapInbox(
     yield* restoreRelocations(stored);
     return cache.availability === undefined;
   });
+  // Tells the attachment downloads whether opening failed for a reason other than a restore still
+  // verifying the mailbox.
+  const openWith = (read: () => Promise<unknown>) =>
+    openCacheWith(read).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          cacheOpened(false);
+        }),
+      ),
+      Effect.tapError(({ kind }) =>
+        Effect.sync(() => {
+          cacheOpened(kind !== 'invalidated');
+        }),
+      ),
+    );
   const open = openWith(() => native.openMailbox());
 
   const commit = Effect.fnUntraced(function* (
@@ -1512,7 +1628,9 @@ export function createImapInbox(
     }
     const { relocations: _saved, ...rest } = next;
     const text = yield* encodeDocument(
-      relocations.length === 0 ? rest : { ...rest, relocations },
+      receipts.held().length === 0
+        ? rest
+        : { ...rest, relocations: receipts.held() },
     ).pipe(Effect.mapError(malformed));
     const reply = yield* decodeCommit(
       yield* call(() =>
@@ -1536,10 +1654,7 @@ export function createImapInbox(
       if (forgotten) {
         return;
       }
-      const saved = stored.relocations ?? [];
-      const known = new Set(saved.map(({ from }) => from));
-      const unsaved = relocations.filter(({ from }) => !known.has(from));
-      relocations = followMoves([...saved, ...unsaved]);
+      const unsaved = receipts.restore(stored.relocations ?? []);
       if (unsaved.length > 0) {
         // Another window's commit reopens the cache to save them again; another failure leaves
         // them to the next commit.
@@ -1550,7 +1665,7 @@ export function createImapInbox(
           ),
         );
       }
-      void handRelocations();
+      receipts.hand();
     });
   }
 
@@ -1769,6 +1884,8 @@ export function createImapInbox(
         uidValidity: selection.uidValidity,
         uidNext: Math.max(selection.uidNext, uidAfter(messages)),
         reset: true,
+        total: selection.messages,
+        examinedNext: selection.uidNext,
         messages,
         flags: [],
       } satisfies FolderRead;
@@ -1813,6 +1930,8 @@ export function createImapInbox(
       uidValidity: selection.uidValidity,
       uidNext: Math.max(next, cached.uidNext, uidAfter(messages)),
       reset: false,
+      total: selection.messages,
+      examinedNext: selection.uidNext,
       messages,
       flags,
       earlier,
@@ -1846,9 +1965,8 @@ export function createImapInbox(
         }),
       ),
     );
-  // The downloaded rows of Sent, or of a folder whose history has recipients, as `revised`: each
-  // segment that holds one, saved under a new name. A missing or damaged segment must not hold up
-  // the commit; a locked store does.
+  // The folder's downloaded rows as `revised`: each segment that holds one, saved under a new name.
+  // A missing or damaged segment must not hold up the commit; a locked store does.
   const revisedSegments = Effect.fnUntraced(function* (
     scope: Scope,
     { folder, uidValidity }: Pick<ImapMessage, 'folder' | 'uidValidity'>,
@@ -1856,12 +1974,8 @@ export function createImapInbox(
   ) {
     const names = new Map<string, string>();
     const segments: Record<string, string> = {};
-    const sent = imapOwnFolder(document?.folders ?? [], 'sent') === folder;
     const history = document?.history?.find(
-      (saved) =>
-        (sent || saved.addressed === true) &&
-        saved.folder === folder &&
-        saved.uidValidity === uidValidity,
+      (saved) => saved.folder === folder && saved.uidValidity === uidValidity,
     );
     let left = revised.size;
     for (const { name: replaced } of history?.segments ?? []) {
@@ -1946,17 +2060,29 @@ export function createImapInbox(
         synchronizedAt: started,
       },
     };
-    yield* commitRevised(
-      {
-        ...current,
-        mailboxes:
-          name === inboxFolder
-            ? [entry, ...rest]
-            : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
-      },
-      changed,
+    // A new UIDVALIDITY retires the folder's history at once, and its new history begins: an
+    // evicted cache would leave no sign that the old rows no longer name the folder's mail.
+    const history = (current.history ?? []).filter(
+      (saved) =>
+        saved.folder !== name || saved.uidValidity === read.uidValidity,
     );
+    const retired = history.length !== (current.history ?? []).length;
+    const next: ImapDocument = {
+      ...current,
+      mailboxes:
+        name === inboxFolder
+          ? [entry, ...rest]
+          : [...inbox, entry, ...rest].slice(0, cachedFolders + 1),
+      ...(retired ? { history } : {}),
+    };
+    yield* retired && changed.names.size === 0
+      ? commit(next, { segments: {}, keep: historySegmentNames(next) })
+      : commitRevised(next, changed);
+    if (retired) {
+      settled.delete(name);
+    }
     retireRestorations(name);
+    movedInto.delete(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.
       render();
@@ -2030,8 +2156,10 @@ export function createImapInbox(
     const { action, message } = change;
     if (applied(answer) || change.quiet === true) {
       const restore = movedTo(change, answer);
-      if (noticed?.id === change.id && restore !== undefined) {
-        noticed = { ...noticed, restore };
+      if (restore !== undefined) {
+        noticed = noticed?.map((entry) =>
+          entry.id === change.id ? { ...entry, restore } : entry,
+        );
       }
       return;
     }
@@ -2162,11 +2290,15 @@ export function createImapInbox(
       }),
     );
 
-  // Sends one saved change; an unmapped move remains recorded if its result is uncertain.
+  // Sends one saved change; an unmapped move remains recorded if its result is uncertain. Resolves
+  // undefined, sending nothing, for a change an Undo withdrew after it was chosen.
   const send = Effect.fnUntraced(
     function* (scope: Scope, head: ImapPending, rest: readonly ImapPending[]) {
       const { action } = head;
       sending = head.id;
+      if (withdrawals.has(head.id)) {
+        return undefined;
+      }
       render();
       // Persist dispatch before the network call so a crash cannot replay an unmapped move.
       if (
@@ -2218,9 +2350,10 @@ export function createImapInbox(
         return;
       }
       const taken = queued;
-      const withdrawn = new Set(withdrawals);
+      const withdrawn = withdrawals;
+      // A change already dispatched is never withdrawn.
       const durable = (document.pending ?? []).filter(
-        ({ id }) => !withdrawn.has(id),
+        ({ id, attempts }) => !withdrawn.has(id) || attempts > 0,
       );
       // A commit whose reply was lost already saved some of them.
       const known = new Set(durable.map(({ id }) => id));
@@ -2229,9 +2362,9 @@ export function createImapInbox(
         pending: [...durable, ...taken.filter(({ id }) => !known.has(id))],
       });
       queued = queued.filter((change) => !taken.includes(change));
-      for (const id of withdrawn) {
-        withdrawals.delete(id);
-      }
+      withdrawals = new Set(
+        [...withdrawals].filter((id) => !withdrawn.has(id)),
+      );
     }
   });
 
@@ -2257,13 +2390,13 @@ export function createImapInbox(
 
   // Tells `relocated` where a move the server applied left its message.
   const reportMoved = (change: ImapPending, answer: Answer) => {
-    if (relocated !== undefined && deliveredTo(change, answer) !== undefined) {
+    if (receipts.follows && deliveredTo(change, answer) !== undefined) {
       const to = movedId(change, answer);
-      relocations = [
-        ...relocations,
-        { from: change.message.id, ...(to === undefined ? {} : { to }) },
-      ];
-      void handRelocations();
+      receipts.add({
+        from: change.message.id,
+        ...(to === undefined ? {} : { to }),
+      });
+      receipts.hand();
     }
   };
 
@@ -2297,15 +2430,14 @@ export function createImapInbox(
     rest: readonly ImapPending[],
     answer: Answer,
   ) {
-    if (forgotten) {
-      return undefined;
-    }
-    // The server moved the message even when access closed meanwhile or saving that fails.
-    reportMoved(head, answer);
-    if (document === undefined) {
+    if (forgotten || document === undefined) {
       return undefined;
     }
     if (answer.outcome === 'copied') {
+      // The copy is in its destination even if deleting the source later fails.
+      if (moves(head.action)) {
+        movedInto.add(head.action.destination);
+      }
       yield* commit({
         ...document,
         pending: [
@@ -2318,6 +2450,10 @@ export function createImapInbox(
         ],
       });
       return {};
+    }
+    const delivered = deliveredTo(head, answer);
+    if (delivered !== undefined) {
+      movedInto.add(delivered);
     }
     yield* commitSettled(head, answer);
     if (!applied(answer)) {
@@ -2333,7 +2469,7 @@ export function createImapInbox(
     settleViews(head, answer);
     announce(head, answer);
     render();
-    return { delivered: deliveredTo(head, answer) };
+    return { delivered };
   });
 
   // Sends the oldest saved change and keeps its answer. Resolves the folder a move delivered to,
@@ -2350,13 +2486,26 @@ export function createImapInbox(
       return undefined;
     }
     const remapped = roleChanged(head, roleFolders(document?.folders ?? []));
-    const answer = remapped
-      ? ({
-          outcome: 'refused',
-          failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
-        } as const)
-      : yield* send(scope, head, rest);
-    return yield* acceptAnswer(head, rest, answer);
+    const answered = Effect.gen(function* () {
+      const answer = remapped
+        ? ({
+            outcome: 'refused',
+            failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
+          } as const)
+        : yield* send(scope, head, rest);
+      // The server moved the message even when the Inbox closed meanwhile or saving that fails.
+      if (answer !== undefined) {
+        reportMoved(head, answer);
+      }
+      return answer;
+    });
+    // No Inbox of the connection hands a receipt until this move's answer says where it left its
+    // message.
+    const answer = yield* moves(head.action)
+      ? receipts.answer(answered)
+      : answered;
+    // The next save removes a withdrawn change.
+    return answer === undefined ? {} : yield* acceptAnswer(head, rest, answer);
   });
 
   // Sends saved changes in order until none remain or the server cannot be reached. Cached
@@ -2404,11 +2553,11 @@ export function createImapInbox(
       ),
     );
 
-  // Shows the change at once and saves it on this device; it reaches the server in order. A quiet
-  // change, as opening marks mail read, keeps the latest notice and its Undo.
+  // Shows the changes at once and saves them on this device, each its own pending change; they
+  // reach the server in order. A quiet change, as opening marks mail read, keeps the latest notice
+  // and its Undo; several changes made at once share one notice.
   const organize = async (
-    message: ImapMessage,
-    action: ImapAction,
+    made: ReadonlyArray<Readonly<{ message: ImapMessage; action: ImapAction }>>,
     {
       quiet = false,
       undoing,
@@ -2417,41 +2566,59 @@ export function createImapInbox(
     const undo = undoing === undefined ? {} : { undoing };
     const started = await runLogged(
       Effect.gen(function* () {
-        if (forgotten || opened === undefined || document === undefined) {
+        const [first] = made;
+        if (
+          first === undefined ||
+          forgotten ||
+          opened === undefined ||
+          document === undefined
+        ) {
           return false;
         }
-        const id = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
-        queued = [
-          ...queued,
-          {
-            id,
-            action,
-            message,
-            attempts: 0,
-            ...(quiet ? { quiet: true as const } : {}),
-            ...undo,
-          },
-        ];
-        if (action.kind === 'restore' || (undoing === true && moves(action))) {
-          restoring.set(id, {
-            message: message.id,
-            destination: action.destination,
-          });
+        const entries = [];
+        for (const { message, action } of made) {
+          const id = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
+          entries.push({ id, original: message });
+          queued = [
+            ...queued,
+            {
+              id,
+              action,
+              message,
+              attempts: 0,
+              ...(quiet ? { quiet: true as const } : {}),
+              ...undo,
+            },
+          ];
+          if (
+            action.kind === 'restore' ||
+            (undoing === true && moves(action))
+          ) {
+            restoring.set(id, {
+              message: message.id,
+              destination: action.destination,
+            });
+          }
         }
         if (!quiet) {
           notice = {
             kind: 'done',
-            action,
-            message,
+            action: first.action,
+            message: first.message,
+            ...(made.length > 1
+              ? { batch: made.map(({ message }) => message) }
+              : {}),
             ...undo,
             // An Undo is final, and of the moves back to the Inbox only Not Spam offers one.
             ...(undoing !== true &&
-            moves(action) &&
-            (action.kind !== 'restore' || inSpam(message))
+            made.every(
+              ({ message, action }) =>
+                moves(action) && (action.kind !== 'restore' || inSpam(message)),
+            )
               ? { undoable: true as const }
               : {}),
           };
-          noticed = { id, original: message };
+          noticed = entries;
         }
         render();
         return true;
@@ -2462,57 +2629,45 @@ export function createImapInbox(
     }
   };
 
-  // Withdraws a move the server has not received yet, or moves the message back from where the
-  // server put it.
+  // Withdraws the noticed moves the server has not received yet and moves every other message back
+  // from where the server put it, as one change. Both are saved together before anything else is
+  // sent, so a failed save sends neither.
   const undo = () => {
     const target = noticed;
     if (target === undefined || !undoable()) {
       return Promise.resolve();
     }
-    if (target.restore !== undefined) {
-      return organize(
-        target.restore,
-        {
-          // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is
-          // restored as any move.
-          kind: notice?.action.kind === 'restore' ? 'spam' : 'restore',
-          destination: target.original.folder,
-        },
-        { undoing: true },
-      );
-    }
-    const withdrawn = () => {
-      restoring.delete(target.id);
-      if (noticed === target) {
-        notice = undefined;
-        noticed = undefined;
-      }
-      render();
-    };
-    if (queued.some(({ id }) => id === target.id)) {
-      withdrawals.add(target.id);
-      queued = queued.filter(({ id }) => id !== target.id);
-      withdrawn();
-      return drainNow();
-    }
-    return runLogged(
-      foreground.withPermit(
-        Effect.gen(function* () {
-          if (document !== undefined && unsent(target.id)) {
-            yield* commit({
-              ...document,
-              pending: (document.pending ?? []).filter(
-                ({ id }) => id !== target.id,
-              ),
-            });
-            withdrawn();
-          }
-        }).pipe(
-          // oxlint-disable-next-line promise/prefer-await-to-then -- Effect's typed error channel.
-          Effect.catch(loadFailed),
-        ),
-      ),
+    // Of the moves back to the Inbox only Not Spam is undoable; a Move to out of Spam is restored
+    // as any move.
+    const kind =
+      notice?.action.kind === 'restore'
+        ? ('spam' as const)
+        : ('restore' as const);
+    const unsentIds = target.flatMap(({ id, restore }) =>
+      restore === undefined ? [id] : [],
     );
+    withdrawals = new Set([...withdrawals, ...unsentIds]);
+    queued = queued.filter(({ id }) => !unsentIds.includes(id));
+    for (const id of unsentIds) {
+      restoring.delete(id);
+    }
+    notice = undefined;
+    noticed = undefined;
+    const back = target.flatMap(({ original, restore }) =>
+      restore === undefined
+        ? []
+        : [
+            {
+              message: restore,
+              action: { kind, destination: original.folder },
+            },
+          ],
+    );
+    if (back.length > 0) {
+      return organize(back, { undoing: true });
+    }
+    render();
+    return drainNow();
   };
 
   // Saves `response` in place of any record of the same invitation revision, or removes that
@@ -2868,6 +3023,9 @@ export function createImapInbox(
   function discardAttachments(id?: string, reason?: AttachmentFailure) {
     attachments.discard(id, reason);
   }
+  function cacheOpened(failed: boolean) {
+    attachments.cacheOpened(failed);
+  }
   // A message of a folder the cache now records at another UIDVALIDITY. Like saved bodies, its
   // attachments follow the committed folder identity, even while a reader still shows it.
   function superseded(id: string) {
@@ -2933,26 +3091,32 @@ export function createImapInbox(
     );
   };
 
-  // The latest saved Sent message to an address, from this mailbox's saved mail alone. A lookup whose
-  // Inbox closed or changed mailbox meanwhile, or without one Sent folder, answers nothing.
-  const latestSent = Effect.fnUntraced(function* (address: string) {
+  // Answers from this mailbox's saved mail alone what `saved` names of its document. A lookup whose
+  // Inbox closed or changed mailbox meanwhile, or that `saved` finds nothing to read in, answers
+  // nothing; one that cannot read it answers `failed`.
+  const fromSaved = Effect.fnUntraced(function* <A>(
+    saved: (document: ImapDocument) => SavedMail<ImapMessage> | undefined,
+    answer: (
+      mail: SavedMail<ImapMessage>,
+      segments: ReadonlyMap<string, readonly ImapMessage[]>,
+    ) => A,
+    lookup: string,
+  ) {
     const scope = opened;
+    const failed = { kind: 'failed' } as const;
     if (scope === undefined) {
       // The saved mail was never read.
       return state.kind === 'locked' || state.kind === 'failed'
-        ? ({ kind: 'failed' } satisfies LatestSent)
+        ? failed
         : undefined;
     }
-    const answer = yield* latestSentIn(address, {
+    const answered = yield* answerFromSaved(answer, {
       open: decoded(() => native.openCachedMailbox(), decodeCache).pipe(
         Effect.flatMap((cache) =>
           cache.document !== null && sameMailbox(cache, scope)
             ? decodeDocument(cache.document).pipe(
                 Effect.mapError(malformed),
-                Effect.map((stored) => ({
-                  cache,
-                  sent: savedImapSent(stored),
-                })),
+                Effect.map((stored) => ({ cache, saved: saved(stored) })),
               )
             : Effect.undefined,
         ),
@@ -2971,12 +3135,12 @@ export function createImapInbox(
         kind === 'invalidated' || !owns(scope)
           ? Effect.undefined
           : Effect.logError(
-              'The latest Sent message could not be looked up:',
+              `${lookup} could not be looked up:`,
               diagnostic,
-            ).pipe(Effect.as<LatestSent>({ kind: 'failed' })),
+            ).pipe(Effect.as(failed)),
       ),
     );
-    return owns(scope) ? answer : undefined;
+    return owns(scope) ? answered : undefined;
   });
 
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
@@ -3950,13 +4114,17 @@ export function createImapInbox(
       message: ImapMessage,
       action: ImapAction,
       options?: Readonly<{ quiet?: boolean }>,
-    ) => organize(message, action, options),
+    ) => organize([{ message, action }], options),
+    // Makes one change to several messages at once, in the given order, with one notice and one
+    // Undo.
+    organizeAll: (messages: readonly ImapMessage[], action: ImapAction) =>
+      organize(messages.map((message) => ({ message, action }))),
     // Marks a message the person opened as read, as Mark as Read does, without announcing it.
     // Another reader of the same message may have asked already, so it checks the changes the
     // store holds, not the caller's copy.
     readOpened: (message: ImapMessage) =>
       (messageOf(message.id) ?? projectMessage(message)).unread
-        ? organize(message, { kind: 'read' }, { quiet: true })
+        ? organize([{ message, action: { kind: 'read' } }], { quiet: true })
         : Promise.resolve(),
     undo,
     discardPending,
@@ -3977,10 +4145,46 @@ export function createImapInbox(
         ? body
         : undefined;
     },
+    // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
+    // days before `now`, in milliseconds since the epoch; undefined unless the Inbox cache holds the
+    // whole Inbox and the last synchronization completed. A partial cache keeps the newest UIDs, whose
+    // dates cannot show how far back it reaches: a message moved in keeps its older date. A move into
+    // the Inbox leaves the count unknown until the Inbox is read again.
+    listCount: (identity: string, now: number) => {
+      const cache = cacheOf(inboxFolder);
+      return state.kind === 'ready' &&
+        state.status === 'current' &&
+        cache?.whole === true &&
+        !changes().some(
+          ({ action }) => moves(action) && action.destination === inboxFolder,
+        ) &&
+        !movedInto.has(inboxFolder)
+        ? listCount([], state.messages, { identity, now, whole: true })
+        : undefined;
+    },
     savedBodies,
     // The latest saved Sent message to exactly this address, without asking the server; undefined
     // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.
-    latestSentTo: (address: string) => runLogged(latestSent(address)),
+    latestSentTo: (address: string): Promise<LatestSent | undefined> =>
+      runLogged(
+        fromSaved(
+          savedImapSent,
+          latestSentTo(address),
+          'The latest Sent message',
+        ),
+      ),
+    // Every saved message of these Threads in every folder, without asking the server; undefined
+    // when the Inbox has no saved mail, or closed or changed meanwhile.
+    savedThreadMail: (
+      threads: readonly string[],
+    ): Promise<ThreadMail<ImapMessage> | undefined> =>
+      runLogged(
+        fromSaved(
+          (stored) => savedImapThreads(stored, new Set(threads)),
+          threadMail,
+          'Thread mail',
+        ),
+      ),
     readMessage,
     messageBody: (id: string, reader?: symbol) => {
       if (reader === undefined) {
@@ -4094,6 +4298,9 @@ export function createImapInbox(
     },
     // Forgets the mail held in memory when the connection or its account leaves the Inbox.
     forget: () => {
+      if (given === undefined) {
+        receipts.retire();
+      }
       forgotten = true;
       attachments.discard();
       remoteContent.releaseAll();
@@ -4111,12 +4318,11 @@ export function createImapInbox(
       found.clear();
       selectionReference = undefined;
       queued = [];
-      withdrawals.clear();
+      withdrawals = new Set();
       notice = undefined;
       noticed = undefined;
       originalIds = new Map();
       restoring.clear();
-      relocations = [];
       shared.images.delete(imageOwner);
       shared.waiting.delete(imageOwner);
       state = { kind: 'loading' };

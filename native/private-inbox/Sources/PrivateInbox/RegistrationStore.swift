@@ -705,13 +705,42 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       let hint = existing?.subject ?? (suggest && saved.provider == .google ? saved.subject : nil)
       grant = .google(try await provider.signIn(mail: true, hint: hint))
     case .microsoftGraph:
-      grant = .microsoft(try await microsoftProvider().signIn(hint: existing?.address))
+      grant = .microsoft(
+        try await microsoftProvider().signIn(hint: existing?.address, settings: nil))
     // An IMAP connection is authorized by its password, entered again in its own setup.
     case .imap:
       throw RegistrationError.unavailable
     }
     mailboxAuthorization = (grant, nil)
     return ["scopes": grant.scopes.sorted()]
+  }
+
+  // Asks a saved Microsoft connection's own account for a mailbox settings grant and saves the
+  // grant to that connection in place, as a refresh does, only when it still reads mail and holds
+  // the asked access for the same account. Its receipt stays, so the open Inbox stays its own. One
+  // operation, so no other authorization comes between consent and save.
+  func authorizeMailboxSettings(_ id: String, access: MailboxSettingsAccess) async throws {
+    guard let connection = try saved().connection(id),
+      connection.receipt.mailProvider == .microsoftGraph
+    else { throw RegistrationError.unavailable }
+    let microsoft = try microsoftProvider()
+    let identity = try await microsoft.signIn(hint: connection.receipt.address, settings: access)
+    let readsMail = identity.scopes.contains {
+      $0.lowercased().hasSuffix("mail.read") || $0.lowercased().hasSuffix("mail.readwrite")
+    }
+    guard readsMail, access.granted(by: identity.scopes) else { throw RegistrationError.declined }
+    let receipt = try await microsoft.verify(identity)
+    var saved = try saved()
+    guard MailboxConnection.id(receipt) == id, saved.connection(id) != nil else {
+      throw RegistrationError.unavailable
+    }
+    saved.update(id) {
+      $0.credential = identity.credential
+      $0.authorizationNeeded = nil
+    }
+    try save(saved)
+    verifiedMailboxes.insert(id)
+    cacheOnlyMailboxes.remove(id)
   }
 
   // Reads the authorized mailbox's account and address from its provider.
