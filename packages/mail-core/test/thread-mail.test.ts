@@ -616,6 +616,23 @@ describe('the saved IMAP mail of some Threads', () => {
     expect(answers.flat()).not.toContain(other);
   });
 
+  it('answers a downloaded message as the server settled it, not as its history saved it', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    const filed = `3.${imap.deliver('Archive', { subject: 'Filed', received: day(1) })}.Archive`;
+    const inbox = await downloaded(imap);
+    const before = await inbox.savedThreadMail([filed]);
+    assert.ok(before?.kind === 'read');
+    await inbox.organize(before.messages[0]!, { kind: 'read' });
+    const after = await inbox.savedThreadMail([filed]);
+    assert.ok(after?.kind === 'read');
+    expect([
+      after.messages[0]?.unread,
+      inbox.message(filed)?.unread,
+    ]).toStrictEqual([false, false]);
+  });
+
   it('leaves out a Sent message found gone since it was downloaded, and the mail of Drafts', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

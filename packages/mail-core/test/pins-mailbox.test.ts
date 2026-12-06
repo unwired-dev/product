@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { NativePins } from '@private-email/mail-core/pins';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
+import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createPinsMailbox } from '@private-email/mail-core/mailboxes';
@@ -240,6 +242,37 @@ describe('the Pins mailbox of a window', () => {
     ]);
   });
 
+  it('lists an unread message in the folder a change waiting for Graph moves it to', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const unread = graph.deliver({
+      at: day(1),
+      conversation: 'budget',
+      isRead: false,
+    });
+    const { pins } = pinStorage();
+    await pins.pin('outlook', 'budget');
+    const inbox = await gmailInbox(graph.native, 'microsoft-graph');
+    const window = pinsWindow(pins, [
+      { id: 'outlook', provider: 'microsoft-graph', inbox },
+    ]);
+    await window.listed();
+    const [entry] = window.mailbox.listed().entries;
+    assert.ok(entry);
+    assert.ok('threadId' in entry.message);
+    graph.failModify({ code: 'unavailable' });
+    await inbox.organize(entry.message, gmailAction.trash);
+    window.update();
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries[0]?.folder).not.toBe('INBOX');
+    });
+    expect(
+      window.mailbox
+        .listed()
+        .entries.map(({ message, folder }) => [message.id, folder]),
+    ).toStrictEqual([[unread, 'TRASH']]);
+  });
+
   it('lists again after a Pin, an Unpin and new mail in a pinned Thread', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
@@ -327,6 +360,30 @@ describe('the Pins mailbox of a window', () => {
     expect(window.mailbox.listed().unlisted).toBe(true);
     await ready(opening);
     await expect(window.listed()).resolves.toStrictEqual([`gmail ${trip}`]);
+  });
+
+  it('has not listed mailboxes it does not follow yet', async () => {
+    expect.hasAssertions();
+    const { pins } = pinStorage();
+    const mailbox = createPinsMailbox(pins, () => undefined);
+    onTestFinished(() => {
+      mailbox.dispose();
+    });
+    const none: Parameters<typeof mailbox.update>[0] = [];
+    mailbox.update(none);
+    await vi.waitFor(() => {
+      expect(mailbox.listed(none).unlisted).toBe(false);
+    });
+    const inbox = await gmailInbox(createSyntheticGmail().native);
+    const arrived = [
+      {
+        id: 'gmail',
+        provider: 'gmail' as const,
+        inbox,
+        state: inbox.getSnapshot(),
+      },
+    ];
+    expect(mailbox.listed(arrived).unlisted).toBe(true);
   });
 
   it("has not listed while its Pins are read, nor another account's store by the old Pins", async () => {

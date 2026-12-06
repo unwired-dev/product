@@ -40,7 +40,7 @@
     // hooks, a row's mailbox, the Favorites row and the status's Inbox check that Pins changed
     // in both apps (#3611).
     "ignoredClones": [
-      "dup:cc1ac469:2",
+      "dup:29f07a5f:2",
       "dup:21ae540f:2",
       "dup:b05e1c0d:2",
       "dup:69339235:2",

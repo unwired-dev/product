@@ -2899,21 +2899,15 @@ export function createImapInbox(
       ].find((message) => message.id === id) ?? found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
-  // Holds saved messages no folder shows for the reader, as search results are, and renders only
-  // when that changes what is held.
+  // Holds saved messages the store does not hold yet for the reader, as search results are, and
+  // renders only when that changes what is held. Each answers as the store has it, so a change
+  // the server settled, which the saved history does not record, shows.
   const holdSaved = (messages: readonly ImapMessage[]) => {
     if (state.kind !== 'ready') {
-      return;
+      return messages;
     }
-    const shown = new Set(
-      (document?.mailboxes.flatMap(({ cache }) => cache.messages) ?? []).map(
-        ({ id }) => id,
-      ),
-    );
     const held = messages.filter(
-      (message) =>
-        !shown.has(message.id) &&
-        JSON.stringify(found.get(message.id)) !== JSON.stringify(message),
+      (message) => messageOf(message.id) === undefined,
     );
     for (const message of held) {
       found.set(message.id, message);
@@ -2921,6 +2915,7 @@ export function createImapInbox(
     if (held.length > 0) {
       render();
     }
+    return messages.map((message) => messageOf(message.id) ?? message);
   };
   // A row still shown from an evicted folder reads its saved body offline too.
   const visibleRow = (id: string) => messageOf(id) !== undefined;
@@ -4208,12 +4203,11 @@ export function createImapInbox(
           threadMail,
           'Thread mail',
         ).pipe(
-          Effect.map((answer) => {
-            if (answer?.kind === 'read') {
-              holdSaved(answer.messages);
-            }
-            return answer;
-          }),
+          Effect.map((answer) =>
+            answer?.kind === 'read'
+              ? { ...answer, messages: holdSaved(answer.messages) }
+              : answer,
+          ),
         ),
       ),
     readMessage,

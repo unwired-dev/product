@@ -247,5 +247,5 @@ function usePinsMailbox(mailboxes: readonly InboxMailbox[], chosen: boolean) {
     },
     [pins],
   );
-  return pins?.listed();
+  return pins?.listed(mailboxes);
 }

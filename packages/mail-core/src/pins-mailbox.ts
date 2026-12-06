@@ -7,6 +7,7 @@ import type { ThreadMail } from './thread-mail.ts';
 import { allMail, labelsOf } from './gmail-actions.ts';
 import { inboxFolder } from './imap-model.ts';
 import { newestFirst } from './mailbox-views.ts';
+import { labeledFolder } from './microsoft-graph.ts';
 import { pinnedThread } from './pins.ts';
 
 type Mail = ThreadMail<GmailMessage | ImapMessage>;
@@ -24,7 +25,7 @@ interface Followed {
 }
 
 // The folder or view a pinned message is listed in, whose actions it has: an IMAP message's folder,
-// a Microsoft message's folder, which its first label names; for Gmail, Spam, Trash or the Inbox by
+// a Microsoft message's folder, which its one label other than Unread or a category names; for Gmail, Spam, Trash or the Inbox by
 // its labels, and All Mail otherwise.
 const folderOf = (
   mailbox: BrowsableMailbox,
@@ -35,7 +36,7 @@ const folderOf = (
   }
   const labels = labelsOf(message);
   if (mailbox.provider === 'microsoft-graph') {
-    return labels[0] ?? inboxFolder;
+    return labeledFolder(labels) ?? inboxFolder;
   }
   return (
     ['SPAM', 'TRASH', inboxFolder].find((label) => labels.includes(label)) ??
@@ -198,9 +199,11 @@ export function createPinsMailbox<
   };
 
   return {
-    listed: () => {
+    // The list, which has not listed mailboxes `current` gives that it does not follow yet, as a
+    // render before its `update` does.
+    listed: (current: readonly M[] | undefined = mailboxes) => {
       last ??= list();
-      return last;
+      return current === mailboxes ? last : { ...last, unlisted: true };
     },
     // Follows `next`, the window's mailboxes now. A mailbox whose store changed is read again.
     update: (next: readonly M[]) => {

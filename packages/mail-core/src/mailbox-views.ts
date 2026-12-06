@@ -669,7 +669,7 @@ export const favoriteRow = (t: Translate, row: Favorite) => {
     : unifiedRow(t, row);
 };
 
-// The view a Favorites row shows, and whether `view` is it.
+// The view a Favorites row shows.
 export const favoriteView = (row: Favorite) => {
   if (row === allInboxes) {
     return {};
@@ -680,6 +680,8 @@ type ListedView = Readonly<{
   unified?: UnifiedRole | undefined;
   pins?: boolean | undefined;
 }>;
+// Whether `view` is the Unified Mailbox or Pins a Favorites row shows. All Inboxes' view is also
+// a single mailbox's, so its row tells its selection apart itself.
 export const showsFavorite = (view: ListedView, row: Favorite) =>
   row === pinsMailbox ? view.pins === true : view.unified === row;
 
