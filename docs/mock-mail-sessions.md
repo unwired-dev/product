@@ -218,7 +218,10 @@ slowly: Gmail reports the mailbox's message count, lists two messages, then hold
 the next page for two minutes and fails it once with a server error before listing
 the rest. The Expo native journey signs in like Google registration and audits the
 Inbox's [Sync Status Capsule](gmail-inbox.md#sync-status-capsule) while it shows
-progress, then after the failure, when it asks for attention. Try Again downloads
+progress, then after the failure, when it asks for attention. After the first audit,
+whose Dynamic Type check changes the text size and returns it, the iPhone Command
+Palette hint's **Dismiss** must still be on screen
+([#3263](https://github.com/unwired-dev/product/issues/3263)). Try Again downloads
 the rest and hides the capsule. CI does not run this scenario; it is local native
 evidence for iPhone and iPad in Light and Dark (`UNWIRED_APPEARANCE`).
 In `registration-invitation`, the synthetic Gmail mailbox also lists Lena Fischer's

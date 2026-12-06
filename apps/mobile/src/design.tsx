@@ -914,7 +914,7 @@ export function ToolbarButton({
               : 'transparent',
           borderWidth: 2,
           borderColor: selected === true ? colors.accentInk : 'transparent',
-          opacity: disabled ? 0.4 : 1,
+          opacity: disabled ? 0.35 : 1,
         },
       ]}>
       <SFSymbol

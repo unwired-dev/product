@@ -181,7 +181,11 @@ export function MessageRow({
         {({ pressed }) => (
           <>
             <SelectionCircle checked={checked} />
-            <View style={[styles.rowHeading, large && styles.rowHeadingWrap]}>
+            {/* A text size change keeps the sender's full-width basis on the mounted views, which
+                hid the date (#3263); each layout mounts its own. */}
+            <View
+              key={large ? 'wrap' : 'row'}
+              style={[styles.rowHeading, large && styles.rowHeadingWrap]}>
               <Text
                 style={[
                   styles.sender,
