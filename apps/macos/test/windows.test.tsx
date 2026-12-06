@@ -2857,6 +2857,20 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(
         app.getByRole('header', { name: '3 Messages Selected' }),
       ).toBeVisible();
+      // Shift-Down right after Escape starts again with the first row.
+      await act(async () => {
+        DeviceEventEmitter.emit('clearSelection', {
+          window: 'inbox-window-first',
+        });
+        DeviceEventEmitter.emit('extendSelection', {
+          window: 'inbox-window-first',
+          direction: 'next',
+        });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
     } finally {
       await app.unmount();
       module.mockRestore();

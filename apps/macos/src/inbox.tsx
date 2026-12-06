@@ -7,11 +7,7 @@ import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { OutboxSnapshotEntry } from '@private-email/mail-core/outbox';
 import type { MailProvider } from '@private-email/mail-core/registration';
 import type { ComponentProps, ContextType, ReactNode, RefObject } from 'react';
-import type {
-  HostInstance,
-  SectionListScrollParams,
-  TextInput,
-} from 'react-native';
+import type { HostInstance, TextInput } from 'react-native';
 
 import { lastUpdated } from '@private-email/localization';
 import { inboxCommands } from '@private-email/mail-core/commands';
@@ -1272,11 +1268,40 @@ export function Inbox({
     >(null);
   // The message rows shown, by section and row, which Next Message and Previous Message measure.
   const rendered = useRef(new Map<string, HostInstance>());
-  // The row location last scrolled to, which a scroll to a row not measured yet tries again.
+  // The sections the list last rendered, in which a scroll finds its row.
+  const listedSections = useRef(placed);
+  useEffect(() => {
+    listedSections.current = placed;
+  });
+  // The row last scrolled to, by section and row, which a scroll to a row not measured yet tries
+  // again.
   const revealing = useRef<{
-    location: SectionListScrollParams;
+    section: string;
+    row: string;
+    top: boolean;
     tries: number;
   }>(undefined);
+  // Scrolls to that row, unless it left the list. A section's header takes its first index. A row
+  // scrolled to the bottom clears the floating search bar.
+  const scrollToRow = (pending: NonNullable<typeof revealing.current>) => {
+    const sectionIndex = listedSections.current.findIndex(
+      ({ key }) => key === pending.section,
+    );
+    const itemIndex =
+      listedSections.current[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === pending.row,
+      ) ?? -1;
+    if (itemIndex === -1) {
+      revealing.current = undefined;
+      return;
+    }
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: itemIndex + 1,
+      viewPosition: pending.top ? 0 : 1,
+      viewOffset: pending.top ? 0 : -styles.list.paddingBottom,
+    });
+  };
   // The message row last opened, by section and row, as a search can list a message twice: saved
   // and on the server.
   const opened = useRef('');
@@ -1317,22 +1342,15 @@ export function Inbox({
   };
   // Scrolls a listed message row into view; one not rendered yet scrolls to the top when `up`.
   const reveal = (target: (typeof selectableRows)[number], up: boolean) => {
-    const sectionIndex = placed.findIndex(({ key }) => key === target.section);
-    const itemIndex =
-      placed[sectionIndex]?.data.findIndex(
-        (row) => rowKey(row) === rowKey(target),
-      ) ?? -1;
-    // A section's header takes its first index. A row scrolled to the bottom clears the floating
-    // search bar.
     const scroll = (top: boolean) => {
-      const location = {
-        sectionIndex,
-        itemIndex: itemIndex + 1,
-        viewPosition: top ? 0 : 1,
-        viewOffset: top ? 0 : -styles.list.paddingBottom,
+      const pending = {
+        section: target.section,
+        row: rowKey(target),
+        top,
+        tries: 0,
       };
-      revealing.current = { location, tries: 0 };
-      list.current?.scrollToLocation(location);
+      revealing.current = pending;
+      scrollToRow(pending);
     };
     const row = rendered.current.get(`${target.section}\n${rowKey(target)}`);
     if (row === undefined) {
@@ -1714,7 +1732,7 @@ export function Inbox({
               pending.tries += 1;
               setTimeout(() => {
                 if (revealing.current === pending) {
-                  list.current?.scrollToLocation(pending.location);
+                  scrollToRow(pending);
                 }
               }, 100);
             }

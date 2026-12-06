@@ -191,15 +191,16 @@ function useListSelection(rows: readonly Row[], scope: string) {
     setState(made);
   }
   const selecting = made !== undefined;
+  // The selection Extend Selection or Clear Selection set since the list last rendered.
+  const pending = useRef<{ state: Selecting | undefined }>(undefined);
+  useEffect(() => {
+    pending.current = undefined;
+  });
   const end = () => {
+    pending.current = { state: undefined };
     setState(undefined);
   };
   useClearSelection(selecting, end);
-  // The selection Extend Selection set since the list last rendered.
-  const extended = useRef<Selecting>(undefined);
-  useEffect(() => {
-    extended.current = undefined;
-  });
   return {
     selecting,
     chosen: selecting ? keys.filter((key) => made.chosen.has(key)) : [],
@@ -238,8 +239,9 @@ function useListSelection(rows: readonly Row[], scope: string) {
     // first or last row when `from` is -1, and call `onSelect`. Gives the index of the row selected, if
     // any.
     extend: (step: 1 | -1, from: number, onSelect?: () => void) => {
-      // A key repeated before React renders extends from the selection it last set.
-      const current = extended.current ?? made;
+      // A key pressed before React renders extends from the selection the last key set.
+      const current =
+        pending.current === undefined ? made : pending.current.state;
       const at =
         current === undefined
           ? from
@@ -259,7 +261,7 @@ function useListSelection(rows: readonly Row[], scope: string) {
         chosen: new Set([...kept, next.key]),
         last: next.row,
       };
-      extended.current = selection;
+      pending.current = { state: selection };
       setState(selection);
       onSelect?.();
       return to;

@@ -340,12 +340,16 @@ final class WindowTests: XCTestCase {
     let search = window.textFields["Search senders and subjects"]
     search.click()
     waitForFocus(search)
-    app.typeText("update")
-    XCTAssertTrue(window.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "Gmail update")).firstMatch.waitForExistence(timeout: 15))
+    app.typeText("003")
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 15))
+    XCTAssertTrue(row("update 003").waitForExistence(timeout: 15))
     XCTAssertTrue(window.buttons["Select"].exists)
+    waitForFocus(search)
     app.typeKey(.downArrow, modifierFlags: .shift)
-    XCTAssertEqual(search.value as? String, "update")
+    XCTAssertEqual(search.value as? String, "003")
     XCTAssertTrue(window.buttons["Select"].exists)
     XCTAssertFalse(window.buttons["Done"].exists)
   }
