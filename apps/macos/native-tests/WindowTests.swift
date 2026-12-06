@@ -333,6 +333,14 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(text("2 Messages Selected", in: window).exists)
     app.typeKey(.upArrow, modifierFlags: .shift)
     XCTAssertTrue(text("3 Messages Selected", in: window).waitForExistence(timeout: 10))
+    // The open Command Palette takes Escape first, and selecting goes on.
+    app.typeKey("k", modifierFlags: .command)
+    let query = window.textFields["Type a command"]
+    XCTAssertTrue(query.waitForExistence(timeout: 10))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(window.buttons["Done"].exists)
+    XCTAssertTrue(text("3 Messages Selected", in: window).exists)
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
     XCTAssertFalse(text("3 Messages Selected", in: window).exists)

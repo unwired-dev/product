@@ -1097,8 +1097,9 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 J twice opens the second message row. Shift-Down then starts selecting with it
 and the row below ("2 Messages Selected", Done in the title row). Shift-Up
 extends from that lower row, so the open message adds nothing, and a second
-Shift-Up adds the first row ("3 Messages Selected"). Escape ends selecting, so
-Select returns. In the search field, once "003" narrows the list to its results
+Shift-Up adds the first row ("3 Messages Selected"). With the Command Palette
+open (Command-K), Escape closes the palette and selecting goes on; Escape then
+ends selecting, so Select returns. In the search field, once "003" narrows the list to its results
 with Select, Shift-Down leaves the field's text and starts no selection. The list's
 ends, the first or last row without an open message, repeated keys and the
 window's report of selecting are covered by Jest.
