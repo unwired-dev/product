@@ -79,10 +79,10 @@ for it.
 `listCount(identity, now)` on the Inbox store counts the Inbox's messages with
 that identity received in the 30 days before `now`, so two lists sharing an
 address are counted apart. It answers only while the listing covers the whole
-period: the Gmail or Microsoft listing completed (its checkpoint is current), it reaches back
-past the period or holds the whole Inbox (fewer than its 200 newest messages,
-and for Microsoft, no refill pending after an action shortened a full cache),
-and every message in the period was listed with its `List-Id`. It also answers
+period: the Gmail or Microsoft listing completed (its checkpoint is current,
+and for Microsoft no refill is pending after an action shortened a full cache),
+it reaches back past the period or holds the whole Inbox (fewer than its 200
+newest messages), and every message in the period was listed with its `List-Id`. It also answers
 nothing unless the Inbox's synchronization is current: while one runs, or after
 one failed, such as offline or until Gmail is signed in again, newer mail may be
 missing. Otherwise, as while a refill runs, for rows saved before `List-Id` was kept and for IMAP

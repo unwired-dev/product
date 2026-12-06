@@ -646,14 +646,28 @@ describe("a list's messages in the Inbox", () => {
     await inbox.load();
     graph.deliver({ at: now - day, headers: graphListId('a.example') });
     await inbox.load();
-    // The folder each listing asking for headers reads.
-    const folders = graph.requests
-      .filter(({ pathname }) => pathname.startsWith('/v1.0/me/mailFolders/'))
-      .filter(({ searchParams }) =>
-        String(searchParams.get('$select')).includes('internetMessageHeaders'),
-      )
-      .map(({ pathname }) => pathname.split('/')[4]);
-    expect(new Set(folders)).toStrictEqual(new Set(['inbox']));
+    graph.deliver({
+      at: now - day,
+      folder: 'archive',
+      headers: graphListId('a.example'),
+    });
+    await inbox.openView('ARCHIVE');
+    const listings = graph.requests.filter(({ pathname }) =>
+      pathname.startsWith('/v1.0/me/mailFolders/'),
+    );
+    const folders = (asking: boolean) =>
+      new Set(
+        listings
+          .filter(
+            ({ searchParams }) =>
+              String(searchParams.get('$select')).includes(
+                'internetMessageHeaders',
+              ) === asking,
+          )
+          .map(({ pathname }) => pathname.split('/')[4]),
+      );
+    expect(folders(true)).toStrictEqual(new Set(['inbox']));
+    expect(folders(false)).toContain('archive');
   });
 
   it('counts nothing when the Microsoft cache does not reach back over the 30 days', async () => {
@@ -747,12 +761,22 @@ describe("a list's messages in the Inbox", () => {
     await upgraded.load();
     expect(upgraded.listCount('a.example', now)).toBeUndefined();
 
-    // A cache an action shortened awaits its refill, so older recent mail may be missing from it.
+    // A cache an action shortened awaits its refill, so older recent mail may be missing from it,
+    // even when the cache reaches back past the period.
+    const [recent] = saved.messages;
     await graph.native.commitMailbox(
       mailbox,
       graph.commits.length,
       JSON.stringify({
         ...saved,
+        messages: [
+          ...saved.messages,
+          {
+            ...recent,
+            id: 'older',
+            receivedAt: new Date(now - 60 * day).toISOString(),
+          },
+        ],
         checkpoint: {
           ...saved.checkpoint,
           refillUntil: '2026-01-01T00:00:00Z',
