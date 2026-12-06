@@ -90,6 +90,16 @@ Dir.mktmpdir('testflight-notes-', scratchpad) do |directory|
   localizations = [{ 'id' => 'english-id', 'attributes' => { 'locale' => 'en-US' } }]
   TestFlightNotes.new('macos', '0.1.0', '202610031234', commit).upload
   assert(requests.last.method == 'PATCH', 'Existing notes not updated idempotently')
+  whats_new = -> { JSON.parse(requests.last.body).dig('data', 'attributes', 'whatsNew') }
+  assert(!whats_new.call.include?('qualification'), 'Routine build marked as qualification')
+  TestFlightNotes.new('macos', '0.1.0', '202610031234', commit, 'qualification').upload
+  assert(whats_new.call.include?('Error reporting qualification build for internal testers only'), 'Qualification build not identified in its notes')
+  begin
+    TestFlightNotes.new('macos', '0.1.0', '202610031234', commit, 'production')
+    raise 'Unknown channel unexpectedly accepted'
+  rescue RuntimeError => error
+    assert(error.message == 'Invalid reporting channel', 'Unknown channel not rejected')
+  end
   %w[FAILED INVALID].each do |state|
     states = [state]
     before = requests.length
@@ -130,5 +140,5 @@ Dir.mktmpdir('testflight-notes-', scratchpad) do |directory|
   rescue RuntimeError => error
     assert(error.message == 'App Store Connect notes request failed (HTTP 403)', 'Sensitive response included in error')
   end
-  puts 'Passed TestFlight notes contracts: JWT, create/update, platform/build scoping, processing rejection, timeout, read retries and HTTP failure'
+  puts 'Passed TestFlight notes contracts: JWT, create/update, qualification notes, platform/build scoping, processing rejection, timeout, read retries and HTTP failure'
 end

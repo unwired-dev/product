@@ -2659,11 +2659,13 @@ describe('mac windows over a connected Gmail mailbox', () => {
         removeListeners: () => void;
         setWindowProfile: () => void;
         setMessagePrintable: () => void;
+        setInboxSelecting: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
       setMessagePrintable: () => undefined,
+      setInboxSelecting: () => undefined,
     };
     const module = commandModule(host);
     const gmail = createSyntheticGmail();
@@ -2738,6 +2740,170 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await app.unmount();
       module.mockRestore();
       jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
+  it('extends the selection with Shift-Down and Shift-Up and ends it with Escape (#3576)', async () => {
+    expect.hasAssertions();
+    const setInboxSelecting = jest.fn<undefined, [string, boolean]>();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        setInboxSelecting: typeof setInboxSelecting;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      setInboxSelecting,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Invoice 42' });
+    gmail.deliver({ subject: 'Trip plans' });
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    const menu = async (
+      event: 'extendSelection' | 'clearSelection',
+      direction?: 'next' | 'previous',
+    ) => {
+      await act(async () => {
+        DeviceEventEmitter.emit(event, {
+          window: 'inbox-window-first',
+          direction,
+        });
+        await Promise.resolve();
+      });
+    };
+    try {
+      // The list reads Trip plans, Invoice 42, Lunch on Friday.
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Invoice 42/u }),
+      );
+      await app.findByRole('header', { name: 'Invoice 42' });
+      // Outside selecting, Shift-Down selects the open message and the one below, in the reader's
+      // place.
+      await menu('extendSelection', 'next');
+      expect(app.getByText('2 of 3 selected ·')).toBeVisible();
+      expect(app.queryByRole('header', { name: 'Invoice 42' })).toBeNull();
+      expect(setInboxSelecting).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        true,
+      );
+      // Shift-Up extends from Lunch on Friday, the row last selected: Invoice 42 is selected
+      // already, and then Trip plans joins.
+      await menu('extendSelection', 'previous');
+      expect(app.getByText('2 of 3 selected ·')).toBeVisible();
+      await menu('extendSelection', 'previous');
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Past the first row nothing changes.
+      await menu('extendSelection', 'previous');
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // The open Command Palette takes Escape first, as when one of its rows has keyboard focus.
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window: 'inbox-window-first',
+        });
+        await Promise.resolve();
+      });
+      expect(app.getByPlaceholderText('Type a command')).toBeVisible();
+      await menu('clearSelection');
+      expect(app.queryByPlaceholderText('Type a command')).toBeNull();
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Escape ends selecting as Done does, and AppKit no longer offers it.
+      await menu('clearSelection');
+      expect(app.getByRole('button', { name: 'Select' })).toBeVisible();
+      expect(
+        app.queryByRole('header', { name: '3 Messages Selected' }),
+      ).toBeNull();
+      expect(setInboxSelecting).toHaveBeenLastCalledWith(
+        'inbox-window-first',
+        false,
+      );
+      // With no open message, Shift-Up starts with the last message row.
+      await menu('extendSelection', 'previous');
+      expect(app.getByText('1 of 3 selected ·')).toBeVisible();
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      // Shift-Down on the last row's open message selects it alone, in the reader's place.
+      await menu('clearSelection');
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await app.findByRole('header', { name: 'Lunch on Friday' });
+      await menu('extendSelection', 'next');
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      expect(app.queryByRole('header', { name: 'Lunch on Friday' })).toBeNull();
+      // Keys repeated before the list renders each add a row.
+      await menu('clearSelection');
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await app.findByRole('header', { name: 'Trip plans' });
+      await act(async () => {
+        for (const _ of [1, 2]) {
+          DeviceEventEmitter.emit('extendSelection', {
+            window: 'inbox-window-first',
+            direction: 'next',
+          });
+        }
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Shift-Down right after Select All keeps every row selected.
+      await menu('clearSelection');
+      await act(async () => {
+        DeviceEventEmitter.emit('selectAll', { window: 'inbox-window-first' });
+        DeviceEventEmitter.emit('extendSelection', {
+          window: 'inbox-window-first',
+          direction: 'next',
+        });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // Shift-Down right after Escape starts again with the first row.
+      await act(async () => {
+        DeviceEventEmitter.emit('clearSelection', {
+          window: 'inbox-window-first',
+        });
+        DeviceEventEmitter.emit('extendSelection', {
+          window: 'inbox-window-first',
+          direction: 'next',
+        });
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
     }
   });
 
@@ -2975,10 +3141,12 @@ describe('mac windows over a connected Gmail mailbox', () => {
         addListener: () => void;
         removeListeners: () => void;
         setWindowProfile: () => void;
+        setInboxSelecting: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
+      setInboxSelecting: () => undefined,
     };
     const module = commandModule(host);
     const gmail = createSyntheticGmail();

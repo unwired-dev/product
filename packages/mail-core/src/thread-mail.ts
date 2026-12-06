@@ -2,7 +2,11 @@ import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 
 import type { ImapDocument, ImapMessage } from './imap-model.ts';
-import type { GmailMessage, MailboxDocument } from './mailbox-document.ts';
+import type {
+  GmailMessage,
+  MailboxDocument,
+  MailboxHistory,
+} from './mailbox-document.ts';
 import type { SavedMail } from './saved-mail.ts';
 
 import { labelsOf } from './gmail-actions.ts';
@@ -42,6 +46,31 @@ const latest = <M extends Row>(
     (message) => !drops(message),
   );
 
+// A Microsoft folder's cached rows, without those its history recorded leaving the folder, which
+// the cache keeps until its own next read, or last saw as a draft: a message stays a draft while it
+// stays in its folder, as sending one moves it to Sent Items.
+const cachedIn = (
+  history: MailboxHistory | undefined,
+  segments: ReadonlyMap<string, readonly GmailMessage[]>,
+  rows: readonly GmailMessage[],
+) => {
+  const removed = new Map(
+    (history?.changes ?? []).map(({ id, message }) => [
+      id,
+      message === undefined,
+    ]),
+  );
+  const drafts = new Set(
+    latest(history === undefined ? [] : stored(history, segments), () => false)
+      .filter((message) => message.draft === true)
+      .map(({ id }) => id),
+  );
+  return rows.filter(
+    ({ id, left }) =>
+      left !== true && removed.get(id) !== true && !drafts.has(id),
+  );
+};
+
 // The messages of `threads` a Gmail or Microsoft mailbox saved: Gmail's history of All Mail, or
 // Microsoft's of each folder, and the cached views after them. Drafts never count.
 export const savedThreads = (
@@ -51,6 +80,8 @@ export const savedThreads = (
   const { history, graphHistory, views = [], messages } = document;
   // Graph saves a draft it lists in Sent Items as addressed to nobody, which sent mail never is.
   const microsoft = document.checkpoint.kind.startsWith('graph-');
+  const historyOf = (folder: string) =>
+    graphHistory?.folders.find((entry) => entry.folder === folder)?.history;
   const histories = [
     ...(history === undefined ? [] : [history]),
     ...(graphHistory?.folders ?? []).map((entry) => entry.history),
@@ -61,11 +92,14 @@ export const savedThreads = (
       latest(
         [
           ...histories.flatMap((each) => stored(each, segments)),
-          ...views.flatMap((view) => view.messages),
-          ...messages,
+          ...views.flatMap((view) =>
+            cachedIn(historyOf(view.label), segments, view.messages),
+          ),
+          ...cachedIn(historyOf('INBOX'), segments, messages),
         ],
         (message) =>
           labelsOf(message).includes('DRAFT') ||
+          message.draft === true ||
           (microsoft &&
             labelsOf(message).includes('SENT') &&
             message.recipients?.length === 0),
