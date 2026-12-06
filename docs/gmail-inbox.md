@@ -486,9 +486,10 @@ over the list, while the shown mailboxes synchronize or need attention
 ([#1441](https://github.com/unwired-dev/product/issues/1441)); on Mac it floats
 12pt above the search bar, centred over the message list
 ([#1443](https://github.com/unwired-dev/product/issues/1443)). The list scrolls
-under it and never moves; on iPhone and iPad its end scrolls clear of the capsule at
-every text size ([#3173](https://github.com/unwired-dev/product/issues/3173)). On iPad, when a docked keyboard raises the window's bar
-during search, the capsule rises with it and stays 12pt above it.
+under it and never moves; on iPhone and iPad its end scrolls clear of the capsule
+shown on its own at every text size
+([#3173](https://github.com/unwired-dev/product/issues/3173)). On iPad, when a
+docked keyboard raises the window's bar during search, the capsule rises with it and stays 12pt above it.
 
 - **Progress.** An activity indicator and **Updating 2 accounts** count the shown
   mailboxes still checking their server or downloading their history: All Mail's
