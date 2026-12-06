@@ -513,7 +513,7 @@ export function SFSymbol({
 }: {
   readonly name: string;
   readonly color: ColorValue;
-  readonly size?: number;
+  readonly size?: number | undefined;
   readonly scale?: SymbolScale | undefined;
   readonly semibold?: boolean | undefined;
   readonly monochrome?: boolean | undefined;

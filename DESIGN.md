@@ -800,13 +800,6 @@ These frame sizes differ from the device on purpose. Here the system wins:
   between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
-- **Favorites Pins symbol:** the frames draw the `pin` instance at two sizes
-  for one row: on iPhone about 10 × 14pt in Mailboxes and 12 × 18pt in Edit
-  Favorites; on iPad 13 × 18pt in the Inbox sidebar and 11 × 16pt in Edit
-  Favorites. The app draws each row symbol at one size in both modes, so Pins
-  matches the iPhone Edit and iPad Inbox frames and runs up to about 4pt taller
-  than the other two
-  ([#3611](https://github.com/unwired-dev/product/issues/3611)).
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
   into the same 22.5 × 16.3pt box, stretching it wider and shorter than its
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
