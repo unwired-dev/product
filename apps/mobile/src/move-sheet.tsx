@@ -41,7 +41,7 @@ const movePanelWidth = 322;
 
 // The popover's rows: 32.2pt, their contents 9.2pt apart, with the label 24.7pt after the icon.
 const panelRowGap = 8 * ipadListScale;
-// Rows other than the message's own folder keep the frame's unseen checkmark column before the icon.
+// Every row keeps the frame's unseen checkmark column before the icon.
 const panelCheckWidth = 9.625 * ipadListScale;
 // The frame's symbols have the stroke weight of the small symbol scale; these sizes come closest to
 // its 10×10pt magnifier and 13×9pt tray, with other destinations at its 13×11pt folder.
@@ -50,6 +50,12 @@ const panelSymbolSizes: Readonly<Partial<Record<string, number>>> = {
   tray: 14.25,
 };
 const panelSymbolSize = 15;
+// The sheet's tray and paperplane draw smaller than its other 18pt symbols, as the frame's do.
+const sheetSymbolSizes: Readonly<Partial<Record<string, number>>> = {
+  tray: 16,
+  paperplane: 16,
+};
+const sheetSymbolSize = 18;
 
 const styles = StyleSheet.create({
   sheet: { flex: 1, paddingHorizontal: spacing.l },
@@ -72,14 +78,13 @@ const styles = StyleSheet.create({
   },
   cancelLabel: { ...textStyles.body },
   hidden: { opacity: 0 },
-  unavailable: { opacity: 0.5 },
   message: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.m,
     paddingBottom: spacing.m,
     marginBottom: spacing.m,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 1,
   },
   messageText: { flex: 1 },
   sender: { ...textStyles.headline },
@@ -109,7 +114,7 @@ const styles = StyleSheet.create({
   rowIcon: { width: 22, alignItems: 'center' },
   rowName: { ...textStyles.body, flex: 1 },
   count: { ...textStyles.body },
-  separator: { height: StyleSheet.hairlineWidth, marginLeft: 46 },
+  separator: { height: 1, marginLeft: 46 },
   // The iPad Move to Folder frame's popover: search, the account, then its folders, at the
   // Mac menu recipe scaled 1.15.
   panel: { width: movePanelWidth, padding: 6 * ipadListScale },
@@ -124,11 +129,10 @@ const styles = StyleSheet.create({
   },
   // The frame's 12.0175pt magnifier slot; the symbol's own frame may overhang it.
   panelSearchIcon: { width: 10.45 * ipadListScale, alignItems: 'center' },
-  panelSearchInput: { ...textStyles.subheadline, flex: 1, padding: 0 },
+  panelSearchInput: { ...typography.ipadList.body, flex: 1, padding: 0 },
   panelCaption: {
     ...typography.ipadList.subheadline,
     fontWeight: '600',
-    minHeight: 22.8 * ipadListScale,
     paddingLeft: 10 * ipadListScale,
     paddingTop: 6 * ipadListScale,
     paddingBottom: 2 * ipadListScale,
@@ -264,7 +268,7 @@ function SheetButton({
 }
 
 // A row of the picker, indented by its depth: the system button, with the row as its label. A
-// folder that cannot be chosen is the row alone, as the system would dim the popover's.
+// folder that cannot be chosen is the row alone.
 function SheetRow({
   label,
   depth = 0,
@@ -301,8 +305,7 @@ function SheetRow({
         accessibilityLabel={label}
         accessibilityRole="button"
         accessibilityState={{ disabled, selected: current }}
-        // iPhone's sheet dims what cannot be chosen, its count included.
-        style={[row, !dense && styles.unavailable]}>
+        style={row}>
         {children}
       </View>
     );
@@ -385,7 +388,8 @@ function AccountPage({
   );
 }
 
-// A destination: its symbol in the accent, or secondary with its name when it cannot be chosen.
+// A destination: its symbol in the accent, or secondary with its name when it cannot be chosen. The
+// popover draws every symbol secondary, and the message's own folder in primary ink like the rest.
 function DestinationRow({
   row,
   dense = false,
@@ -399,6 +403,7 @@ function DestinationRow({
   const { t } = useLocalization();
   const unavailable = row.current || !row.selectable;
   const path = pathName(row.path);
+  const secondary = dense ? !row.selectable && !row.current : unavailable;
   return (
     <SheetRow
       label={unavailable ? path : t('gmailActions.moveTo', { label: path })}
@@ -409,12 +414,15 @@ function DestinationRow({
       onPress={() => {
         onChoose(row.id);
       }}>
-      {/* The message's own folder takes the checkmark column's place, as the frame selects it. */}
-      {dense && !row.current ? <View style={styles.panelCheck} /> : null}
+      {dense ? <View style={styles.panelCheck} /> : null}
       <View style={dense ? styles.panelIcon : styles.rowIcon}>
         <SFSymbol
           name={row.icon}
-          size={dense ? (panelSymbolSizes[row.icon] ?? panelSymbolSize) : 18}
+          size={
+            dense
+              ? (panelSymbolSizes[row.icon] ?? panelSymbolSize)
+              : (sheetSymbolSizes[row.icon] ?? sheetSymbolSize)
+          }
           scale={dense ? 'small' : undefined}
           color={unavailable || dense ? colors.textSecondary : colors.accentInk}
         />
@@ -423,7 +431,7 @@ function DestinationRow({
         numberOfLines={1}
         style={[
           dense ? styles.panelName : styles.rowName,
-          { color: unavailable ? colors.textSecondary : colors.textPrimary },
+          { color: secondary ? colors.textSecondary : colors.textPrimary },
         ]}>
         {row.name}
       </Text>

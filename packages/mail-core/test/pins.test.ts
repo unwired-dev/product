@@ -293,6 +293,74 @@ describe('stored Pins', () => {
     expect(state.commits).toBe(0);
   });
 
+  it("starts a selection's change once the one before it is written, counting the Threads it changes (#3565)", async () => {
+    expect.hasAssertions();
+    const stored = storage();
+    const { store } = stored;
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+    ];
+    await store.changeEach(threads, false);
+    // Pin starts as Unpin writes the first Thread, and pins both again after it.
+    const { state } = stored;
+    let pinning: Promise<unknown> = Promise.resolve();
+    state.before = () => {
+      pinning = store.changeEach(threads, false);
+    };
+    await expect(store.changeEach(threads, true)).resolves.toStrictEqual({
+      refused: [],
+      asked: 2,
+    });
+    await expect(pinning).resolves.toStrictEqual({ refused: [], asked: 2 });
+    await expect(store.pins(['gmail'])).resolves.toHaveLength(2);
+  });
+
+  it('counts no refusal for a Thread already as asked whose read failed (#3565)', async () => {
+    expect.hasAssertions();
+    const { state, store } = storage();
+    await store.pin('gmail', 'thread-1');
+    // Storage is locked for the first Thread's read alone.
+    let locked = true;
+    Object.defineProperty(state, 'locked', {
+      get: () => {
+        const was = locked;
+        locked = false;
+        return was;
+      },
+    });
+    const threads = [
+      { connection: 'gmail', thread: 'thread-1' },
+      { connection: 'gmail', thread: 'thread-2' },
+    ];
+    const listener = vi.fn<() => void>();
+    store.subscribe(listener);
+    await expect(store.changeEach(threads, false)).resolves.toStrictEqual({
+      refused: [],
+      asked: 1,
+    });
+    // Hosts read again for the second Thread's Pin and for the first Thread found pinned.
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops a selection once another account signs in while its refusals are read again (#3565)', async () => {
+    expect.hasAssertions();
+    const { state, store } = storage();
+    await store.pin('gmail', 'thread-1');
+    // Storage is locked for the Thread's read, and another account signs in as it is read again.
+    const reads = (function* locks() {
+      yield true;
+      state.account = 'account-2';
+      yield false;
+    })();
+    Object.defineProperty(state, 'locked', {
+      get: () => reads.next().value,
+    });
+    await expect(
+      store.changeEach([{ connection: 'gmail', thread: 'thread-1' }], false),
+    ).resolves.toBeUndefined();
+  });
+
   it('lists nothing from a stored document that does not decode', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue();

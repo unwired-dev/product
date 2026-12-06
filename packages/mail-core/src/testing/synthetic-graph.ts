@@ -1,3 +1,4 @@
+import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Base64 from 'effect/encoding/Base64';
@@ -103,6 +104,53 @@ const performance = new Map(
   }),
 );
 
+// The `registration-unsubscribe` mailbox adds Field Notes' newsletter with a one-click unsubscribe
+// offer, received a day before `now`, so its banner counts the list's one message (#3581). The
+// mock native request answers with the URL's last segment, sent.
+const newsletter = (now: number) => {
+  const id = 'AAMkAGI2-synthetic-newsletter=';
+  return [
+    id,
+    {
+      listed: {
+        id,
+        conversationId: 'synthetic-newsletter-conversation',
+        receivedDateTime: new Date(now - 86_400_000).toISOString(),
+        subject: 'This week in Field Notes',
+        bodyPreview: 'The latest from Field Notes.',
+        isRead: true,
+        hasAttachments: false,
+        from: {
+          emailAddress: {
+            name: 'Field Notes',
+            address: 'news@field.example.invalid',
+          },
+        },
+        internetMessageHeaders: [
+          { name: 'List-Id', value: 'Field Notes <field.example.invalid>' },
+          {
+            name: 'List-Unsubscribe',
+            value: '<https://field.example.invalid/unsubscribe/sent>',
+          },
+          {
+            name: 'List-Unsubscribe-Post',
+            value: 'List-Unsubscribe=One-Click',
+          },
+        ],
+      },
+      text: 'The latest from Field Notes.',
+    },
+  ] as const;
+};
+// The headers Graph reads with a message, which only the newsletter names.
+const headersOf = (found: Extra | undefined) =>
+  found !== undefined && 'internetMessageHeaders' in found.listed
+    ? { internetMessageHeaders: found.listed.internetMessageHeaders }
+    : {};
+type Extra =
+  | ReturnType<typeof newsletter>[1]
+  | (typeof performance extends Map<string, infer V> ? V : never);
+
 // A synthetic Microsoft mailbox read, organized and sent from through Graph: one message, in the
 // Inbox until a write moves it, a delta round that reports each later change, its text body, the
 // mailbox's folders and search. sendMail accepts every message and keeps no Sent Items copy.
@@ -112,9 +160,12 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
   {
     make: Effect.gen(function* () {
       const { scenario } = yield* SyntheticScenario;
-      const extra = new Map(
-        scenario === 'registration-performance' ? performance : [],
-      );
+      const extra = new Map<string, Extra>([
+        ...(scenario === 'registration-performance' ? performance : []),
+        ...(scenario === 'registration-unsubscribe'
+          ? [newsletter(yield* Clock.currentTimeMillis)]
+          : []),
+      ]);
       // The added messages' read states, once a write changes one; they stay in the Inbox.
       const extraRead = new Map<string, boolean>();
       const extraPlacement = (id: string) => ({
@@ -246,6 +297,7 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
                     hasAttachments: false,
                     body: { contentType: 'text', content: extra.get(id)?.text },
                     from: extra.get(id)?.listed.from,
+                    ...headersOf(extra.get(id)),
                     toRecipients: [
                       { emailAddress: { address: 'casey@example.invalid' } },
                     ],

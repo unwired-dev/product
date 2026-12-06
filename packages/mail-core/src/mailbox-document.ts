@@ -196,6 +196,8 @@ const GraphCheckpointSchema = Schema.Union([
     // An action shortened the full cache, whose oldest receipt this was; the next delta page
     // refills it while the cache still counts as full.
     refillUntil: Schema.optionalKey(Schema.String),
+    // A full listing since listings keep each Inbox message's list; without it, nothing is counted.
+    lists: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 

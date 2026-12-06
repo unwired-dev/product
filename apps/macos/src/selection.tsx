@@ -477,6 +477,58 @@ export function useEndedByOpening(
   }
 }
 
+// Pin, or Unpin when every chosen message's Thread is pinned, of the chosen messages' Threads; a
+// refusal is explained in a sheet on `anchor`'s window.
+function useSelectionPin({
+  chosen,
+  pinned,
+  selection,
+  anchor,
+}: Readonly<{
+  chosen: readonly Selectable[];
+  pinned: (connection: string, message: Listed) => boolean;
+  selection: ReturnType<typeof useListSelection>;
+  anchor: RefObject<View | null>;
+}>) {
+  const pinMessages = usePinMessages(anchor);
+  // The Pin or Unpin being written, and whether it unpins; until it settles the pane keeps its label
+  // and another press does nothing, while its selection stands.
+  const [pinning, setPinning] =
+    useState<Readonly<{ request: object; unpins: boolean }>>();
+  const allPinned = chosen.every(({ mailbox, message }) =>
+    pinned(mailbox.id, message),
+  );
+  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
+  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
+  // started meanwhile. Storage skips the Threads it already holds as asked, after any earlier Pin or
+  // Unpin, so the ones left selected still offer Pin.
+  const pending =
+    pinning?.request === selection.state?.request ? pinning : undefined;
+  const pin = async () => {
+    if (pending !== undefined) {
+      return;
+    }
+    const request = selection.request();
+    setPinning({ request, unpins: allPinned });
+    const refused = await pinMessages(
+      chosen.map(({ mailbox, message }) => ({
+        connection: mailbox.id,
+        message,
+      })),
+      allPinned,
+    ).finally(() => {
+      setPinning((current) =>
+        current?.request === request ? undefined : current,
+      );
+    });
+    selection.narrow(
+      request,
+      refused.map(({ connection, message }) => keyOf(connection, message.id)),
+    );
+  };
+  return { unpins: pending?.unpins ?? allPinned, pin };
+}
+
 export function useInboxSelection({
   listed,
   mailboxes,
@@ -516,7 +568,6 @@ export function useInboxSelection({
     scope,
   );
   const { made, reported, setMade } = useSelectionMade(mailboxes);
-  const pinMessages = usePinMessages(pinAnchor);
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
     return item === undefined ? [] : [item];
@@ -542,28 +593,12 @@ export function useInboxSelection({
     }
   };
   // fallow-ignore-end code-duplication
-  const allPinned = chosen.every(({ mailbox, message }) =>
-    pinned(mailbox.id, message),
-  );
-  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
-  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
-  // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
-  // offer Pin.
-  const pin = async () => {
-    const request = selection.request();
-    const refused = await pinMessages(
-      chosen
-        .filter(
-          ({ mailbox, message }) => allPinned || !pinned(mailbox.id, message),
-        )
-        .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
-      allPinned,
-    );
-    selection.narrow(
-      request,
-      refused.map(({ connection, message }) => keyOf(connection, message.id)),
-    );
-  };
+  const { unpins, pin } = useSelectionPin({
+    chosen,
+    pinned,
+    selection,
+    anchor: pinAnchor,
+  });
   const checked = new Set(selection.chosen);
   const total = selectable.size;
   // While selecting, the subtitle counts the selection and offers Select All until all are.
@@ -612,7 +647,7 @@ export function useInboxSelection({
           offers={
             offerable.length === chosen.length ? selectionOffers(offerable) : []
           }
-          pinned={allPinned}
+          pinned={unpins}
           onChange={change}
           onPin={() => {
             void pin();
