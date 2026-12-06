@@ -788,7 +788,7 @@ describe("a list's messages in the Inbox", () => {
     expect(refilling.listCount('a.example', now)).toBeUndefined();
   });
 
-  it('lists a Microsoft Inbox cached before listings kept lists again before counting', async () => {
+  it('counts nothing for a Microsoft Inbox cached before listings kept lists until it is listed again', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     graph.deliver({ at: now - day, headers: graphListId('a.example') });
@@ -827,12 +827,20 @@ describe("a list's messages in the Inbox", () => {
         checkpoint,
       }),
     );
+    // Delta reads keep counting off, however many rows they give a list.
     const upgraded = microsoft(graph);
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
+
+    // The next full listing replaces the cache, including the row it lacked.
+    graph.expireDelta();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
     await upgraded.load();
     expect(
       ready(upgraded.getSnapshot()).messages.map(({ id }) => id),
-    ).toStrictEqual([missing?.id, kept?.id]);
-    expect(upgraded.listCount('a.example', now)).toBe(2);
+    ).toContain(missing?.id);
+    expect(upgraded.listCount('a.example', now)).toBe(4);
   });
 
   it('counts nothing after a failed Inbox synchronization', async () => {

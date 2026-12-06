@@ -425,7 +425,15 @@ export function createGraphReader(
   ) {
     const changed = yield* readChanged(scope, view, items);
     const merged = merge(document.messages, changed);
-    const current = { kind: 'graph-current', link, lists: true } as const;
+    // Only a full listing proves the cache kept every message's list.
+    const lists =
+      document.checkpoint.kind === 'graph-current' &&
+      document.checkpoint.lists === true;
+    const current: GraphCheckpoint = {
+      kind: 'graph-current',
+      link,
+      ...(lists ? { lists } : {}),
+    };
     let messages = merged.slice(0, cacheLimit);
     const edge = cacheEdge(document);
     // Mail moved in from before the edge can fill the cache past rows Graph never named.
@@ -494,17 +502,6 @@ export function createGraphReader(
       );
     }
     const { checkpoint } = document;
-    // An Inbox cached before listings kept each message's list may also miss mail an older refill
-    // rule skipped, so it is listed again once before the Unsubscribe banner counts it.
-    if (
-      view === 'INBOX' &&
-      checkpoint.kind === 'graph-current' &&
-      checkpoint.lists !== true
-    ) {
-      return Option.some(
-        yield* listGraph(scope, document, { checkpoint: listing, view }),
-      );
-    }
     const page = yield* graphRead(scope)(
       checkpoint.link ?? graphDelta(view),
       decodeGraphDelta,
