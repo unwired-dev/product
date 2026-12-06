@@ -37,6 +37,10 @@ const choices = [
 ] as const;
 type Choice = (typeof choices)[number]['key'];
 
+// What the sheet keeps below its scrolling content for the actions, its insets and the window's
+// margins.
+const actionRoom = 200;
+
 const styles = StyleSheet.create({
   // iPhone's page sets its heading 150pt and its rows 24pt from the screen's edges.
   page: { gap: 10, paddingHorizontal: spacing.l - spacing.s, paddingTop: 26 },
@@ -50,11 +54,14 @@ const styles = StyleSheet.create({
     paddingTop: 22,
     paddingBottom: 19,
   },
-  // The list scrolls when larger text outgrows the window, keeping the title and actions in view.
+  // The title, subtitle and list scroll when larger text outgrows the window, keeping the actions
+  // in view.
   list: { flexGrow: 0 },
+  listContent: { gap: 18 },
   title: { ...typography.ipadList.title2 },
   subtitle: { ...typography.ipadList.body },
   actions: {
+    flexDirection: 'row',
     justifyContent: 'flex-end',
     alignSelf: 'flex-end',
     gap: spacing.s * ipadListScale,
@@ -275,16 +282,18 @@ export function AddMailboxSheet({
                 // The frames' 575pt, narrower in a narrow window.
                 { width: Math.min(575, window.width - 2 * spacing.l) },
               ]}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.title, { color: colors.textPrimary }]}>
-                {t('mailboxes.addTo', { profile: t('profiles.primary') })}
-              </Text>
-              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                {t('mailboxes.addChoose')}
-              </Text>
               <ScrollView
-                style={[styles.list, { maxHeight: window.height / 2 }]}>
+                style={[styles.list, { maxHeight: window.height - actionRoom }]}
+                contentContainerStyle={styles.listContent}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.title, { color: colors.textPrimary }]}>
+                  {t('mailboxes.addTo', { profile: t('profiles.primary') })}
+                </Text>
+                <Text
+                  style={[styles.subtitle, { color: colors.textSecondary }]}>
+                  {t('mailboxes.addChoose')}
+                </Text>
                 <Providers
                   busy={busy}
                   microsoft={microsoft}
