@@ -202,6 +202,7 @@ if (command === 'xcodebuild') {
   record('commands', args[0]);
   if (process.env.ASC_PRIVATE_KEY) console.log(process.env.ASC_PRIVATE_KEY);
   if (args[0] === '-exportArchive') {
+    if (!fs.readFileSync(value('-exportOptionsPlist'), 'utf8').includes('<key>testFlightInternalTestingOnly</key><' + mode.nativeQualified + '/>')) throw Error('Export does not match the internal testing scope');
     if (scenario === 'export-failure') { console.log('unexpected ordinary signing failure'); process.exit(65); }
     process.exit(0);
   }

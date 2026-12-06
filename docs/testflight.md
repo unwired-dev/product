@@ -68,7 +68,9 @@ Dispatch it with the `qualification` input:
 gh workflow run testflight.yml --ref main -f platform=both -f qualification=true
 ```
 
-Locally, add `--qualification`: `mise exec -- zsh scripts/testflight.zsh both --qualification`.
+Locally, add `--qualification`:
+`mise exec -- zsh scripts/testflight.zsh both --qualification`. A local upload
+sends no Hermes maps or dSYMs, so use the workflow for the #2820 checks.
 
 It goes through the same archive, signing, inspection, upload and
 [symbol upload](#release-symbols) as any other build. Only its error reporting
@@ -83,9 +85,9 @@ it is generated with channel `testflight` and both qualification flags at `0`.
 The archive inspection refuses an archive whose channel or native flag differs
 from its run's.
 
-Like every upload, the build reaches only the internal testing group. No step
-adds a build to an external group or submits it for App Store review; never
-submit a qualification build. Its build number is its upload time, so the next
+The export sets `testFlightInternalTestingOnly`, so App Store Connect never lets
+the build reach external TestFlight testers or the App Store. Like every
+upload, it reaches the internal testing group by automatic distribution. Its build number is its upload time, so the next
 nightly becomes the newest build; install the qualification build by its build
 number in the TestFlight app. Identify it and its artifacts by:
 
@@ -397,8 +399,12 @@ After resolving processing or API access, rerun only the helper with the origina
 metadata and exported API-key variables:
 
 ```sh
-ruby scripts/testflight-notes.rb ios <marketing-version> <build-number> <commit-sha>
+ruby scripts/testflight-notes.rb ios <marketing-version> <build-number> <commit-sha> <channel>
 ```
+
+`<channel>` is the one the first line of the run's `status.txt` names:
+`testflight`, or `qualification` for a
+[qualification build](#error-reporting-qualification-build).
 
 The helper uses Ruby's standard OpenSSL and HTTP libraries. It never prints
 signed API tokens or response bodies.

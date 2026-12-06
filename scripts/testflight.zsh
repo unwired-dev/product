@@ -86,6 +86,8 @@ cat > "$artifacts/ExportOptions.plist" <<PLIST
   <key>destination</key><string>upload</string>
   <key>signingStyle</key><string>automatic</string>
   <key>teamID</key><string>$team</string>
+  <!-- A qualification build cannot reach external TestFlight or the App Store. -->
+  <key>testFlightInternalTestingOnly</key><$native/>
 </dict></plist>
 PLIST
 
