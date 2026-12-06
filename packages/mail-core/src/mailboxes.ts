@@ -84,6 +84,7 @@ export {
   toggleFavorite,
   folderRows,
   messageRowLabel,
+  messageRowPreview,
   moveFolder,
   sectionFolders,
   sectionShown,
