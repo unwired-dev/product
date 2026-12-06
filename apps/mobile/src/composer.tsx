@@ -457,12 +457,12 @@ const styles = StyleSheet.create({
     ...textStyles.body,
     minHeight: 160,
     paddingHorizontal: inset,
-    paddingTop: spacing.m,
     paddingBottom: spacing.m,
   },
   // The #850 frames draw the signature right after the body's last line, so the body keeps no
   // empty lines of its own and the space after the signature grows instead.
   signedBody: { minHeight: 0, flexGrow: 0 },
+  paragraphGap: { lineHeight: spacing.m },
   // The toggle's 44pt target already leaves the frames' gap above the quote (#3258).
   quoted: { marginHorizontal: inset, marginBottom: spacing.m },
   // Show and Hide Quoted Text: Footnote Emphasized, as the approved frames draw it (#3258).
@@ -682,7 +682,8 @@ export const layoutStyles = {
   // Body recipient tokens. An entry stays beside recipients while 60pt fit.
   compact: StyleSheet.create({
     content: { flexGrow: 1 },
-    body: { flexGrow: 1 },
+    // With the notices' 8pt, the first line starts 12pt below From, as the frames draw it.
+    body: { flexGrow: 1, paddingTop: spacing.m - spacing.s },
     // At the body's inset, its 12pt bottom padding apart from the body's last line.
     signature: { paddingHorizontal: inset },
     quoted: {},
@@ -4221,6 +4222,27 @@ function atIndent(laid: LaidText, offset: number) {
 // editor's `viewport`, scrolling inside when taller, and opens over the line when it sits too low
 // for it and more room is above. The editor calls `placeRef` as it scrolls or resizes. `children`
 // draws the menu from where it grows, the height it may take and a report of its rows' height.
+type BodyLine = ReturnType<typeof displayOf>['lines'][number];
+const written = (line: BodyLine | undefined) =>
+  line !== undefined &&
+  (line.marker !== '' || line.spans.some(({ text }) => text !== ''));
+// The iPhone frames space paragraphs 12pt apart, so there an empty line between two written lines
+// draws that gap rather than a whole line.
+const bodyLineStyle = (
+  lines: readonly BodyLine[],
+  index: number,
+  compact: boolean,
+) => {
+  const line = lines[index];
+  const style = line === undefined ? null : kindStyles[line.kind];
+  return compact &&
+    !written(line) &&
+    written(lines[index - 1]) &&
+    written(lines[index + 1])
+    ? [style, styles.paragraphGap]
+    : style;
+};
+
 function BodyMenuAnchor({
   start,
   end,
@@ -4254,6 +4276,7 @@ function BodyMenuAnchor({
   ) => ReactNode;
 }) {
   const appearance = useAppearance();
+  const compact = use(ComposerLayoutContext).size === 'compact';
   const queryLine = useRef<ViewInstance>(null);
   const [room, setRoom] =
     useState<
@@ -4327,10 +4350,12 @@ function BodyMenuAnchor({
       <Text
         // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
         key={index}
-        style={kindStyles[line.kind]}>
+        style={bodyLineStyle(display.lines, index, compact)}>
         {line.marker}
         {spanCopy(line.spans)}
         {index < each.length - 1 ? '\n' : ''}
+        {/* An empty last line measures in its own line height only with a character in it. */}
+        {index === each.length - 1 && !written(line) ? '\u200B' : ''}
       </Text>
     ));
   const last = lines.at(-1);
@@ -6688,7 +6713,7 @@ function Editor({
                     // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
                     key={index}
                     style={[
-                      kindStyles[line.kind],
+                      bodyLineStyle(display.lines, index, !regular),
                       line.kind === 'quote'
                         ? { color: colors.textSecondary }
                         : null,

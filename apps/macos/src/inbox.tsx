@@ -35,6 +35,7 @@ import {
   use,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -1189,12 +1190,12 @@ export function Inbox({
     online,
     searching: results !== undefined,
   });
-  // The listed messages a selection can hold, in list order.
+  // The listed messages a selection can hold, in list order, with the section listing each.
   const selectableRows = sections.flatMap(({ key, data }) =>
     data.flatMap((item) =>
       'outbox' in item || 'draft' in item
         ? []
-        : [{ ...item, server: key === 'gmail' }],
+        : [{ ...item, server: key === 'gmail', section: key }],
     ),
   );
   // A listed message as a selection's change takes it: its store and its quick actions there.
@@ -1268,6 +1269,40 @@ export function Inbox({
     >(null);
   // The message rows shown, by section and row, which Next Message and Previous Message measure.
   const rendered = useRef(new Map<string, HostInstance>());
+  // The sections the list last rendered, in which a scroll finds its row.
+  const listedSections = useRef(placed);
+  useEffect(() => {
+    listedSections.current = placed;
+  });
+  // The row last scrolled to, by section and row, which a scroll to a row not measured yet tries
+  // again.
+  const revealing = useRef<{
+    section: string;
+    row: string;
+    top: boolean;
+    tries: number;
+  }>(undefined);
+  // Scrolls to that row, unless it left the list. A section's header takes its first index. A row
+  // scrolled to the bottom clears the floating search bar.
+  const scrollToRow = (pending: NonNullable<typeof revealing.current>) => {
+    const sectionIndex = listedSections.current.findIndex(
+      ({ key }) => key === pending.section,
+    );
+    const itemIndex =
+      listedSections.current[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === pending.row,
+      ) ?? -1;
+    if (itemIndex === -1) {
+      revealing.current = undefined;
+      return;
+    }
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: itemIndex + 1,
+      viewPosition: pending.top ? 0 : 1,
+      viewOffset: pending.top ? 0 : -styles.list.paddingBottom,
+    });
+  };
   // The message row last opened, by section and row, as a search can list a message twice: saved
   // and on the server.
   const opened = useRef('');
@@ -1277,6 +1312,8 @@ export function Inbox({
     section: string,
   ) => {
     opened.current = `${section}\n${rowKey(item)}`;
+    // An earlier scroll still trying again no longer moves the list away from this row.
+    revealing.current = undefined;
     motion.interrupt();
     void select({
       mailbox: item.mailbox.id,
@@ -1286,66 +1323,45 @@ export function Inbox({
         : selectionOf(item.mailbox.id, item.message.id)),
     });
   };
-  // View › Next Message (J) and Previous Message (K) open the message row below or above the
-  // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
-  useMenuCommand('moveSelection', (direction) => {
-    if (selection.selecting) {
-      return;
-    }
-    const step = direction === 'next' ? 1 : -1;
-    const messageRows = sections.flatMap(({ key, data }) =>
-      data.flatMap((item) =>
-        'outbox' in item || 'draft' in item
-          ? []
-          : [{ item, section: key, at: `${key}\n${rowKey(item)}` }],
-      ),
+  // Whether a listed message row shows the reader's open message.
+  const isOpen = (index: number) => {
+    const row = selectableRows[index];
+    return (
+      row !== undefined &&
+      selected?.mailbox === row.mailbox.id &&
+      selected.id === row.message.id
     );
-    const isSelected = (index: number) => {
-      const row = messageRows[index];
-      return (
-        row !== undefined &&
-        selected?.mailbox === row.item.mailbox.id &&
-        selected.id === row.item.message.id
-      );
+  };
+  // The listed message row the reader's message was opened from, else the first listing it; -1 when
+  // the list shows none.
+  const openIndex = () => {
+    const last = selectableRows.findIndex(
+      (row, index) =>
+        `${row.section}\n${rowKey(row)}` === opened.current && isOpen(index),
+    );
+    return last === -1
+      ? selectableRows.findIndex((_, index) => isOpen(index))
+      : last;
+  };
+  // Scrolls a listed message row into view; one not rendered yet scrolls to the top when `up`. A
+  // later reveal replaces it, even before its measures answer.
+  const reveal = (target: (typeof selectableRows)[number], up: boolean) => {
+    const pending = {
+      section: target.section,
+      row: rowKey(target),
+      top: up,
+      tries: 0,
     };
-    const last = messageRows.findIndex(
-      (row, index) => row.at === opened.current && isSelected(index),
-    );
-    const at =
-      last === -1
-        ? messageRows.findIndex((_, index) => isSelected(index))
-        : last;
-    if (at === -1 && step === -1) {
-      return;
-    }
-    // A message listed twice opens once.
-    let to = at === -1 ? 0 : at + step;
-    while (isSelected(to)) {
-      to += step;
-    }
-    const target = messageRows[to];
-    if (target === undefined) {
-      return;
-    }
-    openRow(target.item, target.section);
-    const sectionIndex = placed.findIndex(({ key }) => key === target.section);
-    const itemIndex =
-      placed[sectionIndex]?.data.findIndex(
-        (row) => rowKey(row) === rowKey(target.item),
-      ) ?? -1;
-    // A section's header takes its first index. A row scrolled to the bottom clears the floating
-    // search bar.
+    revealing.current = pending;
     const scroll = (top: boolean) => {
-      list.current?.scrollToLocation({
-        sectionIndex,
-        itemIndex: itemIndex + 1,
-        viewPosition: top ? 0 : 1,
-        viewOffset: top ? 0 : -styles.list.paddingBottom,
-      });
+      if (revealing.current === pending) {
+        pending.top = top;
+        scrollToRow(pending);
+      }
     };
-    const row = rendered.current.get(target.at);
+    const row = rendered.current.get(`${target.section}\n${rowKey(target)}`);
     if (row === undefined) {
-      scroll(at === -1 || step === -1);
+      scroll(up);
       return;
     }
     // A row wholly above the floating search bar stays where it is.
@@ -1364,7 +1380,54 @@ export function Inbox({
           }
         });
     });
+  };
+  // View › Next Message (J) and Previous Message (K) open the message row below or above the
+  // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
+  useMenuCommand('moveSelection', (direction) => {
+    if (selection.selecting) {
+      return;
+    }
+    const step = direction === 'next' ? 1 : -1;
+    const at = openIndex();
+    if (at === -1 && step === -1) {
+      return;
+    }
+    // A message listed twice opens once.
+    let to = at === -1 ? 0 : at + step;
+    while (isOpen(to)) {
+      to += step;
+    }
+    const target = selectableRows[to];
+    if (target === undefined) {
+      return;
+    }
+    openRow(target, target.section);
+    reveal(target, at === -1 || step === -1);
   });
+  // Shift-Down and Shift-Up, View's hidden Extend Selection, select the message row below or above
+  // the last one selected, starting from the open message outside selecting.
+  useMenuCommand('extendSelection', (direction) => {
+    selection.extend(
+      direction === 'next' ? 1 : -1,
+      selection.selecting ? -1 : openIndex(),
+    );
+  });
+  // Once it renders, the row Extend Selection selected scrolls into view, and the reader closes as
+  // Select closes it. Ending or otherwise changing that selection stops a scroll still under way.
+  const onExtended = useEffectEvent((up: boolean) => {
+    const target = selectableRows[selection.last];
+    if (target !== undefined) {
+      onClose?.();
+      reveal(target, up);
+    }
+  });
+  useEffect(() => {
+    if (selection.extended === undefined) {
+      revealing.current = undefined;
+    } else {
+      onExtended(selection.extended.up);
+    }
+  }, [selection.extended]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
@@ -1679,11 +1742,21 @@ export function Inbox({
         </View>
         <SectionList
           ref={list}
-          // A far row is not measured yet: scroll near it by the average row height instead.
+          // A far row is not measured yet: scroll near it by the average row height, and try again
+          // once the rows there render.
           onScrollToIndexFailed={({ averageItemLength, index }) => {
             list.current
               ?.getScrollResponder()
               ?.scrollTo({ y: averageItemLength * index });
+            const pending = revealing.current;
+            if (pending !== undefined && pending.tries < 10) {
+              pending.tries += 1;
+              setTimeout(() => {
+                if (revealing.current === pending) {
+                  scrollToRow(pending);
+                }
+              }, 100);
+            }
           }}
           accessibilityLabel={t('inbox.messages')}
           maintainVisibleContentPosition={keepPosition}

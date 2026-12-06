@@ -22,6 +22,8 @@ extern "C" void UnwiredRecordWindowProfile(NSString *identifier, NSString *profi
 extern "C" BOOL UnwiredMessageZoomable(NSString *identifier);
 // UnwiredCommands.m: whether an Inbox window's reader can print its open message.
 extern "C" BOOL UnwiredMessagePrintable(NSString *identifier);
+// UnwiredCommands.m: whether an Inbox window's list is selecting messages.
+extern "C" BOOL UnwiredInboxSelecting(NSString *identifier);
 // UnwiredCommands.m: whether a composer body's selected list items allow Increase or Decrease Indent.
 extern "C" BOOL UnwiredComposerIndents(NSString *body, BOOL indent);
 // ComposerFormatting.m: the key window's focused composer body.
@@ -110,6 +112,22 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 {
   [(Class<UnwiredErrorReporting>)NSClassFromString(@"UnwiredErrorReporting") start];
   [self installMenus];
+  // Escape ends the key Inbox window's selecting, as its Done does, and is taken only then: with no
+  // open sheet and outside typing, so sheets, popovers and text fields otherwise keep it. AppKit
+  // sends no menu item Escape as a key equivalent, so it is taken here; JavaScript listens for the
+  // window.
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+    NSWindow *window = NSApp.keyWindow;
+    NSEventModifierFlags modifiers = NSEventModifierFlagShift | NSEventModifierFlagControl |
+        NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    if (![event.charactersIgnoringModifiers isEqualToString:@"\033"] || (event.modifierFlags & modifiers) != 0 ||
+        !UnwiredInboxSelecting(window.identifier) || window.sheetParent != nil ||
+        window.attachedSheet != nil || UnwiredTypingFocus(window)) {
+      return event;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredClearSelection" object:window.identifier];
+    return nil;
+  }];
   UnwiredInstallComposerFormatting();
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateLanguage:)
       name:UnwiredLanguageDidChange object:nil];
@@ -563,7 +581,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   // in an Inbox window with no open sheet, outside typing (a text field, text view or web view keeps
   // their keys).
   if (item.action == @selector(respond:) || item.action == @selector(organizeMessage:) ||
-      item.action == @selector(moveSelection:)) {
+      item.action == @selector(moveSelection:) || item.action == @selector(extendSelection:)) {
     NSWindow *window = NSApp.keyWindow;
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil && !UnwiredTypingFocus(window);
@@ -626,6 +644,14 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 - (void)moveSelection:(NSMenuItem *)item
 {
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredMoveSelection" object:NSApp.keyWindow.identifier
+                                                  userInfo:@{@"direction": item.representedObject}];
+}
+
+// View's hidden Extend Selection (Shift-Down, Shift-Up) selects the message row below or above the
+// last one the key Inbox window selected; its JavaScript listens for the window.
+- (void)extendSelection:(NSMenuItem *)item
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredExtendSelection" object:NSApp.keyWindow.identifier
                                                   userInfo:@{@"direction": item.representedObject}];
 }
 
@@ -929,6 +955,18 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.keyEquivalentModifierMask = 0;
     item.target = self;
     item.representedObject = move[2];
+  }
+  // Extend Selection (Shift-Down, Shift-Up) is hidden: the approved menu frames draw none, and the
+  // Keyboard Shortcuts sheet (a later #849 slice) lists it. It is offered only outside typing: see
+  // validateMenuItem:.
+  for (NSArray *extend in @[@[@(NSDownArrowFunctionKey), @"next"], @[@(NSUpArrowFunctionKey), @"previous"]]) {
+    NSString *key = [NSString stringWithFormat:@"%C", (unichar)[extend[0] unsignedShortValue]];
+    NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(@"extendSelection") action:@selector(extendSelection:) keyEquivalent:key];
+    item.keyEquivalentModifierMask = NSEventModifierFlagShift;
+    item.target = self;
+    item.representedObject = extend[1];
+    item.hidden = YES;
+    item.allowsKeyEquivalentWhenHidden = YES;
   }
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.

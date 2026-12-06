@@ -6,7 +6,7 @@ import * as Struct from 'effect/Struct';
 import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
 import { newMailSince, SynchronizationTime } from './mailbox-message.ts';
-import { mixedContent } from './message-body.ts';
+import { mailingListOf, mixedContent } from './message-body.ts';
 
 // ponytail: the newest messages kept per folder, as for Gmail's Inbox; older ones stay on the
 // server until Historical Metadata Backfill.
@@ -78,6 +78,9 @@ const ImapMessageSchema = Schema.Struct({
   // Its top-level Content-Type is `multipart/mixed` (`mixedContent`), the sign the Inbox shows as an
   // attachment; absent otherwise and from rows saved before it was kept.
   attachment: Schema.optionalKey(Schema.Literal(true)),
+  // The Mailing List Identity of its List-Id field, '' when it conveys none. Absent where the read
+  // left its fields out and from rows saved before it was kept, whose list is unknown.
+  list: Schema.optionalKey(Schema.String),
   // Set on the history row of a message that left its folder, moved or expunged; absent from rows
   // saved before it was kept.
   left: Schema.optionalKey(Schema.Literal(true)),
@@ -129,6 +132,9 @@ const FolderCacheSchema = Schema.Struct({
   uidValidity: Validity,
   uidNext: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   messages: Schema.Array(ImapMessageSchema),
+  // Set where the read that produced the cache listed every message the folder held; absent
+  // otherwise and from caches saved before it was kept. Messages leaving the folder since keep it.
+  whole: Schema.optionalKey(Schema.Literal(true)),
   // When this device began the read that produced the cache, as an ISO instant; absent from caches
   // saved before it was kept.
   synchronizedAt: Schema.optionalKey(SynchronizationTime),
@@ -326,6 +332,8 @@ const EnvelopeSchema = Schema.Struct({
   firstReference: Schema.optionalKey(Schema.String),
   // Its top-level Content-Type fields; absent where it names none or the read left them out.
   contentTypes: Schema.optionalKey(Schema.Array(Schema.String)),
+  // Its List-Id fields, empty where it names none; absent where the read left them out.
+  listIds: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Envelope = typeof EnvelopeSchema.Type;
 // A searched folder's newest matches under its UIDVALIDITY, and how many matched in all.
@@ -363,6 +371,9 @@ export type FolderRead = Readonly<{
   uidValidity: number;
   uidNext: number;
   reset: boolean;
+  // How many messages the folder held when the read examined it, and its UIDNEXT then.
+  total: number;
+  examinedNext: number;
   messages: readonly Envelope[];
   flags: ReadonlyArray<typeof FlagsSchema.Type>;
   earlier?: readonly ImapMessage[];
@@ -494,6 +505,9 @@ export const listedMessage = (
   })
     ? { attachment: true as const }
     : {}),
+  ...(message.listIds === undefined
+    ? {}
+    : { list: mailingListOf(message.listIds[0] ?? '') ?? '' }),
   ...(message.recipients === undefined
     ? {}
     : {
@@ -536,15 +550,20 @@ export function applyFolderRead(
         const current = flags.get(message.uid);
         return current === undefined ? [] : [withFlags(message, current)];
       });
-  const known = new Set(kept.map(({ uid }) => uid));
+  // One row per UID, a known row over a fresh one: a server may report a message twice, as with an
+  // unsolicited FETCH, and an older cache may hold one twice.
   const merged = Arr.sort(
-    [...kept, ...fresh.filter(({ uid }) => !known.has(uid))],
+    [...new Map([...fresh, ...kept].map((row) => [row.uid, row])).values()],
     byUid,
   ).slice(0, window);
   return {
     uidValidity: read.uidValidity,
     uidNext: read.uidNext,
     messages: newestFirst(merged),
+    // Mail that arrived after the examination does not stand in for mail it counted.
+    ...(merged.filter(({ uid }) => uid < read.examinedNext).length >= read.total
+      ? { whole: true as const }
+      : {}),
   };
 }
 

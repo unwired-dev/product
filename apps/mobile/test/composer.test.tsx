@@ -709,6 +709,18 @@ const shownLines = () =>
       spans: leaves(line).map(spanOf),
     }));
 const shownSpans = () => shownLines().flatMap(({ spans }) => spans);
+// Each body line's own line height.
+const lineHeights = () =>
+  screen
+    .getByLabelText('Message body')
+    .children.flatMap((line) =>
+      typeof line === 'string'
+        ? []
+        : [
+            StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
+              ?.lineHeight,
+          ],
+    );
 // Each body line's alignment and its spans' flattened styles, the span color over the line's.
 const shownFormatting = (body: Shown) =>
   body.children.flatMap((line) =>
@@ -1805,6 +1817,31 @@ describe('composing Drafts', () => {
     expect(screen.getByRole('button', { name: 'New Message' })).toBeEnabled();
     await press('New Message');
     await expect(screen.findByLabelText('Message body')).resolves.toBeVisible();
+  });
+
+  // #2925: the iPhone frames space paragraphs 12pt apart.
+  it('draws an empty line between written lines as a 12pt paragraph gap', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    // Until the next paragraph is written, its empty line and the caret's are whole lines.
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'Hi Tomáš,\n\n',
+    );
+    expect(lineHeights()).toStrictEqual([undefined, undefined, undefined]);
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'Hi Tomáš,\n\nThe lease',
+    );
+    expect(lineHeights()).toStrictEqual([undefined, 12, undefined]);
   });
 
   it('closes an untouched New Message on Close and on Discard', async () => {

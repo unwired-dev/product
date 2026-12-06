@@ -641,9 +641,16 @@ selecting: **Done** takes its place, **Select All** (**Deselect All**) takes the
 trailing end, and the status line reads "2 of 12 selected". Each listed message shows its
 selection circle in a gutter before the row, and a tap selects or deselects it as on iPhone. The
 reader's place shows the selection: the count ("2 Messages Selected"), the selected senders,
-**Mark as Read** (or **Mark as Unread**) and the hint "Tap a row to add or remove it", with
-**Archive** and **Delete** in the reader's toolbar, each enabled only when the selection offers
-it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+**Mark as Read** (or **Mark as Unread**) and **Pin**, and the hint "Tap a row to add or remove
+it", with **Archive** and **Delete** in the reader's toolbar, each enabled only when the selection
+offers it. A change makes it as above, ends selecting and shows its one toast above the window's bar.
+**Pin** ([#3565](https://github.com/unwired-dev/product/issues/3565)), enabled while a message is
+selected, pins each selected message's Thread once, after any Pin or Unpin still being written;
+it reads **Unpin** when every selected Thread is pinned, and then unpins them all. Pins are product state, so no
+provider is asked and no toast or Undo follows: once this device's storage keeps the change,
+selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
+and one alert explains the refusal, counting the refused Threads when the change covered more than
+one Thread storage did not already hold as asked.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
@@ -729,7 +736,7 @@ sender and subject, one row per folder or label with its role's symbol in the ac
 and a search field at the bottom. Nested folders sit indented beneath their parent,
 named on their own; VoiceOver reads their full path. The message's current folder or
 labels, the Inbox for Gmail and Microsoft mail, and IMAP folders that hold only other
-folders are dimmed and unavailable. The Inbox shows its unread count when this device
+folders are unavailable, their symbol, name and count in the secondary ink. The Inbox shows its unread count when this device
 knows it. A search lists the folders that can hold mail by their full path, such as
 "Travel / Lisbon". **Back** lists the account, since mail moves only within its own
 account; choosing the account returns to its folders. **Cancel**, Close or a swipe down
@@ -737,7 +744,8 @@ closes the picker without moving anything. The system keeps the
 sheet above the keyboard, so search results and the no-match explanation stay reachable while
 typing. Choosing a folder closes the picker and moves the message once it has dismissed. On iPad,
 **Folders**, or **Move to…** in **More**, opens the picker in a system popover on **Folders**: a
-search field, the account, then its folders as above. A tap outside or Escape closes it without
+search field, the account, then its folders as above, except that the message's own folder
+keeps the primary ink, as the frames draw it. A tap outside or Escape closes it without
 moving anything, the system keeps it clear of the keyboard, and choosing a folder closes it and
 moves the message. On
 iPhone, **Labels** in More's menu or the Reply sheet opens the label checkboxes in a system

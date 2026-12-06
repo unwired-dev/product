@@ -25,6 +25,7 @@ import type {
 import type {
   Cache,
   GmailMessage,
+  GraphHistory,
   InvitationResponse,
   MailboxDocument,
   MailboxScope,
@@ -536,11 +537,12 @@ export function threadMessages(state: GmailInboxState, id: string) {
 }
 
 // The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
+// The provider confirmed where the message is, so a cached row's `left` mark ends.
 const withLabels = (
   { recipients, ...message }: GmailMessage,
   labels: readonly string[],
 ): GmailMessage => ({
-  ...message,
+  ...Struct.omit(message, ['left']),
   labels,
   unread: labels.includes('UNREAD'),
   ...(recipients !== undefined && labels.includes('SENT')
@@ -645,20 +647,22 @@ const graphRefills = (
 const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 
 // How many of the Inbox's `messages` the list with Mailing List Identity `identity` sent in the
-// 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
-// that whole period: a current Gmail listing that reaches back past it or holds the whole Inbox,
-// and knows the list of every message in it.
-const listCount = (
-  document: MailboxDocument | undefined,
-  messages: readonly GmailMessage[],
-  { identity, now }: Readonly<{ identity: string; now: number }>,
+// 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing they come
+// from covers that whole period: one of the `listed` rows, those whose date shows how far back it
+// reaches, is older than the period or, where `whole`, it holds the whole Inbox, and it knows the
+// list of every message in it.
+export const listCount = (
+  listed: ReadonlyArray<Readonly<{ receivedAt: string }>>,
+  messages: ReadonlyArray<Readonly<{ receivedAt: string; list?: string }>>,
+  {
+    identity,
+    now,
+    whole,
+  }: Readonly<{ identity: string; now: number; whole: boolean }>,
 ) => {
   const since = now - listCountPeriod;
-  const listed = document?.messages ?? [];
   const covered =
-    document?.checkpoint.kind === 'current' &&
-    (listed.length < cacheLimit ||
-      listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
+    whole || listed.some(({ receivedAt }) => Date.parse(receivedAt) < since);
   const recent = messages.filter(({ receivedAt }) => {
     const at = Date.parse(receivedAt);
     return at >= since && at <= now;
@@ -716,6 +720,41 @@ const withRefills = (
   };
 };
 
+// Microsoft's folder histories once Graph confirmed `message` in `labels`: a folder it moved into
+// records it, so an older removal there no longer hides it, as a draft when its folder's history
+// last read one or it is a Sent row addressed to nobody: a row saved before Graph was asked
+// `isDraft` has no mark, and leaving Sent Items drops its recipients.
+const movedInto = (
+  history: GraphHistory,
+  message: GmailMessage,
+  labels: readonly string[],
+): GraphHistory => {
+  const read = new Map(
+    history.folders
+      .filter(({ folder }) => labelsOf(message).includes(folder))
+      .flatMap((entry) =>
+        entry.history.changes.map(({ id, message: state }) => [id, state]),
+      ),
+  ).get(message.id);
+  const state = withLabels(message, labels);
+  const known =
+    read?.draft === true ||
+    (labelsOf(message).includes('SENT') && message.recipients?.length === 0)
+      ? { ...state, draft: true as const }
+      : state;
+  return {
+    ...history,
+    folders: history.folders.map((entry) =>
+      labels.includes(entry.folder) && !labelsOf(message).includes(entry.folder)
+        ? {
+            ...entry,
+            history: recorded(entry.history, [[message.id, known]]),
+          }
+        : entry,
+    ),
+  };
+};
+
 // The document after Gmail answered its oldest pending change: confirmed labels replace the
 // cached ones, and a refused change only leaves the queue.
 const settled = (
@@ -745,6 +784,15 @@ const settled = (
           history: recorded(document.history, [
             [head.message.id, withLabels(head.message, confirmed)],
           ]),
+        }),
+    ...(document.graphHistory === undefined
+      ? {}
+      : {
+          graphHistory: movedInto(
+            document.graphHistory,
+            head.message,
+            confirmed,
+          ),
         }),
     pending: rest,
   });
@@ -4727,8 +4775,20 @@ export function createInboxStore(
     // days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
     // that period and is current: a synchronization under way or failed may have missed newer mail.
     listCount: (identity: string, now: number) =>
-      state.kind === 'ready' && state.sync === 'current'
-        ? listCount(shown?.document, state.messages, { identity, now })
+      state.kind === 'ready' &&
+      state.sync === 'current' &&
+      // A Microsoft listing counts once a delta round completed with a full Inbox listing, and
+      // while no refill is pending.
+      (shown?.document?.checkpoint.kind === 'current' ||
+        (shown?.document?.checkpoint.kind === 'graph-current' &&
+          shown.document.checkpoint.lists === true &&
+          shown.document.checkpoint.refillUntil === undefined))
+        ? listCount(shown.document.messages, state.messages, {
+            identity,
+            now,
+            // Fewer than its newest messages: the listing holds the whole Inbox.
+            whole: shown.document.messages.length < cacheLimit,
+          })
         : undefined,
     // An opened message's body and headers, which Reply, Reply All and Forward start from;
     // undefined until both are read.

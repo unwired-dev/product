@@ -61,11 +61,18 @@ the newest delta link Graph returns even when nothing changed. Graph reads a
 message a delta round names by its ID wherever it is now, so the folder it names
 decides whether it left the Inbox or the folder being read. An
 interrupted delta round resumes after relaunch. Losing a message from a full cache
-admits the next older one. Expired delta state restarts synchronization while
+admits the next older one, and mail moved in from before the cache's oldest
+message lists the Inbox again so no newer message is skipped. Expired delta state restarts synchronization while
 saved mail stays visible; repeated expiry offers retry. A long or repeated delta
 continuation pauses with its saved progress available for the next retry. Older
 mail downloads separately through the
 [Historical Metadata Backfill](#historical-metadata-backfill).
+The Inbox listing and its delta reads also select `internetMessageHeaders`,
+keeping only each message's Mailing List Identity for the
+[Unsubscribe banner's count](unsubscribe.md#counting-the-lists-messages).
+Only the Inbox listing that completes a delta round saves `lists` on the checkpoint, and delta reads keep it; an
+Inbox cached before then counts nothing until its next such listing, such as
+after its delta link expires.
 
 Listing, delta and search reads ask Graph for `hasAttachments`. A row shows the
 [attachment indicator](gmail-inbox.md#received-attachments) when it is true, without
@@ -130,8 +137,17 @@ listed again for them.
 
 The [saved mail of pinned Threads](gmail-inbox.md#saved-mail-of-pinned-threads) is read as for
 Gmail, from the saved folders and every folder's history. A Draft is mail of the Drafts folder,
-or a Sent Items row addressed to nobody, as Graph's drafts there are saved; a draft Graph lists in
-another folder counts.
+or a message Graph reports as a draft (`isDraft`), which every listing, search and read of a
+message a delta round names asks for ([#3556](https://github.com/unwired-dev/product/issues/3556)).
+A row saved before then, or listed outside Sent Items from a page link issued before then, carries
+no such mark; in Sent Items such a draft is still known by its empty recipients. A saved folder's
+row does not count once that folder's history recorded it leaving the folder, which marks the row
+when a fold or a new pass writes that record, so neither brings it back; nor when that history last
+saw it as a draft, nor once the history drops the folder because the mailbox no longer has it. The
+folder shows the row until its own next read replaces or drops it; a moved message counts where it
+went. A move Graph confirms is recorded in its destination folder's history, as a draft when
+its source folder's history last read one or it left Sent Items addressed to nobody, so an older removal there no longer hides it; a confirmed
+flag change, such as Mark as Read, leaves the folder's history as its last read found it.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting

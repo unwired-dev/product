@@ -305,7 +305,10 @@ UNWIRED_ERROR_REPORTING_QUALIFICATION=1 and
 UNWIRED_ERROR_REPORTING_CHANNEL=qualification when generating the host. Release
 and TestFlight use their corresponding channel and the same default-off consent.
 UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED defaults to 0; keep it there until the
-per-platform checks in #1050 pass. No Sentry service DSN is configured.
+per-platform checks in #1050 pass. The signed-device checks (#2820) use the
+internal [qualification build](testflight.md#error-reporting-qualification-build),
+the only TestFlight upload that sets it, with the `qualification` channel.
+No Sentry service DSN is configured.
 
 The native qualification flag gates only native collection. Normal non-mock
 Release builds with a Convex URL can expose JavaScript reporting independently of

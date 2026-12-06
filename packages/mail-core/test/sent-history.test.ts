@@ -268,7 +268,10 @@ const posted = (
 const unsent = (native: Native): Native => ({
   ...native,
   graphRequest: (url, owner) =>
-    native.graphRequest(url.replace(',sentDateTime,isDraft', ''), owner),
+    native.graphRequest(
+      url.replace(',sentDateTime', '').replace(',isDraft', ''),
+      owner,
+    ),
 });
 
 // Graph naming no time of sending.

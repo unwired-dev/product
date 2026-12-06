@@ -95,6 +95,7 @@ const host = {
   setComposerIndents: () => undefined,
   setMessageZoomable: () => undefined,
   setMessagePrintable: () => undefined,
+  setInboxSelecting: () => undefined,
   printMessage: async () => null,
   exportMessagePDF: async () => null,
   openFolderChoice: (window: string, connection: string, profile: string) => {

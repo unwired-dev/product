@@ -58,6 +58,8 @@ type MenuEvent =
   | 'undo'
   | 'zoom'
   | 'moveSelection'
+  | 'extendSelection'
+  | 'clearSelection'
   | 'allInboxes'
   | 'search'
   | 'print'
@@ -91,6 +93,11 @@ const OutsideClickContext = createContext<
 // The AppKit window this screen shows in, such as the Inbox window a sheet opens on.
 export function useWindowIdentifier() {
   return use(PaletteContext).identifier;
+}
+
+// Closes the window's open palette; undefined while it is closed.
+export function usePaletteClose() {
+  return use(OutsideClickContext).close;
 }
 
 // Offers commands while it is mounted, with the same handlers the owning screen's buttons use.

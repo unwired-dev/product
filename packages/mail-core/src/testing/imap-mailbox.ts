@@ -45,29 +45,35 @@ const newestUid = Order.flip(
   Order.mapInput(Order.Number, ({ uid }: Readonly<ServerMessage>) => uid),
 );
 
-// The message's Content-Type and Content-Disposition fields, unfolded, as a header-only FETCH
-// reports them.
+// The message's Content-Type, Content-Disposition and List-Id fields, unfolded, as a header-only
+// FETCH reports them.
 const mimeHeaders = (raw: string) =>
   (raw.split(/\r\n\r\n/u)[0] ?? '')
     .replaceAll(/\r\n[ \t]+/gu, ' ')
     .split('\r\n')
     .flatMap((line) => {
       const match =
-        /^(?<name>content-(?:type|disposition)):\s*(?<value>.*)$/iu.exec(line);
+        /^(?<name>content-(?:type|disposition)|list-id):\s*(?<value>.*)$/iu.exec(
+          line,
+        );
       return match?.groups === undefined
         ? []
         : [{ name: match.groups.name ?? '', value: match.groups.value ?? '' }];
     });
 
-// What a FETCH of the message's envelope, flags, date, size and Content-Type fields reports.
+// What a FETCH of the message's envelope, flags, date, size, Content-Type and List-Id fields
+// reports.
 const envelope = ({ raw, ...message }: Readonly<ServerMessage>) => {
-  const contentTypes = mimeHeaders(raw)
-    .filter(({ name }) => name.toLowerCase() === 'content-type')
-    .map(({ value }) => value);
+  const fields = (field: string) =>
+    mimeHeaders(raw)
+      .filter(({ name }) => name.toLowerCase() === field)
+      .map(({ value }) => value);
+  const contentTypes = fields('content-type');
   return {
     ...message,
     size: raw.length,
     ...(contentTypes.length === 0 ? {} : { contentTypes }),
+    listIds: fields('list-id'),
   };
 };
 
@@ -597,7 +603,12 @@ export function createSyntheticImap({
       return Promise.resolve({
         messages: current.messages
           .filter(({ uid }) => wanted.has(uid))
-          .map(({ uid, raw }) => ({ uid, headers: mimeHeaders(raw) })),
+          .map(({ uid, raw }) => ({
+            uid,
+            headers: mimeHeaders(raw).filter(({ name }) =>
+              name.toLowerCase().startsWith('content-'),
+            ),
+          })),
       });
     },
     openMailbox: () => openedCache(),

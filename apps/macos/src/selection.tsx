@@ -19,6 +19,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { InboxMailbox } from './private-storage.ts';
 
+import {
+  useMenuCommand,
+  usePaletteClose,
+  useWindowIdentifier,
+} from './command-palette.tsx';
 import { Glass, GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
 import { styles as inboxStyles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
@@ -26,6 +31,7 @@ import { useLocalization } from './localization.ts';
 import { ReaderToolbar } from './message-detail.tsx';
 import { ActionButton, useFocusRing } from './organize.tsx';
 import { usePinMessages } from './pins.tsx';
+import { windowHost } from './settings-window-client.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
@@ -156,6 +162,8 @@ type Selecting = Readonly<{
   last?: string | undefined;
   // The latest Pin or Unpin of the selection, which alone may narrow it once storage answers.
   request?: object;
+  // Set anew by each Extend Selection, which scrolls `last` into view upward or downward.
+  extended?: Readonly<{ up: boolean }>;
 }>;
 
 // A listed row: its own ID, and the key of the message it lists.
@@ -178,6 +186,39 @@ function keptIn(
     : { ...state, chosen: new Set(chosen) };
 }
 
+// Shift-Down and Shift-Up (`step` 1 and -1) select the row after or before the one last clicked or
+// extended to, which Shift-click then extends from. Outside selecting they start selecting with row
+// `from` and the row after or before it, or `from` alone at the list's end, or with the first or
+// last row when `from` is -1. Gives the selection, if any.
+function extended(
+  rows: readonly Row[],
+  current: Selecting | undefined,
+  {
+    step,
+    from,
+    scope,
+  }: Readonly<{ step: 1 | -1; from: number; scope: string }>,
+) {
+  const at =
+    current === undefined
+      ? from
+      : rows.findIndex(({ row }) => row === current.last);
+  const first = step === 1 ? 0 : rows.length - 1;
+  const beyond = at === -1 ? first : at + step;
+  const to = rows[beyond] === undefined && current === undefined ? at : beyond;
+  const next = rows[to];
+  if (next === undefined) {
+    return undefined;
+  }
+  const kept = current?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
+  return {
+    scope,
+    chosen: new Set([...kept, next.key]),
+    last: next.row,
+    extended: { up: step === -1 },
+  };
+}
+
 // Selecting messages in the list (#3527): `rows` in list order, a message listed twice once per
 // row. Another view, mailbox or search, named by `scope`, ends selecting, and a message that leaves
 // the list is no longer selected.
@@ -189,15 +230,17 @@ function useListSelection(rows: readonly Row[], scope: string) {
     setState(made);
   }
   const selecting = made !== undefined;
+  const end = () => {
+    setState(undefined);
+  };
+  useClearSelection(selecting, end);
   return {
     selecting,
     chosen: selecting ? keys.filter((key) => made.chosen.has(key)) : [],
     start: () => {
       setState({ scope, chosen: new Set() });
     },
-    end: () => {
-      setState(undefined);
-    },
+    end,
     selectAll: () => {
       setState({ scope, chosen: new Set(keys) });
     },
@@ -223,6 +266,18 @@ function useListSelection(rows: readonly Row[], scope: string) {
         return { scope, chosen, last: row };
       });
     },
+    // Shift-Down and Shift-Up (`step` 1 and -1), as `extended` describes, from the selection after
+    // every change still to render.
+    extend: (step: 1 | -1, from: number) => {
+      setState(
+        (current) =>
+          extended(rows, keptIn(current, scope, keys), { step, from, scope }) ??
+          current,
+      );
+    },
+    // The latest Extend Selection, once rendered, and the index of the row it selected.
+    extended: made?.extended,
+    last: rows.findIndex(({ row }) => row === made?.last),
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
     request: () => {
       const request = {};
@@ -477,6 +532,76 @@ export function useEndedByOpening(
   }
 }
 
+// Escape ends selecting as Done does; the app takes it only while the window reports it is
+// selecting, so Escape otherwise reaches whatever else takes it. The open Command Palette takes it
+// first, as when one of its rows has keyboard focus.
+function useClearSelection(selecting: boolean, end: () => void) {
+  const window = useWindowIdentifier();
+  const closePalette = usePaletteClose();
+  useEffect(() => {
+    if (!selecting) {
+      return undefined;
+    }
+    windowHost()?.setInboxSelecting(window, true);
+    return () => {
+      windowHost()?.setInboxSelecting(window, false);
+    };
+  }, [window, selecting]);
+  useMenuCommand('clearSelection', closePalette ?? end);
+}
+
+// Pin, or Unpin when every chosen message's Thread is pinned, of the chosen messages' Threads; a
+// refusal is explained in a sheet on `anchor`'s window.
+function useSelectionPin({
+  chosen,
+  pinned,
+  selection,
+  anchor,
+}: Readonly<{
+  chosen: readonly Selectable[];
+  pinned: (connection: string, message: Listed) => boolean;
+  selection: ReturnType<typeof useListSelection>;
+  anchor: RefObject<View | null>;
+}>) {
+  const pinMessages = usePinMessages(anchor);
+  // The Pin or Unpin being written, and whether it unpins; until it settles the pane keeps its label
+  // and another press does nothing, while its selection stands.
+  const [pinning, setPinning] =
+    useState<Readonly<{ request: object; unpins: boolean }>>();
+  const allPinned = chosen.every(({ mailbox, message }) =>
+    pinned(mailbox.id, message),
+  );
+  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
+  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
+  // started meanwhile. Storage skips the Threads it already holds as asked, after any earlier Pin or
+  // Unpin, so the ones left selected still offer Pin.
+  const pending =
+    pinning?.request === selection.state?.request ? pinning : undefined;
+  const pin = async () => {
+    if (pending !== undefined) {
+      return;
+    }
+    const request = selection.request();
+    setPinning({ request, unpins: allPinned });
+    const refused = await pinMessages(
+      chosen.map(({ mailbox, message }) => ({
+        connection: mailbox.id,
+        message,
+      })),
+      allPinned,
+    ).finally(() => {
+      setPinning((current) =>
+        current?.request === request ? undefined : current,
+      );
+    });
+    selection.narrow(
+      request,
+      refused.map(({ connection, message }) => keyOf(connection, message.id)),
+    );
+  };
+  return { unpins: pending?.unpins ?? allPinned, pin };
+}
+
 export function useInboxSelection({
   listed,
   mailboxes,
@@ -516,7 +641,6 @@ export function useInboxSelection({
     scope,
   );
   const { made, reported, setMade } = useSelectionMade(mailboxes);
-  const pinMessages = usePinMessages(pinAnchor);
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
     return item === undefined ? [] : [item];
@@ -542,28 +666,12 @@ export function useInboxSelection({
     }
   };
   // fallow-ignore-end code-duplication
-  const allPinned = chosen.every(({ mailbox, message }) =>
-    pinned(mailbox.id, message),
-  );
-  // Like a change, Pin and Unpin end selecting once storage keeps them; until then the messages
-  // whose Threads it refused stay selected, unless the selection changed or another Pin or Unpin
-  // started meanwhile. Pin changes only the Threads not yet pinned, so the ones left selected still
-  // offer Pin.
-  const pin = async () => {
-    const request = selection.request();
-    const refused = await pinMessages(
-      chosen
-        .filter(
-          ({ mailbox, message }) => allPinned || !pinned(mailbox.id, message),
-        )
-        .map(({ mailbox, message }) => ({ connection: mailbox.id, message })),
-      allPinned,
-    );
-    selection.narrow(
-      request,
-      refused.map(({ connection, message }) => keyOf(connection, message.id)),
-    );
-  };
+  const { unpins, pin } = useSelectionPin({
+    chosen,
+    pinned,
+    selection,
+    anchor: pinAnchor,
+  });
   const checked = new Set(selection.chosen);
   const total = selectable.size;
   // While selecting, the subtitle counts the selection and offers Select All until all are.
@@ -603,6 +711,10 @@ export function useInboxSelection({
       }
     },
     selectAll: selection.selectAll,
+    // Extend Selection: as `useListSelection`'s, with `from` and `last` indexes into `listed`.
+    extend: selection.extend,
+    extended: selection.extended,
+    last: selection.last,
     end: selection.end,
     pane:
       chosen.length === 0 ? undefined : (
@@ -612,7 +724,7 @@ export function useInboxSelection({
           offers={
             offerable.length === chosen.length ? selectionOffers(offerable) : []
           }
-          pinned={allPinned}
+          pinned={unpins}
           onChange={change}
           onPin={() => {
             void pin();

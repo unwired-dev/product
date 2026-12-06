@@ -2311,15 +2311,7 @@ final class InboxTests: XCTestCase {
       shot.lifetime = .keepAlways
       add(shot)
     }
-    for (list, outcome, name) in [
-      ("Trail Notes", "Unsubscribe request sent", "sent"),
-      ("Market Weekly", "Couldn’t send the request", "failed"),
-      ("City Bulletin", "No clear answer to the request", "uncertain"),
-    ] {
-      // After the first message, iPhone goes back from the reader to the Inbox.
-      if UIDevice.current.userInterfaceIdiom == .phone && name != "sent" {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back")).firstMatch.tap()
-      }
+    func open(_ list: String) -> XCUIElement {
       let row = app.buttons.matching(
         NSPredicate(format: "label CONTAINS %@", "\(list). This week in \(list)")
       ).firstMatch
@@ -2331,8 +2323,44 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(offer.waitForExistence(timeout: 20), list)
       // The button stays disabled until the saved-request lookup answers.
       waitUntil { offer.isEnabled && offer.isHittable }
-      // #3555: each list's one newsletter arrived a day before the session started.
+      // #3555, #3581: each list's one newsletter arrived a day before the session started.
       XCTAssertTrue(labelled(app, "1 message in this Inbox in the last 30 days.").exists, list)
+      return offer
+    }
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    // #3581: the synthetic Microsoft mailbox's Field Notes newsletter is counted too.
+    if !phone { showSidebar(app) }
+    let account = app.buttons["Account"]
+    if phone && (!account.waitForExistence(timeout: 5) || !account.isHittable) {
+      app.buttons["Back to Mailboxes"].tap()
+    }
+    app.buttons[phone ? "Account" : "Settings"].tap()
+    openSettings("Email Accounts", in: app)
+    if !phone {
+      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
+      app.buttons["Add Account…"].tap()
+    }
+    XCTAssertTrue(app.buttons["Add a Microsoft Mailbox"].waitForExistence(timeout: 15))
+    app.buttons["Add a Microsoft Mailbox"].tap()
+    XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
+    let back = app.navigationBars.buttons["BackButton"]
+    if phone && back.exists { back.tap() }
+    app.buttons[settingsExit].tap()
+    _ = open("Field Notes")
+    capture("Microsoft banner")
+    if phone {
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back")).firstMatch.tap()
+    }
+    for (list, outcome, name) in [
+      ("Trail Notes", "Unsubscribe request sent", "sent"),
+      ("Market Weekly", "Couldn’t send the request", "failed"),
+      ("City Bulletin", "No clear answer to the request", "uncertain"),
+    ] {
+      // After the first message, iPhone goes back from the reader to the Inbox.
+      if phone && name != "sent" {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back")).firstMatch.tap()
+      }
+      let offer = open(list)
       if name == "sent" { capture("banner") }
       offer.tap()
       let alert = app.alerts["Unsubscribe from \(list)?"]
@@ -3734,6 +3762,14 @@ final class InboxTests: XCTestCase {
       }
       return row
     }
+    // #3090: a focused field, or what is scrolled to beside it, stays above the software keyboard.
+    func clearOfKeyboard(_ element: XCUIElement) {
+      XCTAssertTrue(app.keyboards.firstMatch.exists)
+      let clear = NSPredicate { _, _ in element.frame.maxY <= self.keyboardTop(app) }
+      XCTAssertEqual(
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 5),
+        .completed, "\(element) is behind the software keyboard")
+    }
     func choose(_ role: String, _ folder: String) {
       app.buttons[role].tap()
       let item = app.buttons[folder].firstMatch
@@ -3768,7 +3804,12 @@ final class InboxTests: XCTestCase {
     // empties them again for manual entry.
     let email = app.textFields["Email address"]
     let catalogued = "pat@seznam.cz"
+    focus(email) { self.hasFocus(email) }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    clearOfKeyboard(email)
     enter(catalogued, into: email, in: app)
+    // Return ends editing, so no field is left behind the keyboard.
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     let found = text("Found server settings for seznam.cz.", in: app)
     XCTAssertTrue(found.waitForExistence(timeout: 15))
     XCTAssertEqual(app.textFields["IMAP server"].value as? String, "imap.seznam.cz")
@@ -3811,10 +3852,13 @@ final class InboxTests: XCTestCase {
     let password = app.secureTextFields["Password"]
     focus(password) { self.hasFocus(password) }
     password.typeText("synthetic")
-    // On iPad the software keyboard covers Connect, so the tap would land on a key.
-    press("\n", in: app)
-    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-    app.buttons["Connect"].tap()
+    clearOfKeyboard(password)
+    // Connect, below the form, scrolls into reach while the keyboard stays open.
+    let connect = app.buttons["Connect"]
+    for _ in 0..<5 where connect.frame.maxY > keyboardTop(app) { app.swipeUp() }
+    clearOfKeyboard(connect)
+    capture("IMAP form Connect above the keyboard")
+    connect.tap()
     if phone {
       // #1929: the connection's actions are full-width rows below its address, which keeps the
       // row's width. Rows at large text sizes meet at fractional points.
@@ -5765,6 +5809,32 @@ final class InboxTests: XCTestCase {
     app.buttons["Undo"].firstMatch.tap()
     XCTAssertTrue(rowan.waitForExistence(timeout: 15))
     XCTAssertTrue(ada.exists)
+    // #3565: the pane's Pin pins both Threads and ends selecting; with both pinned it offers Unpin.
+    let pinnedRowan = app.buttons["Unread. Rowan Hale. Garden plans for spring. Pinned"]
+    let pinnedAda = app.buttons.matching(
+      NSPredicate(
+        format: "label CONTAINS %@ AND label ENDSWITH %@", "Notes from Tuesday", ". Pinned")
+    ).firstMatch
+    select.tap()
+    rowan.tap()
+    ada.tap()
+    let pin = app.buttons["selection-pin"]
+    XCTAssertTrue(pin.waitForExistence(timeout: 10))
+    XCTAssertTrue(pin.isEnabled)
+    pin.tap()
+    XCTAssertTrue(pinnedRowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedAda.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    select.tap()
+    pinnedRowan.tap()
+    pinnedAda.tap()
+    let unpin = app.buttons["selection-unpin"]
+    XCTAssertTrue(unpin.waitForExistence(timeout: 10))
+    attachScreen("iPad Bulk Selection Unpin", of: screen, to: self)
+    unpin.tap()
+    XCTAssertTrue(rowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedAda.waitForNonExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
   }
 
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,

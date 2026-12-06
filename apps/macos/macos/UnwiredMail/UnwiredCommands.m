@@ -19,6 +19,11 @@ NSNotificationName const UnwiredPrint = @"UnwiredPrint";
 // View › Next Message (J) and Previous Message (K) tell an Inbox window's JavaScript to open the
 // message row below or above its selected one.
 NSNotificationName const UnwiredMoveSelection = @"UnwiredMoveSelection";
+// Shift-Down and Shift-Up, View's hidden Extend Selection, tell an Inbox window's JavaScript to
+// select the message row below or above the last one it selected.
+NSNotificationName const UnwiredExtendSelection = @"UnwiredExtendSelection";
+// Escape, which the app takes from its key events, tells a selecting Inbox window's JavaScript to end selecting.
+NSNotificationName const UnwiredClearSelection = @"UnwiredClearSelection";
 // Edit's hidden Archive, Delete and Pin tell an Inbox window's JavaScript to organize its open
 // message.
 NSNotificationName const UnwiredOrganize = @"UnwiredOrganize";
@@ -105,6 +110,20 @@ static NSMutableSet<NSString *> *printableWindows(void)
 BOOL UnwiredMessagePrintable(NSString *identifier)
 {
   return identifier != nil && [printableWindows() containsObject:identifier];
+}
+
+// The Inbox windows selecting messages in their list, whose Escape ends selecting.
+static NSMutableSet<NSString *> *selectingWindows(void)
+{
+  static NSMutableSet<NSString *> *windows;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ windows = [NSMutableSet set]; });
+  return windows;
+}
+
+BOOL UnwiredInboxSelecting(NSString *identifier)
+{
+  return identifier != nil && [selectingWindows() containsObject:identifier];
 }
 
 // One printed message: an offscreen WebKit view lays out the page JavaScript prepared, then the
@@ -292,7 +311,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"selectAll", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"extendSelection", @"clearSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"selectAll", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -306,6 +325,10 @@ RCT_EXPORT_MODULE()
       name:UnwiredPrint object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(moveSelection:)
       name:UnwiredMoveSelection object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(extendSelection:)
+      name:UnwiredExtendSelection object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clearSelection:)
+      name:UnwiredClearSelection object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(organize:)
       name:UnwiredOrganize object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(selectAll:)
@@ -363,6 +386,17 @@ RCT_EXPORT_MODULE()
 {
   [self sendEventWithName:@"moveSelection" body:@{@"window": notification.object ?: @"",
       @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)extendSelection:(NSNotification *)notification
+{
+  [self sendEventWithName:@"extendSelection" body:@{@"window": notification.object ?: @"",
+      @"direction": notification.userInfo[@"direction"]}];
+}
+
+- (void)clearSelection:(NSNotification *)notification
+{
+  [self sendEventWithName:@"clearSelection" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)organize:(NSNotification *)notification
@@ -586,6 +620,16 @@ RCT_EXPORT_METHOD(setMessagePrintable:(NSString *)identifier printable:(BOOL)pri
     [printableWindows() addObject:identifier];
   } else {
     [printableWindows() removeObject:identifier];
+  }
+}
+
+// An Inbox window reports while its list is selecting messages, and not once it ends.
+RCT_EXPORT_METHOD(setInboxSelecting:(NSString *)identifier selecting:(BOOL)selecting)
+{
+  if (selecting) {
+    [selectingWindows() addObject:identifier];
+  } else {
+    [selectingWindows() removeObject:identifier];
   }
 }
 
