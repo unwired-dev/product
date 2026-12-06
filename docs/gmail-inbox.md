@@ -434,8 +434,11 @@ asks each store for its pinned Threads' saved mail and lists the messages newest
 connections, so a Thread pinned in a connection the window does not show never lists. Each Pin or
 Unpin and each store change reads again, one read at a time per mailbox; a read that a newer change
 overtook is read again rather than shown, and a released list reads nothing. The list is `unlisted`
-until every mailbox has opened and answered, and `failed`, rather than empty, when the Pins or a
-mailbox's saved mail could not be read.
+until every mailbox has opened and answered, while the Pins are read, and until a newly pinned
+Thread's mail has been read; a read again for the same Pins keeps the list meanwhile. No store is read
+before its Pins, so a store that replaces another account's lists nothing by the old Pins. It is
+`failed`, rather than empty, when the Pins or a mailbox's saved mail could not be read, and Pins that
+could not be read are read again as a store changes.
 
 ### Historical Metadata Backfill
 

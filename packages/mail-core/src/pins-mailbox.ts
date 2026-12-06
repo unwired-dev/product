@@ -35,7 +35,8 @@ const settled = async <A>(read: () => Promise<A>, fallback: A) => {
 // reads again, one read at a time per mailbox, so a late answer never replaces a newer one.
 // `listed` keeps its list until the mailboxes or an answer change, and calls `changed` when an
 // answer does. A list that could not read the Pins or a mailbox's saved mail is `failed`; one still
-// waiting for a mailbox to open or a read to answer is `unlisted`.
+// waiting for a mailbox to open, the Pins, or the read of Threads newly pinned is `unlisted`. A
+// read again for the same Pins keeps the list it replaces.
 export function createPinsMailbox<
   M extends BrowsableMailbox & Readonly<{ id: string }>,
 >(pins: Pick<Pins, 'pins' | 'subscribe'>, changed: () => void) {
@@ -46,6 +47,7 @@ export function createPinsMailbox<
   let pinned: ReadonlyMap<string, readonly string[]> | 'failed' | undefined =
     undefined;
   let pinsRead = 0;
+  let pinsAnswered = 0;
   let disposed = false;
   let unsubscribePins: (() => void) | undefined = undefined;
   let last: ReturnType<typeof list> | undefined = undefined;
@@ -58,7 +60,8 @@ export function createPinsMailbox<
   };
   const read = async (id: string) => {
     const each = followed.get(id);
-    if (each === undefined || pinned === undefined) {
+    // No store is read for Pins about to change, which can be another Product Account's.
+    if (each === undefined || pinsAnswered !== pinsRead) {
       return;
     }
     if (each.reading) {
@@ -109,17 +112,20 @@ export function createPinsMailbox<
     if (disposed || reading !== pinsRead) {
       return;
     }
+    pinsAnswered = reading;
     const grouped = new Map<string, string[]>();
     for (const { connection, thread } of stored ?? []) {
       grouped.set(connection, [...(grouped.get(connection) ?? []), thread]);
     }
     pinned = stored === undefined ? 'failed' : grouped;
     publish();
-    for (const [id, each] of followed) {
-      if (stale(id, each)) {
-        void read(id);
-      }
+    for (const id of followed.keys()) {
+      void read(id);
     }
+  };
+  // Pins that could not be read are read again as a store changes.
+  const storeChanged = (id: string) => {
+    void (pinned === 'failed' ? readPins() : read(id));
   };
   const list = () => {
     const shown = mailboxes ?? [];
@@ -145,6 +151,7 @@ export function createPinsMailbox<
       // A refresh after a Pin, or a mailbox still opening, has not listed yet.
       unlisted:
         pinned === undefined ||
+        pinsAnswered !== pinsRead ||
         shown.some(({ id }) => {
           const each = followed.get(id);
           return (
@@ -172,7 +179,6 @@ export function createPinsMailbox<
         mailboxes === undefined || connections(next) !== connections(mailboxes);
       mailboxes = next;
       last = undefined;
-      let replaced = false;
       for (const [id, each] of followed) {
         if (
           !next.some(
@@ -181,12 +187,7 @@ export function createPinsMailbox<
         ) {
           each.unsubscribe();
           followed.delete(id);
-          replaced ||= next.some((mailbox) => mailbox.id === id);
         }
-      }
-      // Another store for a connection can be another Product Account's, whose Pins are read first.
-      if (replaced) {
-        pinned = undefined;
       }
       const added: string[] = [];
       for (const { id, inbox } of next) {
@@ -194,7 +195,7 @@ export function createPinsMailbox<
           followed.set(id, {
             inbox,
             unsubscribe: inbox.subscribe(() => {
-              void read(id);
+              storeChanged(id);
             }),
             threads: '',
             reading: false,
@@ -206,9 +207,10 @@ export function createPinsMailbox<
       }
       unsubscribePins ??= pins.subscribe(() => {
         void readPins();
+        publish();
       });
-      // Pins that could not be read are read again as the window's mailboxes change.
-      if (regrouped || replaced || pinned === 'failed') {
+      // A store new to the window, which can be another Product Account's, waits for its Pins.
+      if (regrouped || added.length > 0 || pinned === 'failed') {
         void readPins();
       }
       for (const id of added) {
