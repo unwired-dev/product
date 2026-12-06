@@ -499,10 +499,12 @@ function LabelForm({
     <>
       <LabelsHeader />
       <View style={[styles.field, quiet]}>
+        {/* The frames draw a 17pt tag in a 20pt slot. */}
         <SFSymbol
           name="tag"
           color={colors.accentInk}
           size={20}
+          scale="small"
         />
         <TextInput
           ref={field}
