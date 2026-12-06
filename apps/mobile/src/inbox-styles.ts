@@ -89,6 +89,8 @@ export const styles = StyleSheet.create({
     flexGrow: 1,
   },
   listFooter: { flexGrow: 1 },
+  // The capsule's own room stretches across the notices, as it did without this wrapper.
+  listNotice: { alignSelf: 'stretch' },
   // The hint and notices lead the list's content at the full width and place they had above it.
   listLead: {
     marginHorizontal: -listSide,

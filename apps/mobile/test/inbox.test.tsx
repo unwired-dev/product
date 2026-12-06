@@ -1249,6 +1249,36 @@ describe('connected Gmail Inbox', () => {
     });
   });
 
+  it('lets the end of the list scroll clear of the floating account notice (#3173)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Saved mail remains available' });
+    const connected = await renderConnected(gmail.native);
+    await screen.findByText('Saved mail remains available');
+    let list = screen.getByLabelText('Inbox messages');
+    while (list.props.contentContainerStyle === undefined) {
+      list = list.parent!;
+    }
+    const bottom = () =>
+      StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom;
+    const clear = bottom();
+    gmail.fail({ code: 'unavailable' });
+    await act(connected.store().load);
+    let capsule = within(screen.getByTestId('list-notice')).getByRole(
+      'button',
+      { name: '1 account needs attention' },
+    );
+    expect(capsule).toBeVisible();
+    while (capsule.parent?.props.testID !== 'list-notice') {
+      capsule = capsule.parent!;
+    }
+    // The notice grows with the text size; the list's end clears all of it.
+    await fireEvent(capsule, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 180 } },
+    });
+    expect(bottom()).toBe(clear + 180);
+  });
+
   it('says saved mail can’t be shown when the mailbox fails to open, and Try Again shows it', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

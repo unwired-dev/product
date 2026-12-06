@@ -1349,15 +1349,24 @@ export function Inbox({
     }
   };
   const { details, paused } = useToolbarPause(searchedMailboxes, toolbar);
+  // The list's end scrolls clear of the floating capsule, which grows with the text size (#3173).
+  const [capsuleHeight, setCapsuleHeight] = useState(0);
   const syncCapsule = (
-    <SyncStatusCapsule
-      shown={searchedMailboxes}
-      refreshing={refreshing}
-      now={now}
-      onTryAgain={tryAgain}
-      onAuthorize={authorizer(account, load)}
-      toolbar={details}
-    />
+    <View
+      pointerEvents="box-none"
+      style={styles.listNotice}
+      onLayout={({ nativeEvent }) => {
+        setCapsuleHeight(nativeEvent.layout.height);
+      }}>
+      <SyncStatusCapsule
+        shown={searchedMailboxes}
+        refreshing={refreshing}
+        now={now}
+        onTryAgain={tryAgain}
+        onAuthorize={authorizer(account, load)}
+        toolbar={details}
+      />
+    </View>
   );
 
   // A listed message's actions at its provider; one that takes the open message away closes it.
@@ -1584,7 +1593,10 @@ export function Inbox({
             }}
             contentContainerStyle={[
               styles.list,
-              { paddingBottom: styles.list.paddingBottom + listInset },
+              {
+                paddingBottom:
+                  styles.list.paddingBottom + listInset + capsuleHeight,
+              },
             ]}
             scrollIndicatorInsets={indicatorInsets}
             refreshing={refreshing}
