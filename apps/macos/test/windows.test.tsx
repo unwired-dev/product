@@ -2828,6 +2828,35 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(
         app.getByRole('header', { name: '1 Message Selected' }),
       ).toBeVisible();
+      // Shift-Down on the last row's open message selects it alone, in the reader's place.
+      await menu('clearSelection');
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await app.findByRole('header', { name: 'Lunch on Friday' });
+      await menu('extendSelection', 'next');
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      expect(app.queryByRole('header', { name: 'Lunch on Friday' })).toBeNull();
+      // Keys repeated before the list renders each add a row.
+      await menu('clearSelection');
+      await fireEvent.press(
+        await app.findByRole('button', { name: /Trip plans/u }),
+      );
+      await app.findByRole('header', { name: 'Trip plans' });
+      await act(async () => {
+        for (const _ of [1, 2]) {
+          DeviceEventEmitter.emit('extendSelection', {
+            window: 'inbox-window-first',
+            direction: 'next',
+          });
+        }
+        await Promise.resolve();
+      });
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
     } finally {
       await app.unmount();
       module.mockRestore();

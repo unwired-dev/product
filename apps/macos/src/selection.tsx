@@ -14,7 +14,7 @@ import {
   selectionOutcome,
 } from '@private-email/mail-core/bulk-selection';
 import { radius, spacing } from '@private-email/mail-core/theme';
-import { createContext, use, useEffect, useState } from 'react';
+import { createContext, use, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { InboxMailbox } from './private-storage.ts';
@@ -191,15 +191,22 @@ function useListSelection(rows: readonly Row[], scope: string) {
     setState(made);
   }
   const selecting = made !== undefined;
+  const end = () => {
+    setState(undefined);
+  };
+  useClearSelection(selecting, end);
+  // The selection Extend Selection set since the list last rendered.
+  const extended = useRef<Selecting>(undefined);
+  useEffect(() => {
+    extended.current = undefined;
+  });
   return {
     selecting,
     chosen: selecting ? keys.filter((key) => made.chosen.has(key)) : [],
     start: () => {
       setState({ scope, chosen: new Set() });
     },
-    end: () => {
-      setState(undefined);
-    },
+    end,
     selectAll: () => {
       setState({ scope, chosen: new Set(keys) });
     },
@@ -227,21 +234,34 @@ function useListSelection(rows: readonly Row[], scope: string) {
     },
     // Shift-Down and Shift-Up (`step` 1 and -1) select the row after or before the one last clicked
     // or extended to, which Shift-click then extends from. Outside selecting they start selecting
-    // with row `from` and the row after or before it, or with the first or last row when `from` is
-    // -1. Gives the index of the row selected, if any.
-    extend: (step: 1 | -1, from: number) => {
+    // with row `from` and the row after or before it, or `from` alone at the list's end, or with the
+    // first or last row when `from` is -1, and call `onSelect`. Gives the index of the row selected, if
+    // any.
+    extend: (step: 1 | -1, from: number, onSelect?: () => void) => {
+      // A key repeated before React renders extends from the selection it last set.
+      const current = extended.current ?? made;
       const at =
-        made === undefined
+        current === undefined
           ? from
-          : rows.findIndex(({ row }) => row === made.last);
+          : rows.findIndex(({ row }) => row === current.last);
       const first = step === 1 ? 0 : rows.length - 1;
-      const to = at === -1 ? first : at + step;
+      const beyond = at === -1 ? first : at + step;
+      const to =
+        rows[beyond] === undefined && current === undefined ? at : beyond;
       const next = rows[to];
       if (next === undefined) {
         return undefined;
       }
-      const kept = made?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
-      setState({ scope, chosen: new Set([...kept, next.key]), last: next.row });
+      const kept =
+        current?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
+      const selection = {
+        scope,
+        chosen: new Set([...kept, next.key]),
+        last: next.row,
+      };
+      extended.current = selection;
+      setState(selection);
+      onSelect?.();
       return to;
     },
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
@@ -498,6 +518,22 @@ export function useEndedByOpening(
   }
 }
 
+// Escape, View's hidden Clear Selection, ends selecting as Done does; AppKit offers it only while
+// the window is selecting, so Escape otherwise reaches whatever else takes it.
+function useClearSelection(selecting: boolean, end: () => void) {
+  const window = useWindowIdentifier();
+  useEffect(() => {
+    if (!selecting) {
+      return undefined;
+    }
+    windowHost()?.setInboxSelecting(window, true);
+    return () => {
+      windowHost()?.setInboxSelecting(window, false);
+    };
+  }, [window, selecting]);
+  useMenuCommand('clearSelection', end);
+}
+
 export function useInboxSelection({
   listed,
   mailboxes,
@@ -537,19 +573,6 @@ export function useInboxSelection({
     scope,
   );
   const { made, reported, setMade } = useSelectionMade(mailboxes);
-  // Escape, View's hidden Clear Selection, ends selecting as Done does; AppKit offers it only while
-  // the window is selecting, so Escape otherwise reaches whatever else takes it.
-  const window = useWindowIdentifier();
-  useEffect(() => {
-    if (!selection.selecting) {
-      return undefined;
-    }
-    windowHost()?.setInboxSelecting(window, true);
-    return () => {
-      windowHost()?.setInboxSelecting(window, false);
-    };
-  }, [window, selection.selecting]);
-  useMenuCommand('clearSelection', selection.end);
   const pinMessages = usePinMessages(pinAnchor);
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
@@ -638,14 +661,9 @@ export function useInboxSelection({
     },
     selectAll: selection.selectAll,
     // Extend Selection: as `useListSelection`'s, with `from` and the result indexes into `listed`;
-    // starting to select closes the reader, as Select does.
-    extend: (step: 1 | -1, from: number) => {
-      const to = selection.extend(step, from);
-      if (to !== undefined && !selection.selecting) {
-        onClose?.();
-      }
-      return to;
-    },
+    // selecting closes the reader, as Select does.
+    extend: (step: 1 | -1, from: number) =>
+      selection.extend(step, from, onClose),
     end: selection.end,
     pane:
       chosen.length === 0 ? undefined : (

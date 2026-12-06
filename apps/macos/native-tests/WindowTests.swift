@@ -336,13 +336,16 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
     XCTAssertFalse(text("3 Messages Selected", in: window).exists)
-    // In the search field, Shift-Down stays with the text and starts no selection.
+    // In the search field, Shift-Down stays with the text and starts no selection of the results.
     let search = window.textFields["Search senders and subjects"]
     search.click()
     waitForFocus(search)
-    app.typeText("ab")
+    app.typeText("update")
+    XCTAssertTrue(window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Gmail update")).firstMatch.waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Select"].exists)
     app.typeKey(.downArrow, modifierFlags: .shift)
-    XCTAssertEqual(search.value as? String, "ab")
+    XCTAssertEqual(search.value as? String, "update")
     XCTAssertTrue(window.buttons["Select"].exists)
     XCTAssertFalse(window.buttons["Done"].exists)
   }
