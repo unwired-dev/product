@@ -115,21 +115,37 @@ describe('microsoft registration flow', () => {
       );
     }
     microsoft.grantsSettings = true;
-    const { subject } = microsoft;
+    const { subject, scopes } = microsoft;
     microsoft.subject = 'synthetic-microsoft-other';
     await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
       false,
     );
     microsoft.subject = subject;
+    // A grant that cannot read mail, or a mailbox the provider refuses, saves nothing either.
+    microsoft.scopes = ['User.Read', 'offline_access'];
+    await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
+      false,
+    );
+    microsoft.scopes = scopes;
+    microsoft.mailboxAvailable = false;
+    await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
+      false,
+    );
+    microsoft.mailboxAvailable = true;
     expect(credential()).toBe(saved);
     await expect(relaunch().snapshot()).resolves.toStrictEqual(connected);
     expect(store.getSnapshot()).toMatchObject({ busy: false, failed: false });
 
-    // Granted, the connection's own account renews its grant in place.
+    // Granted, the connection's own account renews its grant in place, replacing a revoked
+    // grant and a pending authorization.
+    microsoft.revokedGrants.add(subject);
+    await vault.markMailbox(casey, 'authorization');
     await expect(store.authorizeMailboxSettings(casey, 'write')).resolves.toBe(
       true,
     );
     expect(microsoft.settings).toStrictEqual([
+      'read',
+      'read',
       'read',
       'read',
       'read',

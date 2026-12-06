@@ -293,7 +293,9 @@
         scopes: Set(reply["scopes"] as? [String] ?? []))
     }
     func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
-      try identity(await ask("microsoft.signIn", ["hint": hint ?? NSNull()]))
+      try identity(
+        await ask(
+          "microsoft.signIn", ["hint": hint ?? NSNull(), "settings": settings?.rawValue ?? NSNull()]))
     }
     func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
       try identity(await ask("microsoft.refresh"))

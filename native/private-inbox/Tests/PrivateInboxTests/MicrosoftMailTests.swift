@@ -59,6 +59,8 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // The mailbox settings grant each sign-in asked for.
   var settings: [MailboxSettingsAccess?] = []
   var grantsSettings = true
+  // The settings grant Microsoft returns, when it differs from the one asked for.
+  var grantedSettings: MailboxSettingsAccess?
   var refreshes = 0
   // The credential each refresh renewed.
   var refreshed: [Data] = []
@@ -86,7 +88,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     guard let settings else { return identity() }
     return MicrosoftMailIdentity(
       credential: Data("microsoft-\(settings.rawValue)".utf8), accessToken: "synthetic-graph-token",
-      scopes: grantsSettings ? scopes.union([settings.scope]) : scopes)
+      scopes: grantsSettings ? scopes.union([(grantedSettings ?? settings).scope]) : scopes)
   }
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
     refreshed.append(credential)
@@ -440,6 +442,21 @@ extension PrivateInboxTests {
       }
     }
     #expect(microsoft.settings.count == asked)
+    // Editing needs the ReadWrite grant: a Read grant keeps the saved one, and ReadWrite also reads.
+    microsoft.grantedSettings = .read
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(id, access: .write)
+    }
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last != Data("microsoft-write".utf8))
+    microsoft.grantedSettings = .write
+    try await store.authorizeMailboxSettings(id, access: .write)
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last == Data("microsoft-write".utf8))
+    try await store.authorizeMailboxSettings(id, access: .read)
+    microsoft.grantedSettings = nil
     // Microsoft authorization never prompts Google.
     #expect(google.hints == googlePrompts)
 

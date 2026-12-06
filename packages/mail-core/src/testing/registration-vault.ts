@@ -678,9 +678,14 @@ export function createSyntheticVault(
         }
         microsoft.hints.push(connection.address);
         microsoft.settings.push(access);
+        const readsMail = microsoft.scopes.some((scope) =>
+          ['Mail.Read', 'Mail.ReadWrite'].includes(scope),
+        );
         let code = microsoft.outcome;
-        if (code === undefined && !microsoft.grantsSettings) {
+        if (code === undefined && (!microsoft.grantsSettings || !readsMail)) {
           code = 'declined';
+        } else if (code === undefined && !microsoft.mailboxAvailable) {
+          code = 'gmail-unavailable';
         } else if (
           code === undefined &&
           microsoft.subject !== connection.subject
@@ -691,6 +696,8 @@ export function createSyntheticVault(
           throw Object.assign(new Error('Synthetic'), { code });
         }
         connection.credential += 1;
+        delete connection.authorizationNeeded;
+        microsoft.revokedGrants.delete(connection.subject);
         verified.add(id);
         cached.delete(id);
         return null;
