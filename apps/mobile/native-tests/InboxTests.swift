@@ -3734,6 +3734,14 @@ final class InboxTests: XCTestCase {
       }
       return row
     }
+    // #3090: a focused field, or what is scrolled to beside it, stays above the software keyboard.
+    func clearOfKeyboard(_ element: XCUIElement) {
+      XCTAssertTrue(app.keyboards.firstMatch.exists)
+      let clear = NSPredicate { _, _ in element.frame.maxY <= self.keyboardTop(app) }
+      XCTAssertEqual(
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 5),
+        .completed, "\(element) is behind the software keyboard")
+    }
     func choose(_ role: String, _ folder: String) {
       app.buttons[role].tap()
       let item = app.buttons[folder].firstMatch
@@ -3768,6 +3776,9 @@ final class InboxTests: XCTestCase {
     // empties them again for manual entry.
     let email = app.textFields["Email address"]
     let catalogued = "pat@seznam.cz"
+    focus(email) { self.hasFocus(email) }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    clearOfKeyboard(email)
     enter(catalogued, into: email, in: app)
     let found = text("Found server settings for seznam.cz.", in: app)
     XCTAssertTrue(found.waitForExistence(timeout: 15))
@@ -3811,10 +3822,13 @@ final class InboxTests: XCTestCase {
     let password = app.secureTextFields["Password"]
     focus(password) { self.hasFocus(password) }
     password.typeText("synthetic")
-    // On iPad the software keyboard covers Connect, so the tap would land on a key.
-    press("\n", in: app)
-    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-    app.buttons["Connect"].tap()
+    clearOfKeyboard(password)
+    // Connect, below the form, scrolls into reach while the keyboard stays open.
+    let connect = app.buttons["Connect"]
+    for _ in 0..<5 where connect.frame.maxY > keyboardTop(app) { app.swipeUp() }
+    clearOfKeyboard(connect)
+    capture("IMAP form Connect above the keyboard")
+    connect.tap()
     if phone {
       // #1929: the connection's actions are full-width rows below its address, which keeps the
       // row's width. Rows at large text sizes meet at fractional points.
