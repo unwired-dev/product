@@ -2086,6 +2086,10 @@ export function createImapInbox(
     if (forgotten) {
       return Effect.void;
     }
+    // Any failure but the restore's own ends a presentation waiting for the renewed generation.
+    if (kind !== 'invalidated') {
+      attachmentsFailed();
+    }
     if (keepsShown(kind)) {
       if (!interrupted) {
         interrupted = true;
@@ -2998,6 +3002,9 @@ export function createImapInbox(
   // Callers above drop downloads through this, declared once the downloads exist.
   function discardAttachments(id?: string, reason?: AttachmentFailure) {
     attachments.discard(id, reason);
+  }
+  function attachmentsFailed() {
+    attachments.failed();
   }
   // A message of a folder the cache now records at another UIDVALIDITY. Like saved bodies, its
   // attachments follow the committed folder identity, even while a reader still shows it.

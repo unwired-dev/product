@@ -3824,16 +3824,21 @@ export function createInboxStore(
           }).pipe(Effect.catchTag('SyncFailure', recover)),
     );
   // A shown Inbox opens its cache only to take the generation a foreground restore renewed, so its
-  // bodies and Downloaded Attachments stay readable while Gmail's pause holds.
+  // bodies and Downloaded Attachments stay readable while Gmail's pause holds. Failing to open it
+  // ends a presentation waiting for it, as `recover` does.
   const adopt = storage(native.openMailbox).pipe(
-    Effect.tap((cache) =>
-      Effect.sync(() => {
+    Effect.match({
+      onSuccess: (cache) => {
         if (!forgotten) {
           opened = { address: cache.address, generation: cache.generation };
         }
-      }),
-    ),
-    Effect.ignore,
+      },
+      onFailure: ({ kind }) => {
+        if (!forgotten && kind !== 'invalidated') {
+          attachments.failed();
+        }
+      },
+    }),
   );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
