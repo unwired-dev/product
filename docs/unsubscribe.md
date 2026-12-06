@@ -367,7 +367,8 @@ the confirmation, waiting, needs-sign-in and sent states in Light and Dark on an
 iPhone 17 Pro Simulator (iOS 27.0) for the design judge.
 
 The [iPhone and iPad Unsubscribe journey](native-journeys.md#iphone-and-ipad-unsubscribe-journey)
-runs the banner, the confirmation and each outcome in the real app.
+and the [Mac Unsubscribe journey](native-journeys.md#mac-unsubscribe-journey)
+run the one-click banner, the confirmation and each outcome in the real app.
 
 The native tests cover the request bytes, redirects and every outcome,
 including a loopback HTTPS server that takes the request and never answers:

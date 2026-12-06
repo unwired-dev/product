@@ -702,6 +702,30 @@ same time, above the footer naming this Mac. Escape closes it. The sidebar and t
 accessibility audit and are kept as attachments. The capsule shown with a hidden
 sidebar is covered by the Mac Jest tests.
 
+## Mac Unsubscribe journey
+
+The `testUnsubscribe` journey and its `Dark` variant run on a `Testing` build of
+`registration-unsubscribe`, whose synthetic Gmail Inbox lists three
+[one-click newsletters](mock-mail-sessions.md)
+([#2988](https://github.com/unwired-dev/product/issues/2988)):
+
+```sh
+UNWIRED_MOCK_SCENARIO=registration-unsubscribe \
+mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testUnsubscribe
+```
+
+The journey signs in with Google, confirms the Recovery Key and sizes the window to the
+frames' 1280×800. It opens each newsletter, checks that the banner counts its one message
+in this Inbox in the last 30 days, waits for **Unsubscribe…** to be enabled, clicks it,
+confirms in the popover and waits for the outcome
+([#2967](https://github.com/unwired-dev/product/issues/2967)): sent for Trail Notes,
+failed for Market Weekly and uncertain for City Bulletin. It captures the banner, the
+confirmation and each outcome, named with the appearance, for the
+[design judge](agents/design-judge.md).
+
 ## Mac Edit Favorites journey
 
 The `testEditFavorites` journey and its `Dark` variant use the same
