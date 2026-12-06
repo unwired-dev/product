@@ -396,7 +396,8 @@ form accessories, keyboards, status bar).
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213519)).
   Those tokens are for the Primary, Secondary and Brand buttons; toolbar and
   format buttons dim as a whole to 35% opacity when disabled, as the frames draw
-  them
+  them. On iPhone and iPad the format controls' Link button is a SwiftUI button
+  and keeps the system's disabled look, about 50%, until #3265 settles it
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
   Pointer hover uses `accent/fill-hover`, `brand/seal-hover`, `hover/quiet-fill`
   and `status/destructive-hover-bg` / `status/destructive-pressed-bg`, easing
