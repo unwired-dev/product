@@ -675,13 +675,40 @@ export const favoriteView = (row: Favorite) => {
   }
   return row === pinsMailbox ? { pins: true } : { unified: row };
 };
-export const showsFavorite = (
-  view: Readonly<{
-    unified?: UnifiedRole | undefined;
-    pins?: boolean | undefined;
-  }>,
-  row: Favorite,
-) => (row === pinsMailbox ? view.pins === true : view.unified === row);
+type ListedView = Readonly<{
+  unified?: UnifiedRole | undefined;
+  pins?: boolean | undefined;
+}>;
+export const showsFavorite = (view: ListedView, row: Favorite) =>
+  row === pinsMailbox ? view.pins === true : view.unified === row;
+
+// Whether `view` is a Unified Mailbox or Pins, which list mail of every mailbox of the Profile.
+export const spansMailboxes = (view: ListedView) =>
+  view.unified !== undefined || view.pins === true;
+
+// Whether a list shows as loading: while a mailbox checks for mail, and while Pins still reads its
+// Pins or a mailbox's saved mail.
+export const listLoading = (
+  checking: boolean,
+  {
+    view,
+    unlisted,
+    failure,
+  }: Readonly<{ view: ListedView; unlisted: boolean; failure: unknown }>,
+) => checking || (view.pins === true && unlisted && failure === undefined);
+
+// Whether a read list has no mail; a list that could not be read says so instead.
+export const hasNoMail = ({
+  ready,
+  syncing,
+  count,
+  failure,
+}: Readonly<{
+  ready: boolean;
+  syncing: boolean;
+  count: number;
+  failure: unknown;
+}>) => ready && !syncing && count === 0 && failure === undefined;
 
 // A Message Row's VoiceOver label: whether it is unread, its sender and subject, whether it has an
 // attachment, and whether it is pinned, which mailbox it is in and its saved-body status.

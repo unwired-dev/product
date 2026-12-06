@@ -28,6 +28,9 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
+  hasNoMail,
+  listLoading,
+  spansMailboxes,
   searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
@@ -496,10 +499,6 @@ function OnlineHeading({
   );
 }
 
-// Whether `view` is a Unified Mailbox or Pins, which list mail of every mailbox of the Profile.
-const spansMailboxes = (view: MailboxView) =>
-  view.unified !== undefined || view.pins === true;
-
 // The shown mailbox's address, or what the list holds when it shows several or none.
 function scopeOf(
   t: Translate,
@@ -692,34 +691,6 @@ function inboxSections<M>({
     ...searchSections<OutboxItem | DraftItem | M>(messages, online),
   ];
 }
-
-// Whether the list shows as loading: while a mailbox checks for mail, and while Pins still reads its
-// Pins or a mailbox's saved mail.
-const listLoading = (
-  checkingMail: boolean,
-  {
-    view,
-    unlisted,
-    failure,
-  }: Readonly<{
-    view: MailboxView;
-    unlisted: boolean;
-    failure: string | undefined;
-  }>,
-) => checkingMail || (view.pins === true && unlisted && failure === undefined);
-
-const hasNoMail = ({
-  ready,
-  syncing,
-  count,
-  failure,
-}: Readonly<{
-  ready: boolean;
-  syncing: boolean;
-  count: number;
-  // A list that could not be read says so instead.
-  failure: string | undefined;
-}>) => ready && !syncing && count === 0 && failure === undefined;
 
 // A mail server an explicit online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
