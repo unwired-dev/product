@@ -615,4 +615,319 @@ describe("a list's messages in the Inbox", () => {
     await retrying;
     expect(failingInbox.listCount('a.example', now)).toBe(2);
   });
+  // An IMAP list message, received `at`, with the List-Id of `identity`.
+  const listRaw = (identity: string) =>
+    [
+      'From: Shop <news@shop.example>',
+      `List-Id: Shop <${identity}>`,
+      'Subject: Deals',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'This week only.',
+    ].join('\r\n');
+  const deliverList = (
+    imap: ReturnType<typeof createSyntheticImap>,
+    identity: string,
+    at: number,
+  ) =>
+    imap.deliver('INBOX', {
+      subject: 'Deals',
+      raw: listRaw(identity),
+      received: at,
+    });
+
+  // Rewrites the rows each saved IMAP folder cache holds, keeping the document's other keys.
+  const reviseSavedRows = (
+    imap: ReturnType<typeof createSyntheticImap>,
+    revise: (
+      rows: ReadonlyArray<Record<string, unknown>>,
+    ) => ReadonlyArray<Record<string, unknown>>,
+  ) => {
+    const saved = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.StructWithRest(
+          Schema.Struct({
+            mailboxes: Schema.Array(
+              Schema.Struct({
+                name: Schema.String,
+                cache: Schema.StructWithRest(
+                  Schema.Struct({
+                    messages: Schema.Array(
+                      Schema.Record(Schema.String, Schema.Unknown),
+                    ),
+                  }),
+                  [Schema.Record(Schema.String, Schema.Unknown)],
+                ),
+              }),
+            ),
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)],
+        ),
+      ),
+    )(String(imap.cache.document));
+    imap.cache.document = JSON.stringify({
+      ...saved,
+      mailboxes: saved.mailboxes.map(({ name, cache }) => ({
+        name,
+        cache: { ...cache, messages: revise(cache.messages) },
+      })),
+    });
+  };
+
+  it('counts the IMAP Inbox messages each list sent in the last 30 days', async () => {
+    expect.hasAssertions();
+    // The cache holds the whole Inbox.
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'deals.shop.example', now - day);
+    deliverList(imap, 'Deals . Shop.Example', now - 29 * day);
+    deliverList(imap, 'deals.shop.example', now - 31 * day);
+    deliverList(imap, 'deals.shop.example', now + day);
+    // Another list from the same address is counted apart.
+    deliverList(imap, 'news.shop.example', now - 2 * day);
+    imap.deliver('INBOX', { subject: 'Hello', received: now - day });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+
+    expect(inbox.listCount('deals.shop.example', now)).toBe(2);
+    expect(inbox.listCount('news.shop.example', now)).toBe(1);
+    expect(inbox.listCount('other.example', now)).toBe(0);
+  });
+
+  it('counts nothing when the IMAP cache does not cover the 30 days', async () => {
+    expect.hasAssertions();
+    // The newest UIDs of a larger Inbox: an old message moved in, now its lowest cached UID, does
+    // not show that the recent mail below it is cached.
+    const recent = createSyntheticImap();
+    deliverList(recent, 'a.example', now - day);
+    recent.deliver('INBOX', { subject: 'Old' });
+    for (let index = 0; index < 199; index += 1) {
+      deliverList(recent, 'a.example', now - day);
+    }
+    const recentInbox = createImapInbox(recent.native);
+    await recentInbox.load();
+    expect(recentInbox.listCount('a.example', now)).toBeUndefined();
+
+    // Mail arriving after the examination doesn't stand in for older mail the cache lacks.
+    const racing = createSyntheticImap();
+    deliverList(racing, 'a.example', now - 2 * day);
+    const uids = Array.from({ length: 200 }, () =>
+      racing.deliver('INBOX', { subject: 'Hello', received: now - day }),
+    );
+    const racingInbox = createImapInbox(racing.native);
+    await racingInbox.load();
+    for (const uid of uids.slice(0, 2)) {
+      racing.expunge('INBOX', uid);
+    }
+    racing.deliver('INBOX', { subject: 'Hello', received: now - day });
+    const examineRacing = racing.native.imapExamine;
+    vi.spyOn(racing.native, 'imapExamine').mockImplementationOnce(
+      async (...request) => {
+        const selection = await examineRacing(...request);
+        racing.deliver('INBOX', { subject: 'Hello', received: now - day });
+        return selection;
+      },
+    );
+    await racingInbox.load();
+    expect(racingInbox.listCount('a.example', now)).toBeUndefined();
+
+    // A read that left out the header fields doesn't know the list.
+    const unread = createSyntheticImap();
+    unread.deliver('INBOX', { subject: 'Old' });
+    deliverList(unread, 'a.example', now - day);
+    const envelopes = unread.native.imapEnvelopes;
+    vi.spyOn(unread.native, 'imapEnvelopes').mockImplementation(
+      async (...request) => {
+        const reply = Schema.decodeUnknownSync(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+          }),
+        )(await envelopes(...request));
+        return {
+          messages: reply.messages.map(
+            ({ listIds: _listIds, ...message }) => message,
+          ),
+        };
+      },
+    );
+    const unreadInbox = createImapInbox(unread.native);
+    await unreadInbox.load();
+    expect(unreadInbox.listCount('a.example', now)).toBeUndefined();
+
+    // Rows saved before List-Id was kept don't know their list.
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'a.example', now - day);
+    const earlier = createImapInbox(imap.native);
+    await earlier.load();
+    expect(earlier.listCount('a.example', now)).toBe(1);
+    reviseSavedRows(imap, (rows) => rows.map(({ list: _list, ...row }) => row));
+    const upgraded = createImapInbox(imap.native);
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
+  });
+
+  it('counts nothing while a message moves back to the IMAP Inbox', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'a.example', now - day);
+    deliverList(imap, 'a.example', now - 2 * day);
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const state = inbox.getSnapshot();
+    assert.ok(state.kind === 'ready');
+    const message = state.messages.find(({ subject }) => subject === 'Deals');
+    assert.ok(message);
+    await inbox.organize(message, { kind: 'archive', destination: 'Archive' });
+    expect(inbox.listCount('a.example', now)).toBe(1);
+
+    // Undo moves it back; the Inbox counts it once read again.
+    const examine = imap.native.imapExamine;
+    const examining = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
+      async (...request) => {
+        examining.resolve(undefined);
+        await answer.promise;
+        return examine(...request);
+      },
+    );
+    const undoing = inbox.undo();
+    await examining.promise;
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+    answer.resolve(undefined);
+    await undoing;
+    expect(inbox.listCount('a.example', now)).toBe(2);
+
+    // So does Move to Inbox, once the server has moved it.
+    deliverList(imap, 'a.example', now - day);
+    imap.deliver('Archive', {
+      subject: 'Deals',
+      raw: listRaw('a.example'),
+      received: now - day,
+    });
+    await inbox.openFolder('Archive');
+    const archived = inbox.folder('Archive');
+    assert.ok(archived.kind === 'ready');
+    const filed = archived.messages.find(({ subject }) => subject === 'Deals');
+    assert.ok(filed);
+    // Every count the Inbox shows meanwhile, from the saved move to the Inbox read.
+    const counts = new Set<number | undefined>();
+    const unsubscribe = inbox.subscribe(() =>
+      counts.add(inbox.listCount('a.example', now)),
+    );
+    await inbox.organize(filed, { kind: 'move', destination: 'INBOX' });
+    unsubscribe();
+    expect(counts).toStrictEqual(new Set([undefined, 4]));
+    expect(inbox.listCount('a.example', now)).toBe(4);
+  });
+
+  it('counts nothing after a move copied into the IMAP Inbox keeps its source', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.server.copyOnly = true;
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'a.example', now - day);
+    imap.deliver('Archive', {
+      subject: 'Filed',
+      raw: listRaw('a.example'),
+      received: now - day,
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await inbox.openFolder('Archive');
+    const archived = inbox.folder('Archive');
+    assert.ok(archived.kind === 'ready');
+    const filed = archived.messages.find(({ subject }) => subject === 'Filed');
+    assert.ok(filed);
+    // The server copies the message into the Inbox but refuses to delete the source.
+    vi.spyOn(imap.native, 'imapExpunge').mockRejectedValueOnce(
+      Object.assign(new Error('Synthetic rejected'), { code: 'imap-rejected' }),
+    );
+    await inbox.organize(filed, { kind: 'move', destination: 'INBOX' });
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+    await inbox.load();
+    expect(inbox.listCount('a.example', now)).toBe(2);
+  });
+
+  it('counts nothing when the IMAP server reports a message twice', async () => {
+    expect.hasAssertions();
+    // A message reported twice doesn't stand in for one the server left out.
+    const repeated = createSyntheticImap();
+    repeated.deliver('INBOX', { subject: 'Old' });
+    deliverList(repeated, 'a.example', now - day);
+    const listed = repeated.native.imapEnvelopes;
+    vi.spyOn(repeated.native, 'imapEnvelopes').mockImplementation(
+      async (...request) => {
+        const reply = Schema.decodeUnknownSync(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+          }),
+        )(await listed(...request));
+        const old = reply.messages.filter(({ subject }) => subject === 'Old');
+        return { messages: [...old, ...old] };
+      },
+    );
+    const repeatedInbox = createImapInbox(repeated.native);
+    await repeatedInbox.load();
+    expect(repeatedInbox.listCount('a.example', now)).toBeUndefined();
+
+    // Nor does a row an earlier version saved twice.
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Old' });
+    const dropped = deliverList(imap, 'a.example', now - 2 * day);
+    deliverList(imap, 'a.example', now - day);
+    const earlier = createImapInbox(imap.native);
+    await earlier.load();
+    expect(earlier.listCount('a.example', now)).toBe(2);
+    reviseSavedRows(imap, (rows) => {
+      const old = rows.find(({ subject }) => subject === 'Old');
+      assert.ok(old);
+      return [...rows.filter(({ uid }) => uid !== dropped), old];
+    });
+    const upgraded = createImapInbox(imap.native);
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
+  });
+
+  it('counts nothing after a failed IMAP synchronization', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Old' });
+    deliverList(imap, 'a.example', now - day);
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    expect(inbox.listCount('a.example', now)).toBe(1);
+    deliverList(imap, 'a.example', now - day);
+    // A failed synchronization may have missed newer mail from the list.
+    imap.server.failure = 'offline';
+    await inbox.load();
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+
+    // Nor while the next synchronization is under way.
+    imap.server.failure = undefined;
+    const examine = imap.native.imapExamine;
+    const examining = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'imapExamine').mockImplementationOnce(
+      async (...request) => {
+        examining.resolve(undefined);
+        await answer.promise;
+        return examine(...request);
+      },
+    );
+    const retrying = inbox.load();
+    await examining.promise;
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+    answer.resolve(undefined);
+    await retrying;
+    expect(inbox.listCount('a.example', now)).toBe(2);
+  });
 });
