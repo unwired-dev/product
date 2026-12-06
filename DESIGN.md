@@ -363,6 +363,9 @@ content.
   on Mac and `radius.badgeTouch` on iPhone and iPad.
 - The iPhone compose Format panel uses `radius.formatPanel`. Its inset
   control groups use `radius.mailboxGroup` corners and 18pt inset selections.
+  Its frames fit each symbol to a 20pt box, so the point size varies by symbol:
+  Undo 17, Redo 16, Underline 19, Strikethrough 18, Link 16, Bold and Italic 23
+  ([#3614](https://github.com/unwired-dev/product/issues/3614)).
 - The iPhone and iPad composer Close question (Delete Draft / Save Draft) is a
   220pt glass panel with `radius.closeQuestion`, `spacing.m` padding and `spacing.s` gaps
   between 48pt `fill/quiet` capsules with centred Body labels;
@@ -396,9 +399,10 @@ form accessories, keyboards, status bar).
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213519)).
   Those tokens are for the Primary, Secondary and Brand buttons; toolbar and
   format buttons dim as a whole to 35% opacity when disabled, as the frames draw
-  them. On iPhone and iPad the format controls' Link button is a SwiftUI button
-  and keeps the system's disabled look, about 50%, until #3265 settles it
-  ([#3603](https://github.com/unwired-dev/product/issues/3603)).
+  them ([#3603](https://github.com/unwired-dev/product/issues/3603)). On iPhone
+  and iPad the format controls' Link button is a SwiftUI button, which the system
+  dims to half; it adds 70% opacity to reach the same 35%
+  ([#3614](https://github.com/unwired-dev/product/issues/3614)).
   Pointer hover uses `accent/fill-hover`, `brand/seal-hover`, `hover/quiet-fill`
   and `status/destructive-hover-bg` / `status/destructive-pressed-bg`, easing
   in over 100ms and out over 120ms (`0ms` instant press; instant or opacity-only
