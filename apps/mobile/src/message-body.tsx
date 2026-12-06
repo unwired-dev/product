@@ -1519,6 +1519,7 @@ export function GmailMessageBody({
       {collapsible ? (
         <Action
           expanded={quotedShown}
+          textStyle={styles.quotedToggle}
           label={
             quotedShown
               ? t('messageBody.hideQuoted')

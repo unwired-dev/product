@@ -12,6 +12,8 @@ export const styles = StyleSheet.create({
   assistance: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl },
   // The reader's content gap already separates the body from the message header.
   body: { gap: spacing.l },
+  // Show and Hide Quoted Text: Footnote Emphasized, as the approved Thread frame draws it (#3619).
+  quotedToggle: { ...textStyles.footnote, fontWeight: '600' },
   paragraph: { ...textStyles.reading.body },
   secondary: { ...textStyles.subheadline },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl },
