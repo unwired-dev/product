@@ -394,8 +394,9 @@ form accessories, keyboards, status bar).
   `brand/disabled-ink` on `brand/deep`) instead of lowering opacity
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514),
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213519)).
-  Borderless toolbar and format buttons, which have no fill, dim to 35% opacity
-  when disabled, as the frames draw them
+  Those tokens are for the Primary, Secondary and Brand buttons; toolbar and
+  format buttons dim as a whole to 35% opacity when disabled, as the frames draw
+  them
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
   Pointer hover uses `accent/fill-hover`, `brand/seal-hover`, `hover/quiet-fill`
   and `status/destructive-hover-bg` / `status/destructive-pressed-bg`, easing
@@ -793,9 +794,9 @@ These frame sizes differ from the device on purpose. Here the system wins:
   composite, which draws the laptop's right edge and base behind the phone
   ([#2802](https://github.com/unwired-dev/product/issues/2802)).
 - **Outdent and Indent symbols:** the app draws SF Symbols `decrease.indent`
-  and `increase.indent` as the system does, the Outdent arrow trailing, 21 × 16pt
-  on iPad. The #1679 frames name the same symbols, but their artwork puts both
-  arrows leading between full-width strokes, 19 × 19pt
+  and `increase.indent` as the system does, the Outdent arrow trailing. The
+  #1679 frames name the same symbols, but their artwork puts both arrows leading
+  between full-width strokes
   ([#3603](https://github.com/unwired-dev/product/issues/3603)).
 
 - **iPhone Settings Row symbols:** the frames resize each row's symbol instance
