@@ -201,6 +201,8 @@ Inbox window does.
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view             |
 | Edit > Select All, Command-A           | Outside text, select every message in the list       |
 | Shift-click                            | While selecting, select the rows from the last click |
+| Shift-Down, Shift-Up                   | Select the message row below or above the last one   |
+| Escape                                 | While selecting, end selecting as Done does          |
 | E                                      | Archive the open message                             |
 | Delete                                 | Delete the open message                              |
 | Shift-L                                | Pin or unpin the open message's Thread               |
@@ -302,6 +304,21 @@ only in an Inbox window with no open sheet and no focused text field, text view
 or web view (a formatted message body or the Draft editor page), which keep J
 and K for typing
 ([#3436](https://github.com/unwired-dev/product/issues/3436)).
+Shift-Down and Shift-Up (Extend Selection) select the message row below or
+above the one last clicked or extended to, which Shift-click then extends from,
+and scroll it into view; Drafts and Outbox rows are skipped, and a row already
+selected stays selected, so they only add rows. Outside selecting they start
+selecting, closing the reader as Select does, with the open message and the
+row below or above it (the open message alone at the list's end), or with the
+first or last message row when the list shows no open message. Escape ends
+selecting as Done does; the window reports when it is selecting, and Escape is
+taken only then, so sheets, popovers, the Command Palette and text fields keep
+it. AppKit sends no menu item Escape as a key equivalent, so the app takes it
+from its key events rather than from a menu item. Both are available only in an
+Inbox window with no open sheet and no focused text field, text view or web
+view. Extend Selection's View menu items are hidden, as the approved menu frames
+draw none; the Keyboard Shortcuts sheet will list both
+([#3576](https://github.com/unwired-dev/product/issues/3576)).
 V opens the key Inbox window's Command Palette at its Move to… folder choice
 for the open message, exactly as the palette's Move to… command does, and does
 nothing while the reader offers no Move to…
