@@ -461,6 +461,36 @@ describe('the saved Microsoft mail of some Threads', () => {
     expect(graph.folderOf(draft)).toBe(projects);
     expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([kept]);
   });
+
+  it('counts no Sent draft addressed to nobody once a confirmed move files it', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const draft = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'sentitems',
+      isDraft: true,
+    });
+    // Saved before Graph was asked `isDraft`; the Inbox's next read after the move fails.
+    let asked = false;
+    const inboxReads = refusingOnce(
+      unmarked(graph.native, () => asked),
+      "mailfolders('inbox')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(inboxReads.native, 'microsoft-graph'),
+    );
+    await inbox.openView('SENT');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+    asked = true;
+    inboxReads.refuse();
+    await inbox.organize(
+      rowOf(inbox.getSnapshot(), 'SENT', draft)!,
+      gmailAction.archive,
+    );
+    expect(graph.folderOf(draft)).toBe('archive');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+  });
 });
 
 type ImapInbox = ReturnType<typeof createImapInbox>;

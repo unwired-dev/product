@@ -719,8 +719,9 @@ const withRefills = (
 };
 
 // Microsoft's folder histories once Graph confirmed `message` in `labels`: a folder it moved into
-// records it, so an older removal there no longer hides it, with the draft mark its folder's
-// history last read, which a row saved before Graph was asked `isDraft` lacks.
+// records it, so an older removal there no longer hides it, as a draft when its folder's history
+// last read one or it is a Sent row addressed to nobody: a row saved before Graph was asked
+// `isDraft` has no mark, and leaving Sent Items drops its recipients.
 const movedInto = (
   history: GraphHistory,
   message: GmailMessage,
@@ -735,7 +736,10 @@ const movedInto = (
   ).get(message.id);
   const state = withLabels(message, labels);
   const known =
-    read?.draft === true ? { ...state, draft: true as const } : state;
+    read?.draft === true ||
+    (labelsOf(message).includes('SENT') && message.recipients?.length === 0)
+      ? { ...state, draft: true as const }
+      : state;
   return {
     ...history,
     folders: history.folders.map((entry) =>
