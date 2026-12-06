@@ -158,6 +158,8 @@ type Selecting = Readonly<{
   last?: string | undefined;
   // The latest Pin or Unpin of the selection, which alone may narrow it once storage answers.
   request?: object;
+  // Set anew by each Extend Selection, which scrolls `last` into view upward or downward.
+  extended?: Readonly<{ up: boolean }>;
 }>;
 
 // A listed row: its own ID, and the key of the message it lists.
@@ -183,7 +185,7 @@ function keptIn(
 // Shift-Down and Shift-Up (`step` 1 and -1) select the row after or before the one last clicked or
 // extended to, which Shift-click then extends from. Outside selecting they start selecting with row
 // `from` and the row after or before it, or `from` alone at the list's end, or with the first or
-// last row when `from` is -1. Gives the selection and the index of the row added, if any.
+// last row when `from` is -1. Gives the selection, if any.
 function extended(
   rows: readonly Row[],
   current: Selecting | undefined,
@@ -206,8 +208,10 @@ function extended(
   }
   const kept = current?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
   return {
-    to,
-    selection: { scope, chosen: new Set([...kept, next.key]), last: next.row },
+    scope,
+    chosen: new Set([...kept, next.key]),
+    last: next.row,
+    extended: { up: step === -1 },
   };
 }
 
@@ -259,20 +263,17 @@ function useListSelection(rows: readonly Row[], scope: string) {
       });
     },
     // Shift-Down and Shift-Up (`step` 1 and -1), as `extended` describes, from the selection after
-    // every change still to render. Calls `onSelect`, and gives the index of the row the rendered
-    // selection extends to, if any, for scrolling it into view.
-    extend: (step: 1 | -1, from: number, onSelect?: () => void) => {
+    // every change still to render.
+    extend: (step: 1 | -1, from: number) => {
       setState(
         (current) =>
-          extended(rows, keptIn(current, scope, keys), { step, from, scope })
-            ?.selection ?? current,
+          extended(rows, keptIn(current, scope, keys), { step, from, scope }) ??
+          current,
       );
-      const to = extended(rows, made, { step, from, scope })?.to;
-      if (to !== undefined) {
-        onSelect?.();
-      }
-      return to;
     },
+    // The latest Extend Selection, once rendered, and the index of the row it selected.
+    extended: made?.extended,
+    last: rows.findIndex(({ row }) => row === made?.last),
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
     request: () => {
       const request = {};
@@ -669,10 +670,10 @@ export function useInboxSelection({
       }
     },
     selectAll: selection.selectAll,
-    // Extend Selection: as `useListSelection`'s, with `from` and the result indexes into `listed`;
-    // selecting closes the reader, as Select does.
-    extend: (step: 1 | -1, from: number) =>
-      selection.extend(step, from, onClose),
+    // Extend Selection: as `useListSelection`'s, with `from` and `last` indexes into `listed`.
+    extend: selection.extend,
+    extended: selection.extended,
+    last: selection.last,
     end: selection.end,
     pane:
       chosen.length === 0 ? undefined : (

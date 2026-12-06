@@ -35,6 +35,7 @@ import {
   use,
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -1402,15 +1403,27 @@ export function Inbox({
     reveal(target, at === -1 || step === -1);
   });
   // Shift-Down and Shift-Up, View's hidden Extend Selection, select the message row below or above
-  // the last one selected, starting from the open message outside selecting, and scroll it into view.
+  // the last one selected, starting from the open message outside selecting.
   useMenuCommand('extendSelection', (direction) => {
-    const step = direction === 'next' ? 1 : -1;
-    const to = selection.extend(step, selection.selecting ? -1 : openIndex());
-    const target = to === undefined ? undefined : selectableRows[to];
+    selection.extend(
+      direction === 'next' ? 1 : -1,
+      selection.selecting ? -1 : openIndex(),
+    );
+  });
+  // Once it renders, the row Extend Selection selected scrolls into view, and the reader closes as
+  // Select closes it.
+  const onExtended = useEffectEvent((up: boolean) => {
+    const target = selectableRows[selection.last];
     if (target !== undefined) {
-      reveal(target, step === -1);
+      onClose?.();
+      reveal(target, up);
     }
   });
+  useEffect(() => {
+    if (selection.extended !== undefined) {
+      onExtended(selection.extended.up);
+    }
+  }, [selection.extended]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
