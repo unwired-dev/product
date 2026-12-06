@@ -21,6 +21,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  ignoreSafeArea,
   disabled as inactive,
   padding,
   presentationBackground,
@@ -29,7 +30,11 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { typedLabel } from '@private-email/mail-core/gmail-actions';
-import { spacing } from '@private-email/mail-core/theme';
+import {
+  ipadListScale,
+  spacing,
+  typography,
+} from '@private-email/mail-core/theme';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -41,7 +46,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
@@ -50,9 +54,13 @@ import { textStyles, useAppearance, usePalette } from './theme.ts';
 
 const compact = Platform.OS === 'ios' && !Platform.isPad;
 
-// The Labels frames: 20pt inside the panel, 10pt between its parts, 17pt grouped rows.
+// The Labels frames: 20pt inside the panel, 10pt between its parts, 17pt grouped rows. iPad's
+// groups are the Mac rows at 1.15×, their type rounded to whole points.
+const scale = compact ? 1 : ipadListScale;
+const rowInset = compact ? spacing.l : spacing.m * scale;
 const styles = StyleSheet.create({
-  form: { flex: 1, gap: 10, padding: 20 },
+  // The iPhone sheet ends 32pt below Apply.
+  form: { flex: 1, gap: 10, padding: 20, paddingBottom: 32 },
   // The iPad popover's width and the space its list may take beneath the toolbar.
   panel: { width: 400, padding: 20, gap: 10 },
   panelList: { maxHeight: 300, flexGrow: 0 },
@@ -65,19 +73,33 @@ const styles = StyleSheet.create({
   field: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.s,
-    minHeight: 46,
+    gap: compact ? 11 : 6,
+    minHeight: compact ? 46 : 44,
     paddingHorizontal: 12,
     borderRadius: 10,
     borderCurve: 'continuous',
   },
-  input: { ...textStyles.body, flex: 1, minHeight: 44, padding: 0 },
-  group: { borderRadius: 17, borderCurve: 'continuous', overflow: 'hidden' },
-  row: { minHeight: 52, justifyContent: 'center', paddingHorizontal: 16 },
-  createRow: { minHeight: 68, paddingVertical: 12 },
-  rowTitle: { ...textStyles.body },
-  rowDetail: { ...textStyles.footnote },
-  separator: { height: StyleSheet.hairlineWidth, marginLeft: 16 },
+  // The frames set the name at 17pt with the font's own line height, which sizes the caret.
+  input: {
+    fontSize: textStyles.body.fontSize,
+    flex: 1,
+    minHeight: 44,
+    padding: 0,
+  },
+  group: {
+    borderRadius: compact ? 17 : 10 * scale,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  row: {
+    minHeight: compact ? 52 : 40 * scale,
+    justifyContent: 'center',
+    paddingHorizontal: rowInset,
+  },
+  createRow: { gap: 2 * scale, paddingVertical: compact ? 13 : 10 * scale },
+  rowTitle: compact ? textStyles.body : typography.ipadList.body,
+  rowDetail: compact ? textStyles.footnote : typography.ipadList.subheadline,
+  separator: { height: scale, marginHorizontal: rowInset },
   // A label's row: its name and check, then on iPad the Move to that label.
   choice: { flexDirection: 'row', alignItems: 'stretch' },
   choiceButton: { flex: 1 },
@@ -94,12 +116,19 @@ const styles = StyleSheet.create({
   move: { width: 52 },
   moveSymbol: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   header: {
-    ...textStyles.footnote,
-    fontWeight: '600',
-    paddingHorizontal: 16,
-    paddingTop: 13,
+    ...(compact
+      ? textStyles.subheadlineEmphasized
+      : { ...typography.ipadList.subheadline, fontWeight: '600' }),
+    paddingHorizontal: rowInset,
+    paddingTop: compact ? 13 : 10 * scale,
   },
-  footer: { ...textStyles.footnote, paddingHorizontal: 16 },
+  // The iPhone frame sets the footer's 15pt lines 18.2pt apart.
+  footer: {
+    ...(compact
+      ? { ...textStyles.subheadline, lineHeight: 18.2 }
+      : typography.ipadList.subheadline),
+    paddingHorizontal: rowInset,
+  },
   buttons: { gap: spacing.s },
 });
 
@@ -137,9 +166,7 @@ function FormButton({
         <SwiftUIText
           modifiers={[
             font({ textStyle: 'headline' }),
-            foregroundStyle(
-              prominent ? colors.accentOnFill : colors.textPrimary,
-            ),
+            foregroundStyle(prominent ? colors.accentOnFill : colors.accentInk),
             ...(fill === undefined
               ? [frame({ maxWidth: Infinity })]
               : [
@@ -474,7 +501,8 @@ function LabelForm({
       <View style={[styles.field, quiet]}>
         <SFSymbol
           name="tag"
-          color={colors.textSecondary}
+          color={colors.accentInk}
+          size={20}
         />
         <TextInput
           ref={field}
@@ -487,6 +515,7 @@ function LabelForm({
           placeholder={t('gmailActions.labelName')}
           placeholderTextColor={colors.textSecondary}
           returnKeyType="done"
+          selectionColor={colors.accentInk}
           style={[styles.input, primary]}
           submitBehavior="submit"
           value={typed}
@@ -504,7 +533,7 @@ function LabelForm({
               onPress={apply}>
               <View style={styles.createRow}>
                 <Text style={[styles.rowTitle, primary]}>{createTitle}</Text>
-                <Text style={[styles.rowDetail, secondary]}>
+                <Text style={[styles.rowDetail, { color: colors.textDetail }]}>
                   {t('gmailActions.createLabelDetail')}
                 </Text>
               </View>
@@ -568,7 +597,6 @@ export function NewLabel(props: Parameters<typeof LabelForm>[0]) {
   const colors = usePalette();
   const appearance = useAppearance();
   const { height } = useWindowDimensions();
-  const { bottom } = useSafeAreaInsets();
   if (!compact) {
     return (
       <View
@@ -589,10 +617,11 @@ export function NewLabel(props: Parameters<typeof LabelForm>[0]) {
         }}>
         <Group
           modifiers={[
-            // The frame's sheet is 626pt tall; a custom detent leaves out the bottom safe area.
-            presentationDetents([
-              { height: Math.min(626, height - 70) - bottom },
-            ]),
+            // The frame's sheet starts 634pt above the screen's foot. The floating sheet ends 8pt
+            // above it and draws 6pt beyond its detent.
+            presentationDetents([{ height: Math.min(634, height - 70) - 14 }]),
+            // The form's 32pt bottom padding is its whole bottom inset, as the frames draw it.
+            ignoreSafeArea({ regions: 'container', edges: 'bottom' }),
             // The Dark frames draw the sheet as the glass panel surface; Light keeps the system's
             // sheet glass, as the Reply sheet does.
             ...(appearance === 'dark'
