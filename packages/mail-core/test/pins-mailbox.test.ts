@@ -12,10 +12,21 @@ import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailb
 
 const day = (index: number) => Date.UTC(2026, 8, index);
 
-// Pin storage for one signed-in account, which `locked` makes unreadable.
+// Pin storage for the signed-in `account`, which `locked` makes unreadable.
 const pinStorage = () => {
-  const state: { revision: number; document: string | null; locked: boolean } =
-    { revision: 0, document: null, locked: false };
+  const state: {
+    account: string;
+    owner: string;
+    revision: number;
+    document: string | null;
+    locked: boolean;
+  } = {
+    account: 'account-1',
+    owner: 'account-1',
+    revision: 0,
+    document: null,
+    locked: false,
+  };
   const locked = () =>
     Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }));
   const native: NativePins = {
@@ -23,15 +34,15 @@ const pinStorage = () => {
       state.locked
         ? locked()
         : Promise.resolve({
-            owner: 'account-1',
+            owner: state.account,
             revision: state.revision,
-            document: state.document,
+            document: state.owner === state.account ? state.document : null,
           }),
     commitPins: (owner, expected, document) => {
       if (state.locked) {
         return locked();
       }
-      Object.assign(state, { revision: expected + 1, document });
+      Object.assign(state, { revision: expected + 1, owner, document });
       return Promise.resolve({ owner, revision: state.revision });
     },
   };
@@ -39,7 +50,7 @@ const pinStorage = () => {
     getSnapshot: () => ({
       snapshot: {
         kind: 'connected',
-        productAccountId: 'account-1',
+        productAccountId: state.account,
         signInProvider: 'google',
         mailboxes: '[]',
       } satisfies RegistrationSnapshot,
@@ -127,6 +138,30 @@ const pinsWindow = (
       .entries.map(({ mailbox: { id }, message }) => `${id} ${message.id}`);
   };
   return { mailbox, changed, update, listed };
+};
+
+// A window over `inbox` whose saved mail reads wait in `held` until released, asking for `asked`.
+const heldWindow = (
+  pins: Parameters<typeof createPinsMailbox>[0],
+  inbox: GmailInbox,
+) => {
+  const held: Array<(value: undefined) => void> = [];
+  const asked: string[][] = [];
+  const slow: GmailInbox = {
+    ...inbox,
+    savedThreadMail: async (threads) => {
+      asked.push([...threads]);
+      const answer = await inbox.savedThreadMail(threads);
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      held.push(resolve);
+      await promise;
+      return answer;
+    },
+  };
+  const window = pinsWindow(pins, [
+    { id: 'gmail', provider: 'gmail', inbox: slow },
+  ]);
+  return { held, asked, window };
 };
 
 describe('the Pins mailbox of a window', () => {
@@ -220,7 +255,7 @@ describe('the Pins mailbox of a window', () => {
       logged.mockRestore();
     });
     const gmail = createSyntheticGmail();
-    gmail.deliver({ at: day(1), thread: 'trip' });
+    const trip = gmail.deliver({ at: day(1), thread: 'trip' });
     const { state, pins } = pinStorage();
     await pins.pin('gmail', 'trip');
     const inbox = await gmailInbox(gmail.native);
@@ -239,6 +274,39 @@ describe('the Pins mailbox of a window', () => {
     ]);
     await expect(locked.listed()).resolves.toStrictEqual([]);
     expect(locked.mailbox.listed().failed).toBe(true);
+    // Read again as the window's mailboxes change.
+    state.locked = false;
+    locked.update();
+    await vi.waitFor(() => {
+      expect(locked.mailbox.listed().failed).toBe(false);
+    });
+    await expect(locked.listed()).resolves.toStrictEqual([`gmail ${trip}`]);
+  });
+
+  it("lists an empty window, a mailbox given while it opens, and another account's Pins for a replaced store", async () => {
+    expect.hasAssertions();
+    const { state, pins } = pinStorage();
+    await expect(pinsWindow(pins, []).listed()).resolves.toStrictEqual([]);
+    const gmail = createSyntheticGmail();
+    const trip = gmail.deliver({ at: day(1), thread: 'trip' });
+    await pins.pin('gmail', 'trip');
+    const opening = createInboxStore(gmail.native, {});
+    onTestFinished(() => opening.forget());
+    const shown: Shown[] = [{ id: 'gmail', provider: 'gmail', inbox: opening }];
+    const window = pinsWindow(pins, shown);
+    expect(window.mailbox.listed().unlisted).toBe(true);
+    await ready(opening);
+    await expect(window.listed()).resolves.toStrictEqual([`gmail ${trip}`]);
+    // Another Product Account signs in with a mailbox of the same connection ID.
+    state.account = 'account-2';
+    shown[0] = {
+      id: 'gmail',
+      provider: 'gmail',
+      inbox: await gmailInbox(gmail.native),
+    };
+    window.update();
+    expect(window.mailbox.listed().unlisted).toBe(true);
+    await expect(window.listed()).resolves.toStrictEqual([]);
   });
 
   it('never shows an answer a newer read overtook, and reads nothing once released', async () => {
@@ -249,22 +317,7 @@ describe('the Pins mailbox of a window', () => {
     const { pins } = pinStorage();
     await pins.pin('gmail', 'trip');
     const inbox = await gmailInbox(gmail.native);
-    const held: Array<(value: undefined) => void> = [];
-    const asked: string[][] = [];
-    const slow: GmailInbox = {
-      ...inbox,
-      savedThreadMail: async (threads) => {
-        asked.push([...threads]);
-        const answer = await inbox.savedThreadMail(threads);
-        const { promise, resolve } = Promise.withResolvers<undefined>();
-        held.push(resolve);
-        await promise;
-        return answer;
-      },
-    };
-    const window = pinsWindow(pins, [
-      { id: 'gmail', provider: 'gmail', inbox: slow },
-    ]);
+    const { held, asked, window } = heldWindow(pins, inbox);
     await vi.waitFor(() => {
       expect(held).toHaveLength(1);
     });
@@ -280,12 +333,41 @@ describe('the Pins mailbox of a window', () => {
     });
     held.shift()?.(undefined);
     await expect(window.listed()).resolves.toStrictEqual([`gmail ${other}`]);
-    expect(asked).toStrictEqual([['trip'], ['other']]);
     window.mailbox.dispose();
     window.changed.mockClear();
-    await pins.pin('gmail', 'trip');
+    await pins.unpin('gmail', 'other');
     await inbox.load();
-    expect(asked).toHaveLength(2);
-    expect(window.changed).not.toHaveBeenCalled();
+    expect({ asked, changed: window.changed.mock.calls }).toStrictEqual({
+      asked: [['trip'], ['other']],
+      changed: [],
+    });
+  });
+
+  it('has not listed a newly pinned Thread until its read answers', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const trip = gmail.deliver({ at: day(1), thread: 'trip' });
+    const other = gmail.deliver({ at: day(2), thread: 'other' });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'other');
+    const { held, window } = heldWindow(pins, await gmailInbox(gmail.native));
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    held.shift()?.(undefined);
+    await expect(window.listed()).resolves.toStrictEqual([`gmail ${other}`]);
+    await pins.pin('gmail', 'trip');
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    expect(window.mailbox.listed()).toMatchObject({
+      entries: [{ message: { id: other } }],
+      unlisted: true,
+    });
+    held.shift()?.(undefined);
+    await expect(window.listed()).resolves.toStrictEqual([
+      `gmail ${other}`,
+      `gmail ${trip}`,
+    ]);
   });
 });

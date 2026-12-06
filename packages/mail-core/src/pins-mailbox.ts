@@ -40,7 +40,8 @@ export function createPinsMailbox<
   M extends BrowsableMailbox & Readonly<{ id: string }>,
 >(pins: Pick<Pins, 'pins' | 'subscribe'>, changed: () => void) {
   const followed = new Map<string, Followed>();
-  let mailboxes: readonly M[] = [];
+  // Undefined until the window first gives its mailboxes.
+  let mailboxes: readonly M[] | undefined = undefined;
   // Each followed mailbox's pinned Threads; undefined until read, `failed` when storage could not.
   let pinned: ReadonlyMap<string, readonly string[]> | 'failed' | undefined =
     undefined;
@@ -65,10 +66,9 @@ export function createPinsMailbox<
       return;
     }
     const threads = threadsOf(id);
-    each.threads = threads.join('\n');
     const { inbox } = each;
     if (threads.length === 0 || !('savedThreadMail' in inbox)) {
-      each.answer = none;
+      Object.assign(each, { answer: none, threads: '' });
       publish();
       return;
     }
@@ -87,14 +87,23 @@ export function createPinsMailbox<
       return;
     }
     // An Inbox that closed or changed meanwhile tells its window, which follows the new one.
-    each.answer = answer ?? none;
+    Object.assign(each, {
+      answer: answer ?? none,
+      threads: threads.join('\n'),
+    });
     publish();
   };
+  // Whether the answer `each` shows is for Threads no longer pinned, or none yet.
+  const stale = (id: string, each: Readonly<Followed>) =>
+    each.answer === undefined || each.threads !== threadsOf(id).join('\n');
   const readPins = async () => {
+    if (disposed) {
+      return;
+    }
     pinsRead += 1;
     const reading = pinsRead;
     const stored = await settled(
-      () => pins.pins(mailboxes.map(({ id }) => id)),
+      () => pins.pins((mailboxes ?? []).map(({ id }) => id)),
       undefined,
     );
     if (disposed || reading !== pinsRead) {
@@ -107,21 +116,19 @@ export function createPinsMailbox<
     pinned = stored === undefined ? 'failed' : grouped;
     publish();
     for (const [id, each] of followed) {
-      if (
-        each.answer === undefined ||
-        each.threads !== threadsOf(id).join('\n')
-      ) {
+      if (stale(id, each)) {
         void read(id);
       }
     }
   };
   const list = () => {
-    const answers = mailboxes.map(
+    const shown = mailboxes ?? [];
+    const answers = shown.map(
       (mailbox) => [mailbox, followed.get(mailbox.id)?.answer] as const,
     );
     return {
       entries: newestFirst(
-        mailboxes,
+        shown,
         answers.flatMap(([mailbox, answer]) => {
           // An Unpin leaves at once, before its mailbox is read again.
           const threads = new Set(threadsOf(mailbox.id));
@@ -135,12 +142,17 @@ export function createPinsMailbox<
       failed:
         pinned === 'failed' ||
         answers.some(([, answer]) => answer?.kind === 'failed'),
+      // A refresh after a Pin, or a mailbox still opening, has not listed yet.
       unlisted:
         pinned === undefined ||
-        answers.some(
-          ([mailbox, answer]) =>
-            mailbox.state.kind !== 'ready' || answer === undefined,
-        ),
+        shown.some(({ id }) => {
+          const each = followed.get(id);
+          return (
+            each === undefined ||
+            each.inbox.getSnapshot().kind !== 'ready' ||
+            stale(id, each)
+          );
+        }),
     };
   };
 
@@ -156,9 +168,11 @@ export function createPinsMailbox<
       }
       const connections = (shown: readonly M[]) =>
         shown.map(({ id }) => id).join('\n');
-      const regrouped = connections(next) !== connections(mailboxes);
+      const regrouped =
+        mailboxes === undefined || connections(next) !== connections(mailboxes);
       mailboxes = next;
       last = undefined;
+      let replaced = false;
       for (const [id, each] of followed) {
         if (
           !next.some(
@@ -167,8 +181,14 @@ export function createPinsMailbox<
         ) {
           each.unsubscribe();
           followed.delete(id);
+          replaced ||= next.some((mailbox) => mailbox.id === id);
         }
       }
+      // Another store for a connection can be another Product Account's, whose Pins are read first.
+      if (replaced) {
+        pinned = undefined;
+      }
+      const added: string[] = [];
       for (const { id, inbox } of next) {
         if (!followed.has(id)) {
           followed.set(id, {
@@ -181,14 +201,18 @@ export function createPinsMailbox<
             again: false,
             answer: undefined,
           });
-          void read(id);
+          added.push(id);
         }
       }
       unsubscribePins ??= pins.subscribe(() => {
         void readPins();
       });
-      if (regrouped) {
+      // Pins that could not be read are read again as the window's mailboxes change.
+      if (regrouped || replaced || pinned === 'failed') {
         void readPins();
+      }
+      for (const id of added) {
+        void read(id);
       }
     },
     dispose: () => {
