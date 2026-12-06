@@ -1098,9 +1098,10 @@ J twice opens the second message row. Shift-Down then starts selecting with it
 and the row below ("2 Messages Selected", Done in the title row). Shift-Up
 extends from that lower row, so the open message adds nothing, and a second
 Shift-Up adds the first row ("3 Messages Selected"). Escape ends selecting, so
-Select returns. In the search field, after typing "ab", Shift-Down leaves the
-field's text and starts no selection. The list's ends, the first or last row
-without an open message, and the window's report of selecting are covered by Jest.
+Select returns. In the search field, once "update" lists Gmail results with
+Select, Shift-Down leaves the field's text and starts no selection. The list's
+ends, the first or last row without an open message, repeated keys and the
+window's report of selecting are covered by Jest.
 
 ## Mac Move to… shortcut journey
 

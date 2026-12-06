@@ -309,8 +309,8 @@ above the one last clicked or extended to, which Shift-click then extends from,
 and scroll it into view; Drafts and Outbox rows are skipped, and a row already
 selected stays selected, so they only add rows. Outside selecting they start
 selecting, closing the reader as Select does, with the open message and the
-row below or above it, or with the first or last message row when the list
-shows no open message. Escape (Clear Selection) ends selecting as Done does; the
+row below or above it (the open message alone at the list's end), or with the
+first or last message row when the list shows no open message. Escape (Clear Selection) ends selecting as Done does; the
 window reports when it is selecting, and Escape is taken only then, so sheets,
 popovers, the Command Palette and text fields keep it. Both are available only
 in an Inbox window with no open sheet and no focused text field, text view or
