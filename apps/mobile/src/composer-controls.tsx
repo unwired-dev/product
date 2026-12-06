@@ -752,7 +752,7 @@ function FormatChoice({
         styles.formatChoice,
         style,
         selected && { backgroundColor: colors.accentFill },
-        disabled && { opacity: 0.4 },
+        disabled && { opacity: 0.35 },
       ]}>
       {children(selected ? colors.accentOnFill : colors.textPrimary)}
     </Pressable>
