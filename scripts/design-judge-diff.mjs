@@ -1,6 +1,7 @@
 // Compares a Figma frame export PNG against an app capture PNG for design-judge
 // reviews: writes side-by-side, 50/50 overlay and pixel-diff PNGs, reports diff
-// ratio and tight diff bounding box, and samples exact sRGB hex values.
+// ratio and tight diff bounding box, and samples exact sRGB hex values from the
+// original un-interpolated captures.
 // Usage: node scripts/design-judge-diff.mjs --frame <png> --app <png> --out <dir> [--threshold 0.1] [--scale-frame <n>] [--scale-app <n>] [--sample x,y]... [--sample-pt x,y]... [--json]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -44,8 +45,8 @@ function parseCoords(list, flag) {
   });
 }
 
-// Bilinear resampling onto target dimensions so scale-mismatched captures still
-// produce aligned visual overlays and approximate diff bounds.
+// Bilinear resampling by the declared scale ratio when two images share the
+// same point viewport (within 1 px rounding) at different pixel densities.
 function resampleBilinear(source, targetWidth, targetHeight) {
   const dest = new PNG({ width: targetWidth, height: targetHeight });
   const scaleX = source.width / targetWidth;
@@ -133,6 +134,34 @@ const framePng = PNG.sync.read(readFileSync(values.frame));
 const appPng = PNG.sync.read(readFileSync(values.app));
 const exactSizeMatch =
   framePng.width === appPng.width && framePng.height === appPng.height;
+
+// Never silently stretch incompatible viewports; only resample across differing
+// densities when declared scales confirm matching point viewports.
+if (!exactSizeMatch) {
+  if (scaleFrame === null || scaleApp === null) {
+    stderr.write(
+      `design-judge-diff: image dimensions differ (frame ${framePng.width}x${framePng.height} vs app ${appPng.width}x${appPng.height}); pass --scale-frame and --scale-app to verify matching point viewports\n`,
+    );
+    exit(1);
+  }
+  const ratio = scaleFrame / scaleApp;
+  const scaledAppW = Math.round(appPng.width * ratio);
+  const scaledAppH = Math.round(appPng.height * ratio);
+  if (
+    Math.abs(scaledAppW - framePng.width) > 1 ||
+    Math.abs(scaledAppH - framePng.height) > 1
+  ) {
+    const framePtW = (framePng.width / scaleFrame).toFixed(2);
+    const framePtH = (framePng.height / scaleFrame).toFixed(2);
+    const appPtW = (appPng.width / scaleApp).toFixed(2);
+    const appPtH = (appPng.height / scaleApp).toFixed(2);
+    stderr.write(
+      `design-judge-diff: incompatible viewports (frame ${framePtW}x${framePtH} pt @${scaleFrame}x vs app ${appPtW}x${appPtH} pt @${scaleApp}x); refusing to stretch\n`,
+    );
+    exit(1);
+  }
+}
+
 const alignedApp = exactSizeMatch
   ? appPng
   : resampleBilinear(appPng, framePng.width, framePng.height);
@@ -223,14 +252,27 @@ for (let y = 0; y < height; y += 1) {
   }
 }
 
+// Always sample the original un-interpolated capture so color readings never
+// report blended resampled pixels.
+const mapRatioX =
+  scaleFrame && scaleApp
+    ? scaleApp / scaleFrame
+    : appPng.width / framePng.width;
+const mapRatioY =
+  scaleFrame && scaleApp
+    ? scaleApp / scaleFrame
+    : appPng.height / framePng.height;
+
 const samples = [
   ...pxSamples.map(({ x, y }) => {
     const f = readPixel(framePng, x, y);
-    const a = readPixel(alignedApp, x, y);
+    const a = readPixel(appPng, x * mapRatioX, y * mapRatioY);
     return {
       unit: 'px',
       x,
       y,
+      frameCoord: { x: f.x, y: f.y },
+      appCoord: { x: a.x, y: a.y },
       frameHex: f.hex,
       appHex: a.hex,
       maxChannelDelta: Math.max(
@@ -247,6 +289,8 @@ const samples = [
       unit: 'pt',
       x,
       y,
+      frameCoord: { x: f.x, y: f.y },
+      appCoord: { x: a.x, y: a.y },
       frameHex: f.hex,
       appHex: a.hex,
       maxChannelDelta: Math.max(
@@ -318,7 +362,7 @@ if (values.json) {
     `Frame: ${framePng.width}x${framePng.height}${scaleFrame ? ` (${report.frame.widthPt}x${report.frame.heightPt} pt @${scaleFrame}x)` : ''}\n`,
   );
   stdout.write(
-    `App:   ${appPng.width}x${appPng.height}${scaleApp ? ` (${report.app.widthPt}x${report.app.heightPt} pt @${scaleApp}x)` : ''}${exactSizeMatch ? '' : ' [resampled to frame size for comparison]'}\n`,
+    `App:   ${appPng.width}x${appPng.height}${scaleApp ? ` (${report.app.widthPt}x${report.app.heightPt} pt @${scaleApp}x)` : ''}${exactSizeMatch ? '' : ' [resampled by declared scale ratio for diff/overlay]'}\n`,
   );
   stdout.write(
     `Diff:  ${diffPixels}/${totalPixels} pixels (${report.diffPercent}%, threshold ${threshold})\n`,
@@ -330,7 +374,7 @@ if (values.json) {
   }
   for (const sample of samples) {
     stdout.write(
-      `Sample (${sample.x}, ${sample.y}) ${sample.unit}: frame ${sample.frameHex} vs app ${sample.appHex} (max Δ=${sample.maxChannelDelta})\n`,
+      `Sample (${sample.x}, ${sample.y}) ${sample.unit}: frame@${sample.frameCoord.x},${sample.frameCoord.y} ${sample.frameHex} vs app@${sample.appCoord.x},${sample.appCoord.y} ${sample.appHex} (max Δ=${sample.maxChannelDelta})\n`,
     );
   }
   stdout.write(`Outputs: ${outDir}\n`);

@@ -60,6 +60,7 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, [command, ...args].join(' ') + '\\n');
 if (command === 'ruby') process.stdout.write(${JSON.stringify(bin)});
 if (command === 'pnpm' && args[0] === 'native:generate') {
+  fs.mkdirSync(path.join(process.cwd(), ${JSON.stringify(nativeDir)}, 'UnwiredMail.xcodeproj'), { recursive: true });
   fs.mkdirSync(path.join(process.cwd(), ${JSON.stringify(nativeDir)}, 'UnwiredMail.xcworkspace'), { recursive: true });
 }
 if ((command === 'pnpm' && args[0] === 'native:pods') || (command === 'pod' && args[0] === 'install')) {
@@ -247,6 +248,65 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(third.status, 0, third.stderr);
   assert.equal(
     third.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+
+  // Editing copied localization catalogs invalidates the fingerprint (S5 regression).
+  mkdirSync(
+    path.join(fixture.checkout, 'packages/localization/catalogs.bundle'),
+    { recursive: true },
+  );
+  writeFileSync(
+    path.join(
+      fixture.checkout,
+      'packages/localization/catalogs.bundle/en.json',
+    ),
+    '{"hello":"world"}\n',
+  );
+  const fourth = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+  });
+  assert.equal(fourth.status, 0, fourth.stderr);
+  assert.equal(
+    fourth.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+
+  // Switching artifact directories between production and mock must never reuse
+  // the other scenario's generated workspace (S1 regression).
+  const prodA = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: '',
+    UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod'),
+  });
+  assert.equal(prodA.status, 0, prodA.stderr);
+  assert.equal(
+    prodA.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+  const mockB = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+    UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-mock'),
+  });
+  assert.equal(mockB.status, 0, mockB.stderr);
+  assert.equal(
+    mockB.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+  const prodAgain = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: '',
+    UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod'),
+  });
+  assert.equal(prodAgain.status, 0, prodAgain.stderr);
+  assert.equal(
+    prodAgain.commands.filter(
       (line) => line === 'pnpm native:generate --no-install',
     ).length,
     1,

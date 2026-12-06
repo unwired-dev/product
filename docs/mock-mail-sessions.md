@@ -279,7 +279,8 @@ three times, holds the per-user native build lock outside CI, reuses the
 generated workspace and `Pods/` when native inputs are unchanged
 (`UNWIRED_FORCE_REGENERATE=1` forces regeneration), and prints `Built app: <path>`.
 Pass `UNWIRED_APPEARANCE=light,dark` (or `both`) to `test:native` to run both
-appearances on one settled simulator with a clean app reinstall between them.
+appearances on one settled simulator with a fresh disposable bundle ID per
+appearance so iOS Keychain state never carries across appearances.
 
 The runner copies the marked app, assigns a random `dev.unwired.mock.<run>`
 bundle identifier and ad-hoc signs the copy. The original app is unchanged.

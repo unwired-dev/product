@@ -17,6 +17,8 @@ import { execFile } from 'node:child_process';
 import { argv, env, exit, stderr, stdout } from 'node:process';
 import { promisify } from 'node:util';
 
+import * as Schema from 'effect/Schema';
+
 const execFileAsync = promisify(execFile);
 
 const EXCLUDED_LABELS = new Set([
@@ -27,14 +29,75 @@ const EXCLUDED_LABELS = new Set([
   'wontfix',
 ]);
 
+const FieldOptionSchema = Schema.Struct({
+  id: Schema.Union([Schema.Number, Schema.String]),
+  name: Schema.String,
+  priority: Schema.Number,
+});
+
+const OrgFieldSchema = Schema.Struct({
+  id: Schema.Union([Schema.Number, Schema.String]),
+  name: Schema.String,
+  options: Schema.optionalKey(Schema.Array(FieldOptionSchema)),
+});
+const OrgFieldsSchema = Schema.Array(OrgFieldSchema);
+
+const IssueLabelSchema = Schema.Struct({
+  name: Schema.String,
+});
+
+const IssueFieldValueSchema = Schema.Struct({
+  issue_field_id: Schema.Union([Schema.Number, Schema.String]),
+  value: Schema.Unknown,
+});
+
+const IssueSchema = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  html_url: Schema.String,
+  created_at: Schema.String,
+  pull_request: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
+  labels: Schema.Array(IssueLabelSchema),
+  issue_field_values: Schema.optionalKey(Schema.Array(IssueFieldValueSchema)),
+  issue_dependencies_summary: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        total_blocked_by: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+      }),
+    ),
+  ),
+});
+
+const PaginatedIssuesSchema = Schema.Array(Schema.Array(IssueSchema));
+const RecentIssuesSchema = Schema.Array(IssueSchema);
+
+const PrListSchema = Schema.Array(
+  Schema.Struct({
+    number: Schema.Number,
+    closingIssuesReferences: Schema.Array(
+      Schema.Struct({
+        url: Schema.String,
+      }),
+    ),
+  }),
+);
+
+const BlockerSchema = Schema.Struct({
+  number: Schema.Number,
+  state: Schema.String,
+  state_reason: Schema.NullOr(Schema.String),
+  repository_url: Schema.String,
+});
+const PaginatedBlockersSchema = Schema.Array(Schema.Array(BlockerSchema));
+
 function usage() {
   stderr.write('Usage: scripts/next-issue [--limit <n>]\n');
   exit(2);
 }
 
-function fail(message) {
+function fail(message, code = 1) {
   stderr.write(`next-issue: ${message}\n`);
-  exit(1);
+  exit(code);
 }
 
 let limitRaw = '5';
@@ -42,9 +105,9 @@ for (let index = 2; index < argv.length; index += 1) {
   const arg = argv[index];
   if (arg === '--limit') {
     const next = argv[index + 1];
-    if (next === undefined) {
-      stderr.write('next-issue: --limit needs a value\n');
-      exit(2);
+    if (next === undefined || next === '') {
+      // Match bash `${2:?--limit needs a value}` status 1 parity.
+      fail('--limit needs a value', 1);
     }
     limitRaw = next;
     index += 1;
@@ -54,17 +117,13 @@ for (let index = 2; index < argv.length; index += 1) {
 }
 
 if (!/^[1-9][0-9]*$/u.test(limitRaw)) {
-  stderr.write('next-issue: --limit must be a positive whole number\n');
-  exit(2);
+  fail('--limit must be a positive whole number', 2);
 }
 const limit = Number(limitRaw);
 
 const concurrencyRaw = env.NEXT_ISSUE_CONCURRENCY ?? '8';
 if (!/^[1-9][0-9]*$/u.test(concurrencyRaw)) {
-  stderr.write(
-    'next-issue: NEXT_ISSUE_CONCURRENCY must be a positive whole number\n',
-  );
-  exit(2);
+  fail('NEXT_ISSUE_CONCURRENCY must be a positive whole number', 2);
 }
 const concurrency = Number(concurrencyRaw);
 
@@ -76,23 +135,40 @@ async function gh(args) {
     });
     return text;
   } catch (error) {
-    const details =
-      typeof error === 'object' &&
-      error !== null &&
-      'stderr' in error &&
-      typeof error.stderr === 'string' &&
-      error.stderr.trim()
-        ? error.stderr.trim()
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    fail(`gh ${args.join(' ')} failed: ${details}`);
+    const errStderr =
+      error instanceof Error && 'stderr' in error && typeof error.stderr === 'string'
+        ? error.stderr
+        : '';
+    if (errStderr.length > 0) {
+      stderr.write(errStderr);
+      if (!errStderr.endsWith('\n')) {
+        stderr.write('\n');
+      }
+    } else {
+      stderr.write(
+        `next-issue: gh ${args.join(' ')} failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    }
+    const numericCode =
+      error instanceof Error &&
+      'code' in error &&
+      typeof error.code === 'number' &&
+      error.code > 0
+        ? error.code
+        : 1;
+    exit(numericCode);
   }
 }
 
-async function ghJson(args) {
+async function ghDecode(args, schema, label) {
   const text = await gh(args);
-  return JSON.parse(text);
+  try {
+    return Schema.decodeSync(Schema.fromJsonString(schema))(text);
+  } catch (error) {
+    fail(
+      `invalid ${label} response: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 function computePriority(issue, field) {
@@ -107,9 +183,9 @@ function computePriority(issue, field) {
       }
     }
   }
-  for (const labelObj of issue.labels ?? []) {
-    const label = labelObj?.name;
-    if (typeof label === 'string' && /^priority\b/iu.test(label)) {
+  for (const labelObj of issue.labels) {
+    const label = labelObj.name;
+    if (/^priority\b/iu.test(label)) {
       const lower = label.toLowerCase();
       const option = field.options.find(
         (candidate) => `priority: ${candidate.name}`.toLowerCase() === lower,
@@ -132,22 +208,19 @@ function computePriority(issue, field) {
   return best;
 }
 
-function flattenPages(pages) {
-  if (!Array.isArray(pages)) {
-    return [];
-  }
-  return pages.flatMap((page) => (Array.isArray(page) ? page : [page]));
-}
-
 async function fetchBlockers(repo, issueNumber) {
-  const pages = await ghJson([
-    'api',
-    '--paginate',
-    '--slurp',
-    `repos/${repo}/issues/${issueNumber}/dependencies/blocked_by?per_page=100`,
-  ]);
-  return flattenPages(pages).map((entry) => ({
-    issue: `${String(entry.repository_url ?? '').replace(/^.*\/repos\//u, '')}#${entry.number}`,
+  const pages = await ghDecode(
+    [
+      'api',
+      '--paginate',
+      '--slurp',
+      `repos/${repo}/issues/${issueNumber}/dependencies/blocked_by?per_page=100`,
+    ],
+    PaginatedBlockersSchema,
+    `blocked_by for #${issueNumber}`,
+  );
+  return pages.flat().map((entry) => ({
+    issue: `${entry.repository_url.replace(/^.*\/repos\//u, '')}#${entry.number}`,
     state: entry.state,
     state_reason: entry.state_reason,
   }));
@@ -156,39 +229,48 @@ async function fetchBlockers(repo, issueNumber) {
 const repo = (
   await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])
 ).trim();
+if (!repo.includes('/')) {
+  fail(`invalid repository name: ${repo}`);
+}
 const owner = repo.split('/')[0];
 
 const [fieldsRaw, issuesPages, prs] = await Promise.all([
-  ghJson(['api', `orgs/${owner}/issue-fields`]),
-  ghJson([
-    'api',
-    '--paginate',
-    '--slurp',
-    `repos/${repo}/issues?state=open&labels=ready-for-agent&per_page=100`,
-  ]),
-  ghJson([
-    'pr',
-    'list',
-    '--repo',
-    repo,
-    '--state',
-    'open',
-    '--limit',
-    '1000',
-    '--json',
-    'number,closingIssuesReferences',
-  ]),
+  ghDecode(['api', `orgs/${owner}/issue-fields`], OrgFieldsSchema, 'issue-fields'),
+  ghDecode(
+    [
+      'api',
+      '--paginate',
+      '--slurp',
+      `repos/${repo}/issues?state=open&labels=ready-for-agent&per_page=100`,
+    ],
+    PaginatedIssuesSchema,
+    'issues list',
+  ),
+  ghDecode(
+    [
+      'pr',
+      'list',
+      '--repo',
+      repo,
+      '--state',
+      'open',
+      '--limit',
+      '1000',
+      '--json',
+      'number,closingIssuesReferences',
+    ],
+    PrListSchema,
+    'open PR list',
+  ),
 ]);
 
-const priorityFieldRaw = Array.isArray(fieldsRaw)
-  ? fieldsRaw.find((entry) => entry.name === 'Priority')
-  : undefined;
-if (!priorityFieldRaw) {
+const priorityFieldRaw = fieldsRaw.find((entry) => entry.name === 'Priority');
+if (!priorityFieldRaw || !priorityFieldRaw.options) {
   fail(`${owner} has no native Priority issue field`);
 }
 const field = {
   id: priorityFieldRaw.id,
-  options: (priorityFieldRaw.options ?? []).map((option) => ({
+  options: priorityFieldRaw.options.map((option) => ({
     id: option.id,
     name: option.name,
     rank: option.priority,
@@ -196,11 +278,8 @@ const field = {
 };
 
 const openPrsByIssueUrl = new Map();
-for (const pr of Array.isArray(prs) ? prs : []) {
-  for (const ref of pr.closingIssuesReferences ?? []) {
-    if (typeof ref?.url !== 'string') {
-      continue;
-    }
+for (const pr of prs) {
+  for (const ref of pr.closingIssuesReferences) {
     const existing = openPrsByIssueUrl.get(ref.url);
     if (existing) {
       if (!existing.includes(pr.number)) {
@@ -212,12 +291,13 @@ for (const pr of Array.isArray(prs) ? prs : []) {
   }
 }
 
-const ranked = flattenPages(issuesPages)
+const ranked = issuesPages
+  .flat()
   .filter((issue) => {
     if (issue.pull_request != null) {
       return false;
     }
-    const names = (issue.labels ?? []).map((label) => label?.name);
+    const names = issue.labels.map((label) => label.name);
     if (!names.includes('ready-for-agent')) {
       return false;
     }
@@ -249,11 +329,12 @@ if (
   ranked.length > 0 &&
   ranked.every((issue) => issue.priority.source === 'unset')
 ) {
-  const recent = await ghJson([
-    'api',
-    `repos/${repo}/issues?state=all&sort=updated&per_page=100`,
-  ]);
-  for (const entry of Array.isArray(recent) ? recent : []) {
+  const recent = await ghDecode(
+    ['api', `repos/${repo}/issues?state=all&sort=updated&per_page=100`],
+    RecentIssuesSchema,
+    'recent issues',
+  );
+  for (const entry of recent) {
     const priority = computePriority(entry, field);
     if (priority.source !== 'unset') {
       control = { number: entry.number, priority };

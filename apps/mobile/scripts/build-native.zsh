@@ -16,9 +16,12 @@ source "$repo_root/scripts/native-build-lock.zsh"
 acquire_native_build_lock
 
 fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration")
-stamp_file="$artifact_root/.build-fingerprint"
+# Keep the fingerprint inside the generated workspace so switching artifact
+# directories can never reuse a workspace generated for another scenario.
+stamp_file="ios/UnwiredMail.xcworkspace/.unwired-build-fingerprint"
 reuse_project=0
 if [[ "${UNWIRED_FORCE_REGENERATE:-0}" != "1" \
+  && -d "ios/UnwiredMail.xcodeproj" \
   && -d "ios/UnwiredMail.xcworkspace" \
   && -f "ios/Podfile.lock" \
   && -f "ios/Pods/Manifest.lock" \
@@ -39,8 +42,10 @@ else
     (builtin cd -q ios && pod install) && { pods_installed=1; break; }
   done
   (( pods_installed )) || { print -u2 'CocoaPods installation failed'; exit 1; }
-  fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration")
-  print -r -- "$fingerprint" > "$stamp_file"
+  if [[ -d "ios/UnwiredMail.xcodeproj" && -d "ios/UnwiredMail.xcworkspace" && -f "ios/Podfile.lock" && -f "ios/Pods/Manifest.lock" ]] && cmp -s "ios/Podfile.lock" "ios/Pods/Manifest.lock"; then
+    fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration")
+    print -r -- "$fingerprint" > "$stamp_file"
+  fi
 fi
 
 xcodebuild build -workspace ios/UnwiredMail.xcworkspace -scheme UnwiredMail \

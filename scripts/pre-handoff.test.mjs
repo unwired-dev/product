@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -127,4 +136,36 @@ test('pre-handoff fails cleanly when comparison base cannot be resolved', (t) =>
   const res = repo.run(['nonexistent-ref']);
   assert.equal(res.status, 1);
   assert.match(res.stdout, /pre-handoff: FAIL: no comparison base/u);
+});
+
+test('pre-handoff stops background parallel checks when terminated', async (t) => {
+  const repo = makeRepo(t);
+  const started = path.join(repo.dir, 'started');
+  const finished = path.join(repo.dir, 'finished');
+  writeFileSync(
+    path.join(repo.dir, 'scripts/check-workflow-permissions.sh'),
+    `#!/usr/bin/env bash\ntouch ${JSON.stringify(started)}\nsleep 10\ntouch ${JSON.stringify(finished)}\n`,
+    { mode: 0o755 },
+  );
+  const child = spawn(
+    'bash',
+    [path.join(repo.dir, 'scripts/pre-handoff.sh'), repo.sha],
+    {
+      cwd: repo.dir,
+      env: {
+        ...process.env,
+        PATH: `${path.join(repo.dir, 'bin')}:${path.dirname(process.execPath)}:${process.env.PATH}`,
+      },
+    },
+  );
+  const deadline = Date.now() + 5000;
+  while (!existsSync(started) && Date.now() < deadline) {
+    await delay(50);
+  }
+  assert.equal(existsSync(started), true);
+  child.kill('SIGTERM');
+  const [status] = await once(child, 'close');
+  assert.notEqual(status, 0);
+  await delay(200);
+  assert.equal(existsSync(finished), false);
 });

@@ -6,9 +6,11 @@ import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -84,88 +86,134 @@ if (values.filter) {
   }
 }
 
-let tempExportDir = null;
-let sourceDir = values.attachments;
-try {
-  if (values.xcresult) {
-    if (!existsSync(values.xcresult)) {
-      stderr.write(
-        `xcresult-attachments: missing xcresult bundle: ${values.xcresult}\n`,
-      );
-      exit(1);
-    }
-    tempExportDir = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-'));
-    sourceDir = tempExportDir;
-    execFileSync(
-      'xcrun',
-      [
-        'xcresulttool',
-        'export',
-        'attachments',
-        '--path',
-        values.xcresult,
-        '--output-path',
-        sourceDir,
-      ],
-      { stdio: 'pipe', encoding: 'utf8' },
+function resolveSafeAttachment(sourceDir, sourceReal, exportedFileName) {
+  if (
+    exportedFileName.includes('/') ||
+    exportedFileName.includes('\\') ||
+    exportedFileName === '.' ||
+    exportedFileName === '..' ||
+    path.basename(exportedFileName) !== exportedFileName
+  ) {
+    return {
+      ok: false,
+      error: `unsafe attachment filename in manifest: ${exportedFileName}`,
+    };
+  }
+  const sourcePath = path.join(sourceDir, exportedFileName);
+  if (!existsSync(sourcePath)) {
+    return {
+      ok: false,
+      error: `listed attachment missing on disk: ${exportedFileName}`,
+    };
+  }
+  const linkStats = lstatSync(sourcePath);
+  if (linkStats.isSymbolicLink() || !linkStats.isFile()) {
+    return {
+      ok: false,
+      error: `attachment must be a regular file inside the source directory: ${exportedFileName}`,
+    };
+  }
+  const resolved = realpathSync(sourcePath);
+  const expectedPrefix = sourceReal.endsWith(path.sep)
+    ? sourceReal
+    : `${sourceReal}${path.sep}`;
+  if (!resolved.startsWith(expectedPrefix)) {
+    return {
+      ok: false,
+      error: `attachment resolves outside the source directory: ${exportedFileName}`,
+    };
+  }
+  return { ok: true, path: resolved };
+}
+
+function buildExportName({ human, exportedFileName, index, usedNames }) {
+  // XCTest formats suggested names as "<Name>_<index>_<UUID>.<ext>".
+  const parsedName = /^(?<name>.+?)_\d+_[0-9A-Fa-f-]{36}(?<ext>\.[^.]+)$/u.exec(
+    human,
+  );
+  const logicalName =
+    parsedName?.groups?.name ?? path.basename(human, path.extname(human));
+  const ext = (
+    parsedName?.groups?.ext ?? path.extname(exportedFileName)
+  ).toLowerCase();
+  const rawSlug = logicalName
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/gu, '-')
+    .replaceAll(/^-+|-+$/gu, '');
+  const slug = rawSlug.length > 0 ? rawSlug : 'attachment';
+  const seq = String(index).padStart(2, '0');
+  const baseKey = `${slug}${ext}`;
+  const seen = (usedNames.get(baseKey) ?? 0) + 1;
+  usedNames.set(baseKey, seen);
+  const fileName =
+    seen === 1 ? `${seq}-${slug}${ext}` : `${seq}-${slug}-${seen}${ext}`;
+  return { logicalName, ext, fileName };
+}
+
+function writeSummaryOutput(summary) {
+  if (values.json) {
+    stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    return;
+  }
+  stdout.write(
+    `Exported ${summary.count} attachment(s) to ${summary.outDir}\n`,
+  );
+  if (summary.count === 0) {
+    return;
+  }
+  stdout.write('\n| # | Name | File | Dimensions | sRGB | Bytes |\n');
+  stdout.write('| --- | --- | --- | --- | --- | --- |\n');
+  for (const item of summary.attachments) {
+    const dims =
+      item.width !== null && item.height !== null
+        ? `${item.width}x${item.height}`
+        : '-';
+    stdout.write(
+      `| ${item.index} | ${item.name} | ${item.fileName} | ${dims} | ${item.srgbConverted ? 'yes' : 'no'} | ${item.bytes} |\n`,
     );
   }
+}
 
-  const manifestPath = path.join(sourceDir, 'manifest.json');
-  if (!existsSync(manifestPath)) {
+function prepareSourceDir() {
+  if (!values.xcresult) {
+    return { ok: true, sourceDir: values.attachments, tempExportDir: null };
+  }
+  if (!existsSync(values.xcresult)) {
     stderr.write(
-      `xcresult-attachments: manifest.json not found in ${sourceDir}\n`,
+      `xcresult-attachments: missing xcresult bundle: ${values.xcresult}\n`,
     );
-    exit(1);
+    return { ok: false, tempExportDir: null };
   }
+  const tempExportDir = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-'));
+  execFileSync(
+    'xcrun',
+    [
+      'xcresulttool',
+      'export',
+      'attachments',
+      '--path',
+      values.xcresult,
+      '--output-path',
+      tempExportDir,
+    ],
+    { stdio: 'pipe', encoding: 'utf8' },
+  );
+  return { ok: true, sourceDir: tempExportDir, tempExportDir };
+}
 
-  const rawManifest = Schema.decodeSync(
-    Schema.fromJsonString(ExportedManifest),
-  )(readFileSync(manifestPath, 'utf8'));
-  const entries = rawManifest.flatMap((testEntry) => testEntry.attachments);
-
-  const outDir = path.resolve(values.out);
+function copyValidatedEntries(validated, outDir) {
   mkdirSync(outDir, { recursive: true });
-
   const usedNames = new Map();
   const records = [];
 
-  const filteredEntries = filterRegex
-    ? entries.filter((entry) =>
-        filterRegex.test(entry.suggestedHumanReadableName),
-      )
-    : entries;
-
-  for (const entry of filteredEntries) {
+  for (const { entry, sourcePath } of validated) {
     const human = entry.suggestedHumanReadableName;
-    const sourcePath = path.join(sourceDir, entry.exportedFileName);
-    if (!existsSync(sourcePath)) {
-      stderr.write(
-        `xcresult-attachments: listed attachment missing on disk: ${entry.exportedFileName}\n`,
-      );
-      exit(1);
-    }
-
-    // XCTest formats suggested names as "<Name>_<index>_<UUID>.<ext>".
-    const parsedName =
-      /^(?<name>.+?)_\d+_[0-9A-Fa-f-]{36}(?<ext>\.[^.]+)$/u.exec(human);
-    const logicalName =
-      parsedName?.groups?.name ?? path.basename(human, path.extname(human));
-    const ext = (
-      parsedName?.groups?.ext ?? path.extname(entry.exportedFileName)
-    ).toLowerCase();
-    const slug =
-      logicalName
-        .toLowerCase()
-        .replaceAll(/[^a-z0-9]+/gu, '-')
-        .replaceAll(/^-+|-+$/gu, '') || 'attachment';
-
-    const seq = String(records.length + 1).padStart(2, '0');
-    const baseKey = `${slug}${ext}`;
-    const seen = (usedNames.get(baseKey) ?? 0) + 1;
-    usedNames.set(baseKey, seen);
-    const fileName =
-      seen === 1 ? `${seq}-${slug}${ext}` : `${seq}-${slug}-${seen}${ext}`;
+    const { logicalName, ext, fileName } = buildExportName({
+      human,
+      exportedFileName: entry.exportedFileName,
+      index: records.length + 1,
+      usedNames,
+    });
     const destPath = path.join(outDir, fileName);
     copyFileSync(sourcePath, destPath);
 
@@ -182,7 +230,6 @@ try {
       ({ width, height } = PNG.sync.read(readFileSync(destPath)));
     }
 
-    const bytes = statSync(destPath).size;
     records.push({
       index: records.length + 1,
       name: logicalName,
@@ -194,41 +241,75 @@ try {
       width,
       height,
       srgbConverted,
-      bytes,
+      bytes: statSync(destPath).size,
     });
   }
 
-  const summary = {
-    source: values.xcresult ?? values.attachments,
-    outDir,
-    count: records.length,
-    attachments: records,
-  };
-  writeFileSync(
-    path.join(outDir, 'summary.json'),
-    `${JSON.stringify(summary, null, 2)}\n`,
-  );
+  return records;
+}
 
-  if (values.json) {
-    stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  } else {
-    stdout.write(`Exported ${records.length} attachment(s) to ${outDir}\n`);
-    if (records.length > 0) {
-      stdout.write('\n| # | Name | File | Dimensions | sRGB | Bytes |\n');
-      stdout.write('| --- | --- | --- | --- | --- | --- |\n');
-      for (const item of records) {
-        const dims =
-          item.width !== null && item.height !== null
-            ? `${item.width}x${item.height}`
-            : '-';
-        stdout.write(
-          `| ${item.index} | ${item.name} | ${item.fileName} | ${dims} | ${item.srgbConverted ? 'yes' : 'no'} | ${item.bytes} |\n`,
-        );
+function run() {
+  let tempExportDir = null;
+  try {
+    const prepared = prepareSourceDir();
+    ({ tempExportDir } = prepared);
+    if (!prepared.ok) {
+      return 1;
+    }
+    const { sourceDir } = prepared;
+    const manifestPath = path.join(sourceDir, 'manifest.json');
+    if (!existsSync(manifestPath)) {
+      stderr.write(
+        `xcresult-attachments: manifest.json not found in ${sourceDir}\n`,
+      );
+      return 1;
+    }
+
+    const sourceReal = realpathSync(sourceDir);
+    const rawManifest = Schema.decodeSync(
+      Schema.fromJsonString(ExportedManifest),
+    )(readFileSync(manifestPath, 'utf8'));
+    const entries = rawManifest.flatMap((testEntry) => testEntry.attachments);
+    const filteredEntries = filterRegex
+      ? entries.filter((entry) =>
+          filterRegex.test(entry.suggestedHumanReadableName),
+        )
+      : entries;
+
+    // Validate all listed attachments before creating or writing output files.
+    const validated = [];
+    for (const entry of filteredEntries) {
+      const check = resolveSafeAttachment(
+        sourceDir,
+        sourceReal,
+        entry.exportedFileName,
+      );
+      if (!check.ok) {
+        stderr.write(`xcresult-attachments: ${check.error}\n`);
+        return 1;
       }
+      validated.push({ entry, sourcePath: check.path });
+    }
+
+    const outDir = path.resolve(values.out);
+    const records = copyValidatedEntries(validated, outDir);
+    const summary = {
+      source: values.xcresult ?? values.attachments,
+      outDir,
+      count: records.length,
+      attachments: records,
+    };
+    writeFileSync(
+      path.join(outDir, 'summary.json'),
+      `${JSON.stringify(summary, null, 2)}\n`,
+    );
+    writeSummaryOutput(summary);
+    return 0;
+  } finally {
+    if (tempExportDir) {
+      rmSync(tempExportDir, { recursive: true, force: true });
     }
   }
-} finally {
-  if (tempExportDir) {
-    rmSync(tempExportDir, { recursive: true, force: true });
-  }
 }
+
+process.exitCode = run();

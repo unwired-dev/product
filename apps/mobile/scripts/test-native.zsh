@@ -26,20 +26,17 @@ cleanup() {
     xcrun simctl shutdown "$device_id" >/dev/null 2>&1 || true
     xcrun simctl delete "$device_id" >/dev/null 2>&1 || cleanup_exit=1
   done
-  rm -rf "$run_dir/Mock.app" "$run_dir/DerivedData" || cleanup_exit=1
+  rm -rf "$run_dir/Mock.app" "$run_dir"/appearance-*/Mock.app(N) "$run_dir/DerivedData" || cleanup_exit=1
   return "$cleanup_exit"
 }
 trap 'run_exit=$?; cleanup || run_exit=1; print "{\"exitCode\":$run_exit,\"kind\":\"mock-mail-session\"}" > "$run_dir/result.json"; exit "$run_exit"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-UNWIRED_BUNDLE_ID=$(python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$run_dir/Mock.app")
-export UNWIRED_BUNDLE_ID
-export UNWIRED_TEST_SCENARIO=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scenario"])' "$run_dir/ownership.json")
-app_bundle="$run_dir/Mock.app"
 # Journeys run in Dark, where an Inbox surface that stops short of an edge shows; Light hides it.
 # UNWIRED_APPEARANCE=light repeats them in Light; UNWIRED_APPEARANCE=light,dark (or both) runs
-# both on the same booted and settled simulator with a clean app reinstall between appearances.
+# both on the same booted and settled simulator with a fresh disposable bundle ID per appearance
+# so iOS Keychain items never leak across appearances.
 raw_appearances=${UNWIRED_APPEARANCE:-dark}
 [[ "$raw_appearances" == both ]] && raw_appearances="light,dark"
 appearances=(${(s:,:)raw_appearances})
@@ -56,6 +53,11 @@ done
 export UNWIRED_APPEARANCE=$appearances[1]
 # UNWIRED_JOURNEY=testGermanStrings runs that journey instead of the scenario's.
 journey=${UNWIRED_JOURNEY:-testSelectAndReplaceMessage}
+
+base_bundle_id=$(python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$run_dir/Mock.app")
+export UNWIRED_BUNDLE_ID="$base_bundle_id"
+export UNWIRED_TEST_SCENARIO=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["scenario"])' "$run_dir/ownership.json")
+app_bundle="$run_dir/Mock.app"
 
 cp "$mobile_root/native-tests/InboxTests.swift" "$run_dir/"
 builtin cd -q "$run_dir"
@@ -127,9 +129,11 @@ for device_type in "${device_types[@]}"; do
     fi
     # A library photo for journeys that insert an image through the system Photos picker.
     xcrun simctl addmedia "$device_id" "$mobile_root/native-tests/photo.png"
+    active_bundle_id="$base_bundle_id"
+    export UNWIRED_BUNDLE_ID="$active_bundle_id"
     xcrun simctl install "$device_id" "$app_bundle"
     # Contacts stays denied, so typing a recipient never raises its system prompt (#2145).
-    xcrun simctl privacy "$device_id" revoke contacts "$UNWIRED_BUNDLE_ID"
+    xcrun simctl privacy "$device_id" revoke contacts "$active_bundle_id"
     # A fresh device renders its wallpaper gallery after boot: for minutes dozens of PosterBoard
     # extensions saturate a CI runner's three cores, and XCUITest's launch, terminate and queries
     # stall until they fail (#2336). Start the journey once the device's processes are quiet.
@@ -150,10 +154,16 @@ for device_type in "${device_types[@]}"; do
     for appearance in "${appearances[@]}"; do
       appearance_index=$(( appearance_index + 1 ))
       if (( appearance_index > 1 )); then
-        xcrun simctl uninstall "$device_id" "$UNWIRED_BUNDLE_ID" >/dev/null 2>&1 || true
-        xcrun simctl install "$device_id" "$app_bundle"
-        xcrun simctl privacy "$device_id" revoke contacts "$UNWIRED_BUNDLE_ID"
+        # Uninstall the previous bundle (failing on error) and install a fresh
+        # disposable bundle ID so iOS Keychain state never carries across appearances.
+        xcrun simctl uninstall "$device_id" "$active_bundle_id"
+        appearance_dir="$run_dir/appearance-${appearance}-${attempt}-${appearance_index}"
+        mkdir -p "$appearance_dir"
+        active_bundle_id=$(python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$appearance_dir/Mock.app")
+        xcrun simctl install "$device_id" "$appearance_dir/Mock.app"
+        xcrun simctl privacy "$device_id" revoke contacts "$active_bundle_id"
       fi
+      export UNWIRED_BUNDLE_ID="$active_bundle_id"
       export UNWIRED_APPEARANCE="$appearance"
       if (( $#appearances > 1 )); then
         "${RUBY:-ruby}" "$mobile_root/native-tests/create-project.rb"

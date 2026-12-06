@@ -18,7 +18,7 @@ if (host !== 'mobile' && host !== 'macos') {
 }
 
 const hash = createHash('sha256');
-hash.update(`v1\0host=${host}\0config=${configuration}\0`);
+hash.update(`v2\0host=${host}\0config=${configuration}\0`);
 
 function addFile(relativePath, includeContent = true) {
   const absolute = path.join(root, relativePath);
@@ -65,6 +65,7 @@ const sharedFiles = [
   'pnpm-workspace.yaml',
   'scripts/mock-mail-scenarios.json',
   'scripts/mock-mail-build.cjs',
+  '.env.local',
 ];
 for (const file of sharedFiles) {
   addFile(file);
@@ -87,14 +88,38 @@ const sharedEnv = [
 addEnv(sharedEnv);
 
 if (host === 'mobile') {
-  addFile('apps/mobile/app.config.ts');
-  addFile('apps/mobile/package.json');
+  addEnv(['NODE_ENV', 'APP_VARIANT']);
+  // Include any EXPO_PUBLIC_* and UNWIRED_* variables that Expo prebuild reads.
+  const dynamicKeys = Object.keys(env)
+    .filter(
+      (key) =>
+        key.startsWith('EXPO_PUBLIC_') ||
+        (key.startsWith('UNWIRED_') && !sharedEnv.includes(key)),
+    )
+    .toSorted();
+  addEnv(dynamicKeys);
+  for (const file of [
+    'apps/mobile/app.config.ts',
+    'apps/mobile/package.json',
+    'apps/mobile/.env',
+    'apps/mobile/.env.local',
+    'apps/mobile/.env.development',
+    'apps/mobile/.env.development.local',
+    'apps/mobile/.env.production',
+    'apps/mobile/.env.production.local',
+  ]) {
+    addFile(file);
+  }
   addDirectory('apps/mobile/plugins', { includeContent: true });
-  // Expo config plugins copy native sources into apps/mobile/ios during prebuild.
+  // Expo config plugins copy native sources and localization catalogs into apps/mobile/ios.
   addDirectory('native', {
     includeContent: true,
     skipNames: new Set(['.build', 'DerivedData', 'node_modules']),
   });
+  addDirectory('packages/localization/catalogs.bundle', {
+    includeContent: true,
+  });
+  addDirectory('packages/localization/src/testing', { includeContent: true });
 } else {
   addEnv(['UNWIRED_SIGNING_IDENTITY', 'UNWIRED_MAC_PROFILE']);
   if (env.UNWIRED_MAC_PROFILE && existsSync(env.UNWIRED_MAC_PROFILE)) {

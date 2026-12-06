@@ -33,13 +33,22 @@ const pages = (items, size) => {
 };
 const [resource, query] = (args.slice(1).find((arg) => !arg.startsWith('-')) ?? '').split('?');
 const blocked = resource.match(/^repos\/owner\/repo\/issues\/(\d+)\/dependencies\/blocked_by$/);
-if (args[0] === 'repo') out({ nameWithOwner: 'owner/repo' });
+if (args[0] === 'repo') {
+  if (store.repoError) {
+    process.stderr.write(store.repoError.stderr);
+    process.exit(store.repoError.code);
+  }
+  out({ nameWithOwner: 'owner/repo' });
+}
 else if (args[0] === 'pr' && args[1] === 'list') out(store.prs ?? []);
 else if (args[0] !== 'api' || args.includes('--method') || args.includes('-X')) process.exit(1);
 else if (resource === 'orgs/owner/issue-fields') out(store.fields);
 else if (resource === 'repos/owner/repo/issues' && query.startsWith('state=open&labels=ready-for-agent&')) out(pages(store.issues, 2));
 else if (resource === 'repos/owner/repo/issues' && query.startsWith('state=all&sort=updated&')) out(store.recent ?? []);
-else if (blocked) out(pages(store.blockers?.[blocked[1]] ?? [], 1));
+else if (blocked) {
+  if (store.rawBlockers && blocked[1] in store.rawBlockers) out(store.rawBlockers[blocked[1]]);
+  else out(pages(store.blockers?.[blocked[1]] ?? [], 1));
+}
 else process.exit(1);
 `;
 
@@ -319,4 +328,40 @@ test('rejects invalid NEXT_ISSUE_CONCURRENCY', (t) => {
   const result = run(t, { issues: [] }, { NEXT_ISSUE_CONCURRENCY: '0' });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /NEXT_ISSUE_CONCURRENCY/u);
+});
+
+test('fails closed on malformed blocker or PR responses without printing candidates', (t) => {
+  const badBlocker = run(t, {
+    issues: [issue(1, { option: 101, blockers: 1 })],
+    rawBlockers: { 1: { message: 'not an array' } },
+  });
+  assert.equal(badBlocker.status, 1);
+  assert.equal(badBlocker.stdout, '');
+  assert.match(badBlocker.stderr, /invalid blocked_by/u);
+
+  const badPrs = run(t, {
+    issues: [issue(1, { option: 101 })],
+    prs: { message: 'not a list' },
+  });
+  assert.equal(badPrs.status, 1);
+  assert.equal(badPrs.stdout, '');
+  assert.match(badPrs.stderr, /invalid open PR list/u);
+});
+
+test('preserves base exit codes and stderr for missing --limit and gh failures', (t) => {
+  const emptyLimit = run(t, { issues: [] }, '--limit', '');
+  assert.equal(emptyLimit.status, 1);
+  assert.match(emptyLimit.stderr, /--limit needs a value/u);
+
+  const missingLimit = run(t, { issues: [] }, '--limit');
+  assert.equal(missingLimit.status, 1);
+  assert.match(missingLimit.stderr, /--limit needs a value/u);
+
+  const ghFail = run(t, {
+    issues: [],
+    repoError: { code: 4, stderr: 'gh: authentication required\n' },
+  });
+  assert.equal(ghFail.status, 4);
+  assert.equal(ghFail.stdout, '');
+  assert.equal(ghFail.stderr, 'gh: authentication required\n');
 });

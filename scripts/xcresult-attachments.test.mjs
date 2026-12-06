@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -164,4 +165,63 @@ test('fails clearly when a manifest-listed attachment file is missing on disk', 
   );
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing on disk/u);
+});
+
+test('rejects path traversal and symlinks pointing outside the attachment directory', (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-sec-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const attachmentsDir = path.join(directory, 'exported');
+  const outDir = path.join(directory, 'out');
+  mkdirSync(attachmentsDir);
+  const secretPath = path.join(directory, 'secret.txt');
+  writeFileSync(secretPath, 'private-token\n');
+  symlinkSync(secretPath, path.join(attachmentsDir, 'linked.txt'));
+
+  // Path traversal in manifest.
+  writeFileSync(
+    path.join(attachmentsDir, 'manifest.json'),
+    JSON.stringify([
+      {
+        attachments: [
+          {
+            exportedFileName: '../secret.txt',
+            suggestedHumanReadableName:
+              'Shot_0_11111111-2222-3333-4444-555555555555.txt',
+          },
+        ],
+      },
+    ]),
+  );
+  const traversal = spawnSync(
+    process.execPath,
+    [script, '--attachments', attachmentsDir, '--out', outDir, '--no-srgb'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(traversal.status, 1);
+  assert.match(traversal.stderr, /unsafe attachment filename/u);
+  assert.equal(existsSync(outDir), false);
+
+  // Symlink inside sourceDir resolving outside.
+  writeFileSync(
+    path.join(attachmentsDir, 'manifest.json'),
+    JSON.stringify([
+      {
+        attachments: [
+          {
+            exportedFileName: 'linked.txt',
+            suggestedHumanReadableName:
+              'Shot_0_11111111-2222-3333-4444-555555555555.txt',
+          },
+        ],
+      },
+    ]),
+  );
+  const symlinkResult = spawnSync(
+    process.execPath,
+    [script, '--attachments', attachmentsDir, '--out', outDir, '--no-srgb'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(symlinkResult.status, 1);
+  assert.match(symlinkResult.stderr, /regular file/u);
+  assert.equal(existsSync(outDir), false);
 });

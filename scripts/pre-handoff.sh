@@ -23,8 +23,29 @@ if ! base=$(git rev-parse --verify --quiet "${1:-$(git merge-base HEAD origin/ma
   exit 1
 fi
 logs=$(mktemp -d) || exit 2
-trap 'rm -rf "$logs"' EXIT
 failed=()
+par_labels=()
+par_pids=()
+par_logs=()
+
+stop_parallel() {
+  local pid
+  for pid in ${par_pids[@]+"${par_pids[@]}"}; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for pid in ${par_pids[@]+"${par_pids[@]}"}; do
+    wait "$pid" 2>/dev/null || true
+  done
+}
+
+cleanup() {
+  stop_parallel
+  rm -rf "$logs"
+}
+
+trap cleanup EXIT
+trap 'stop_parallel; exit 130' INT
+trap 'stop_parallel; exit 143' TERM
 
 step() {
   printf '\n==> %s\n' "$*"
@@ -33,10 +54,6 @@ step() {
 
 # Run the independent script and contract suites concurrently, then replay their
 # logs in deterministic order so output never interleaves.
-par_labels=()
-par_pids=()
-par_logs=()
-
 run_parallel() {
   local idx=${#par_labels[@]}
   local log="$logs/step-$idx.log"
@@ -57,6 +74,7 @@ wait_parallel() {
       failed+=("${par_labels[$idx]}")
     fi
   done
+  par_pids=()
 }
 
 run_parallel bash scripts/check-workflow-permissions.sh

@@ -243,7 +243,14 @@ const args = process.argv.slice(2);
 const log = (entry) => fs.appendFileSync(${JSON.stringify(eventsLog)}, entry + '\\n');
 if (command === 'xcrun' && args[1] === 'create') { log('sim-create'); console.log('owned-1'); }
 if (command === 'xcrun' && args[1] === 'install') { log('sim-install'); }
-if (command === 'xcrun' && args[1] === 'uninstall') { log('sim-uninstall'); }
+if (command === 'xcrun' && args[1] === 'uninstall') {
+  log('sim-uninstall:' + args[3]);
+  if (process.env.FAIL_UNINSTALL === '1') {
+    console.error('uninstall failed');
+    process.exit(1);
+  }
+}
+if (command === 'xcrun' && args[1] === 'privacy') { log('privacy:' + args[5]); }
 if (command === 'xcrun' && args[1] === 'ui' && args[3] === 'appearance') { log('appearance:' + args[4]); }
 if (command === 'xcodebuild' && args[0] === '-version') { console.log('Xcode 27.0'); }
 if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
@@ -253,20 +260,21 @@ if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
 }
 if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   const resultPath = args[args.indexOf('-resultBundlePath') + 1];
-  log('test:' + path.basename(resultPath));
+  log('test:' + path.basename(resultPath) + ':' + process.env.UNWIRED_BUNDLE_ID);
   console.log('Executed 1 test, with 0 failures');
 }
 `;
   for (const command of ['xcrun', 'xcodebuild', 'ruby', 'codesign']) {
     writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
   }
-  const runOnce = (appearance) => {
+  const runOnce = (appearance, extraEnv = {}) => {
     const env = {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
       RUBY: path.join(bin, 'ruby'),
       UNWIRED_APPEARANCE: appearance,
       UNWIRED_PROBE_CACHE_DIR: probeCache,
+      ...extraEnv,
     };
     delete env.CI;
     return spawnSync(
@@ -280,7 +288,8 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     );
   };
 
-  // First run: builds probe once and runs light + dark on one booted simulator.
+  // First run: builds probe once and runs light + dark on one booted simulator
+  // with distinct disposable bundle IDs so Keychain state never leaks across appearances.
   const first = runOnce('light,dark');
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const events1 = readFileSync(eventsLog, 'utf8').trim().split('\n');
@@ -289,16 +298,27 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     1,
   );
   assert.equal(events1.filter((entry) => entry === 'sim-create').length, 1);
-  assert.equal(events1.filter((entry) => entry === 'sim-uninstall').length, 1);
+  assert.equal(
+    events1.filter((entry) => entry.startsWith('sim-uninstall:')).length,
+    1,
+  );
   assert.equal(events1.filter((entry) => entry === 'sim-install').length, 2);
   assert.deepEqual(
     events1.filter((entry) => entry.startsWith('appearance:')),
     ['appearance:light', 'appearance:dark'],
   );
-  assert.deepEqual(
-    events1.filter((entry) => entry.startsWith('test:')),
-    ['test:owned-1-light.xcresult', 'test:owned-1-dark.xcresult'],
-  );
+  const tests1 = events1.filter((entry) => entry.startsWith('test:'));
+  assert.equal(tests1.length, 2);
+  const [, lightResult, lightBundle] = tests1[0].split(':');
+  const [, darkResult, darkBundle] = tests1[1].split(':');
+  assert.equal(lightResult, 'owned-1-light.xcresult');
+  assert.equal(darkResult, 'owned-1-dark.xcresult');
+  assert.notEqual(lightBundle, darkBundle);
+
+  // An uninstall failure between appearances must fail the run, never silently continue.
+  writeFileSync(eventsLog, '');
+  const uninstallFail = runOnce('light,dark', { FAIL_UNINSTALL: '1' });
+  assert.notEqual(uninstallFail.status, 0);
 
   // Second run with unchanged InboxTests.swift skips build-for-testing completely.
   writeFileSync(eventsLog, '');

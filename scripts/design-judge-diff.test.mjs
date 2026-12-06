@@ -165,3 +165,81 @@ test('resamples scale-mismatched captures and flags resampled in the report', (t
   assert.equal(report.frame.widthPt, 10);
   assert.equal(report.app.widthPt, 10);
 });
+
+test('rejects incompatible point viewports and samples original un-interpolated capture pixels', (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'judge-diff-geom-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const framePath = path.join(directory, 'frame-2x.png');
+  const tallAppPath = path.join(directory, 'app-3x-tall.png');
+  const bwAppPath = path.join(directory, 'app-3x-bw.png');
+  const outDir = path.join(directory, 'out');
+
+  writeFileSync(
+    framePath,
+    paintRect({ width: 20, height: 20, bg: [255, 255, 255, 255] }),
+  );
+  // 30x45 @3x = 10x15pt vs frame 20x20 @2x = 10x10pt -> incompatible viewport.
+  writeFileSync(
+    tallAppPath,
+    paintRect({ width: 30, height: 45, bg: [255, 255, 255, 255] }),
+  );
+  const mismatch = spawnSync(
+    process.execPath,
+    [
+      script,
+      '--frame',
+      framePath,
+      '--app',
+      tallAppPath,
+      '--out',
+      outDir,
+      '--scale-frame',
+      '2',
+      '--scale-app',
+      '3',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stderr, /incompatible viewports/u);
+
+  // Alternating black/white pixels at 3x: --sample must read an exact source pixel, never interpolated gray.
+  const bw = new PNG({ width: 30, height: 30 });
+  for (let y = 0; y < 30; y += 1) {
+    for (let x = 0; x < 30; x += 1) {
+      const val = (x + y) % 2 === 0 ? 0 : 255;
+      const idx = (y * 30 + x) * 4;
+      bw.data[idx] = val;
+      bw.data[idx + 1] = val;
+      bw.data[idx + 2] = val;
+      bw.data[idx + 3] = 255;
+    }
+  }
+  writeFileSync(bwAppPath, PNG.sync.write(bw));
+  const sampled = spawnSync(
+    process.execPath,
+    [
+      script,
+      '--frame',
+      framePath,
+      '--app',
+      bwAppPath,
+      '--out',
+      outDir,
+      '--scale-frame',
+      '2',
+      '--scale-app',
+      '3',
+      '--sample',
+      '5,5',
+      '--json',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(sampled.status, 0, sampled.stderr);
+  const report = parseJson(sampled.stdout);
+  assert.equal(report.samples.length, 1);
+  assert.ok(['#000000', '#FFFFFF'].includes(report.samples[0].appHex));
+  assert.deepEqual(report.samples[0].frameCoord, { x: 5, y: 5 });
+  assert.deepEqual(report.samples[0].appCoord, { x: 8, y: 8 });
+});

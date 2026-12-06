@@ -58,7 +58,8 @@ The replacement targets iOS, iPadOS, and macOS 27 or newer.
   and run `pnpm test:native` from `apps/mobile`. The runner owns its Simulator
   lifecycle, caches `InboxProbe` locally outside CI (`UNWIRED_PROBE_CACHE=0`
   disables), and accepts `UNWIRED_APPEARANCE=light,dark` (or `both`) to run both
-  appearances on one settled Simulator with a clean app reinstall between them.
+  appearances on one settled Simulator with a fresh disposable bundle ID per
+  appearance so iOS Keychain state never carries across appearances.
   Use `pnpm xcresult:attachments --xcresult <bundle> --out <dir>` to export
   human-named sRGB PNGs and dimensions from a result bundle. The
   [Mac runner](../macos-client.md#verification) owns its probe project and

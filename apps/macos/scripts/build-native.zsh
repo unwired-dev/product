@@ -16,9 +16,12 @@ source "$repo_root/scripts/native-build-lock.zsh"
 acquire_native_build_lock
 
 fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration")
-stamp_file="$artifact_root/.build-fingerprint"
+# Keep the fingerprint inside the generated workspace so a stale artifact stamp
+# can never authorize reuse of a different generated workspace.
+stamp_file="macos/UnwiredMail.xcworkspace/.unwired-build-fingerprint"
 reuse_project=0
 if [[ "${UNWIRED_FORCE_REGENERATE:-0}" != "1" \
+  && -d "macos/UnwiredMail.xcodeproj" \
   && -d "macos/UnwiredMail.xcworkspace" \
   && -f "macos/Podfile.lock" \
   && -f "macos/Pods/Manifest.lock" \
@@ -39,8 +42,10 @@ else
     pnpm native:pods && { pods_installed=1; break; }
   done
   (( pods_installed )) || { print -u2 'CocoaPods installation failed'; exit 1; }
-  fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration")
-  print -r -- "$fingerprint" > "$stamp_file"
+  if [[ -d "macos/UnwiredMail.xcodeproj" && -d "macos/UnwiredMail.xcworkspace" && -f "macos/Podfile.lock" && -f "macos/Pods/Manifest.lock" ]] && cmp -s "macos/Podfile.lock" "macos/Pods/Manifest.lock"; then
+    fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration")
+    print -r -- "$fingerprint" > "$stamp_file"
+  fi
 fi
 # The Swift package graph Private Inbox resolved, so the host builds exactly those revisions.
 mkdir -p macos/UnwiredMail.xcworkspace/xcshareddata/swiftpm
