@@ -81,7 +81,7 @@ that identity received in the 30 days before `now`, so two lists sharing an
 address are counted apart. It answers only while the listing covers the whole
 period: the Gmail or Microsoft listing completed (its checkpoint is current,
 and for Microsoft no refill is pending after an action shortened a full cache
-and the Inbox was fully listed since listings kept `List-Id`),
+and a delta round completed with a full Inbox listing since listings kept `List-Id`),
 it reaches back past the period or holds the whole Inbox (fewer than its 200
 newest messages), and every message in the period was listed with its `List-Id`. It also answers
 nothing unless the Inbox's synchronization is current: while one runs, or after

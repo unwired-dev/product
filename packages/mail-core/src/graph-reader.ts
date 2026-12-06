@@ -520,7 +520,12 @@ export function createGraphReader(
       return Option.some(
         next === undefined
           ? yield* listGraph(scope, document, {
-              checkpoint: { kind: 'graph-current', link, lists: true },
+              checkpoint: {
+                kind: 'graph-current',
+                link,
+                // Only the Inbox listing keeps each message's list.
+                ...(view === 'INBOX' ? { lists: true } : {}),
+              },
               view,
             })
           : { ...document, checkpoint: { kind: 'graph-listing', link } },
