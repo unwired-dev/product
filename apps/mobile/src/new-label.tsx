@@ -572,7 +572,12 @@ function LabelForm({
           </View>
         )}
         <Text style={[styles.footer, secondary]}>
-          {t('gmailActions.newLabelFooter')}
+          {/* The iPhone frames say Thread here; the iPad frames say conversation. */}
+          {t(
+            compact
+              ? 'gmailActions.newLabelFooter'
+              : 'gmailActions.newLabelFooterPad',
+          )}
         </Text>
       </ScrollView>
       <View style={styles.buttons}>
