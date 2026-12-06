@@ -127,6 +127,11 @@ export const sameAttachment = (left: Descriptor, right: Descriptor) =>
 const attachmentKey = (id: string, locator: string) =>
   `${id.length}:${id}${locator}`;
 
+// A presentation rejected for a renewed generation looks this often, for at most a mailbox open's
+// backend request timeout, for the Inbox to open the renewed generation.
+const renewalPoll = 250;
+const renewalWait = 30_000;
+
 // Hears a download's bytes received so far of its listed size.
 export type DownloadProgress = (received: number, size: number) => void;
 
@@ -384,7 +389,9 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // Hands a Downloaded Attachment to the system, succeeding with the native reply, or undefined
   // when it was not presented. A file the device no longer has, or one saved for another mailbox,
   // is downloaded again. One saved before a foreground restore renewed the same mailbox's
-  // generation is presented through the current generation, which native code checks.
+  // generation is presented through the current generation, which native code checks. Native
+  // code renews the generation before the Inbox opens it again, so a request rejected for that
+  // waits for the Inbox to open the renewed generation and is presented once more.
   const present = (id: string, locator: string, action: AttachmentAction) => {
     const saved = downloads.get(attachmentKey(id, locator));
     const opened = scope();
@@ -392,33 +399,62 @@ export function createAttachmentDownloads<S extends Scope, E>(
     if (file === undefined || opened === undefined || !readable(id)) {
       return Effect.void;
     }
+    const reading = owner();
+    const kept = () => downloads.get(attachmentKey(id, locator)) === saved;
     const stale = () =>
       Effect.sync(() => {
-        if (downloads.get(attachmentKey(id, locator)) === saved) {
+        if (kept()) {
           setDownload(id, locator, undefined);
           discardSaved(file);
         }
       });
-    if (file.scope.address !== opened.address) {
-      return stale().pipe(Effect.as(undefined));
-    }
-    return Effect.tryPromise({
-      try: () => native.presentAttachment(opened, file.file, action),
-      catch: (cause) => rejected(cause, 'failed'),
-    }).pipe(
-      // Only a file the device no longer has is downloaded again; a presenter that could not show
-      // the file keeps it, as does one asked before a foreground restore renewed the generation.
-      Effect.catchTag('SyncFailure', ({ cause, diagnostic }) =>
-        Effect.logError('Attachment could not be presented:', diagnostic).pipe(
-          Effect.andThen(
-            rejectionCode(cause) === 'attachment-missing'
-              ? stale()
-              : Effect.void,
-          ),
-          Effect.as(undefined),
-        ),
-      ),
-    );
+    // The open mailbox once its generation is no longer `previous`, while this Inbox keeps the
+    // file; undefined if that does not happen as long as opening a mailbox may wait.
+    const renewed = Effect.fnUntraced(function* (previous: S) {
+      for (let waited = 0; waited < renewalWait; waited += renewalPoll) {
+        yield* Effect.sleep(renewalPoll);
+        const next = scope();
+        if (owner() !== reading || next === undefined || !kept()) {
+          return undefined;
+        }
+        if (next.generation !== previous.generation) {
+          return next;
+        }
+      }
+      return undefined;
+    });
+    const attempt = (through: S, again: boolean): Effect.Effect<unknown> =>
+      file.scope.address === through.address
+        ? Effect.tryPromise({
+            try: () => native.presentAttachment(through, file.file, action),
+            catch: (cause) => rejected(cause, 'failed'),
+          }).pipe(
+            // Only a file the device no longer has is downloaded again; a presenter that could
+            // not show the file keeps it.
+            Effect.catchTag('SyncFailure', ({ kind, cause, diagnostic }) =>
+              kind === 'invalidated' && !again
+                ? renewed(through).pipe(
+                    Effect.flatMap((next) =>
+                      next === undefined
+                        ? Effect.undefined
+                        : attempt(next, true),
+                    ),
+                  )
+                : Effect.logError(
+                    'Attachment could not be presented:',
+                    diagnostic,
+                  ).pipe(
+                    Effect.andThen(
+                      rejectionCode(cause) === 'attachment-missing'
+                        ? stale()
+                        : Effect.void,
+                    ),
+                    Effect.as(undefined),
+                  ),
+            ),
+          )
+        : stale().pipe(Effect.as(undefined));
+    return attempt(opened, false);
   };
 
   // Saves a copy of a Downloaded Attachment, decoding the native reply; 'failed' when nothing was

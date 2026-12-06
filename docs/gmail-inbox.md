@@ -1811,7 +1811,9 @@ message again.
   the row offers **Download** again. Returning to the app renews the mailbox's
   generation, which leaves its Downloaded Attachments in place: **Open**, **Share**
   and **Save to Files…** still use them, so a second save after **Show** opened Files
-  saves as the first did ([#3187](https://github.com/unwired-dev/product/issues/3187)).
+  saves as the first did. One asked before the Inbox opens the renewed generation waits
+  for it, up to the 30 seconds opening a mailbox may take
+  ([#3187](https://github.com/unwired-dev/product/issues/3187)).
 - **Save to Files.** On iPhone and iPad the attachment's menu also offers **Save to
   Files…** ([#2469](https://github.com/unwired-dev/product/issues/2469), a slice of
   [#1681](https://github.com/unwired-dev/product/issues/1681)). It opens the system

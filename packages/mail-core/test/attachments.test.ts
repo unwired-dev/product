@@ -619,17 +619,12 @@ describe('received attachments', () => {
     await inbox.downloadAttachment(id, notes);
     await inbox.saveAttachmentCopy(id, notes);
     // Show opened Files; returning to the app renewed the mailbox's generation. A save asked
-    // before the Inbox opens the renewed generation fails and keeps the file.
+    // before the Inbox opens the renewed generation waits for it, then saves.
     gmail.restore();
-    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
-    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
-      kind: 'downloaded',
-    });
+    const again = inbox.saveAttachmentCopy(id, notes);
     await inbox.load();
 
-    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toMatchObject({
-      name: 'notes 2.txt',
-    });
+    await expect(again).resolves.toMatchObject({ name: 'notes 2.txt' });
     await inbox.presentAttachment(id, notes, 'open');
     await inbox.presentAttachment(id, notes, 'share');
     expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
