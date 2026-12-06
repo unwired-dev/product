@@ -126,7 +126,12 @@ describe('microsoft registration flow', () => {
     await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
       false,
     );
-    microsoft.scopes = scopes;
+    // A fully qualified mail scope reads mail, as native code accepts it.
+    microsoft.scopes = [
+      'https://graph.microsoft.com/Mail.Read',
+      'User.Read',
+      'offline_access',
+    ];
     microsoft.mailboxAvailable = false;
     await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
       false,
@@ -143,6 +148,7 @@ describe('microsoft registration flow', () => {
     await expect(store.authorizeMailboxSettings(casey, 'write')).resolves.toBe(
       true,
     );
+    microsoft.scopes = scopes;
     expect(microsoft.settings).toStrictEqual([
       'read',
       'read',

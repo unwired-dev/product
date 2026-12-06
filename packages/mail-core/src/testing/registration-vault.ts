@@ -678,8 +678,9 @@ export function createSyntheticVault(
         }
         microsoft.hints.push(connection.address);
         microsoft.settings.push(access);
+        // As native code: a fully qualified Graph scope counts too.
         const readsMail = microsoft.scopes.some((scope) =>
-          ['Mail.Read', 'Mail.ReadWrite'].includes(scope),
+          /mail\.read(?:write)?$/iu.test(scope),
         );
         let code = microsoft.outcome;
         if (code === undefined && (!microsoft.grantsSettings || !readsMail)) {
