@@ -70,6 +70,8 @@ mail downloads separately through the
 The Inbox listing and its delta reads also select `internetMessageHeaders`,
 keeping only each message's Mailing List Identity for the
 [Unsubscribe banner's count](unsubscribe.md#counting-the-lists-messages).
+An Inbox cached before then, whose checkpoint lacks `lists`, is listed again
+once.
 
 Listing, delta and search reads ask Graph for `hasAttachments`. A row shows the
 [attachment indicator](gmail-inbox.md#received-attachments) when it is true, without

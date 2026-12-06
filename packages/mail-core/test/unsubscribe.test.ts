@@ -788,6 +788,53 @@ describe("a list's messages in the Inbox", () => {
     expect(refilling.listCount('a.example', now)).toBeUndefined();
   });
 
+  it('lists a Microsoft Inbox cached before listings kept lists again before counting', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    graph.deliver({ at: now - 2 * day, headers: graphListId('a.example') });
+    const earlier = microsoft(graph);
+    await earlier.load();
+    const saved = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.StructWithRest(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+            checkpoint: Schema.Record(Schema.String, Schema.Unknown),
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)],
+        ),
+      ),
+    )(String(graph.commits.at(-1)));
+    // An older refill rule could keep mail moved in from before the period and skip a recent row.
+    const [missing, kept] = saved.messages;
+    const { lists: _lists, ...checkpoint } = saved.checkpoint;
+    await graph.native.commitMailbox(
+      { address: 'casey@example.invalid', generation: '0' },
+      graph.commits.length,
+      JSON.stringify({
+        ...saved,
+        messages: [
+          kept,
+          {
+            ...kept,
+            id: 'older',
+            receivedAt: new Date(now - 60 * day).toISOString(),
+          },
+        ],
+        checkpoint,
+      }),
+    );
+    const upgraded = microsoft(graph);
+    await upgraded.load();
+    expect(
+      ready(upgraded.getSnapshot()).messages.map(({ id }) => id),
+    ).toStrictEqual([missing?.id, kept?.id]);
+    expect(upgraded.listCount('a.example', now)).toBe(2);
+  });
+
   it('counts nothing after a failed Inbox synchronization', async () => {
     expect.hasAssertions();
     const failing = createSyntheticGmail();

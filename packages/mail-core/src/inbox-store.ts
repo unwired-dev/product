@@ -659,6 +659,7 @@ const listCount = (
   const covered =
     (checkpoint?.kind === 'current' ||
       (checkpoint?.kind === 'graph-current' &&
+        checkpoint.lists === true &&
         checkpoint.refillUntil === undefined)) &&
     (listed.length < cacheLimit ||
       listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
