@@ -73,8 +73,7 @@ Locally, add `--qualification`:
 sends no Hermes maps or dSYMs, so use the workflow for the #2820 checks.
 
 It goes through the same archive, signing, inspection, upload and
-[symbol upload](#release-symbols) as any other build. Only its error reporting
-configuration differs: it is generated with
+[symbol upload](#release-symbols) as any other build. It is generated with
 `UNWIRED_ERROR_REPORTING_QUALIFICATION=1`,
 `UNWIRED_ERROR_REPORTING_CHANNEL=qualification` and
 `UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1`, so native crash collection is
