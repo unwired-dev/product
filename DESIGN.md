@@ -268,7 +268,8 @@ styles) so the file stays editable.
   `"N earlier messages"` capsule at the end of the scroll, as the approved
   [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3601)
   frames show. A message's Show and Hide Quoted Text control under its body is
-  Footnote Emphasized in `accent/ink`, as those frames draw it.
+  Footnote Emphasized in `accent/ink`, its text 10pt below the body, as those
+  frames draw it.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; the subject
   sits on a fixed row beneath the bar.
