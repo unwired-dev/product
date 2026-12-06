@@ -7744,6 +7744,11 @@ final class InboxTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(control.minX, list.minX - 0.5)
       XCTAssertEqual((control.minX + field.maxX + 8) / 2, window.midX, accuracy: 2)
       XCTAssertEqual(popover.midX - 210, control.minX, accuracy: 1)
+      // #3132: the popover hugs its rows, whether it turned with the iPad or opened beside the
+      // sidebar.
+      let rows = app.descendants(matching: .any).matching(identifier: "filters").firstMatch
+      XCTAssertEqual(
+        app.popovers.firstMatch.frame.height, settledFrame(of: rows).height, accuracy: 1)
       let rotated = XCTAttachment(screenshot: app.screenshot())
       rotated.name = "Filters popover after rotation"
       rotated.lifetime = .keepAlways
@@ -7754,6 +7759,12 @@ final class InboxTests: XCTestCase {
       filtered.lifetime = .keepAlways
       add(filtered)
       open()
+      // It stays where it opened, and Apply keeps its 44pt target.
+      let placed = settledFrame(of: rows)
+      XCTAssertEqual(app.popovers.firstMatch.frame.height, placed.height, accuracy: 1)
+      XCTAssertEqual(apply.frame.height, 44, accuracy: 1)
+      Thread.sleep(forTimeInterval: 1)
+      XCTAssertEqual(rows.frame, placed)
       XCUIDevice.shared.orientation = .portrait
       waitUntil { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width }
       XCTAssertTrue(apply.waitForExistence(timeout: 5))
