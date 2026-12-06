@@ -544,7 +544,8 @@ function OnlineResults({
 }
 
 // Below the results: No Results when neither saved mail nor a complete mail server answer matches,
-// which VoiceOver hears once as it appears, then the mail server search. iPhone draws No Results
+// which VoiceOver hears once as it appears and which says alone that the mail servers found
+// nothing, as the frames draw it; otherwise the mail server search. iPhone draws No Results
 // with the Profile Locked recipe's icon tile and the saved-search line; iPad, as the Mac, names the
 // scope and the query.
 export function SearchFooter({
@@ -636,7 +637,6 @@ export function SearchFooter({
             })
           : t('search.empty', { query })}
       </Text>
-      {online}
     </View>
   );
 }

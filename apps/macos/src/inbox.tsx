@@ -389,6 +389,18 @@ const searchIncomplete = (search: ReturnType<typeof useGmailSearch>) =>
     search.found.limited.length > 0 ||
     search.found.next.size > 0);
 
+// No Results claims nothing matches once neither saved mail nor a complete mail server answer does.
+const claimsNoResults = (
+  ready: boolean,
+  results: readonly unknown[] | undefined,
+  search: ReturnType<typeof useGmailSearch>,
+) =>
+  ready &&
+  results?.length === 0 &&
+  !search.searching &&
+  !search.found?.results.length &&
+  !searchIncomplete(search);
+
 function OnlineResults({
   search,
   query,
@@ -744,12 +756,7 @@ function NoResults({
   query: string;
 }>) {
   const { t } = useLocalization();
-  const shown =
-    ready &&
-    results?.length === 0 &&
-    !search.searching &&
-    !search.found?.results.length &&
-    !searchIncomplete(search);
+  const shown = claimsNoResults(ready, results, search);
   const title = t('search.noResults');
   useOutcomeAnnouncement(shown ? title : undefined, true);
   return shown ? (
@@ -843,10 +850,13 @@ function ListFooter({
         query={query}
       />
       {!searching && syncing ? <SkeletonRows /> : null}
-      <OnlineResults
-        query={query}
-        search={search}
-      />
+      {/* No Results alone says that the mail servers found nothing, as the frames draw it. */}
+      {claimsNoResults(ready && !unlisted, results, search) ? null : (
+        <OnlineResults
+          query={query}
+          search={search}
+        />
+      )}
       {searching ? null : <FolderFooter {...folder} />}
       <Text style={[styles.footer, { color: colors.textSecondary }]}>
         {gmail ? t('inbox.footerConnected') : t('inbox.footer')}

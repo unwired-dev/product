@@ -1604,11 +1604,10 @@ describe('connected Gmail Inbox', () => {
     expect(screen.queryByRole('header', { name: 'No Results' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     await expect(
-      screen.findByText(
-        'Mail servers found no mail matching “Lisbon ferries”.',
-      ),
+      screen.findByRole('header', { name: 'No Results' }),
     ).resolves.toBeVisible();
-    expect(screen.getByRole('header', { name: 'No Results' })).toBeVisible();
+    // No Results alone says that the mail servers found nothing, as the frames draw it.
+    expect(screen.queryByText(/^Mail servers found no mail/u)).toBeNull();
   });
 
   it('shows Searching and an empty mail server answer without the From mail servers heading', async () => {
