@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   accessibilityHint,
   buttonStyle,
   disabled as inactive,
@@ -253,6 +254,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.row * ipadListScale,
   },
   providerText: { flex: 1, gap: 1 },
+  // The frames' 60pt iPad row: their 18.4 and 16.1pt lines, rounded down, leave 3pt between.
+  ipadProviderText: { gap: 3 },
   providerName: { ...textStyles.body },
   providerDetail: { ...textStyles.footnote },
   ipadProviderName: { ...typography.ipadList.body, fontWeight: '600' },
@@ -761,6 +764,25 @@ export function ProviderList({ children }: { readonly children: ReactNode }) {
   );
 }
 
+// The chosen row's accent fill, on which the tile turns to the fill's ink with an accent symbol.
+function providerLook(colors: ReturnType<typeof usePalette>, chosen: boolean) {
+  return chosen
+    ? {
+        row: colors.accentFill,
+        tile: colors.accentOnFill,
+        symbol: colors.accentFill,
+        name: colors.accentOnFill,
+        detail: colors.accentOnFill,
+      }
+    : {
+        row: 'transparent',
+        tile: colors.fillQuiet,
+        symbol: colors.textPrimary,
+        name: colors.textPrimary,
+        detail: colors.textSecondary,
+      };
+}
+
 export function ProviderRow({
   symbol,
   name,
@@ -768,6 +790,7 @@ export function ProviderRow({
   onPress,
   disabled,
   last = false,
+  selected,
 }: {
   // The SF Symbol on the provider's tile.
   readonly symbol: string;
@@ -776,8 +799,12 @@ export function ProviderRow({
   readonly onPress: () => void;
   readonly disabled: boolean;
   readonly last?: boolean;
+  // Given where a row is a choice that Continue confirms: the chosen row takes the accent fill and
+  // no row draws a chevron.
+  readonly selected?: boolean;
 }) {
   const colors = usePalette();
+  const look = providerLook(colors, selected === true);
   // A text size changed while the list is open keeps the hosted row's old height; a fresh host
   // measures the row again.
   const { fontScale } = useWindowDimensions();
@@ -799,18 +826,25 @@ export function ProviderRow({
             inactive(disabled),
             spokenLabel(name),
             accessibilityHint(detail),
+            ...(selected === true
+              ? [accessibilityAddTraits(['isSelected'])]
+              : []),
           ]}>
           <RNHostView
             boundedByHost
             matchContents={{ vertical: true }}>
             <View
               accessibilityElementsHidden
-              style={[styles.provider, ipad && styles.ipadProvider]}>
+              style={[
+                styles.provider,
+                ipad && styles.ipadProvider,
+                { backgroundColor: look.row },
+              ]}>
               <View
                 style={[
                   styles.tile,
                   ipad
-                    ? [styles.ipadTile, { backgroundColor: colors.fillQuiet }]
+                    ? [styles.ipadTile, { backgroundColor: look.tile }]
                     : [
                         styles.outlinedTile,
                         {
@@ -820,18 +854,19 @@ export function ProviderRow({
                       ],
                 ]}>
                 <SFSymbol
-                  color={colors.textPrimary}
+                  color={look.symbol}
                   name={symbol}
                   semibold
                   size={ipad ? 13 * ipadListScale : 17}
                 />
               </View>
-              <View style={styles.providerText}>
+              <View
+                style={[styles.providerText, ipad && styles.ipadProviderText]}>
                 <Text
                   style={[
                     styles.providerName,
                     ipad && styles.ipadProviderName,
-                    { color: colors.textPrimary },
+                    { color: look.name },
                   ]}>
                   {name}
                 </Text>
@@ -839,16 +874,18 @@ export function ProviderRow({
                   style={[
                     styles.providerDetail,
                     ipad && styles.ipadProviderDetail,
-                    { color: colors.textSecondary },
+                    { color: look.detail },
                   ]}>
                   {detail}
                 </Text>
               </View>
-              <SFSymbol
-                name="chevron.right"
-                size={12}
-                color={colors.textSecondary}
-              />
+              {selected === undefined ? (
+                <SFSymbol
+                  name="chevron.right"
+                  size={12}
+                  color={colors.textSecondary}
+                />
+              ) : null}
             </View>
           </RNHostView>
         </SwiftUIButton>

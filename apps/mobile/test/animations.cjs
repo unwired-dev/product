@@ -401,6 +401,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
     $type: 'presentationDragIndicator',
     visibility,
   }),
+  presentationSizing: (sizing) => ({ $type: 'presentationSizing', sizing }),
 }));
 
 // Component journeys substitute the native animation driver with its completed frame.

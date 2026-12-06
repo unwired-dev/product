@@ -1,5 +1,6 @@
 import type { Translate } from '@private-email/localization';
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
+import type { ImapProvider } from '@private-email/mail-core/imap-setup';
 import type {
   AccountRemoval,
   EnrollmentFailure,
@@ -61,18 +62,19 @@ import {
   View,
 } from 'react-native';
 
+import type { AddMailboxDetail } from './add-mailbox.tsx';
 import type { SettingsButton, SettingsDestination } from './settings.tsx';
 import type { DeviceDetailState } from './trusted-devices.tsx';
 
+import { AddMailboxSheet } from './add-mailbox.tsx';
 import {
   AnnouncedAlert,
   Button,
-  MenuButton,
   Notice,
   SFSymbol,
   useOutcomeAnnouncement,
 } from './design.tsx';
-import { ImapSetup } from './imap-setup.tsx';
+import { ImapForm } from './imap-setup.tsx';
 import { useLocalization } from './localization.ts';
 import { MailAssistanceSettings } from './mail-assistance.tsx';
 import { updatedOf, useAllMailboxes, useNow } from './mailbox-state.ts';
@@ -340,6 +342,7 @@ function Mailboxes({
   microsoft,
   request,
   store,
+  addMailbox,
 }: {
   readonly mailboxes: readonly MailboxConnection[];
   // The Mail Profiles besides the Default Profile, which name each connection's owner.
@@ -348,6 +351,8 @@ function Mailboxes({
   readonly microsoft: boolean;
   readonly request: MailboxRequest | undefined;
   readonly store: Registration;
+  // iPhone's Add a Mailbox page.
+  readonly addMailbox: AddMailboxDetail;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -366,9 +371,11 @@ function Mailboxes({
   // request naming a mailbox opens its entry.
   const [imap, setImap] = useState<
     | { kind: 'repair'; id: MailboxConnection['id'] }
-    | { kind: 'new' }
+    | { kind: 'new'; provider: ImapProvider }
     | undefined
   >(() => repairOf(request));
+  // iPad's Add a Mailbox sheet.
+  const [adding, setAdding] = useState(false);
   const [followed, setFollowed] = useState(request);
   if (followed !== request) {
     setFollowed(request);
@@ -394,6 +401,9 @@ function Mailboxes({
   if (mailboxes.length === 0) {
     return null;
   }
+  const closeImap = () => {
+    setImap(undefined);
+  };
   return (
     <SettingsGroup
       title={t('settings.mailboxConnections')}
@@ -476,16 +486,20 @@ function Mailboxes({
                 ) : null}
                 {repairing ? (
                   <View ref={repairForm}>
-                    <ImapSetup
+                    <ImapForm
                       button={button}
-                      onClose={() => {
-                        setImap(undefined);
-                      }}
+                      onCancel={closeImap}
+                      onConnected={closeImap}
+                      provider="other"
                       repair={mailbox}
+                      settings
                       store={store}
                     />
                   </View>
                 ) : null}
+                {
+                  // fallow-ignore-start code-duplication -- The Mac's Email Accounts confirms a removal the same way: the apps share no UI package.
+                }
                 {confirming === mailbox.id ? (
                   <RemoveConfirmation
                     address={mailbox.address}
@@ -505,82 +519,60 @@ function Mailboxes({
                     }}
                   />
                 ) : null}
+                {
+                  // fallow-ignore-end code-duplication
+                }
               </SettingsBlock>
             ) : null}
           </View>
         );
       })}
-      {settingsColumns ? (
-        // iPad adds every provider from one row's native menu, as the frames group it.
-        <MenuButton
-          accessibilityLabel={t('mailboxes.addConnection')}
-          disabled={busy}
-          sections={[
-            {
-              items: [
-                {
-                  key: 'gmail',
-                  title: t('mailboxes.add'),
-                  symbol: '',
-                  run: () => store.addMailbox('gmail', true),
-                },
-                ...(microsoft
-                  ? [
-                      {
-                        key: 'microsoft-graph',
-                        title: t('mailboxes.addMicrosoft'),
-                        symbol: '',
-                        run: () => store.addMailbox('microsoft-graph'),
-                      },
-                    ]
-                  : []),
-                {
-                  key: 'imap',
-                  title: t('mailboxes.addImap'),
-                  symbol: '',
-                  run: () => {
-                    setImap({ kind: 'new' });
-                  },
-                },
-              ],
-            },
-          ]}>
-          <SettingsRow
-            icon="plus"
-            title={t('mailboxes.addConnection')}
-            titleTone="accent"
-          />
-        </MenuButton>
-      ) : null}
-      {settingsColumns && imap?.kind !== 'new' ? null : (
+      <SettingsActionRow
+        label={t('mailboxes.addConnection')}
+        disabled={busy}
+        onPress={() => {
+          if (settingsColumns) {
+            setAdding(true);
+          } else {
+            addMailbox.open();
+          }
+        }}>
+        {/* iPad's row draws the frames' accent plus; iPhone's is the title alone. */}
+        <SettingsRow
+          icon={settingsColumns ? 'plus' : undefined}
+          title={t('mailboxes.addConnection')}
+          titleTone={settingsColumns ? 'accent' : undefined}
+        />
+      </SettingsActionRow>
+      {imap?.kind === 'new' ? (
         <SettingsBlock>
-          {settingsColumns ? null : (
-            <>
-              {button(t('mailboxes.add'), () =>
-                store.addMailbox('gmail', true),
-              )}
-              {microsoft
-                ? button(t('mailboxes.addMicrosoft'), () =>
-                    store.addMailbox('microsoft-graph'),
-                  )
-                : null}
-            </>
-          )}
-          {imap?.kind === 'new' ? (
-            <ImapSetup
-              button={button}
-              onClose={() => {
-                setImap(undefined);
-              }}
-              store={store}
-            />
-          ) : (
-            button(t('mailboxes.addImap'), async () => {
-              setImap({ kind: 'new' });
-            })
-          )}
+          <ImapForm
+            // Another provider starts a new form, keeping nothing entered for the last one.
+            key={imap.provider}
+            button={button}
+            onCancel={closeImap}
+            onConnected={closeImap}
+            provider={imap.provider}
+            repair={undefined}
+            settings
+            store={store}
+          />
         </SettingsBlock>
-      )}
+      ) : null}
+      {settingsColumns ? (
+        <AddMailboxSheet
+          button={button}
+          microsoft={microsoft}
+          onClose={() => {
+            setAdding(false);
+          }}
+          onImap={(provider) => {
+            setImap({ kind: 'new', provider });
+          }}
+          open={adding}
+          store={store}
+        />
+      ) : null}
     </SettingsGroup>
   );
 }
@@ -1372,6 +1364,7 @@ export function AccountSettings({
   screen,
   store,
   trustedDevice,
+  addMailbox,
 }: {
   readonly assistance: NativeAssistance;
   readonly button: SettingsButton;
@@ -1383,6 +1376,7 @@ export function AccountSettings({
   readonly screen: RegistrationScreen;
   readonly store: Registration;
   readonly trustedDevice: DeviceDetailState;
+  readonly addMailbox: AddMailboxDetail;
 }) {
   const {
     snapshot,
@@ -1435,6 +1429,7 @@ export function AccountSettings({
           microsoft={microsoft}
           request={request}
           store={store}
+          addMailbox={addMailbox}
         />
       ) : null}
       {shows('mailboxes') ? (

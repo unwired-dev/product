@@ -32,16 +32,10 @@ import {
   SFSymbol,
 } from './design.tsx';
 import { useLocalization } from './localization.ts';
-import { ProviderList, ProviderRow } from './onboarding.tsx';
 import { registrationStyles as styles } from './registration-styles.ts';
 import { PushButtonRow } from './settings.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
-const providers = [
-  { provider: 'icloud', symbol: 'icloud' },
-  { provider: 'fastmail', symbol: 'envelope' },
-  { provider: 'other', symbol: 'at' },
-] as const;
 const securities = ['tls', 'starttls'] as const;
 
 const formStyles = StyleSheet.create({
@@ -103,72 +97,6 @@ type FieldRow = Readonly<{
 }>;
 type Field = (row: FieldRow) => ReactNode;
 
-// A Standards-Based Mailbox Connection's setup: the provider, the reviewed IMAP and SMTP endpoints
-// and the password, which goes no further than this device. `repair` enters the password of an
-// existing connection again, at its reviewed endpoint, which also sets up sending for a connection
-// saved before SMTP.
-export function ImapSetup({
-  store,
-  button,
-  repair,
-  onClose,
-}: {
-  readonly store: Registration;
-  readonly button: Button;
-  readonly repair?: MailboxConnection | undefined;
-  // Present where the form can be dismissed without choosing a provider.
-  readonly onClose?: (() => void) | undefined;
-}) {
-  const { t } = useLocalization();
-  const { busy } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const [provider, setProvider] = useState<ImapProvider | undefined>(
-    repair === undefined ? undefined : 'other',
-  );
-  if (provider !== undefined) {
-    return (
-      <ImapForm
-        button={button}
-        onCancel={() => {
-          if (repair === undefined) {
-            setProvider(undefined);
-          } else {
-            onClose?.();
-          }
-        }}
-        onConnected={onClose}
-        provider={provider}
-        repair={repair}
-        settings
-        store={store}
-      />
-    );
-  }
-  return (
-    <>
-      <ProviderList>
-        {providers.map((choice, index) => (
-          <ProviderRow
-            key={choice.provider}
-            detail={t(`onboarding.providers.${choice.provider}.detail`)}
-            disabled={busy}
-            last={index === providers.length - 1}
-            name={t(`onboarding.providers.${choice.provider}.name`)}
-            onPress={() => {
-              setProvider(choice.provider);
-            }}
-            symbol={choice.symbol}
-          />
-        ))}
-      </ProviderList>
-      {onClose === undefined
-        ? null
-        : button(t('imap.cancel'), async () => {
-            onClose();
-          })}
-    </>
-  );
-}
-
 // An inset group of form rows under an optional title.
 function FormGroup({
   title,
@@ -194,7 +122,8 @@ function FormGroup({
   );
 }
 
-// The chosen provider's fields, its reviewed endpoint and the outcome of the latest attempt.
+// A Standards-Based Mailbox Connection's setup: the chosen provider's fields, its reviewed
+// endpoint and the outcome of the latest attempt. The password goes no further than this device.
 export function ImapForm({
   store,
   button,
@@ -210,6 +139,8 @@ export function ImapForm({
   // Connect, where the form is the step's primary action.
   readonly primaryButton?: Button;
   readonly provider: ImapProvider;
+  // An existing connection whose password to enter again, at its reviewed endpoint, which also
+  // sets up sending for one saved before SMTP.
   readonly repair: MailboxConnection | undefined;
   readonly onCancel: () => void;
   readonly onConnected: (() => void) | undefined;

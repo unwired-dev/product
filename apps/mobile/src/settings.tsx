@@ -175,6 +175,8 @@ export type SettingsButton = (
     // A destructive label keeps the quiet fill.
     filled?: boolean;
     disabled?: boolean;
+    // The view's main action, in the accent fill.
+    prominent?: boolean;
   }>,
 ) => ReactNode;
 
@@ -186,7 +188,13 @@ export type SettingsDetail = Readonly<{
   onBack: () => void;
   // Its frames give iPhone's bar Back alone, without the way to the Inbox.
   backOnly?: boolean;
+  // The content draws the title as its heading, so iPhone's bar leaves it out.
+  heading?: boolean;
 }>;
+
+// The detail's title in iPhone's bar, unless its content draws it as a heading.
+export const barTitle = (detail: SettingsDetail) =>
+  detail.heading === true ? '' : detail.title;
 
 const groupRadius = settingsColumns ? radius.card : radius.settingsDetail;
 
@@ -1048,7 +1056,7 @@ export function SettingsWorkspace({
           testID={`${detail.id}-detail`}
           activityState={2}
           headerConfig={{
-            ...bar(detail.title),
+            ...bar(barTitle(detail)),
             ...(detail.backOnly === true && {
               headerRightBarButtonItems: undefined,
             }),
@@ -1068,14 +1076,18 @@ export function SettingsWorkspace({
   );
 }
 
-// A detail's groups, whose buttons act on the first tap while its field is edited.
+// A detail's groups, whose buttons act on the first tap while its field is edited. As in a
+// destination, the focused field and an IMAP form's Connect stay above the keyboard (#3090).
 export function DetailContent({ detail }: { readonly detail: SettingsDetail }) {
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null);
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      ref={scroll}
       contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled">
-      {detail.content}
-    </ScrollView>
+      keyboardShouldPersistTaps="handled"
+      bottomOffset={spacing.l}>
+      <SettingsScroll value={scroll}>{detail.content}</SettingsScroll>
+    </KeyboardAwareScrollView>
   );
 }
 
@@ -1518,6 +1530,7 @@ export function settingsButton(busy: boolean): SettingsButton {
         title={options?.title ?? label}
         tone={options?.tone}
         filled={options?.tone === undefined || options.filled === true}
+        prominent={options?.prominent === true}
         onPress={() => {
           void action();
         }}
@@ -1577,12 +1590,34 @@ export function PushButtonRow({
 // A system button drawn as the frames' push button: a primary label on the quiet fill with the
 // control corners, or a destructive label without a fill, aligned with the row's text. The
 // bordered style would draw a darker capsule.
+// The view's main action in semibold on the accent fill; any other on the quiet fill, a destructive
+// one in its own ink.
+function pushButtonLook(
+  colors: ReturnType<typeof usePalette>,
+  tone: 'destructive' | undefined,
+  prominent: boolean,
+) {
+  if (prominent) {
+    return {
+      ink: colors.accentOnFill,
+      fill: colors.accentFill,
+      weight: 'semibold',
+    } as const;
+  }
+  return {
+    ink: tone === 'destructive' ? colors.statusDestructive : colors.textPrimary,
+    fill: colors.fillQuiet,
+    weight: 'regular',
+  } as const;
+}
+
 function PushButton({
   busy,
   label,
   title,
   tone,
   filled,
+  prominent,
   onPress,
 }: {
   readonly busy: boolean;
@@ -1590,6 +1625,7 @@ function PushButton({
   readonly title: string;
   readonly tone: 'destructive' | undefined;
   readonly filled: boolean;
+  readonly prominent: boolean;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
@@ -1600,6 +1636,7 @@ function PushButton({
       : radius.control,
   });
   const side = settingsColumns ? spacing.m * ipadListScale : 14;
+  const look = pushButtonLook(colors, tone, prominent);
   return (
     <View style={wrapping ? styles.pushButtonWrapping : styles.pushButton}>
       <Host
@@ -1619,18 +1656,17 @@ function PushButton({
           ]}>
           <SwiftUIText
             modifiers={[
-              font({ textStyle: settingsColumns ? 'subheadline' : 'body' }),
-              foregroundStyle(
-                tone === 'destructive'
-                  ? colors.statusDestructive
-                  : colors.textPrimary,
-              ),
+              font({
+                textStyle: settingsColumns ? 'subheadline' : 'body',
+                weight: look.weight,
+              }),
+              foregroundStyle(look.ink),
               padding({
                 horizontal: filled ? side : 0,
                 vertical: 6,
               }),
               frame({ minHeight: pushButtonHeight }),
-              ...(filled ? [background(colors.fillQuiet, shape)] : []),
+              ...(filled ? [background(look.fill, shape)] : []),
               padding({ vertical: pushButtonSlop }),
               contentShape(shapes.rectangle()),
             ]}>
