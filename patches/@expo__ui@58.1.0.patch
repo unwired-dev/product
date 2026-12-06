@@ -189,7 +189,7 @@ index dac02b2ea14de86cf43387b1bcefe995dfb07c4d..40438dc6edc33fbba41534916b5333fd
    @ViewBuilder
    private var popoverContent: some View {
      if let content = props.children?.slot("popover") {
-@@ -55,3 +73,101 @@ internal struct PopoverView: ExpoSwiftUI.View {
+@@ -55,3 +73,105 @@ internal struct PopoverView: ExpoSwiftUI.View {
      }
    }
  }
@@ -238,6 +238,10 @@ index dac02b2ea14de86cf43387b1bcefe995dfb07c4d..40438dc6edc33fbba41534916b5333fd
 +      presented = parent
 +    }
 +    self.presented = presented
++    // SwiftUI adds the safe area the popover overlaps, the keyboard's included, to its size, and each
++    // placement moves it over a different one, so a leading popover in landscape kept growing and
++    // moving (#3132). UIKit already keeps a popover clear of the bars and the keyboard.
++    (presented as? UIHostingController<AnyView>)?.safeAreaRegions = []
 +    place(presented)
 +    // A resized popover stays centred on its source rect, and SwiftUI moves the rect back onto the
 +    // control when the control moves, so either change places it again.

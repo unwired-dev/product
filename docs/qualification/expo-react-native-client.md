@@ -11,6 +11,26 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPad Filters popover in landscape, 2026-12-06
+
+[#3132](https://github.com/unwired-dev/product/issues/3132) ran `testPopoverDismissal` on
+`registration-declined` Release Simulator builds of `96e317286` with the journey's new
+landscape step, on iPad Pro 11-inch (M5), Xcode 27.2, the iOS 27.0 runtime and macOS 27.2,
+in Light and Dark. Host load was 4–130 from other work.
+
+- With the fix, Filters opened beside the sidebar measures 420 × 222.5pt, as tall as its
+  rows, ends 13.5pt above the Filter control, holds its frame and Apply's 44pt one for a
+  second, and turns the filter off when Unread is cleared and Apply tapped.
+- The same journey on a build with the previous `@expo/ui` patch fails: the popover is
+  481pt tall around 222.5pt of rows, and between reads it moves.
+- The `open-read-relaunch` preview Inbox does not show the defect on either build, so its
+  Inbox journey's Filters step, which passed, does not cover it.
+- The design judge (gpt-6.2-sol) passed the Light and Dark pairs against `208:48344` and
+  `208:48923` in its second round. The content insets
+  ([#3590](https://github.com/unwired-dev/product/issues/3590)) and the frames' differences
+  from the native controls ([#3591](https://github.com/unwired-dev/product/issues/3591))
+  were already on `main`.
+
 ## iPad docked reply at the largest text size, 2026-12-05
 
 [#2882](https://github.com/unwired-dev/product/issues/2882) gives a docked

@@ -277,7 +277,8 @@ Root `pnpm install` also applies the pinned `@expo/ui` patch. Changes to its Jav
 require rebundling without regenerating the native project. Verify by swiping
 the Filters sheet away and confirming the floating bar stays visible throughout
 dismissal; repeat after Apply. Its Swift change to `Popover` draws iPad popovers
-without an arrow, beside their control (#2255); like the screens patch, regenerate
+without an arrow, beside their control (#2255), sized to their content without the
+safe area SwiftUI would add to it (#3132); like the screens patch, regenerate
 before rebuilding after changing it, and open Filters on iPad to verify.
 Keep native changes in
 config plugins. The design plugin compiles `native/design`, the SF Symbol and
