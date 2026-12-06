@@ -2311,15 +2311,7 @@ final class InboxTests: XCTestCase {
       shot.lifetime = .keepAlways
       add(shot)
     }
-    for (list, outcome, name) in [
-      ("Trail Notes", "Unsubscribe request sent", "sent"),
-      ("Market Weekly", "Couldn’t send the request", "failed"),
-      ("City Bulletin", "No clear answer to the request", "uncertain"),
-    ] {
-      // After the first message, iPhone goes back from the reader to the Inbox.
-      if UIDevice.current.userInterfaceIdiom == .phone && name != "sent" {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back")).firstMatch.tap()
-      }
+    func open(_ list: String) -> XCUIElement {
       let row = app.buttons.matching(
         NSPredicate(format: "label CONTAINS %@", "\(list). This week in \(list)")
       ).firstMatch
@@ -2331,8 +2323,44 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(offer.waitForExistence(timeout: 20), list)
       // The button stays disabled until the saved-request lookup answers.
       waitUntil { offer.isEnabled && offer.isHittable }
-      // #3555: each list's one newsletter arrived a day before the session started.
+      // #3555, #3581: each list's one newsletter arrived a day before the session started.
       XCTAssertTrue(labelled(app, "1 message in this Inbox in the last 30 days.").exists, list)
+      return offer
+    }
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    // #3581: the synthetic Microsoft mailbox's Field Notes newsletter is counted too.
+    if !phone { showSidebar(app) }
+    let account = app.buttons["Account"]
+    if phone && (!account.waitForExistence(timeout: 5) || !account.isHittable) {
+      app.buttons["Back to Mailboxes"].tap()
+    }
+    app.buttons[phone ? "Account" : "Settings"].tap()
+    openSettings("Email Accounts", in: app)
+    if !phone {
+      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
+      app.buttons["Add Account…"].tap()
+    }
+    XCTAssertTrue(app.buttons["Add a Microsoft Mailbox"].waitForExistence(timeout: 15))
+    app.buttons["Add a Microsoft Mailbox"].tap()
+    XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
+    let back = app.navigationBars.buttons["BackButton"]
+    if phone && back.exists { back.tap() }
+    app.buttons[settingsExit].tap()
+    _ = open("Field Notes")
+    capture("Microsoft banner")
+    if phone {
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back")).firstMatch.tap()
+    }
+    for (list, outcome, name) in [
+      ("Trail Notes", "Unsubscribe request sent", "sent"),
+      ("Market Weekly", "Couldn’t send the request", "failed"),
+      ("City Bulletin", "No clear answer to the request", "uncertain"),
+    ] {
+      // After the first message, iPhone goes back from the reader to the Inbox.
+      if phone && name != "sent" {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Back")).firstMatch.tap()
+      }
+      let offer = open(list)
       if name == "sent" { capture("banner") }
       offer.tap()
       let alert = app.alerts["Unsubscribe from \(list)?"]
