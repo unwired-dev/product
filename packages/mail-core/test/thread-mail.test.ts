@@ -130,6 +130,31 @@ describe('the saved Gmail mail of some Threads', () => {
     ]);
   });
 
+  it('answers with the changes still waiting for Gmail', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({
+      at: day(1),
+      thread: 'pinned',
+      unread: true,
+    });
+    gmail.archive(archived);
+    gmail.deliver({ at: day(2), thread: 'pinned', unread: true });
+    const inbox = await synchronized(createInbox(gmail.native));
+    const before = await inbox.savedThreadMail(['pinned']);
+    assert.ok(before?.kind === 'read');
+    for (const message of before.messages) {
+      gmail.failModify({ code: 'unavailable' });
+      await inbox.organize(message, gmailAction.read);
+    }
+    const answer = await inbox.savedThreadMail(['pinned']);
+    assert.ok(answer?.kind === 'read');
+    expect(answer.messages.map(({ unread }) => unread)).toStrictEqual([
+      false,
+      false,
+    ]);
+  });
+
   it('leaves out a message Gmail removed, and reads what was saved offline', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

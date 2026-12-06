@@ -550,6 +550,22 @@ const withLabels = (
     : {}),
 });
 
+// A message with one requested change applied.
+const relabeled = (
+  current: Readonly<{ message: GmailMessage; labels: readonly string[] }>,
+  action: GmailAction,
+) => {
+  const labels = relabel(current.labels, action);
+  return {
+    labels,
+    // Legacy pending work may also lack labels. Project it without claiming a known baseline
+    // for new actions or Undo until Gmail supplies the memberships.
+    message: canOrganize(current.message)
+      ? withLabels(current.message, labels)
+      : { ...current.message, unread: labels.includes('UNREAD') },
+  };
+};
+
 // Provider-confirmed messages with the requested changes applied in order. A message that left
 // the cache returns only for a change that puts it back into the view, which is the Inbox, or
 // a label, All Mail, Spam or Trash.
@@ -573,15 +589,7 @@ const organized = (
         ? { message, labels: before }
         : undefined);
     if (current !== undefined) {
-      const labels = relabel(current.labels, action);
-      byId.set(message.id, {
-        labels,
-        // Legacy pending work may also lack labels. Project it without claiming a known baseline
-        // for new actions or Undo until Gmail supplies the memberships.
-        message: canOrganize(current.message)
-          ? withLabels(current.message, labels)
-          : { ...current.message, unread: labels.includes('UNREAD') },
-      });
+      byId.set(message.id, relabeled(current, action));
     }
   }
   return Arr.sort(
@@ -4130,21 +4138,31 @@ export function createInboxStore(
     return owner === reading ? answered : undefined;
   });
 
-  // The saved `messages` as this store owns them, so their actions apply: a message a view lists
-  // as saved is the listed one, and any other, such as one a stale view lists in another folder,
-  // is held for the reader, as search results are, and claimed. The windows hear only when that
-  // changes what is held.
+  // The saved `messages` as this store owns them, with the changes still waiting for the provider
+  // applied, so their actions apply: a message a view lists as saved is the listed one, and any
+  // other, such as one a stale view lists in another folder, is held for the reader, as search
+  // results are, and claimed. The windows hear only when that changes what is held.
   const ownSaved = (messages: readonly GmailMessage[]) => {
     if (state.kind !== 'ready') {
       return messages;
     }
     const shownState = state;
-    const owned = messages.map(
-      (message) =>
+    const changes = [
+      ...(shown?.document?.pending ?? []),
+      ...queued.map((item) => item.pending),
+    ];
+    const owned = messages.map((saved) => {
+      const { message } = changes.reduce(
+        (current, { action, message: changed }) =>
+          changed.id === saved.id ? relabeled(current, action) : current,
+        { message: saved, labels: labelsOf(saved) },
+      );
+      return (
         [listedMessage(shownState, message.id), found.get(message.id)].find(
           (copy) => JSON.stringify(copy) === JSON.stringify(message),
-        ) ?? message,
-    );
+        ) ?? message
+      );
+    });
     const unlisted = owned.filter(
       (message) => listedMessage(shownState, message.id) !== message,
     );
