@@ -49,7 +49,12 @@ describe('inbox rows on Mac', () => {
   );
 });
 
-describe('Outlook categories on Mac rows', () => {
+// The messages a loaded Inbox lists.
+const readyMessages = (
+  state: ReturnType<ReturnType<typeof createInboxStore>['getSnapshot']>,
+) => (state.kind === 'ready' ? state.messages : []);
+
+describe('outlook categories on Mac rows', () => {
   it('shows a Microsoft message’s categories before its preview, and only its preview without them', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: 0 });
@@ -64,8 +69,7 @@ describe('Outlook categories on Mac rows', () => {
       provider: 'microsoft-graph',
     });
     await inbox.load();
-    const state = inbox.getSnapshot();
-    const listed = state.kind === 'ready' ? state.messages : [];
+    const listed = readyMessages(inbox.getSnapshot());
     expect(listed).toHaveLength(3);
     await render(
       <>
