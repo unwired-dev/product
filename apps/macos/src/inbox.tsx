@@ -1411,7 +1411,7 @@ export function Inbox({
     );
   });
   // Once it renders, the row Extend Selection selected scrolls into view, and the reader closes as
-  // Select closes it.
+  // Select closes it. Ending or otherwise changing that selection stops a scroll still under way.
   const onExtended = useEffectEvent((up: boolean) => {
     const target = selectableRows[selection.last];
     if (target !== undefined) {
@@ -1420,7 +1420,9 @@ export function Inbox({
     }
   });
   useEffect(() => {
-    if (selection.extended !== undefined) {
+    if (selection.extended === undefined) {
+      revealing.current = undefined;
+    } else {
       onExtended(selection.extended.up);
     }
   }, [selection.extended]);
