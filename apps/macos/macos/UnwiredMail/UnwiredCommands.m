@@ -22,7 +22,7 @@ NSNotificationName const UnwiredMoveSelection = @"UnwiredMoveSelection";
 // Shift-Down and Shift-Up, View's hidden Extend Selection, tell an Inbox window's JavaScript to
 // select the message row below or above the last one it selected.
 NSNotificationName const UnwiredExtendSelection = @"UnwiredExtendSelection";
-// Escape, View's hidden Clear Selection, tells a selecting Inbox window's JavaScript to end selecting.
+// Escape, which the app takes from its key events, tells a selecting Inbox window's JavaScript to end selecting.
 NSNotificationName const UnwiredClearSelection = @"UnwiredClearSelection";
 // Edit's hidden Archive, Delete and Pin tell an Inbox window's JavaScript to organize its open
 // message.
