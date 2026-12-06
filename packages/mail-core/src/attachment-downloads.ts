@@ -127,10 +127,8 @@ export const sameAttachment = (left: Descriptor, right: Descriptor) =>
 const attachmentKey = (id: string, locator: string) =>
   `${id.length}:${id}${locator}`;
 
-// A presentation rejected for a renewed generation looks this often, for at most a mailbox open's
-// backend request timeout, for the Inbox to open the renewed generation.
+// How often a presentation rejected for a renewed generation looks for the Inbox to open it.
 const renewalPoll = 250;
-const renewalWait = 30_000;
 
 // Hears a download's bytes received so far of its listed size.
 export type DownloadProgress = (received: number, size: number) => void;
@@ -391,7 +389,8 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // is downloaded again. One saved before a foreground restore renewed the same mailbox's
   // generation is presented through the current generation, which native code checks. Native
   // code renews the generation before the Inbox opens it again, so a request rejected for that
-  // waits for the Inbox to open the renewed generation and is presented once more.
+  // waits for the Inbox to open the renewed generation and is presented once more, from the
+  // window it was asked in.
   const present = (id: string, locator: string, action: AttachmentAction) => {
     const saved = downloads.get(attachmentKey(id, locator));
     const opened = scope();
@@ -408,20 +407,24 @@ export function createAttachmentDownloads<S extends Scope, E>(
           discardSaved(file);
         }
       });
-    // The open mailbox once its generation is no longer `previous`, while this Inbox keeps the
-    // file; undefined if that does not happen as long as opening a mailbox may wait.
+    // The open mailbox once its generation is no longer `previous`, or undefined once this Inbox
+    // closes, or its message is no longer shown or keeps the file.
     const renewed = Effect.fnUntraced(function* (previous: S) {
-      for (let waited = 0; waited < renewalWait; waited += renewalPoll) {
+      for (;;) {
         yield* Effect.sleep(renewalPoll);
         const next = scope();
-        if (owner() !== reading || next === undefined || !kept()) {
+        if (
+          owner() !== reading ||
+          next === undefined ||
+          !kept() ||
+          !readable(id)
+        ) {
           return undefined;
         }
         if (next.generation !== previous.generation) {
           return next;
         }
       }
-      return undefined;
     });
     const attempt = (through: S, again: boolean): Effect.Effect<unknown> =>
       file.scope.address === through.address

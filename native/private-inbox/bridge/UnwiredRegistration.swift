@@ -2690,6 +2690,7 @@ extension UnwiredRegistration {
     reject: @escaping RCTPromiseRejectBlock
   ) {
     mailbox("discardAttachment", resolve, reject: reject) {
+      Self.renewalOrigins[file] = nil
       let (connection, _, _) = try Self.scope(scope)
       // A file the system is still previewing or sharing is deleted when that presentation ends.
       if Self.presentedAttachments[file] != nil {
@@ -2704,6 +2705,8 @@ extension UnwiredRegistration {
   // Presentation leases: active previews and shares by file, and discards waiting for them.
   @MainActor private static var presentedAttachments: [String: Int] = [:]
   @MainActor private static var deferredDiscards: [String: String] = [:]
+  // The window of a presentation refused for a renewed mailbox generation, by file.
+  @MainActor private static var renewalOrigins: [String: PresentationOrigin] = [:]
 
   @MainActor private static func endPresentation(_ file: String) {
     let remaining = (Self.presentedAttachments[file] ?? 1) - 1
@@ -2735,9 +2738,10 @@ extension UnwiredRegistration {
     _ scope: [String: Any], file: String, action: String,
     resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
-    // The initiating window is captured before waiting for the gate or storage.
+    // The initiating window is captured before waiting for the gate or storage. A request the
+    // reader repeats once a foreground restore renewed the generation keeps the first one's window.
     DispatchQueue.main.async {
-      let origin = AttachmentPresenter.origin()
+      let origin = Self.renewalOrigins.removeValue(forKey: file) ?? AttachmentPresenter.origin()
       self.presentAttachment(
         scope, file: file, action: action, from: origin, resolve: resolve, reject: reject)
     }
@@ -2753,8 +2757,14 @@ extension UnwiredRegistration {
       guard let action = AttachmentPresenter.Action(rawValue: action) else {
         throw RegistrationError.unavailable
       }
-      let url = try await $0.attachmentFile(
-        connection: connection, address: address, generation: generation, file: file)
+      let url: URL
+      do {
+        url = try await $0.attachmentFile(
+          connection: connection, address: address, generation: generation, file: file)
+      } catch PrivateInboxError.mailboxInvalidated {
+        Self.renewalOrigins[file] = origin
+        throw PrivateInboxError.mailboxInvalidated
+      }
       Self.presentedAttachments[file, default: 0] += 1
       #if os(macOS)
         // Saving to Downloads needs no window; the copy is written outside the storage gate.
