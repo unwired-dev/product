@@ -6764,6 +6764,42 @@ final class InboxTests: XCTestCase {
     keep.tap()
   }
 
+  // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
+  // folded format bar's file menu stays on the bar, in both composers.
+  func testDockedFormatBar() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone has no docked reply")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    let page = environment["UNWIRED_TEST_SCENARIO"] == "registration-draft-editor"
+    if !page { XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined") }
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    if page { signInToDraftEditor(app) } else { connectGmail(app) }
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rowan.tap()
+    let reply = app.buttons["Reply"].firstMatch
+    waitUntil { reply.isEnabled && reply.isHittable }
+    reply.tap()
+    let composer = app.otherElements["composer-overlay"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    XCTAssertEqual(composer.frame.width, 442, accuracy: 1)
+    attachScreen("Docked reply", of: app, to: self)
+    formatControl("Numbered List", in: app).tap()
+    waitUntil { self.formatSelected("Numbered List", in: app) }
+    // The bar's last control lies whole within the format rail and the docked reply, in reach.
+    let files = app.buttons["More Files and Templates"].firstMatch
+    let rails = app.scrollViews.containing(NSPredicate(format: "label == %@", "More Files and Templates"))
+    waitUntil {
+      files.isHittable && composer.frame.contains(files.frame)
+        && rails.allElementsBoundByIndex.allSatisfy { $0.frame.contains(files.frame) }
+    }
+    attachScreen("Docked reply with Numbered List", of: app, to: self)
+  }
+
   // #3261: in the Draft editor page, Outdent and Indent, iPhone's in the Format panel and iPad's on
   // the format bar, nest list items as the current composer does, one Undo step each.
   func testDraftEditorListIndent() throws {
