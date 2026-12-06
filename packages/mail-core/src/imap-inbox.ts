@@ -2290,11 +2290,15 @@ export function createImapInbox(
       }),
     );
 
-  // Sends one saved change; an unmapped move remains recorded if its result is uncertain.
+  // Sends one saved change; an unmapped move remains recorded if its result is uncertain. Resolves
+  // undefined, sending nothing, for a change an Undo withdrew after it was chosen.
   const send = Effect.fnUntraced(
     function* (scope: Scope, head: ImapPending, rest: readonly ImapPending[]) {
       const { action } = head;
       sending = head.id;
+      if (withdrawals.has(head.id)) {
+        return undefined;
+      }
       render();
       // Persist dispatch before the network call so a crash cannot replay an unmapped move.
       if (
@@ -2490,7 +2494,9 @@ export function createImapInbox(
           } as const)
         : yield* send(scope, head, rest);
       // The server moved the message even when the Inbox closed meanwhile or saving that fails.
-      reportMoved(head, answer);
+      if (answer !== undefined) {
+        reportMoved(head, answer);
+      }
       return answer;
     });
     // No Inbox of the connection hands a receipt until this move's answer says where it left its
@@ -2498,7 +2504,8 @@ export function createImapInbox(
     const answer = yield* moves(head.action)
       ? receipts.answer(answered)
       : answered;
-    return yield* acceptAnswer(head, rest, answer);
+    // The next save removes a withdrawn change.
+    return answer === undefined ? {} : yield* acceptAnswer(head, rest, answer);
   });
 
   // Sends saved changes in order until none remain or the server cannot be reached. Cached
