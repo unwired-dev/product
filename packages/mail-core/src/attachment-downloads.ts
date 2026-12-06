@@ -406,13 +406,12 @@ export function createAttachmentDownloads<S extends Scope, E>(
       try: () => native.presentAttachment(opened, file.file, action),
       catch: (cause) => rejected(cause, 'failed'),
     }).pipe(
-      // Only a file the device no longer has, or one from another mailbox generation, is
-      // downloaded again; a presenter that could not show the file keeps it.
-      Effect.catchTag('SyncFailure', ({ kind, cause, diagnostic }) =>
+      // Only a file the device no longer has is downloaded again; a presenter that could not show
+      // the file keeps it, as does one asked before a foreground restore renewed the generation.
+      Effect.catchTag('SyncFailure', ({ cause, diagnostic }) =>
         Effect.logError('Attachment could not be presented:', diagnostic).pipe(
           Effect.andThen(
-            kind === 'invalidated' ||
-              rejectionCode(cause) === 'attachment-missing'
+            rejectionCode(cause) === 'attachment-missing'
               ? stale()
               : Effect.void,
           ),

@@ -618,8 +618,13 @@ describe('received attachments', () => {
     const notes = locatorOf(inbox, id, 'notes.txt');
     await inbox.downloadAttachment(id, notes);
     await inbox.saveAttachmentCopy(id, notes);
-    // Show opened Files; returning to the app renewed the mailbox's generation.
+    // Show opened Files; returning to the app renewed the mailbox's generation. A save asked
+    // before the Inbox opens the renewed generation fails and keeps the file.
     gmail.restore();
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
+      kind: 'downloaded',
+    });
     await inbox.load();
 
     await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toMatchObject({
