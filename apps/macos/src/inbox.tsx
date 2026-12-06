@@ -1312,6 +1312,8 @@ export function Inbox({
     section: string,
   ) => {
     opened.current = `${section}\n${rowKey(item)}`;
+    // An earlier scroll still trying again no longer moves the list away from this row.
+    revealing.current = undefined;
     motion.interrupt();
     void select({
       mailbox: item.mailbox.id,
