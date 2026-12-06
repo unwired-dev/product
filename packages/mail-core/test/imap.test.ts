@@ -544,7 +544,9 @@ describe('connecting IMAP mailboxes', () => {
     const envelopes = vi.spyOn(imap.native, 'imapEnvelopes');
     await inbox.load();
     expect(envelopes).not.toHaveBeenCalled();
-  });
+    // 150,000 messages exceed the argument limit (about 125,000 on Node 24); reading and listing
+    // them takes 0.4 s here, 3.3 to 7.1 s on shared CI runners.
+  }, 30_000);
 
   it('reports only unread mail newly arriving in the Inbox, once each, after its commit', async () => {
     expect.hasAssertions();
