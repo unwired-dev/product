@@ -30,24 +30,16 @@ const cachedFields = (view: string) =>
     ? `${listed},internetMessageHeaders`
     : messageFields(view);
 
-const folderMessages = (
-  view: string,
-  fields: string,
-  limit: number,
-  until: string | undefined,
-) =>
-  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages?$select=${fields}&$orderby=receivedDateTime%20desc&$top=${limit}${until === undefined ? '' : `&$filter=receivedDateTime%20le%20${encodeURIComponent(until)}`}`;
+const folderMessages =
+  (fields: (view: string) => string) =>
+  (view: string, limit: number, until?: string) =>
+    `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages?$select=${fields(view)}&$orderby=receivedDateTime%20desc&$top=${limit}${until === undefined ? '' : `&$filter=receivedDateTime%20le%20${encodeURIComponent(until)}`}`;
 
 // A folder's newest messages, or older mail for a cache refill, newest first.
-export const graphMessages = (view: string, limit: number, until?: string) =>
-  folderMessages(view, cachedFields(view), limit, until);
+export const graphMessages = folderMessages(cachedFields);
 
 // A page of a folder's history, mail no newer than `until`, newest first.
-export const graphHistoryMessages = (
-  view: string,
-  limit: number,
-  until?: string,
-) => folderMessages(view, messageFields(view), limit, until);
+export const graphHistoryMessages = folderMessages(messageFields);
 
 // A full delta round over a folder; its last page links to the changes after it.
 export const graphDelta = (view: string) =>
@@ -537,6 +529,19 @@ export const decodeGraphSearch = json(
   }),
 );
 
+// A listed message's Mailing List Identity, '' for none; only a listing that named the headers
+// knows it, and the headers themselves aren't kept.
+const listOf = (headers: GraphListed['internetMessageHeaders']) =>
+  headers === undefined || headers === null
+    ? {}
+    : {
+        list:
+          mailingListOf(
+            headers.find((header) => header.name.toLowerCase() === 'list-id')
+              ?.value ?? '',
+          ) ?? '',
+      };
+
 // The Inbox's view of a listed Graph message; an Inbox listing names no folder, so its labels say
 // Inbox, and a search result's say where it is.
 export const listedMessage = (
@@ -566,18 +571,7 @@ export const listedMessage = (
     unread: message.isRead === false,
     labels,
     ...(message.hasAttachments === true ? { attachment: true as const } : {}),
-    // Only a listing that named the headers knows the list; the headers themselves aren't kept.
-    ...(message.internetMessageHeaders === undefined ||
-    message.internetMessageHeaders === null
-      ? {}
-      : {
-          list:
-            mailingListOf(
-              message.internetMessageHeaders.find(
-                ({ name }) => name.toLowerCase() === 'list-id',
-              )?.value ?? '',
-            ) ?? '',
-        }),
+    ...listOf(message.internetMessageHeaders),
   };
 };
 

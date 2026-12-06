@@ -428,7 +428,11 @@ export function createGraphReader(
     const current = { kind: 'graph-current', link } as const;
     let messages = merged.slice(0, cacheLimit);
     const edge = cacheEdge(document);
-    if (edge !== undefined && merged.length < cacheLimit) {
+    // Mail moved in from before the edge can fill the cache past rows Graph never named.
+    if (
+      edge !== undefined &&
+      merged.filter(({ receivedAt }) => receivedAt >= edge).length < cacheLimit
+    ) {
       const kept = new Set(merged.map(({ id }) => id));
       // Filter at the provider so pending newer arrivals cannot crowd older refill rows out.
       const listed = yield* listGraph(scope, document, {

@@ -646,9 +646,8 @@ const listCountPeriod = 30 * 24 * 60 * 60 * 1000;
 
 // How many of the Inbox's `messages` the list with Mailing List Identity `identity` sent in the
 // 30 days before `now`, in milliseconds since the epoch; undefined unless the Inbox listing covers
-// that whole period: a current Gmail or Microsoft listing that reaches back past it or holds the
-// whole Inbox, which a Microsoft cache awaiting its refill may not, and knows the list of every
-// message in it.
+// that whole period: a current Gmail or Microsoft listing, with no refill pending, that reaches
+// back past it or holds the whole Inbox, and knows the list of every message in it.
 const listCount = (
   document: MailboxDocument | undefined,
   messages: readonly GmailMessage[],
@@ -657,13 +656,12 @@ const listCount = (
   const since = now - listCountPeriod;
   const listed = document?.messages ?? [];
   const checkpoint = document?.checkpoint;
-  const whole =
-    listed.length < cacheLimit &&
-    (checkpoint?.kind !== 'graph-current' ||
-      checkpoint.refillUntil === undefined);
   const covered =
-    (checkpoint?.kind === 'current' || checkpoint?.kind === 'graph-current') &&
-    (whole || listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
+    (checkpoint?.kind === 'current' ||
+      (checkpoint?.kind === 'graph-current' &&
+        checkpoint.refillUntil === undefined)) &&
+    (listed.length < cacheLimit ||
+      listed.some(({ receivedAt }) => Date.parse(receivedAt) < since));
   const recent = messages.filter(({ receivedAt }) => {
     const at = Date.parse(receivedAt);
     return at >= since && at <= now;

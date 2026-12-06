@@ -61,7 +61,8 @@ the newest delta link Graph returns even when nothing changed. Graph reads a
 message a delta round names by its ID wherever it is now, so the folder it names
 decides whether it left the Inbox or the folder being read. An
 interrupted delta round resumes after relaunch. Losing a message from a full cache
-admits the next older one. Expired delta state restarts synchronization while
+admits the next older one, and mail moved in from before the cache's oldest
+message lists the Inbox again so no newer message is skipped. Expired delta state restarts synchronization while
 saved mail stays visible; repeated expiry offers retry. A long or repeated delta
 continuation pauses with its saved progress available for the next retry. Older
 mail downloads separately through the
