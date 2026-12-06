@@ -5715,6 +5715,46 @@ final class InboxTests: XCTestCase {
 
   // #3528: iPhone's Inbox More (…) offers Select Messages; Select All, the count and Done take the
   // bar, a tap selects a row, and Archive in the toolbar archives both with one toast and one Undo.
+  // #3620: a long press on an Inbox row opens its menu. Pin, Unpin and Archive close the menu while
+  // the list redraws the row, or removes it, and the app keeps running; Undo returns the row.
+  func testRowMenu() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let garden = NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
+    let row = app.buttons.matching(garden).firstMatch
+    let pinned = app.buttons.matching(NSCompoundPredicate(andPredicateWithSubpredicates: [
+      garden, NSPredicate(format: "label ENDSWITH %@", ". Pinned"),
+    ])).firstMatch
+    let choose = { (name: String) in
+      XCTAssertTrue(row.waitForExistence(timeout: 30))
+      row.press(forDuration: 1.2)
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10), "The row menu lacks \(name)")
+      item.tap()
+      XCTAssertTrue(item.waitForNonExistence(timeout: 10))
+      XCTAssertEqual(app.state, .runningForeground, "\(name) ended the app")
+    }
+    // The menu's dismissal races the list's redraw, so the journey pins and unpins three times.
+    for round in 0..<3 {
+      choose("Pin")
+      XCTAssertTrue(pinned.waitForExistence(timeout: 15))
+      if round == 0 { attachScreen("Row menu Pin", of: app, to: self) }
+      choose("Unpin")
+      XCTAssertTrue(pinned.waitForNonExistence(timeout: 15))
+    }
+    choose("Archive")
+    XCTAssertTrue(row.waitForNonExistence(timeout: 15))
+    XCTAssertEqual(app.state, .runningForeground)
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+  }
+
   func testSelectMessages() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "Selecting is iPhone's here")
     continueAfterFailure = false
