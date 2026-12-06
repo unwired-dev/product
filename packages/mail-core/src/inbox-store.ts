@@ -4130,6 +4130,25 @@ export function createInboxStore(
     return owner === reading ? answered : undefined;
   });
 
+  // Holds saved messages no view lists for the reader, as search results are, and tells the windows
+  // only when that changes what is held.
+  const holdSaved = (messages: readonly GmailMessage[]) => {
+    if (state.kind !== 'ready') {
+      return;
+    }
+    const newly = messages.filter(
+      (message) =>
+        !listed(message.id) &&
+        JSON.stringify(found.get(message.id)) !== JSON.stringify(message),
+    );
+    for (const message of newly) {
+      found.set(message.id, message);
+    }
+    if (newly.length > 0) {
+      publish(render());
+    }
+  };
+
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
   // is dropped.
@@ -4838,7 +4857,8 @@ export function createInboxStore(
         fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
       ),
     // Every saved message of these Threads, without asking the provider; undefined when the Inbox
-    // has no saved mail to read, or closed or changed meanwhile.
+    // has no saved mail to read, or closed or changed meanwhile. The messages no view lists are
+    // held for the reader, as search results are, so each one opens.
     savedThreadMail: (
       threads: readonly string[],
     ): Promise<ThreadMail<GmailMessage> | undefined> =>
@@ -4847,6 +4867,13 @@ export function createInboxStore(
           (document) => savedThreads(document, new Set(threads)),
           threadMail,
           'Thread mail',
+        ).pipe(
+          Effect.map((answer) => {
+            if (answer?.kind === 'read') {
+              holdSaved(answer.messages);
+            }
+            return answer;
+          }),
         ),
       ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.

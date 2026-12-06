@@ -31,7 +31,9 @@ import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   allInboxes,
   failedFolders,
+  favoriteRow,
   favoriteRows,
+  favoriteView,
   folderRows,
   gmailMailbox,
   gmailViewRow,
@@ -42,8 +44,8 @@ import {
   sectionFolders,
   sectionShown,
   showFavorite,
+  showsFavorite,
   showFolder,
-  unifiedRow,
 } from '@private-email/mail-core/mailboxes';
 import {
   profileMenu,
@@ -118,6 +120,7 @@ export type MailboxView = Readonly<{
   mailbox?: string | undefined;
   folder?: string | undefined;
   unified?: UnifiedRole | undefined;
+  pins?: boolean | undefined;
   outbox?: boolean | undefined;
 }>;
 
@@ -657,12 +660,6 @@ function FolderRows({
     </View>
   );
 }
-
-// A Favorites row's symbol and name.
-const favoriteRow = (t: Translate, row: Favorite) =>
-  row === allInboxes
-    ? { title: t('inbox.allInboxes'), icon: 'tray.2' }
-    : unifiedRow(t, row);
 
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
 // Devices share.
@@ -1383,15 +1380,15 @@ function Favorites({
   const { entries, change } = useFavorites(profile);
   const rows = favoriteRows(entries);
   const shownRows = rows.filter(({ shown }) => shown);
-  // Hiding the selected Unified Mailbox selects the first row still shown.
+  // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite, showing: boolean) => {
     const after = await change((stored) => showFavorite(stored, row, !showing));
     if (after?.some((entry) => entry.row === row && !entry.shown) === true) {
       const first = after.find(({ shown }) => shown)?.row;
       onHidden(
         profile,
-        (selected) => selected.unified === row,
-        first === undefined || first === allInboxes ? {} : { unified: first },
+        (selected) => showsFavorite(selected, row),
+        first === undefined ? {} : favoriteView(first),
       );
     }
   };
@@ -1483,9 +1480,9 @@ function Favorites({
                   row: title,
                   mailbox: t('mailboxes.allMailboxes'),
                 })}
-                selected={view.unified === row}
+                selected={showsFavorite(view, row)}
                 onPress={() => {
-                  onView({ unified: row });
+                  onView(favoriteView(row));
                 }}
               />
             )}

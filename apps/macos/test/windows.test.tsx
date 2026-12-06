@@ -2461,6 +2461,87 @@ describe('mac windows over a connected Gmail mailbox', () => {
     },
   );
 
+  it('lists the pinned Threads in Pins, which a Pin and an Unpin change at once', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins } = pinStorage(registration);
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      const first = within(app.getByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await first.findByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await fireEvent.press(await first.findByRole('button', { name: 'Pin' }));
+      await first.findByRole('button', { name: 'Unpin' });
+      await fireEvent.press(
+        first.getByRole('button', { name: 'Pins. In All Mailboxes' }),
+      );
+      expect(first.getByRole('header', { name: 'Pins' })).toBeVisible();
+      await expect(
+        first.findByRole('button', { name: /Lunch on Friday/u }),
+      ).resolves.toBeVisible();
+      expect(first.queryByRole('button', { name: /Trip plans/u })).toBeNull();
+      await fireEvent.press(first.getByRole('button', { name: 'Unpin' }));
+      await waitFor(() => {
+        expect(
+          first.queryByRole('button', { name: /Lunch on Friday/u }),
+        ).toBeNull();
+      });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('tells Pins that could not be read apart from no Pins', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    const { registration } = await connectedRegistration();
+    const pins = createPins(
+      {
+        openPins: () => Promise.reject(new Error('Storage is locked')),
+        commitPins: () => Promise.reject(new Error('Storage is locked')),
+      },
+      registration,
+    );
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      const first = within(app.getByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await first.findByRole('button', { name: 'Pins. In All Mailboxes' }),
+      );
+      await expect(
+        first.findByText(
+          'Pins couldn’t be read on this device. They’re read again when your mail next updates.',
+        ),
+      ).resolves.toBeVisible();
+      expect(
+        first.queryByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeNull();
+    } finally {
+      await app.unmount();
+    }
+  });
+
   // A Gmail mailbox with archived mail and Trash, listed in one window from the given Favorites row.
   const showUnified = async (favorite: string) => {
     const { registration } = await connectedRegistration();

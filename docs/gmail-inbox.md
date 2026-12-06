@@ -899,8 +899,19 @@ storage refuses changes nothing and says This Thread couldn't be pinned (or unpi
 Pin and Unpin then reaches the account's other Trusted Devices through
 [Private Sync](private-product-sync.md) as the connection's sealed record
 ([#3548](https://github.com/unwired-dev/product/issues/3548)); a change made offline waits on
-this device until Product Sync is back. The Pins mailbox follows in
-[#2084](https://github.com/unwired-dev/product/issues/2084).
+this device until Product Sync is back.
+
+**Pins** is a Favorites row with the `pin` symbol, after **All Inboxes** and before **Sent** on
+the Mac, iPad and iPhone ([#3611](https://github.com/unwired-dev/product/issues/3611), part of
+[#2084](https://github.com/unwired-dev/product/issues/2084)). Edit Favorites shows, hides and moves
+it like the other rows, and an order stored before it gains it after All Inboxes. Choosing it
+lists the [saved mail of the window's pinned Threads](#saved-mail-of-pinned-threads) from every
+mailbox of the Profile, newest first; each row names its mailbox and offers the actions of the
+folder or view it is in, and a Pin or Unpin changes the list at once. Until the Pins and every
+mailbox have answered the list is not yet listed, and when either could not be read it says
+Pins couldn't be read on this device, rather than showing an empty list. The saved messages it
+lists are held for the reader, as search results are, so each opens. A window or
+scene that showed Pins shows it again after a relaunch.
 
 ## Reading messages
 

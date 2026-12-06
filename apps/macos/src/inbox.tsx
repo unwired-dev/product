@@ -496,6 +496,10 @@ function OnlineHeading({
   );
 }
 
+// Whether `view` is a Unified Mailbox or Pins, which list mail of every mailbox of the Profile.
+const spansMailboxes = (view: MailboxView) =>
+  view.unified !== undefined || view.pins === true;
+
 // The shown mailbox's address, or what the list holds when it shows several or none.
 function scopeOf(
   t: Translate,
@@ -1099,6 +1103,7 @@ export function Inbox({
   // With more than one mailbox, every row and notice names its own.
   const several = (account === undefined ? mailboxes : connections).length > 1;
   const gmail = account !== undefined;
+  const spans = spansMailboxes(view);
   const [query, setQuery] = useState('');
   const [ended, setEnded] = useState(searchEnded);
   if (ended !== searchEnded) {
@@ -1248,6 +1253,7 @@ export function Inbox({
       scope,
       folder,
       view.unified,
+      view.pins,
       outboxView === undefined,
       searched,
       ...shown.map(({ inbox }) => inbox),
@@ -1477,7 +1483,7 @@ export function Inbox({
     void refresh();
   });
   const scopeName = scopeOf(t, shown, {
-    unified: view.unified !== undefined,
+    unified: spans,
     several,
     gmail,
     waiting: chosenWaiting,
@@ -1490,7 +1496,7 @@ export function Inbox({
     waiting: chosenWaiting,
     downloading,
     now,
-    inbox: view.unified === undefined && folder === inboxFolder,
+    inbox: !spans && folder === inboxFolder,
     signIn: signIn !== undefined,
   });
   const listHeading = headingOf(t, {
@@ -1503,7 +1509,7 @@ export function Inbox({
     search: online,
     unconnected: unconnected !== undefined,
     unlisted,
-    unified: view.unified !== undefined,
+    unified: spans,
     signIn,
   });
   const { emptyScope } = listHeading;
@@ -1859,11 +1865,7 @@ export function Inbox({
                   motion.settle(rowKey(item));
                 }}>
                 <MessageRow
-                  mailbox={
-                    several || view.unified !== undefined
-                      ? item.mailbox.address
-                      : undefined
-                  }
+                  mailbox={several || spans ? item.mailbox.address : undefined}
                   message={item.message}
                   pinned={pinned(item.mailbox.id, item.message)}
                   actions={

@@ -5072,6 +5072,33 @@ describe('pinning', () => {
     ).resolves.toBeVisible();
   });
 
+  it('lists a pinned Thread in Pins until it is unpinned', async () => {
+    expect.hasAssertions();
+    const { first, pins } = await openThread();
+    await chooseFromMenu(screen.getByLabelText('More'), 'Pin');
+    await screen.findByRole('button', { name: `${row}. Pinned` });
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
+    );
+    expect(
+      screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
+    ).toBeSelected();
+    // Each row names its mailbox, as in a Unified Mailbox.
+    await expect(
+      screen.findByRole('button', {
+        name: `${replyRow}. Pinned. In alex@example.invalid`,
+      }),
+    ).resolves.toBeVisible();
+    await act(async () => {
+      await pins.unpin(alex, first);
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: /Saturday, by the river\?/u }),
+      ).toBeNull();
+    });
+  });
+
   it('pins a Thread from the reader without changing the provider', async () => {
     expect.hasAssertions();
     const { gmail, first, reply, pins } = await openThread();
