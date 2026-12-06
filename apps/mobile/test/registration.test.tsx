@@ -371,8 +371,8 @@ describe('product registration', () => {
     try {
       await openAccount();
       await openSettings('Email Accounts');
-      await press('Add an IMAP Mailbox');
-      await press('Add Another Gmail Mailbox');
+      await press('Add Account…');
+      await press('Gmail');
       await press('iCloud Mail');
       expect(screen.queryByRole('header', { name: 'iCloud Mail' })).toBeNull();
       expect(
@@ -381,6 +381,8 @@ describe('product registration', () => {
       await act(async () => {
         finish();
       });
+      // The finished authorization returns to Email Accounts.
+      await press('Add Account…');
       await press('iCloud Mail');
       expect(screen.getByRole('header', { name: 'iCloud Mail' })).toBeVisible();
     } finally {
@@ -388,6 +390,87 @@ describe('product registration', () => {
         finish();
       });
       await view.unmount();
+    }
+  });
+
+  // iPad's Add a Mailbox sheet over Email Accounts (#3185).
+  const addMailboxTitle = 'Add a Mailbox to Primary Profile';
+  const openAddMailboxSheet = async () => {
+    const { synthetic } = await connectedAccount();
+    const store = createRegistration(synthetic.relaunch());
+    const view = await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    const press = async (name: string) => {
+      await act(async () => {
+        await fireEvent.press(await screen.findByRole('button', { name }));
+      });
+    };
+    await openAccount();
+    await openSettings('Email Accounts');
+    const columns = jest.replaceProperty(
+      jest.requireActual<{ settingsColumns: boolean }>('../src/settings.tsx'),
+      'settingsColumns',
+      true,
+    );
+    await press('Add Account…');
+    await screen.findByRole('header', { name: addMailboxTitle });
+    return {
+      synthetic,
+      press,
+      close: async () => {
+        columns.restore();
+        await view.unmount();
+      },
+    };
+  };
+
+  it("chooses a provider on iPad's Add a Mailbox sheet, where Continue opens an IMAP provider's form in Email Accounts (#3185)", async () => {
+    expect.hasAssertions();
+    const { press, close } = await openAddMailboxSheet();
+    try {
+      // Each opening starts at Gmail; a row only chooses, and Continue acts on it.
+      expect(screen.getByRole('button', { name: 'Gmail' })).toBeSelected();
+      await press('Other IMAP Account');
+      expect(
+        screen.getByRole('button', { name: 'Other IMAP Account' }),
+      ).toBeSelected();
+      expect(
+        screen.queryByRole('header', { name: 'Other IMAP Account' }),
+      ).toBeNull();
+      await press('Continue');
+      expect(
+        screen.getByRole('header', { name: 'Other IMAP Account' }),
+      ).toBeVisible();
+    } finally {
+      await close();
+    }
+  });
+
+  it("connects Gmail from iPad's Add a Mailbox sheet, which a Cancel resets to Gmail (#3185)", async () => {
+    expect.hasAssertions();
+    const { synthetic, press, close } = await openAddMailboxSheet();
+    try {
+      await press('Other IMAP Account');
+      await press('Cancel');
+      expect(
+        screen.queryByRole('header', { name: addMailboxTitle }),
+      ).toBeNull();
+      await press('Add Account…');
+      expect(screen.getByRole('button', { name: 'Gmail' })).toBeSelected();
+      synthetic.choose('other@example.invalid');
+      await press('Continue');
+      await expect(
+        screen.findByText(
+          'alex@example.invalid, other@example.invalid are connected on this device.',
+        ),
+      ).resolves.toBeVisible();
+    } finally {
+      await close();
     }
   });
 
@@ -468,7 +551,7 @@ describe('product registration', () => {
     });
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add an IMAP Mailbox');
+    await press('Add Account…');
     await press('Other IMAP Account');
     // Longer than the form waits before it looks an address up.
     const pause = () => act(() => sleep(600));
@@ -1630,11 +1713,14 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
     await backToSettings();
     await openSettings('Email Accounts');
+    await act(async () => {
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Add Account…' }),
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Gmail' })).toBeVisible();
     expect(
-      screen.getByRole('button', { name: 'Add Another Gmail Mailbox' }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole('button', { name: 'Add a Microsoft Mailbox' }),
+      screen.queryByRole('button', { name: 'Microsoft 365 and Outlook' }),
     ).toBeNull();
   });
 
@@ -1683,8 +1769,9 @@ describe('product registration', () => {
     ).toBeVisible();
     await backToSettings();
     await openSettings('Email Accounts');
+    await press('Add Account…');
     expect(
-      screen.getByRole('button', { name: 'Add a Microsoft Mailbox' }),
+      screen.getByRole('button', { name: 'Microsoft 365 and Outlook' }),
     ).toBeVisible();
     await backToSettings();
     await openSettings('Account & Devices');
@@ -1988,7 +2075,8 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     await backToSettings();
     await openSettings('Account & Devices');
     expect(
@@ -2000,7 +2088,8 @@ describe('product registration', () => {
     await openSettings('Email Accounts');
     // Adding a mailbox that is already connected authorizes it again; nothing is duplicated.
     synthetic.choose('alex@example.invalid');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     expect(screen.getAllByText('alex@example.invalid')).toHaveLength(1);
     await press('Open Inbox');
     // Both mailboxes together, newest first, each row naming its own mailbox.
@@ -2206,7 +2295,8 @@ describe('product registration', () => {
     await press('Confirm Recovery Key');
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     await press('Open Inbox');
     // A result searched while prefetch is still downloading its body becomes saved once the body
     // is, without a new query or selection.
@@ -2493,7 +2583,8 @@ describe('product registration', () => {
     await press('Confirm Recovery Key');
     await openAccount();
     await openSettings('Email Accounts');
-    await press('Add Another Gmail Mailbox');
+    await press('Add Account…');
+    await press('Gmail');
     await press('Open Inbox');
 
     // Provider-only matches still get Top Results and its spoken result count.

@@ -39,7 +39,7 @@ Outlook** when configured for this build ([Microsoft mail](microsoft-mail.md)), 
 saved mailboxes that all need authorization again are authorized again right after
 sign-in. Cancelled or declined Gmail consent and Google identities without
 Gmail retain the Product Account, and both Gmail actions retry. Once a mailbox is
-connected, the account page adds others with **Add Another Gmail Mailbox**; see
+connected, Settings' **Email Accounts** adds others with **Add Account…**; see
 [Gmail mailboxes](gmail-inbox.md#gmail-mailboxes). A failed or cancelled addition
 keeps every connected mailbox connected. Adding a mailbox does not link its Google
 identity as another Product Sign-In; only [explicit linking](linked-sign-in.md) does.

@@ -883,13 +883,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
     XCTAssertTrue(text("casey@example.invalid", in: app).exists)
     openSettings("Email Accounts", in: app)
-    // iPad groups the add actions in one row's menu; iPhone lists them as buttons.
-    if UIDevice.current.userInterfaceIdiom == .pad {
-      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
-      app.buttons["Add Account…"].tap()
-    }
-    XCTAssertTrue(app.buttons["Add Another Gmail Mailbox"].waitForExistence(timeout: 15))
-    app.buttons["Add Another Gmail Mailbox"].tap()
+    addMailbox("Gmail", in: app)
     XCTAssertTrue(text("other@example.invalid", in: app).waitForExistence(timeout: 15))
     if UIDevice.current.userInterfaceIdiom == .phone {
       openSettings("Privacy & Data", in: app)
@@ -2336,12 +2330,7 @@ final class InboxTests: XCTestCase {
     }
     app.buttons[phone ? "Account" : "Settings"].tap()
     openSettings("Email Accounts", in: app)
-    if !phone {
-      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
-      app.buttons["Add Account…"].tap()
-    }
-    XCTAssertTrue(app.buttons["Add a Microsoft Mailbox"].waitForExistence(timeout: 15))
-    app.buttons["Add a Microsoft Mailbox"].tap()
+    addMailbox("Microsoft 365 and Outlook", in: app)
     XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
     let back = app.navigationBars.buttons["BackButton"]
     if phone && back.exists { back.tap() }
@@ -2825,6 +2814,23 @@ final class InboxTests: XCTestCase {
 
   // Opens a Settings destination: iPad selects it in the sidebar; iPhone returns through the
   // pushed destination's system Back to the list of destinations, then pushes it.
+  // #3185: Email Accounts' Add Account… opens Add a Mailbox, pushed on iPhone, whose rows act at
+  // once, and on iPad a sheet whose row Continue connects. `shown` runs once its rows are listed.
+  private func addMailbox(
+    _ provider: String, in app: XCUIApplication, shown: () -> Void = {}
+  ) {
+    let add = app.buttons["Add Account…"]
+    XCTAssertTrue(add.waitForExistence(timeout: 15))
+    add.tap()
+    let row = app.buttons[provider]
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    shown()
+    row.tap()
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      app.buttons["Continue"].tap()
+    }
+  }
+
   private func openSettings(_ destination: String, in app: XCUIApplication) {
     let back = app.navigationBars.buttons["BackButton"]
     if UIDevice.current.userInterfaceIdiom == .phone && back.exists {
@@ -3791,15 +3797,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(row("Garden plans for spring").waitForExistence(timeout: 20))
 
     openEmailAccounts()
-    if !phone {
-      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
-      app.buttons["Add Account…"].tap()
-    }
-    XCTAssertTrue(app.buttons["Add an IMAP Mailbox"].waitForExistence(timeout: 15))
-    app.buttons["Add an IMAP Mailbox"].tap()
-    XCTAssertTrue(app.buttons["Other IMAP Account"].waitForExistence(timeout: 15))
-    capture("IMAP providers")
-    app.buttons["Other IMAP Account"].tap()
+    addMailbox("Other IMAP Account", in: app) { capture("Add a Mailbox") }
     // #2189: an address at a catalogued provider fills in its servers and says so; clearing it
     // empties them again for manual entry.
     let email = app.textFields["Email address"]
@@ -4087,14 +4085,7 @@ final class InboxTests: XCTestCase {
     // iPhone a banner above its folders offers Enter the Password….
     let expired = "lee@example.invalid"
     openSettings("Email Accounts", in: app)
-    if !phone {
-      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
-      app.buttons["Add Account…"].tap()
-    }
-    XCTAssertTrue(app.buttons["Add an IMAP Mailbox"].waitForExistence(timeout: 15))
-    app.buttons["Add an IMAP Mailbox"].tap()
-    XCTAssertTrue(app.buttons["Other IMAP Account"].waitForExistence(timeout: 15))
-    app.buttons["Other IMAP Account"].tap()
+    addMailbox("Other IMAP Account", in: app)
     for (field, value) in [
       ("Email address", expired), ("User name", "lee"), ("IMAP server", "imap.example.invalid"),
       ("SMTP server", "smtp.example.invalid"),
@@ -4127,7 +4118,7 @@ final class InboxTests: XCTestCase {
       capture("Mailboxes connection needs its password")
       // #3147: a short drag that starts on the banner's system button and comes to rest scrolls
       // Mailboxes and fires nothing; a tap opens Email Accounts, where the password is entered.
-      let emailAccounts = app.buttons["Add an IMAP Mailbox"]
+      let emailAccounts = app.buttons["Add Account…"]
       let start = repair.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
       start.press(
         forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 30)),
@@ -4841,13 +4832,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
     openSettings("Email Accounts", in: app)
     let pad = UIDevice.current.userInterfaceIdiom == .pad
-    // iPad groups the add actions in one row's menu; iPhone lists them as buttons.
-    if pad {
-      XCTAssertTrue(app.buttons["Add Account…"].waitForExistence(timeout: 15))
-      app.buttons["Add Account…"].tap()
-    }
-    XCTAssertTrue(app.buttons["Add Another Gmail Mailbox"].waitForExistence(timeout: 15))
-    app.buttons["Add Another Gmail Mailbox"].tap()
+    addMailbox("Gmail", in: app)
     XCTAssertTrue(text("other@example.invalid", in: app).waitForExistence(timeout: 15))
     // iPad draws the reader with its on-device summary, which needs Mail Assistance.
     if pad {

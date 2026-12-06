@@ -51,6 +51,7 @@ import {
   AccountSettings,
   RecoveryFailureRoom,
 } from './account-settings.tsx';
+import { useAddMailboxDetail } from './add-mailbox.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
@@ -81,6 +82,7 @@ import {
 import { RemoteContentContext } from './remote-content.tsx';
 import {
   AccountCard,
+  barTitle,
   DetailBack,
   DetailContent,
   PushButtonColumn,
@@ -449,11 +451,12 @@ function SettingsCover({
   );
 }
 
-// The page over the shown destination: on iPhone Error Reporting over Privacy, and a Trusted
-// Device over Account & Devices.
+// The page over the shown destination: on iPhone Error Reporting over Privacy and Add a Mailbox
+// over Email Accounts, and a Trusted Device over Account & Devices.
 function pageDetail(
   destination: SettingsDestination | undefined,
-  trustedDevice: SettingsDetail | undefined,
+  // Each destination's page: a Trusted Device, and iPhone's Add a Mailbox.
+  pages: Partial<Record<SettingsDestination, SettingsDetail | undefined>>,
   reporting: Pick<SettingsDetail, 'title' | 'onBack'>,
 ): {
   readonly destination: SettingsDestination | undefined;
@@ -471,7 +474,7 @@ function pageDetail(
   }
   return {
     destination,
-    detail: destination === 'account' ? trustedDevice : undefined,
+    detail: destination === undefined ? undefined : pages[destination],
   };
 }
 
@@ -519,6 +522,7 @@ function SettingsPage({
   const button = settingsButton(busy);
   const approves = screen.privateSync.approvesDevices;
   const trustedDevice = useTrustedDeviceDetail({ approves, button, store });
+  const addMailbox = useAddMailboxDetail({ store, button, microsoft });
   // An explicit Inbox request wins; otherwise pending setup opens Account & Devices,
   // then iPad's first destination or iPhone's list of them.
   const [destination, setDestination] = useState<
@@ -542,16 +546,18 @@ function SettingsPage({
     if (request?.destination !== undefined) {
       setDestination(request.destination);
       trustedDevice.forget();
+      addMailbox.close();
     }
   }
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
     trustedDevice.forget();
+    addMailbox.close();
     setDestination(next);
   };
   const { destination: selectedDestination, detail } = pageDetail(
     destination,
-    trustedDevice.shown,
+    { account: trustedDevice.shown, mailboxes: addMailbox.shown },
     {
       title: t('errorReporting.title'),
       onBack: () => {
@@ -657,6 +663,7 @@ function SettingsPage({
             screen={screen}
             store={store}
             trustedDevice={trustedDevice}
+            addMailbox={addMailbox}
           />
         ) : null}
         {destination === 'account' ? (
@@ -776,7 +783,7 @@ function SetupSurface({
           testID={`${detail.id}-detail`}
           activityState={2}
           headerConfig={{
-            title: detail.title,
+            title: barTitle(detail),
             backgroundColor: colors.surfaceContent,
             color: colors.textPrimary,
             titleColor: colors.textPrimary,
@@ -820,6 +827,11 @@ function RegistrationPage({
     approves,
     button: groupButton,
     store,
+  });
+  const addMailbox = useAddMailboxDetail({
+    store,
+    button: groupButton,
+    microsoft,
   });
   // A connected Inbox's account page is Settings.
   if (onInbox !== undefined && snapshot.kind !== 'signed-out') {
@@ -929,6 +941,7 @@ function RegistrationPage({
             screen={screen}
             store={store}
             trustedDevice={trustedDevice}
+            addMailbox={addMailbox}
           />
         </>
       ) : null}
@@ -941,7 +954,10 @@ function RegistrationPage({
     </>
   );
   return (
-    <SetupSurface detail={actions.settings ? trustedDevice.shown : undefined}>
+    <SetupSurface
+      detail={
+        actions.settings ? (trustedDevice.shown ?? addMailbox.shown) : undefined
+      }>
       {content}
     </SetupSurface>
   );

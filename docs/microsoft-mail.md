@@ -33,8 +33,9 @@ account and its Inbox:
 
 Each outcome keeps the Product Account and offers retry or another provider,
 including after relaunch. Once connected, Settings' **Email Accounts**
-lists Gmail and Microsoft connections together and offers **Add a Microsoft Mailbox**.
-That action also requires Microsoft mail to be configured for this build.
+lists Gmail and Microsoft connections together, and **Add Account…** offers
+**Microsoft 365 and Outlook**. That row also requires Microsoft mail to be configured for
+this build.
 A connection whose grant Microsoft refuses later shows **Microsoft needs your
 permission again** and **Allow Microsoft Access for** its address. Authorizing it
 again suggests that account and must name the same Microsoft account; another
@@ -403,8 +404,8 @@ UNWIRED_MICROSOFT_CLIENT_ID='<application (client) ID>' \
   mise exec -- pnpm native:generate
 ```
 
-The variable is optional: without it the hosts offer neither the **Microsoft 365
-and Outlook** row nor **Add a Microsoft Mailbox**. Mock builds always offer Microsoft mail. TestFlight uploads
+The variable is optional: without it the hosts offer no **Microsoft 365 and Outlook**
+row (the Mac host no **Add a Microsoft Mailbox**). Mock builds always offer Microsoft mail. TestFlight uploads
 read it from the root `.env.local` or the `MICROSOFT_GRAPH_CLIENT_ID` repository secret.
 
 ## Deterministic evidence
