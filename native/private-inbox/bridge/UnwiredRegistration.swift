@@ -2702,6 +2702,7 @@ extension UnwiredRegistration {
     reject: @escaping RCTPromiseRejectBlock
   ) {
     mailbox("discardAttachment", resolve, reject: reject) {
+      Self.renewalOrigins = Self.renewalOrigins.filter { $0.value.file != file }
       let (connection, _, _) = try Self.scope(scope)
       // A file the system is still previewing or sharing is deleted when that presentation ends.
       if Self.presentedAttachments[file] != nil {
@@ -2716,6 +2717,9 @@ extension UnwiredRegistration {
   // Presentation leases: active previews and shares by file, and discards waiting for them.
   @MainActor private static var presentedAttachments: [String: Int] = [:]
   @MainActor private static var deferredDiscards: [String: String] = [:]
+  // The file and window of a presentation refused for a renewed mailbox generation, by request.
+  @MainActor private static var renewalOrigins:
+    [String: (file: String, origin: PresentationOrigin)] = [:]
 
   @MainActor private static func endPresentation(_ file: String) {
     let remaining = (Self.presentedAttachments[file] ?? 1) - 1
@@ -2742,21 +2746,25 @@ extension UnwiredRegistration {
   // Resolves once the preview or share sheet is shown. Save to Files resolves once the person
   // saved, with the copy's file name, folder and a link that shows it in Files, or cancelled; the
   // picker waits outside the storage gate.
-  @objc(presentAttachment:file:action:resolver:rejecter:)
+  @objc(presentAttachment:file:action:request:resolver:rejecter:)
   func presentAttachment(
-    _ scope: [String: Any], file: String, action: String,
+    _ scope: [String: Any], file: String, action: String, request: String,
     resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
-    // The initiating window is captured before waiting for the gate or storage.
+    // The initiating window is captured before waiting for the gate or storage. A request the
+    // reader repeats once a foreground restore renewed the generation keeps its first window.
     DispatchQueue.main.async {
-      let origin = AttachmentPresenter.origin()
+      let origin =
+        Self.renewalOrigins.removeValue(forKey: request)?.origin ?? AttachmentPresenter.origin()
       self.presentAttachment(
-        scope, file: file, action: action, from: origin, resolve: resolve, reject: reject)
+        scope, file: file, action: action, request: request, from: origin, resolve: resolve,
+        reject: reject)
     }
   }
 
   @MainActor private func presentAttachment(
-    _ scope: [String: Any], file: String, action: String, from origin: PresentationOrigin,
+    _ scope: [String: Any], file: String, action: String, request: String,
+    from origin: PresentationOrigin,
     resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
   ) {
     let save = AttachmentPresenter.Action(rawValue: action)?.saves == true
@@ -2765,8 +2773,15 @@ extension UnwiredRegistration {
       guard let action = AttachmentPresenter.Action(rawValue: action) else {
         throw RegistrationError.unavailable
       }
-      let url = try await $0.attachmentFile(
-        connection: connection, address: address, generation: generation, file: file)
+      let url: URL
+      do {
+        url = try await $0.attachmentFile(
+          connection: connection, address: address, generation: generation, file: file)
+      } catch PrivateInboxError.mailboxInvalidated {
+        // The refused request keeps its window for the Inbox to repeat it.
+        Self.renewalOrigins[request] = (file, origin)
+        throw PrivateInboxError.mailboxInvalidated
+      }
       Self.presentedAttachments[file, default: 0] += 1
       #if os(macOS)
         // Saving to Downloads needs no window; the copy is written outside the storage gate.

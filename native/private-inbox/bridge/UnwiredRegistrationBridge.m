@@ -189,5 +189,5 @@ RCT_EXTERN_METHOD(downloadDraftAsset:(NSString *)owner asset:(NSDictionary *)ass
 RCT_EXTERN_METHOD(claimDraftDelivery:(NSString *)owner id:(NSString *)id resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(saveAttachment:(NSDictionary *)mailbox attachment:(NSDictionary *)attachment resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(discardAttachment:(NSDictionary *)mailbox file:(NSString *)file resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(presentAttachment:(NSDictionary *)mailbox file:(NSString *)file action:(NSString *)action resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(presentAttachment:(NSDictionary *)mailbox file:(NSString *)file action:(NSString *)action request:(NSString *)request resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 @end

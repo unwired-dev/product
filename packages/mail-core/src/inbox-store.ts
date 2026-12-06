@@ -3716,8 +3716,24 @@ export function createInboxStore(
       : yield* commitOver(cache, document, { ...document, views });
   });
 
+  // Opens the Inbox's cache, telling its attachment downloads whether that failed for a reason other
+  // than a restore still verifying the mailbox.
+  const openCache = (opening: () => Promise<unknown>) =>
+    storage(opening).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          attachments.cacheOpened(false);
+        }),
+      ),
+      Effect.tapError(({ kind }) =>
+        Effect.sync(() => {
+          attachments.cacheOpened(kind !== 'invalidated');
+        }),
+      ),
+    );
+
   const synchronize = Effect.gen(function* () {
-    let cache = yield* storage(native.openMailbox);
+    let cache = yield* openCache(native.openMailbox);
     const { address, generation } = cache;
     const started = yield* DateTime.now;
     selectionReference = started;
@@ -3799,7 +3815,7 @@ export function createInboxStore(
       forgotten || state.kind !== 'loading'
         ? Effect.void
         : Effect.gen(function* () {
-            const cache = yield* storage(opening);
+            const cache = yield* openCache(opening);
             if (!forgotten) {
               opened = {
                 address: cache.address,
@@ -3818,6 +3834,18 @@ export function createInboxStore(
             );
           }).pipe(Effect.catchTag('SyncFailure', recover)),
     );
+  // A shown Inbox opens its cache only to take the generation a foreground restore renewed, so its
+  // bodies and Downloaded Attachments stay readable while Gmail's pause holds.
+  const adopt = openCache(native.openMailbox).pipe(
+    Effect.tap((cache) =>
+      Effect.sync(() => {
+        if (!forgotten) {
+          opened = { address: cache.address, generation: cache.generation };
+        }
+      }),
+    ),
+    Effect.ignore,
+  );
   // Opens the cache and synchronizes it; requests during a synchronization share one more.
   // `admit`, when given, is asked again once the permit is held; such a load joins no other.
   const loadWhen = (admit?: () => boolean) => {
@@ -3839,9 +3867,12 @@ export function createInboxStore(
           // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
           // that shows nothing yet shows its saved mail.
           if (held()) {
-            return queued.length === 0
+            if (queued.length > 0) {
+              return persistence.withPermit(save);
+            }
+            return state.kind === 'loading'
               ? savedFrom(native.openMailbox)
-              : persistence.withPermit(save);
+              : adopt;
           }
           forgotten = false;
           authenticationRejected = false;

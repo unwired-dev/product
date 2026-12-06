@@ -214,10 +214,12 @@ export interface NativeGmailMailboxes {
     mailbox: Scope,
     file: string,
   ) => Promise<unknown>;
+  // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
   readonly presentAttachment: (
     mailbox: Scope,
     file: string,
     action: Parameters<NativeGmailMailbox['presentAttachment']>[2],
+    request: string,
   ) => Promise<unknown>;
   readonly openRemoteContent: (
     mailbox: Scope,
@@ -383,8 +385,9 @@ const bound = (
       native.saveAttachment(scope(mailbox), attachment),
     discardAttachment: (mailbox, file) =>
       native.discardAttachment(scope(mailbox), file),
-    presentAttachment: (mailbox, file, action) =>
-      native.presentAttachment(scope(mailbox), file, action),
+    // oxlint-disable-next-line eslint/max-params -- A repeated presentation's name rides on the native call.
+    presentAttachment: (mailbox, file, action, request) =>
+      native.presentAttachment(scope(mailbox), file, action, request),
     openRemoteContent: (mailbox, resource) =>
       native.openRemoteContent(scope(mailbox), resource),
     touchRemoteContent: (mailbox, resource) =>

@@ -1550,7 +1550,9 @@ export function createImapInbox(
   };
 
   // Opens the cache through `read`: the connection's own open, or one several connections share.
-  const openWith = Effect.fnUntraced(function* (read: () => Promise<unknown>) {
+  const openCacheWith = Effect.fnUntraced(function* (
+    read: () => Promise<unknown>,
+  ) {
     const cache = yield* decodeCache(yield* call(read)).pipe(
       Effect.mapError(malformed),
     );
@@ -1595,6 +1597,21 @@ export function createImapInbox(
     yield* restoreRelocations(stored);
     return cache.availability === undefined;
   });
+  // Tells the attachment downloads whether opening failed for a reason other than a restore still
+  // verifying the mailbox.
+  const openWith = (read: () => Promise<unknown>) =>
+    openCacheWith(read).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          cacheOpened(false);
+        }),
+      ),
+      Effect.tapError(({ kind }) =>
+        Effect.sync(() => {
+          cacheOpened(kind !== 'invalidated');
+        }),
+      ),
+    );
   const open = openWith(() => native.openMailbox());
 
   const commit = Effect.fnUntraced(function* (
@@ -2998,6 +3015,9 @@ export function createImapInbox(
   // Callers above drop downloads through this, declared once the downloads exist.
   function discardAttachments(id?: string, reason?: AttachmentFailure) {
     attachments.discard(id, reason);
+  }
+  function cacheOpened(failed: boolean) {
+    attachments.cacheOpened(failed);
   }
   // A message of a folder the cache now records at another UIDVALIDITY. Like saved bodies, its
   // attachments follow the committed folder identity, even while a reader still shows it.
