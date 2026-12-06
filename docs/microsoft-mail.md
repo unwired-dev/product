@@ -303,9 +303,10 @@ shows them yet.
   open Inbox's next category or automatic-replies request uses it. It neither renews
   the Product Sign-In nor runs Product Sync. A Gmail, IMAP or removed connection, or a
   removed device, asks nothing. A cancelled, declined or failed request, a grant
-  without that scope, or another account resolves false and changes nothing: the
-  connection keeps its grant, mail stays available and no failure shows. The first sign-in and authorizing a
-  connection again still ask for no settings scope. No screen calls it yet.
+  without that scope or without reading mail, or another account resolves false and
+  changes nothing: the connection keeps its grant and address, mail stays available
+  and no failure shows. The first sign-in and authorizing a connection again still ask
+  for no settings scope. No screen calls it yet.
 - **Read.** The open Inbox's `outOfOffice()` asks Graph for
   `/me/mailboxSettings/automaticRepliesSetting`, the only mailbox setting native code
   lets a Graph read reach. The answer is decoded as Graph stores it: the status

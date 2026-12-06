@@ -407,6 +407,13 @@ extension PrivateInboxTests {
       try await store.authorizeMailboxSettings(id, access: .read)
     }
     microsoft.grantsSettings = true
+    // A grant that no longer reads mail never replaces a working one.
+    let mailScopes = microsoft.scopes
+    microsoft.scopes = ["User.Read", "offline_access", "Mail.ReadBasic"]
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(id, access: .read)
+    }
+    microsoft.scopes = mailScopes
     let microsoftAccount = microsoft.subject
     microsoft.subject = "synthetic-microsoft-other"
     await #expect(throws: RegistrationError.unavailable) {
@@ -416,9 +423,12 @@ extension PrivateInboxTests {
     _ = try await store.graph(
       url: categories, connection: id, address: "casey@example.invalid", generation: generation)
     #expect(microsoft.refreshed.last != Data("microsoft-read".utf8))
+    // A changed primary address reaches the Inbox through its own verification, not this grant.
+    microsoft.address = "casey.renamed@example.invalid"
     try await store.authorizeMailboxSettings(id, access: .read)
+    microsoft.address = "casey@example.invalid"
     #expect(microsoft.hints.last == "casey@example.invalid")
-    #expect(microsoft.settings.suffix(3) == [.read, .read, .read])
+    #expect(microsoft.settings.suffix(4) == [.read, .read, .read, .read])
     // The open Inbox's next settings read renews the new grant, with no new generation.
     _ = try await store.graph(
       url: categories, connection: id, address: "casey@example.invalid", generation: generation)

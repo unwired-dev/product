@@ -716,15 +716,19 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   // Asks a saved Microsoft connection's own account for a mailbox settings grant and saves the
-  // grant to that connection in place, as a refresh does, only when it holds the asked access for
-  // the same account. One operation, so no other authorization comes between consent and save.
+  // grant to that connection in place, as a refresh does, only when it still reads mail and holds
+  // the asked access for the same account. Its receipt stays, so the open Inbox stays its own. One
+  // operation, so no other authorization comes between consent and save.
   func authorizeMailboxSettings(_ id: String, access: MailboxSettingsAccess) async throws {
     guard let connection = try saved().connection(id),
       connection.receipt.mailProvider == .microsoftGraph
     else { throw RegistrationError.unavailable }
     let microsoft = try microsoftProvider()
     let identity = try await microsoft.signIn(hint: connection.receipt.address, settings: access)
-    guard access.granted(by: identity.scopes) else { throw RegistrationError.declined }
+    let readsMail = identity.scopes.contains {
+      $0.lowercased().hasSuffix("mail.read") || $0.lowercased().hasSuffix("mail.readwrite")
+    }
+    guard readsMail, access.granted(by: identity.scopes) else { throw RegistrationError.declined }
     let receipt = try await microsoft.verify(identity)
     var saved = try saved()
     guard MailboxConnection.id(receipt) == id, saved.connection(id) != nil else {
@@ -732,7 +736,6 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     }
     saved.update(id) {
       $0.credential = identity.credential
-      $0.receipt = receipt
       $0.authorizationNeeded = nil
     }
     try save(saved)
