@@ -83,6 +83,9 @@ struct ImapEnvelope: Sendable, Equatable {
   var firstReference: String? = nil
   // Its top-level Content-Type fields, from which mail-core reads whether it has an attachment.
   var contentTypes: [String] = []
+  // Its List-Id fields, from which mail-core reads its mailing list; nil where the read left its
+  // fields out.
+  var listIds: [String]? = nil
 }
 
 // A message's Content-Type and Content-Disposition fields, unfolded, read without its body.
@@ -241,11 +244,11 @@ struct SwiftMailImap: ImapProvider {
     FetchReceiveLimits(maximumReplies: messages, maximumPayloadBytes: bytes)
   }
 
-  // Reads the envelopes `fetch` names with each message's References and Content-Type fields, whose
-  // literals the read may send within the MIME header budget for each message it names. Past it, or
-  // past the session's literal limit, SwiftMail drops the read and its connection and logs in again
-  // for the next command: the examined folder is examined again and its envelopes read without
-  // those fields, so one message's field cannot stall its folder.
+  // Reads the envelopes `fetch` names with each message's References, Content-Type and List-Id
+  // fields, whose literals the read may send within the MIME header budget for each message it
+  // names. Past it, or past the session's literal limit, SwiftMail drops the read and its connection
+  // and logs in again for the next command: the examined folder is examined again and its envelopes
+  // read without those fields, so one message's field cannot stall its folder.
   static func envelopes(
     _ server: IMAPServer, examined: (folder: String, uidValidity: UInt32)?,
     _ fetch: (_ headerFields: [String]?, _ limits: (Int) -> FetchReceiveLimits) async throws
@@ -253,7 +256,7 @@ struct SwiftMailImap: ImapProvider {
   ) async throws -> [ImapEnvelope] {
     let infos: [MessageInfo]
     do {
-      infos = try await fetch(["References", "Content-Type"]) {
+      infos = try await fetch(["References", "Content-Type", "List-Id"]) {
         limits($0, bytes: UInt64($0 * RegistrationStore.imapHeaderLimit))
       }
     } catch where failure(error) as? ImapFailure == .tooLarge
@@ -263,9 +266,9 @@ struct SwiftMailImap: ImapProvider {
       guard try await examine(server, folder: examined.folder).uidValidity.value
         == examined.uidValidity
       else { throw ImapFailure.changed }
-      infos = try await fetch(nil) { limits($0) }
+      return try await fetch(nil) { limits($0) }.compactMap { envelope($0, fields: false) }
     }
-    return infos.compactMap(envelope)
+    return infos.compactMap { envelope($0, fields: true) }
   }
 
   func verify(_ account: ImapAccount, password: String) async throws {
@@ -409,13 +412,19 @@ struct SwiftMailImap: ImapProvider {
     }
   }
 
-  static func envelope(_ info: MessageInfo) -> ImapEnvelope? {
+  // `fields`: the read asked for its References, Content-Type and List-Id fields.
+  static func envelope(_ info: MessageInfo, fields: Bool) -> ImapEnvelope? {
     guard let uid = info.uid?.value else { return nil }
     let from = info.fromAddresses.lazy.compactMap { entry -> EmailAddress? in
       if case .mailbox(let address) = entry { return address }
       return nil
     }.first
     let date = info.internalDate ?? info.date ?? Date(timeIntervalSince1970: 0)
+    let named = { (name: String) in
+      (info.additionalHeaderFields ?? []).filter {
+        $0.name.caseInsensitiveCompare(name) == .orderedSame
+      }.map(\.value)
+    }
     return ImapEnvelope(
       uid: uid, flags: info.flags.map(flag), received: (date.timeIntervalSince1970 * 1000).rounded(),
       sent: info.date.map { ($0.timeIntervalSince1970 * 1000).rounded() },
@@ -424,9 +433,7 @@ struct SwiftMailImap: ImapProvider {
       recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address),
       messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
       firstReference: info.references?.first?.description,
-      contentTypes: (info.additionalHeaderFields ?? []).filter {
-        $0.name.caseInsensitiveCompare("Content-Type") == .orderedSame
-      }.map(\.value))
+      contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil)
   }
 }
 
@@ -570,6 +577,7 @@ extension RegistrationStore {
     if let inReplyTo = envelope.inReplyTo { reply["inReplyTo"] = inReplyTo }
     if let firstReference = envelope.firstReference { reply["firstReference"] = firstReference }
     if !envelope.contentTypes.isEmpty { reply["contentTypes"] = envelope.contentTypes }
+    if let listIds = envelope.listIds { reply["listIds"] = listIds }
     return reply
   }
 

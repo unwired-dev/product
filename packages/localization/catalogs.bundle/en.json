@@ -1235,6 +1235,7 @@
     "createLabelDetail": "Created in Gmail, then applied",
     "matchingLabels": "Matching labels",
     "newLabelFooter": "A slash makes a nested label, as in Gmail. Labels already on this Thread stay as they are.",
+    "newLabelFooterPad": "A slash makes a nested label, as in Gmail. Labels already on this conversation stay as they are.",
     "applyLabel": "Apply",
     "labelCaseTitle": "“{{label}}” wasn’t created",
     "labelCaseDetail": "Gmail already has a label with this name in a different case. Nothing was applied.",

@@ -4670,6 +4670,96 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(available.waitForNonExistence(timeout: 10))
   }
 
+  // #2988: each newsletter's banner offers Unsubscribe…, the popover confirms it, and the banner
+  // then shows the mock request's outcome: sent, failed and uncertain (#2967).
+  func testUnsubscribe() throws {
+    try unsubscribe(appearance: "Light")
+  }
+
+  func testUnsubscribeDark() throws {
+    try unsubscribe(appearance: "Dark")
+  }
+
+  private func unsubscribe(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-unsubscribe")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = "Unsubscribe \(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+
+    XCTAssertTrue(window.buttons["Continue"].waitForExistence(timeout: 30))
+    window.buttons["Continue"].click()
+    XCTAssertTrue(window.buttons["Sign in with Google"].waitForExistence(timeout: 20))
+    window.buttons["Sign in with Google"].click()
+    XCTAssertTrue(recoveryKey(in: window).waitForExistence(timeout: 15))
+    let presented = recoveryKey(in: window).value as? String ?? ""
+    window.buttons["Choose Another Google Mailbox"].click()
+    XCTAssertTrue(text("connected on this device", in: window).waitForExistence(timeout: 15))
+    let entry = window.textFields["Last four characters"]
+    entry.click()
+    entry.typeText(String(presented.suffix(4)))
+    window.buttons["Confirm Recovery Key"].click()
+    // The frames' 1280×800 window.
+    let first = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Trail Notes. This week in Trail Notes")
+    ).firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 30))
+    // A drag can end several points short, so a short drag repeats.
+    for _ in 0..<3
+    where abs(window.frame.width - 1280) > 5 || abs(window.frame.height - 800) > 5 {
+      let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -2, dy: -2))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(
+          CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+
+    for (list, outcome, name) in [
+      ("Trail Notes", "Unsubscribe request sent", "sent"),
+      ("Market Weekly", "Couldn’t send the request", "failed"),
+      ("City Bulletin", "No clear answer to the request", "uncertain"),
+    ] {
+      window.buttons.matching(
+        NSPredicate(format: "label CONTAINS %@", "\(list). This week in \(list)")
+      ).firstMatch.click()
+      let offer = window.buttons["Unsubscribe…"]
+      XCTAssertTrue(offer.waitForExistence(timeout: 20), list)
+      // The button stays disabled until the saved-request lookup answers.
+      waitUntil { offer.isEnabled }
+      // #3555: each list's one newsletter arrived a day before the session started. The count
+      // shows once the Inbox listing covers it, which can be after Unsubscribe… is enabled.
+      XCTAssertTrue(
+        text("1 message in this Inbox in the last 30 days.", in: window)
+          .waitForExistence(timeout: 20), list)
+      if name == "sent" { attach("banner") }
+      offer.click()
+      let confirmation = app.popovers.firstMatch
+      XCTAssertTrue(confirmation.waitForExistence(timeout: 10), list)
+      XCTAssertTrue(text("Unsubscribe from \(list)?", in: confirmation).exists, list)
+      if name == "sent" { attach("confirmation") }
+      confirmation.buttons["Unsubscribe"].click()
+      XCTAssertTrue(text(outcome, in: window).waitForExistence(timeout: 20), list)
+      XCTAssertFalse(offer.exists, list)
+      attach(name)
+    }
+  }
+
   // #2593: Edit Favorites hides a row and reorders two, and the sidebar keeps them after a relaunch.
   // #3437: Command-1 selects All Inboxes as its row does; Command-F focuses the search field,
   // which then takes typing. Both menu items are hidden, so the menus match their frames.

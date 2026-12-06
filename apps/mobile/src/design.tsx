@@ -394,7 +394,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   monogram: {
-    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -952,6 +951,8 @@ export function Monogram({
           width: size,
           height: size,
           borderRadius: size / 2,
+          // The frames draw the 36pt avatar's rim at 1pt.
+          borderWidth: size === 36 ? 1 : StyleSheet.hairlineWidth,
           backgroundColor: colors.surfaceBubble,
           borderColor: colors.separator,
         },

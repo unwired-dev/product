@@ -287,6 +287,9 @@ export function createSyntheticGraph({
       ...(fields.includes('hasAttachments')
         ? { hasAttachments: hasAttachments(message) }
         : {}),
+      ...(fields.includes('internetMessageHeaders')
+        ? { internetMessageHeaders: message.headers }
+        : {}),
     };
   };
   const inFolder =

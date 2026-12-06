@@ -192,6 +192,11 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   single file, shows none; the reader lists the exact attachments. A read that drops its
   header fields, below, shows no paperclip, nor do rows saved before it was kept
   until they are listed again.
+- The same section also fetches `List-Id`, whose Mailing List Identity the Unsubscribe
+  banner counts the list's Inbox messages by
+  ([#3567](https://github.com/unwired-dev/product/issues/3567); see
+  [Unsubscribe](unsubscribe.md#counting-the-lists-messages)). A read that drops its
+  header fields leaves the list unknown.
 - Each listed message's envelope read also fetches its References field, and the
   Message-ID, In-Reply-To and first References id name its Thread
   ([#3326](https://github.com/unwired-dev/product/issues/3326), part of
@@ -200,7 +205,7 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   the Thread of the Inbox message it answers. References fields past the read's
   header budget, 256 KiB for each message it names, or one past the 40 MiB literal
   limit end that read and its connection; the folder is examined again and the
-  envelopes read without References or Content-Type, so one message cannot stall
+  envelopes read without References, Content-Type or List-Id, so one message cannot stall
   its folder.
   An id that is not one RFC 5322 msg-id is passed over, and a message naming none,
   or listed before Threads were kept,
@@ -721,7 +726,7 @@ Message-ID and appends the message in the same session only when no copy is ther
 Every metadata read (envelopes, flags, sizes, the history page and the prefetch
 preflight) receives at most one FETCH reply per message it names, or 200 for a
 UID-range read, counting unsolicited replies, and no streamed section except the
-envelope read's References and Content-Type fields and the preflight's header
+envelope read's References, Content-Type and List-Id fields and the preflight's header
 fields, at most 256 KiB per reply across its sections and per
 named message in all. SwiftMail
 checks each reply and each section's declared size before keeping it; a server that
