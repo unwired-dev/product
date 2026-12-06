@@ -5922,27 +5922,26 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
 
-    // #2784: Search's No Results and Searching, as #2090's frames draw them. The Mock Mail
-    // Session holds the mail server search, so Searching stays.
+    // #2784: Search's Searching and No Results, as #2090's frames draw them. The Mock Mail
+    // Session holds the mail server search, asked once typing pauses, for 30 seconds, then finds
+    // nothing.
     let search = window.textFields["Absender und Betreffe durchsuchen"]
     app.typeKey("f", modifierFlags: .command)
     waitForFocus(search)
     app.typeText("zzqx")
-    let noResults = window.staticTexts["Keine Ergebnisse"]
-    XCTAssertTrue(noResults.waitForExistence(timeout: 15))
-    let servers = window.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
-    let searchHeading = text("Keine Ergebnisse · Alle Postfächer", in: window)
-    let detail = text("Prüfe die Schreibweise oder suche nach weniger Wörtern.", in: window)
-    assertLaidOut([searchHeading, noResults, detail, servers, search], in: window)
-    XCTAssertLessThanOrEqual(searchHeading.frame.maxX, toolbar[0].frame.minX)
-    attach(window, "Search No Results")
-    servers.click()
     let searching = text("Alle Postfächer wird durchsucht …", in: window)
     XCTAssertTrue(searching.waitForExistence(timeout: 15))
     assertLaidOut(
       [searching, window.progressIndicators["Mail-Server werden durchsucht"], search], in: window)
     XCTAssertLessThanOrEqual(searching.frame.maxX, toolbar[0].frame.minX)
     attach(window, "Search Searching")
+    let noResults = window.staticTexts["Keine Ergebnisse"]
+    XCTAssertTrue(noResults.waitForExistence(timeout: 45))
+    let searchHeading = text("Keine Ergebnisse · Alle Postfächer", in: window)
+    let detail = text("Prüfe die Schreibweise oder suche nach weniger Wörtern.", in: window)
+    assertLaidOut([searchHeading, noResults, detail, search], in: window)
+    XCTAssertLessThanOrEqual(searchHeading.frame.maxX, toolbar[0].frame.minX)
+    attach(window, "Search No Results")
     // Clearing the query shows the Inbox again.
     app.typeKey("a", modifierFlags: .command)
     app.typeKey(.delete, modifierFlags: [])

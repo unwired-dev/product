@@ -4872,8 +4872,9 @@ final class InboxTests: XCTestCase {
       }
       XCTAssertTrue(jordan.waitForExistence(timeout: 30))
     }
-    // #2784: Search's No Results and Searching, as #2090's frames draw them, clear of the field
-    // and the keyboard. The Mock Mail Session holds the mail server search, so Searching stays.
+    // #2784: Search's Searching and No Results, as #2090's frames draw them, clear of the field
+    // and the keyboard. The Mock Mail Session holds the mail server search, asked once typing
+    // pauses, for 30 seconds, then finds nothing.
     // iPad's frames draw Search after editing ends, with the keyboard hidden and the field at the
     // bottom; above the keyboard the field covers No Results (#3516), which this does not check.
     func search() {
@@ -4902,17 +4903,8 @@ final class InboxTests: XCTestCase {
           XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
         }
       }
-      let servers = app.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
-      let detail = text(
-        pad
-          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
-          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
-      assertLaidOut([noResults, detail, servers, field])
-      [noResults, detail, servers, field].forEach(clearOfKeyboard)
       // In landscape, an app screenshot draws the portrait buffer; the screen's is upright.
       let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
-      attachScreen("Search No Results", of: screen, to: self)
-      servers.tap()
       // Searching is one progress element that reads its text.
       let searching = header(
         "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
@@ -4921,6 +4913,14 @@ final class InboxTests: XCTestCase {
       assertLaidOut([searching, field])
       clearOfKeyboard(searching)
       attachScreen("Search Searching", of: screen, to: self)
+      XCTAssertTrue(noResults.waitForExistence(timeout: 45))
+      let detail = text(
+        pad
+          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
+          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
+      assertLaidOut([noResults, detail, field])
+      [noResults, detail, field].forEach(clearOfKeyboard)
+      attachScreen("Search No Results", of: screen, to: self)
     }
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.
