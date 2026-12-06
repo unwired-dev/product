@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { english as t } from '@private-email/localization';
 import { createGmailSearch } from '@private-email/mail-core/mailboxes';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 
 import type {
@@ -154,6 +155,30 @@ const heldCommit = (native: NativeImapMailbox) => {
         }
       }
       return native.commitMailbox(...args);
+    },
+  };
+};
+// Once armed, pauses a refresh after it chose the move to send and before it sends it.
+const pausedDispatch = () => {
+  const base = createImapReceipts();
+  const entered = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  let armed = false;
+  return {
+    entered,
+    release,
+    arm: () => {
+      armed = true;
+    },
+    receipts: {
+      ...base,
+      answer: <A, E, R>(move: Effect.Effect<A, E, R>) =>
+        Effect.promise(async () => {
+          if (armed) {
+            entered.resolve(undefined);
+            await release.promise;
+          }
+        }).pipe(Effect.andThen(base.answer(move))),
     },
   };
 };
@@ -782,6 +807,44 @@ describe('organizing IMAP mail', () => {
       inbox.forget();
     }
   });
+
+  it.each([
+    { kind: 'archive', destination: 'Archive' },
+    { kind: 'trash', destination: 'Deleted Messages' },
+    { kind: 'spam', destination: 'Junk' },
+    { kind: 'move', destination: 'Projects' },
+  ] as const)(
+    'withdraws an offline $kind whose Undo comes while a refresh is about to send it',
+    async (made) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.deliver('INBOX', { subject: 'Hello' });
+      const dispatch = pausedDispatch();
+      const inbox = createImapInbox(imap.native, {
+        receipts: dispatch.receipts,
+      });
+      await inbox.load();
+      imap.server.failure = 'offline';
+      await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), made);
+      imap.server.failure = undefined;
+      dispatch.arm();
+      const refreshing = inbox.load();
+      try {
+        await dispatch.entered.promise;
+        expect(ready(inbox.getSnapshot()).undo).toBe(true);
+        const undoing = inbox.undo();
+        dispatch.release.resolve(undefined);
+        await Promise.all([refreshing, undoing]);
+        expect(imap.server.changes).toStrictEqual([]);
+        expect(subjects(inbox.getSnapshot())).toStrictEqual(['Hello']);
+        expect(ready(inbox.getSnapshot()).pending).toBe(0);
+      } finally {
+        dispatch.release.resolve(undefined);
+        await refreshing;
+        inbox.forget();
+      }
+    },
+  );
 
   it('blocks a lost move reply across relaunch until it is explicitly discarded, without replaying', async () => {
     expect.hasAssertions();

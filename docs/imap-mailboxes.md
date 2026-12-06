@@ -585,7 +585,8 @@ the server in order:
   survives relaunch; discarding makes no additional move.
 - **Undo** withdraws a move the server has not received, or moves the message back from
   the UID the server reported for it (COPYUID). A move whose new UID is unknown offers no
-  Undo after it is applied.
+  Undo after it is applied. A refresh that already chose a withdrawn move to send leaves it
+  unsent ([#3225](https://github.com/unwired-dev/product/issues/3225)).
 
 The store can also make one change to several IMAP messages at once
 ([#3498](https://github.com/unwired-dev/product/issues/3498)), as Gmail's and Microsoft's
