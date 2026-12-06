@@ -308,6 +308,9 @@ const categoryName = (label: string) => {
     : undefined;
   return name !== undefined && categoryLabel(name) === label ? name : undefined;
 };
+// A message's Outlook category names, in the order its labels list them.
+export const outlookCategoryNames = (labels: readonly string[]) =>
+  labels.flatMap((label) => categoryName(label) ?? []);
 // A category name native code writes: one line of at most 255 characters, as Outlook allows.
 const writableName = (name: string | undefined): name is string =>
   name !== undefined &&
