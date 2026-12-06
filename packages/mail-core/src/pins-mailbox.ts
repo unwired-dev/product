@@ -60,12 +60,12 @@ export function createPinsMailbox<
   };
   const read = async (id: string) => {
     const each = followed.get(id);
-    // No store is read for Pins about to change, which can be another Product Account's.
-    if (each === undefined || pinsAnswered !== pinsRead) {
+    if (each?.reading === true) {
+      each.again = true;
       return;
     }
-    if (each.reading) {
-      each.again = true;
+    // No store is read for Pins about to change, which can be another Product Account's.
+    if (each === undefined || pinsAnswered !== pinsRead) {
       return;
     }
     const threads = threadsOf(id);
@@ -123,9 +123,17 @@ export function createPinsMailbox<
       void read(id);
     }
   };
+  const lookUpPins = () => {
+    void readPins();
+    publish();
+  };
   // Pins that could not be read are read again as a store changes.
   const storeChanged = (id: string) => {
-    void (pinned === 'failed' ? readPins() : read(id));
+    if (pinned === 'failed') {
+      lookUpPins();
+    } else {
+      void read(id);
+    }
   };
   const list = () => {
     const shown = mailboxes ?? [];
@@ -173,10 +181,6 @@ export function createPinsMailbox<
       if (disposed || next === mailboxes) {
         return;
       }
-      const connections = (shown: readonly M[]) =>
-        shown.map(({ id }) => id).join('\n');
-      const regrouped =
-        mailboxes === undefined || connections(next) !== connections(mailboxes);
       mailboxes = next;
       last = undefined;
       for (const [id, each] of followed) {
@@ -189,7 +193,7 @@ export function createPinsMailbox<
           followed.delete(id);
         }
       }
-      const added: string[] = [];
+      let added = false;
       for (const { id, inbox } of next) {
         if (!followed.has(id)) {
           followed.set(id, {
@@ -202,19 +206,13 @@ export function createPinsMailbox<
             again: false,
             answer: undefined,
           });
-          added.push(id);
+          added = true;
         }
       }
-      unsubscribePins ??= pins.subscribe(() => {
+      unsubscribePins ??= pins.subscribe(lookUpPins);
+      // A store new to the window, which can be another Product Account's, is read once its Pins are.
+      if (added || pinned === undefined || pinned === 'failed') {
         void readPins();
-        publish();
-      });
-      // A store new to the window, which can be another Product Account's, waits for its Pins.
-      if (regrouped || added.length > 0 || pinned === 'failed') {
-        void readPins();
-      }
-      for (const id of added) {
-        void read(id);
       }
     },
     dispose: () => {
