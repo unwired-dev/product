@@ -547,6 +547,8 @@ function Mailboxes({
       {imap?.kind === 'new' ? (
         <SettingsBlock>
           <ImapForm
+            // Another provider starts a new form, keeping nothing entered for the last one.
+            key={imap.provider}
             button={button}
             onCancel={closeImap}
             onConnected={closeImap}

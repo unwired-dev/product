@@ -33,9 +33,9 @@ account and its Inbox:
 
 Each outcome keeps the Product Account and offers retry or another provider,
 including after relaunch. Once connected, Settings' **Email Accounts**
-lists Gmail and Microsoft connections together, and **Add Account…** offers
-**Microsoft 365 and Outlook**. That row also requires Microsoft mail to be configured for
-this build.
+lists Gmail and Microsoft connections together and offers **Add a Microsoft Mailbox**
+on the Mac and, on iPhone and iPad, **Microsoft 365 and Outlook** under **Add Account…**.
+Either also requires Microsoft mail to be configured for this build.
 A connection whose grant Microsoft refuses later shows **Microsoft needs your
 permission again** and **Allow Microsoft Access for** its address. Authorizing it
 again suggests that account and must name the same Microsoft account; another

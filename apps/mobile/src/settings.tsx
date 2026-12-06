@@ -1076,14 +1076,18 @@ export function SettingsWorkspace({
   );
 }
 
-// A detail's groups, whose buttons act on the first tap while its field is edited.
+// A detail's groups, whose buttons act on the first tap while its field is edited. As in a
+// destination, the focused field and an IMAP form's Connect stay above the keyboard (#3090).
 export function DetailContent({ detail }: { readonly detail: SettingsDetail }) {
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null);
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+      ref={scroll}
       contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled">
-      {detail.content}
-    </ScrollView>
+      keyboardShouldPersistTaps="handled"
+      bottomOffset={spacing.l}>
+      <SettingsScroll value={scroll}>{detail.content}</SettingsScroll>
+    </KeyboardAwareScrollView>
   );
 }
 

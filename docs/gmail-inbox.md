@@ -59,8 +59,10 @@ Product Account, with its own Gmail credential, verification, encrypted cache,
 waiting changes and synchronization. Adding a mailbox never adds a Product Sign-In.
 
 - **Adding.** Settings' **Email Accounts** lists every Mailbox Connection, Gmail,
-  [Microsoft](microsoft-mail.md) and [IMAP](imap-mailboxes.md), with its state, and
-  its **Add Account…** row opens **Add a Mailbox**: **Gmail**, **iCloud Mail**,
+  [Microsoft](microsoft-mail.md) and [IMAP](imap-mailboxes.md), with its state. The Mac
+  offers **Add Another Gmail Mailbox**, **Add an IMAP Mailbox** and, when Microsoft mail
+  is configured for this build, **Add a Microsoft Mailbox**. On iPhone and iPad its
+  **Add Account…** row opens **Add a Mailbox**: **Gmail**, **iCloud Mail**,
   **Microsoft 365 and Outlook** when Microsoft mail is configured for this build, and
   **Other IMAP Account**, which also covers Fastmail. A new mailbox joins the Default
   Profile. iPhone pushes it as a page whose rows act at once; iPad presents it as a

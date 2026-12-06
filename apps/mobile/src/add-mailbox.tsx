@@ -12,7 +12,13 @@ import {
   typography,
 } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import type { SettingsButton, SettingsDetail } from './settings.tsx';
 
@@ -39,12 +45,13 @@ const styles = StyleSheet.create({
   providers: { marginTop: 18 },
   // iPad's 575pt sheet: 32pt inside, which the fitted sheet's own 10pt reaches above and below.
   sheet: {
-    width: 575,
     gap: 18,
     paddingHorizontal: 32,
     paddingTop: 22,
     paddingBottom: 19,
   },
+  // The list scrolls when larger text outgrows the window, keeping the title and actions in view.
+  list: { flexGrow: 0 },
   title: { ...typography.ipadList.title2 },
   subtitle: { ...typography.ipadList.body },
   actions: {
@@ -231,6 +238,7 @@ export function AddMailboxSheet({
   const { t } = useLocalization();
   const colors = usePalette();
   const appearance = useAppearance();
+  const window = useWindowDimensions();
   const { busy } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [choice, setChoice] = useState<Choice>('gmail');
   const [wasOpen, setWasOpen] = useState(open);
@@ -262,7 +270,11 @@ export function AddMailboxSheet({
           <RNHostView matchContents>
             <View
               testID="add-mailbox"
-              style={styles.sheet}>
+              style={[
+                styles.sheet,
+                // The frames' 575pt, narrower in a narrow window.
+                { width: Math.min(575, window.width - 2 * spacing.l) },
+              ]}>
               <Text
                 accessibilityRole="header"
                 style={[styles.title, { color: colors.textPrimary }]}>
@@ -271,12 +283,15 @@ export function AddMailboxSheet({
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
                 {t('mailboxes.addChoose')}
               </Text>
-              <Providers
-                busy={busy}
-                microsoft={microsoft}
-                onChoose={setChoice}
-                selected={choice}
-              />
+              <ScrollView
+                style={[styles.list, { maxHeight: window.height / 2 }]}>
+                <Providers
+                  busy={busy}
+                  microsoft={microsoft}
+                  onChoose={setChoice}
+                  selected={choice}
+                />
+              </ScrollView>
               <PushButtonRow
                 style={styles.actions}
                 buttons={`${cancel} ${proceed}`}>
