@@ -2485,6 +2485,9 @@ describe('mac windows over a connected Gmail mailbox', () => {
       );
       expect(first.getByRole('header', { name: 'Pins' })).toBeVisible();
       await expect(first.findByText('No Mail')).resolves.toBeVisible();
+      expect(
+        first.getByText('Threads you pin will appear here.'),
+      ).toBeVisible();
       // A Pin made while Pins is open lists its Thread there at once.
       await act(async () => {
         await pins.pin(alex, lunch);

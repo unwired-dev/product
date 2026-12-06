@@ -909,7 +909,8 @@ lists the [saved mail of the window's pinned Threads](#saved-mail-of-pinned-thre
 mailbox of the Profile, newest first; each row names its mailbox and offers the actions of the
 folder or view it is in, and a Pin or Unpin changes the list at once. Until the Pins and every
 mailbox have answered the list is not yet listed, and when either could not be read it says
-Pins couldn't be read on this device, rather than showing an empty list. The saved messages it
+Pins couldn't be read on this device, rather than showing an empty list. Empty, it says the Threads
+you pin will appear there. The saved messages it
 lists are held for the reader, as search results are, so each opens. A window or
 scene that showed Pins shows it again after a relaunch.
 

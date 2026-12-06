@@ -35,6 +35,7 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
+  emptyDetail,
   hasNoMail,
   listLoading,
   spansMailboxes,
@@ -1506,7 +1507,7 @@ export function Inbox({
       detail={
         filtering.hidesAll
           ? t('filters.emptyDetail')
-          : t('inbox.emptyDetail', { scope: folderName ?? scopeName })
+          : emptyDetail(t, view, folderName ?? scopeName)
       }
     />
   );

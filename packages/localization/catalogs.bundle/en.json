@@ -2145,6 +2145,7 @@
   },
   "pins": {
     "listFailed": "Pins couldn’t be read on this device. They’re read again when your mail next updates.",
+    "emptyDetail": "Threads you pin will appear here.",
     "pinFailed": "This Thread couldn’t be pinned",
     "unpinFailed": "This Thread couldn’t be unpinned",
     "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again.",

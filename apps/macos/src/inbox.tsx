@@ -28,6 +28,7 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
+  emptyDetail,
   hasNoMail,
   listLoading,
   spansMailboxes,
@@ -809,6 +810,7 @@ function ListFooter({
   profile,
   results,
   noMail,
+  empty,
   ready,
   unlisted,
   scope,
@@ -822,6 +824,8 @@ function ListFooter({
   profile: string;
   results: readonly unknown[] | undefined;
   noMail: boolean;
+  // What the empty list says will fill it.
+  empty: string;
   ready: boolean;
   unlisted: boolean;
   scope: string;
@@ -841,7 +845,7 @@ function ListFooter({
       {!searching && noMail ? (
         <EmptyInbox
           title={t('inbox.empty')}
-          detail={t('inbox.emptyDetail', { scope })}
+          detail={empty}
         />
       ) : null}
       <NoResults
@@ -1811,6 +1815,7 @@ export function Inbox({
                   count: messages.length,
                   failure,
                 })}
+                empty={emptyDetail(t, view, emptyScope)}
                 ready={ready}
                 unlisted={unlisted}
                 scope={emptyScope}

@@ -697,6 +697,12 @@ export const listLoading = (
   }: Readonly<{ view: ListedView; unlisted: boolean; failure: unknown }>,
 ) => checking || (view.pins === true && unlisted && failure === undefined);
 
+// What fills an empty list: pinned Threads fill Pins, and new mail fills any other list.
+export const emptyDetail = (t: Translate, view: ListedView, scope: string) =>
+  view.pins === true
+    ? t('pins.emptyDetail')
+    : t('inbox.emptyDetail', { scope });
+
 // Whether a read list has no mail; a list that could not be read says so instead.
 export const hasNoMail = ({
   ready,

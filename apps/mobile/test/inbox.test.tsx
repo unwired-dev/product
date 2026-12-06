@@ -5098,6 +5098,7 @@ describe('pinning', () => {
         screen.queryByRole('button', { name: /Saturday, by the river\?/u }),
       ).toBeNull();
     });
+    expect(screen.getByText('Threads you pin will appear here.')).toBeVisible();
   });
 
   it('tells Pins that could not be read apart from no Pins', async () => {

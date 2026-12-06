@@ -86,6 +86,7 @@ export {
   spansMailboxes,
   listLoading,
   hasNoMail,
+  emptyDetail,
   moveFavorite,
   showFavorite,
   toggleFavorite,
