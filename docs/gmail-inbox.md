@@ -227,7 +227,8 @@ filter's one criterion, or how many apply. On iPhone the field gives way to a
 Pressing the summary opens **Filters**: the system sheet (`BottomSheet` from
 `@expo/ui`) on iPhone and in a compact-width iPad window, and in a regular-width iPad
 window a 420pt system popover (`Popover` from `@expo/ui`) on the Filter control, its
-leading edge on the control's while the sidebar shows. iOS presents, places and
+leading edge on the control's while the sidebar shows, as tall as its rows
+([#3132](https://github.com/unwired-dev/product/issues/3132)). iOS presents, places and
 dismisses both. Swipe down to dismiss the sheet, and tap outside or press Escape on a
 hardware keyboard to dismiss the popover. The popover stays on the control while the
 window changes size; narrowing the window to compact width closes it without applying.

@@ -5367,6 +5367,26 @@ final class InboxTests: XCTestCase {
     closes(
       "Filters popover", outside: CGVector(dx: 0.5, dy: 0.15), escape: false,
       open: { summary.tap() }, shown: app.buttons["Apply Filters"])
+    // #3132: opened in landscape beside the sidebar, the popover hugs its rows 13pt above the
+    // control and holds still, and Apply takes a tap.
+    rotate(app, to: .landscapeLeft)
+    summary.tap()
+    let apply = app.buttons["Apply Filters"]
+    XCTAssertTrue(apply.waitForExistence(timeout: 10))
+    let popover = settledFrame(of: app.popovers.firstMatch)
+    let rows = app.descendants(matching: .any).matching(identifier: "filters").firstMatch.frame
+    let placed = settledFrame(of: apply)
+    print("#3132 popover \(popover) rows \(rows) control \(filter.frame) apply \(placed)")
+    XCTAssertEqual(popover.height, rows.height, accuracy: 1)
+    XCTAssertEqual(filter.frame.minY - popover.maxY, 13, accuracy: 2)
+    XCTAssertEqual(placed.height, 44, accuracy: 1)
+    attachScreen("Filters popover in Landscape", of: XCUIScreen.main, to: self)
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertEqual(app.popovers.firstMatch.frame, popover)
+    XCTAssertEqual(apply.frame, placed)
+    apply.tap()
+    XCTAssertTrue(apply.waitForNonExistence(timeout: 10))
+    rotate(app, to: .portrait)
     filter.tap()
     XCTAssertTrue(summary.waitForNonExistence(timeout: 10))
     rowan.tap()
@@ -7744,11 +7764,6 @@ final class InboxTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(control.minX, list.minX - 0.5)
       XCTAssertEqual((control.minX + field.maxX + 8) / 2, window.midX, accuracy: 2)
       XCTAssertEqual(popover.midX - 210, control.minX, accuracy: 1)
-      // #3132: the popover hugs its rows, whether it turned with the iPad or opened beside the
-      // sidebar.
-      let rows = app.descendants(matching: .any).matching(identifier: "filters").firstMatch
-      XCTAssertEqual(
-        app.popovers.firstMatch.frame.height, settledFrame(of: rows).height, accuracy: 1)
       let rotated = XCTAttachment(screenshot: app.screenshot())
       rotated.name = "Filters popover after rotation"
       rotated.lifetime = .keepAlways
@@ -7759,12 +7774,6 @@ final class InboxTests: XCTestCase {
       filtered.lifetime = .keepAlways
       add(filtered)
       open()
-      // It stays where it opened, and Apply keeps its 44pt target.
-      let placed = settledFrame(of: rows)
-      XCTAssertEqual(app.popovers.firstMatch.frame.height, placed.height, accuracy: 1)
-      XCTAssertEqual(apply.frame.height, 44, accuracy: 1)
-      Thread.sleep(forTimeInterval: 1)
-      XCTAssertEqual(rows.frame, placed)
       XCUIDevice.shared.orientation = .portrait
       waitUntil { app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width }
       XCTAssertTrue(apply.waitForExistence(timeout: 5))

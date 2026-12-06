@@ -1287,7 +1287,11 @@ the popover for Filters) within 5 seconds. The two Labels popovers then close on
 Command-period, which UIKit delivers as Escape; the Inbox journey checks Filters' Escape. More's
 system menu closed at Command-period in only three of five runs, so its Escape waits for a
 hardware keyboard ([#2873](https://github.com/unwired-dev/product/issues/2873)). The message stays open
-and read. A capture of each, named with the appearance, is kept.
+and read. A capture of each, named with the appearance, is kept. Before the reader, the iPad turns
+to Landscape and opens Filters beside the sidebar: the popover must be as tall as its rows and
+end 13pt above the Filter control, hold its frame and Apply's 44pt one for a second, and close
+at a tap on **Apply**, captured as "Filters popover in Landscape"
+([#3132](https://github.com/unwired-dev/product/issues/3132)).
 
 ## iPad Print journey
 
