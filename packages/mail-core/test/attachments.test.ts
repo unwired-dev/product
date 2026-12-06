@@ -622,6 +622,8 @@ describe('received attachments', () => {
     // before the Inbox opens the renewed generation waits for it, then saves.
     gmail.restore();
     const again = inbox.saveAttachmentCopy(id, notes);
+    // Another request meanwhile is not presented, so the waiting one keeps its window.
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
     await inbox.load();
 
     await expect(again).resolves.toMatchObject({ name: 'notes 2.txt' });

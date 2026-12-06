@@ -199,6 +199,9 @@ export function createAttachmentDownloads<S extends Scope, E>(
   const waiting = new Map<string, Readonly<{ scope: S; file: string }>>();
   // Previews and share sheets the system has not shown yet, by saved file.
   const presenting = new Map<string, Promise<void>>();
+  // Saved files with a presentation waiting for a renewed generation, which native code repeats
+  // from the window it was asked in; another request for one meanwhile is not presented.
+  const renewing = new Set<string>();
   const discardSaved = (
     saved: Readonly<{ scope: S; file: string }> | undefined,
   ) => {
@@ -395,7 +398,12 @@ export function createAttachmentDownloads<S extends Scope, E>(
     const saved = downloads.get(attachmentKey(id, locator));
     const opened = scope();
     const file = saved?.saved;
-    if (file === undefined || opened === undefined || !readable(id)) {
+    if (
+      file === undefined ||
+      opened === undefined ||
+      !readable(id) ||
+      renewing.has(file.file)
+    ) {
       return Effect.void;
     }
     const reading = owner();
@@ -408,17 +416,12 @@ export function createAttachmentDownloads<S extends Scope, E>(
         }
       });
     // The open mailbox once its generation is no longer `previous`, or undefined once this Inbox
-    // closes, or its message is no longer shown or keeps the file.
+    // closes or its message no longer keeps the file, which discards the file's waiting window.
     const renewed = Effect.fnUntraced(function* (previous: S) {
       for (;;) {
         yield* Effect.sleep(renewalPoll);
         const next = scope();
-        if (
-          owner() !== reading ||
-          next === undefined ||
-          !kept() ||
-          !readable(id)
-        ) {
+        if (owner() !== reading || next === undefined || !kept()) {
           return undefined;
         }
         if (next.generation !== previous.generation) {
@@ -426,7 +429,10 @@ export function createAttachmentDownloads<S extends Scope, E>(
         }
       }
     });
-    const attempt = (through: S, again: boolean): Effect.Effect<unknown> =>
+    // Whether this request waits for a renewed generation, which holds off other requests for the
+    // file until it settles.
+    let claimed = false;
+    const attempt = (through: S): Effect.Effect<unknown> =>
       file.scope.address === through.address
         ? Effect.tryPromise({
             try: () => native.presentAttachment(through, file.file, action),
@@ -435,12 +441,14 @@ export function createAttachmentDownloads<S extends Scope, E>(
             // Only a file the device no longer has is downloaded again; a presenter that could
             // not show the file keeps it.
             Effect.catchTag('SyncFailure', ({ kind, cause, diagnostic }) =>
-              kind === 'invalidated' && !again
-                ? renewed(through).pipe(
+              kind === 'invalidated' && (claimed || !renewing.has(file.file))
+                ? Effect.sync(() => {
+                    claimed = true;
+                    renewing.add(file.file);
+                  }).pipe(
+                    Effect.andThen(renewed(through)),
                     Effect.flatMap((next) =>
-                      next === undefined
-                        ? Effect.undefined
-                        : attempt(next, true),
+                      next === undefined ? Effect.undefined : attempt(next),
                     ),
                   )
                 : Effect.logError(
@@ -457,7 +465,15 @@ export function createAttachmentDownloads<S extends Scope, E>(
             ),
           )
         : stale().pipe(Effect.as(undefined));
-    return attempt(opened, false);
+    return attempt(opened).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (claimed) {
+            renewing.delete(file.file);
+          }
+        }),
+      ),
+    );
   };
 
   // Saves a copy of a Downloaded Attachment, decoding the native reply; 'failed' when nothing was

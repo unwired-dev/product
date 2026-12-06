@@ -2762,7 +2762,8 @@ extension UnwiredRegistration {
         url = try await $0.attachmentFile(
           connection: connection, address: address, generation: generation, file: file)
       } catch PrivateInboxError.mailboxInvalidated {
-        Self.renewalOrigins[file] = origin
+        // The first refused request keeps its window; the Inbox repeats only that one.
+        if Self.renewalOrigins[file] == nil { Self.renewalOrigins[file] = origin }
         throw PrivateInboxError.mailboxInvalidated
       }
       Self.presentedAttachments[file, default: 0] += 1
