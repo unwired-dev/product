@@ -88,7 +88,7 @@ export const gmailViewName = (
     ? requested
     : inboxFolder;
 
-type BrowsableMailbox = Readonly<{
+export type BrowsableMailbox = Readonly<{
   provider?: MailProvider;
   inbox: Readonly<GmailInbox | ImapInbox | PersistentInbox>;
   state: GmailInboxState | ImapInboxState | InboxState;

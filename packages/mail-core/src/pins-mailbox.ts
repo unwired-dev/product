@@ -1,0 +1,204 @@
+import type { ImapMessage } from './imap-inbox.ts';
+import type { GmailMessage } from './inbox-store.ts';
+import type { BrowsableMailbox } from './mailbox-views.ts';
+import type { Pins } from './pins.ts';
+import type { ThreadMail } from './thread-mail.ts';
+
+import { newestFirst } from './mailbox-views.ts';
+import { pinnedThread } from './pins.ts';
+
+type Mail = ThreadMail<GmailMessage | ImapMessage>;
+const failed: Mail = { kind: 'failed' };
+const none: Mail = { kind: 'read', messages: [] };
+interface Followed {
+  inbox: BrowsableMailbox['inbox'];
+  unsubscribe: () => void;
+  // The pinned Threads the answer is for.
+  threads: string;
+  reading: boolean;
+  // A Pin or store change arrived during a read, which is read again rather than shown.
+  again: boolean;
+  answer: Mail | undefined;
+}
+
+// What `read` resolves, or `fallback` when it rejects.
+const settled = async <A>(read: () => Promise<A>, fallback: A) => {
+  try {
+    return await read();
+  } catch {
+    return fallback;
+  }
+};
+
+// One window's Pins mailbox: the saved mail of its mailboxes' pinned Threads, newest first across
+// them, read from each store's device-local saved mail. Each Pin or Unpin and each store change
+// reads again, one read at a time per mailbox, so a late answer never replaces a newer one.
+// `listed` keeps its list until the mailboxes or an answer change, and calls `changed` when an
+// answer does. A list that could not read the Pins or a mailbox's saved mail is `failed`; one still
+// waiting for a mailbox to open or a read to answer is `unlisted`.
+export function createPinsMailbox<
+  M extends BrowsableMailbox & Readonly<{ id: string }>,
+>(pins: Pick<Pins, 'pins' | 'subscribe'>, changed: () => void) {
+  const followed = new Map<string, Followed>();
+  let mailboxes: readonly M[] = [];
+  // Each followed mailbox's pinned Threads; undefined until read, `failed` when storage could not.
+  let pinned: ReadonlyMap<string, readonly string[]> | 'failed' | undefined =
+    undefined;
+  let pinsRead = 0;
+  let disposed = false;
+  let unsubscribePins: (() => void) | undefined = undefined;
+  let last: ReturnType<typeof list> | undefined = undefined;
+
+  const threadsOf = (id: string) =>
+    pinned === undefined || pinned === 'failed' ? [] : (pinned.get(id) ?? []);
+  const publish = () => {
+    last = undefined;
+    changed();
+  };
+  const read = async (id: string) => {
+    const each = followed.get(id);
+    if (each === undefined || pinned === undefined) {
+      return;
+    }
+    if (each.reading) {
+      each.again = true;
+      return;
+    }
+    const threads = threadsOf(id);
+    each.threads = threads.join('\n');
+    const { inbox } = each;
+    if (threads.length === 0 || !('savedThreadMail' in inbox)) {
+      each.answer = none;
+      publish();
+      return;
+    }
+    each.reading = true;
+    const answer = await settled<Mail | undefined>(
+      () => inbox.savedThreadMail(threads),
+      failed,
+    );
+    if (followed.get(id) !== each) {
+      return;
+    }
+    each.reading = false;
+    if (each.again) {
+      each.again = false;
+      void read(id);
+      return;
+    }
+    // An Inbox that closed or changed meanwhile tells its window, which follows the new one.
+    each.answer = answer ?? none;
+    publish();
+  };
+  const readPins = async () => {
+    pinsRead += 1;
+    const reading = pinsRead;
+    const stored = await settled(
+      () => pins.pins(mailboxes.map(({ id }) => id)),
+      undefined,
+    );
+    if (disposed || reading !== pinsRead) {
+      return;
+    }
+    const grouped = new Map<string, string[]>();
+    for (const { connection, thread } of stored ?? []) {
+      grouped.set(connection, [...(grouped.get(connection) ?? []), thread]);
+    }
+    pinned = stored === undefined ? 'failed' : grouped;
+    publish();
+    for (const [id, each] of followed) {
+      if (
+        each.answer === undefined ||
+        each.threads !== threadsOf(id).join('\n')
+      ) {
+        void read(id);
+      }
+    }
+  };
+  const list = () => {
+    const answers = mailboxes.map(
+      (mailbox) => [mailbox, followed.get(mailbox.id)?.answer] as const,
+    );
+    return {
+      entries: newestFirst(
+        mailboxes,
+        answers.flatMap(([mailbox, answer]) => {
+          // An Unpin leaves at once, before its mailbox is read again.
+          const threads = new Set(threadsOf(mailbox.id));
+          return answer?.kind === 'read'
+            ? answer.messages
+                .filter((message) => threads.has(pinnedThread(message)))
+                .map((message) => ({ mailbox, message }))
+            : [];
+        }),
+      ),
+      failed:
+        pinned === 'failed' ||
+        answers.some(([, answer]) => answer?.kind === 'failed'),
+      unlisted:
+        pinned === undefined ||
+        answers.some(
+          ([mailbox, answer]) =>
+            mailbox.state.kind !== 'ready' || answer === undefined,
+        ),
+    };
+  };
+
+  return {
+    listed: () => {
+      last ??= list();
+      return last;
+    },
+    // Follows `next`, the window's mailboxes now. A mailbox whose store changed is read again.
+    update: (next: readonly M[]) => {
+      if (disposed || next === mailboxes) {
+        return;
+      }
+      const connections = (shown: readonly M[]) =>
+        shown.map(({ id }) => id).join('\n');
+      const regrouped = connections(next) !== connections(mailboxes);
+      mailboxes = next;
+      last = undefined;
+      for (const [id, each] of followed) {
+        if (
+          !next.some(
+            (mailbox) => mailbox.id === id && mailbox.inbox === each.inbox,
+          )
+        ) {
+          each.unsubscribe();
+          followed.delete(id);
+        }
+      }
+      for (const { id, inbox } of next) {
+        if (!followed.has(id)) {
+          followed.set(id, {
+            inbox,
+            unsubscribe: inbox.subscribe(() => {
+              void read(id);
+            }),
+            threads: '',
+            reading: false,
+            again: false,
+            answer: undefined,
+          });
+          void read(id);
+        }
+      }
+      unsubscribePins ??= pins.subscribe(() => {
+        void readPins();
+      });
+      if (regrouped) {
+        void readPins();
+      }
+    },
+    dispose: () => {
+      disposed = true;
+      unsubscribePins?.();
+      for (const each of followed.values()) {
+        each.unsubscribe();
+      }
+      followed.clear();
+      last = undefined;
+    },
+  };
+}

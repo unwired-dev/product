@@ -1,0 +1,291 @@
+import type { GmailInbox } from '@private-email/mail-core/inbox-store';
+import type { NativePins } from '@private-email/mail-core/pins';
+import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
+
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import { createPinsMailbox } from '@private-email/mail-core/mailboxes';
+import { createPins } from '@private-email/mail-core/pins';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
+
+const day = (index: number) => Date.UTC(2026, 8, index);
+
+// Pin storage for one signed-in account, which `locked` makes unreadable.
+const pinStorage = () => {
+  const state: { revision: number; document: string | null; locked: boolean } =
+    { revision: 0, document: null, locked: false };
+  const locked = () =>
+    Promise.reject(Object.assign(new Error('locked'), { code: 'locked' }));
+  const native: NativePins = {
+    openPins: () =>
+      state.locked
+        ? locked()
+        : Promise.resolve({
+            owner: 'account-1',
+            revision: state.revision,
+            document: state.document,
+          }),
+    commitPins: (owner, expected, document) => {
+      if (state.locked) {
+        return locked();
+      }
+      Object.assign(state, { revision: expected + 1, document });
+      return Promise.resolve({ owner, revision: state.revision });
+    },
+  };
+  const registration = {
+    getSnapshot: () => ({
+      snapshot: {
+        kind: 'connected',
+        productAccountId: 'account-1',
+        signInProvider: 'google',
+        mailboxes: '[]',
+      } satisfies RegistrationSnapshot,
+      busy: false,
+      failed: false,
+    }),
+  };
+  return { state, pins: createPins(native, registration) };
+};
+
+// Opened, with every message's metadata downloaded.
+const ready = async <
+  S extends Readonly<{
+    load: () => Promise<unknown>;
+    getSnapshot: () => Readonly<{
+      kind: string;
+      history?: Readonly<{ complete: boolean }> | undefined;
+    }>;
+  }>,
+>(
+  store: S,
+) => {
+  await store.load();
+  await vi.waitFor(
+    () => {
+      const state = store.getSnapshot();
+      expect(state.kind === 'ready' && state.history?.complete).toBe(true);
+    },
+    { timeout: 60_000 },
+  );
+  return store;
+};
+const gmailInbox = (
+  native: Parameters<typeof createInboxStore>[0],
+  provider?: 'microsoft-graph',
+) => {
+  const inbox = createInboxStore(
+    native,
+    provider === undefined ? {} : { provider },
+  );
+  onTestFinished(() => inbox.forget());
+  return ready(inbox);
+};
+const imapInbox = (native: Parameters<typeof createImapInbox>[0]) => {
+  const inbox = createImapInbox(native);
+  onTestFinished(() => inbox.forget());
+  return ready(inbox);
+};
+
+type Store = GmailInbox | ReturnType<typeof createImapInbox>;
+type Shown = Readonly<{
+  id: string;
+  provider: 'gmail' | 'microsoft-graph' | 'imap';
+  inbox: Store;
+}>;
+
+// A window's Pins mailbox over `shown`, given again as each store's state changes, as a host does.
+const pinsWindow = (
+  pins: Parameters<typeof createPinsMailbox>[0],
+  shown: readonly Shown[],
+) => {
+  const changed = vi.fn<() => void>();
+  const mailbox = createPinsMailbox(pins, changed);
+  onTestFinished(() => {
+    mailbox.dispose();
+  });
+  const update = () => {
+    mailbox.update(
+      shown.map(({ id, provider, inbox }) => ({
+        id,
+        provider,
+        inbox,
+        state: inbox.getSnapshot(),
+      })),
+    );
+  };
+  update();
+  // The IDs listed, with the mailbox each is in, once the list has listed.
+  const listed = async () => {
+    await vi.waitFor(() => {
+      expect(mailbox.listed().unlisted).toBe(false);
+    });
+    return mailbox
+      .listed()
+      .entries.map(({ mailbox: { id }, message }) => `${id} ${message.id}`);
+  };
+  return { mailbox, changed, update, listed };
+};
+
+describe('the Pins mailbox of a window', () => {
+  it("lists the saved mail of every mailbox's pinned Threads, newest first, and no other connection's", async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const first = gmail.deliver({ at: day(1), thread: 'trip' });
+    const second = gmail.deliver({ at: day(4), thread: 'trip' });
+    gmail.deliver({ at: day(5), thread: 'other' });
+    const graph = createSyntheticGraph();
+    const reply = graph.deliver({ at: day(3), conversation: 'budget' });
+    graph.deliver({ at: day(6), conversation: 'trip' });
+    const imap = createSyntheticImap();
+    const lone = `7.${imap.deliver('INBOX', { subject: 'Lone', received: day(2) })}.INBOX`;
+    imap.deliver('INBOX', { subject: 'Unpinned', received: day(7) });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'trip');
+    await pins.pin('outlook', 'budget');
+    await pins.pin('imap', lone);
+    // The same Thread in a connection of another Profile, which this window does not show.
+    await pins.pin('elsewhere', 'trip');
+    const shown: Shown[] = [
+      {
+        id: 'gmail',
+        provider: 'gmail',
+        inbox: await gmailInbox(gmail.native),
+      },
+      {
+        id: 'outlook',
+        provider: 'microsoft-graph',
+        inbox: await gmailInbox(graph.native, 'microsoft-graph'),
+      },
+      { id: 'imap', provider: 'imap', inbox: await imapInbox(imap.native) },
+    ];
+    const window = pinsWindow(pins, shown);
+    expect(window.mailbox.listed()).toMatchObject({
+      entries: [],
+      unlisted: true,
+    });
+    await expect(window.listed()).resolves.toStrictEqual([
+      `gmail ${second}`,
+      `outlook ${reply}`,
+      `imap ${lone}`,
+      `gmail ${first}`,
+    ]);
+    expect(window.mailbox.listed().failed).toBe(false);
+    expect(window.changed).toHaveBeenCalledWith();
+  });
+
+  it('lists again after a Pin, an Unpin and new mail in a pinned Thread', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const first = gmail.deliver({ at: day(1), thread: 'trip' });
+    const other = gmail.deliver({ at: day(2), thread: 'other' });
+    const { pins } = pinStorage();
+    const inbox = await gmailInbox(gmail.native);
+    const window = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox },
+    ]);
+    const lists = [await window.listed()];
+    await pins.pin('gmail', 'trip');
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toHaveLength(1);
+    });
+    lists.push(await window.listed());
+    const later = gmail.deliver({ at: day(3), thread: 'trip' });
+    await inbox.load();
+    window.update();
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toHaveLength(2);
+    });
+    lists.push(await window.listed());
+    await pins.unpin('gmail', 'trip');
+    await pins.pin('gmail', 'other');
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries[0]?.message.id).toBe(other);
+    });
+    lists.push(await window.listed());
+    expect(lists).toStrictEqual([
+      [],
+      [`gmail ${first}`],
+      [`gmail ${later}`, `gmail ${first}`],
+      [`gmail ${other}`],
+    ]);
+  });
+
+  it('tells unreadable Pins and saved mail apart from an empty list', async () => {
+    expect.hasAssertions();
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    onTestFinished(() => {
+      logged.mockRestore();
+    });
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ at: day(1), thread: 'trip' });
+    const { state, pins } = pinStorage();
+    await pins.pin('gmail', 'trip');
+    const inbox = await gmailInbox(gmail.native);
+    const unreadable: GmailInbox = {
+      ...inbox,
+      savedThreadMail: () => Promise.resolve({ kind: 'failed' }),
+    };
+    const failing = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox: unreadable },
+    ]);
+    await expect(failing.listed()).resolves.toStrictEqual([]);
+    expect(failing.mailbox.listed().failed).toBe(true);
+    state.locked = true;
+    const locked = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox },
+    ]);
+    await expect(locked.listed()).resolves.toStrictEqual([]);
+    expect(locked.mailbox.listed().failed).toBe(true);
+  });
+
+  it('never shows an answer a newer read overtook, and reads nothing once released', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ at: day(1), thread: 'trip' });
+    const other = gmail.deliver({ at: day(2), thread: 'other' });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'trip');
+    const inbox = await gmailInbox(gmail.native);
+    const held: Array<(value: undefined) => void> = [];
+    const asked: string[][] = [];
+    const slow: GmailInbox = {
+      ...inbox,
+      savedThreadMail: async (threads) => {
+        asked.push([...threads]);
+        const answer = await inbox.savedThreadMail(threads);
+        const { promise, resolve } = Promise.withResolvers<undefined>();
+        held.push(resolve);
+        await promise;
+        return answer;
+      },
+    };
+    const window = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox: slow },
+    ]);
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    await pins.unpin('gmail', 'trip');
+    await pins.pin('gmail', 'other');
+    held.shift()?.(undefined);
+    await vi.waitFor(() => {
+      expect(held).toHaveLength(1);
+    });
+    expect(window.mailbox.listed()).toMatchObject({
+      entries: [],
+      unlisted: true,
+    });
+    held.shift()?.(undefined);
+    await expect(window.listed()).resolves.toStrictEqual([`gmail ${other}`]);
+    expect(asked).toStrictEqual([['trip'], ['other']]);
+    window.mailbox.dispose();
+    window.changed.mockClear();
+    await pins.pin('gmail', 'trip');
+    await inbox.load();
+    expect(asked).toHaveLength(2);
+    expect(window.changed).not.toHaveBeenCalled();
+  });
+});
