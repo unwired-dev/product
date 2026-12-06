@@ -10,7 +10,7 @@ import type { GmailAction } from './gmail-actions.ts';
 import type { GmailPart } from './message-body.ts';
 
 import { GraphId } from './mailbox-message.ts';
-import { messageCalendar } from './message-body.ts';
+import { mailingListOf, messageCalendar } from './message-body.ts';
 
 // Microsoft Graph reads for one Outlook.com or Microsoft 365 mailbox. Native code attaches the
 // mailbox's token and refuses any URL outside the signed-in person's own mail; this module chooses
@@ -23,17 +23,30 @@ const addressed = `${listed},toRecipients,ccRecipients,bccRecipients,sentDateTim
 // Only Sent mail keeps its recipients and when it was sent, so no other folder's are asked for.
 const messageFields = (view: string) =>
   graphFolder(view) === 'sentitems' ? addressed : listed;
+// The cached Inbox also keeps each message's Mailing List Identity, which Graph has only in the
+// complete header collection (ADR 0044); history and other folders never ask for it.
+const cachedFields = (view: string) =>
+  graphFolder(view) === 'inbox'
+    ? `${listed},internetMessageHeaders`
+    : messageFields(view);
+
+const folderMessages =
+  (fields: (view: string) => string) =>
+  (view: string, limit: number, until?: string) =>
+    `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages?$select=${fields(view)}&$orderby=receivedDateTime%20desc&$top=${limit}${until === undefined ? '' : `&$filter=receivedDateTime%20le%20${encodeURIComponent(until)}`}`;
 
 // A folder's newest messages, or older mail for a cache refill, newest first.
-export const graphMessages = (view: string, limit: number, until?: string) =>
-  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages?$select=${messageFields(view)}&$orderby=receivedDateTime%20desc&$top=${limit}${until === undefined ? '' : `&$filter=receivedDateTime%20le%20${encodeURIComponent(until)}`}`;
+export const graphMessages = folderMessages(cachedFields);
+
+// A page of a folder's history, mail no newer than `until`, newest first.
+export const graphHistoryMessages = folderMessages(messageFields);
 
 // A full delta round over a folder; its last page links to the changes after it.
 export const graphDelta = (view: string) =>
   `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/delta?$select=${listed}&$orderby=receivedDateTime%20desc`;
 
 export const graphFolderMessage = (view: string, id: string) =>
-  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/${id}?$select=${messageFields(view)},parentFolderId`;
+  `${graphRoot}/me/mailFolders/${graphFolder(view)}/messages/${id}?$select=${cachedFields(view)},parentFolderId`;
 
 export const graphMessage = (id: string) =>
   `${graphRoot}/me/messages/${id}?$select=body,from,toRecipients,ccRecipients,replyTo,internetMessageId,internetMessageHeaders,hasAttachments`;
@@ -158,6 +171,13 @@ const GraphListedSchema = Schema.Struct({
   bccRecipients: Schema.optionalKey(Schema.Array(RecipientSchema)),
   sentDateTime: Text,
   isDraft: Schema.optionalKey(Schema.Boolean),
+  internetMessageHeaders: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({ name: Schema.String, value: Schema.String }),
+      ),
+    ),
+  ),
 });
 type GraphListed = typeof GraphListedSchema.Type;
 
@@ -509,6 +529,19 @@ export const decodeGraphSearch = json(
   }),
 );
 
+// A listed message's Mailing List Identity, '' for none; only a listing that named the headers
+// knows it, and the headers themselves aren't kept.
+const listOf = (headers: GraphListed['internetMessageHeaders']) =>
+  headers === undefined || headers === null
+    ? {}
+    : {
+        list:
+          mailingListOf(
+            headers.find((header) => header.name.toLowerCase() === 'list-id')
+              ?.value ?? '',
+          ) ?? '',
+      };
+
 // The Inbox's view of a listed Graph message; an Inbox listing names no folder, so its labels say
 // Inbox, and a search result's say where it is.
 export const listedMessage = (
@@ -539,6 +572,7 @@ export const listedMessage = (
     labels,
     ...(message.hasAttachments === true ? { attachment: true as const } : {}),
     ...(message.isDraft === true ? { draft: true as const } : {}),
+    ...listOf(message.internetMessageHeaders),
   };
 };
 

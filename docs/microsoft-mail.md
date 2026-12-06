@@ -61,11 +61,18 @@ the newest delta link Graph returns even when nothing changed. Graph reads a
 message a delta round names by its ID wherever it is now, so the folder it names
 decides whether it left the Inbox or the folder being read. An
 interrupted delta round resumes after relaunch. Losing a message from a full cache
-admits the next older one. Expired delta state restarts synchronization while
+admits the next older one, and mail moved in from before the cache's oldest
+message lists the Inbox again so no newer message is skipped. Expired delta state restarts synchronization while
 saved mail stays visible; repeated expiry offers retry. A long or repeated delta
 continuation pauses with its saved progress available for the next retry. Older
 mail downloads separately through the
 [Historical Metadata Backfill](#historical-metadata-backfill).
+The Inbox listing and its delta reads also select `internetMessageHeaders`,
+keeping only each message's Mailing List Identity for the
+[Unsubscribe banner's count](unsubscribe.md#counting-the-lists-messages).
+Only the Inbox listing that completes a delta round saves `lists` on the checkpoint, and delta reads keep it; an
+Inbox cached before then counts nothing until its next such listing, such as
+after its delta link expires.
 
 Listing, delta and search reads ask Graph for `hasAttachments`. A row shows the
 [attachment indicator](gmail-inbox.md#received-attachments) when it is true, without

@@ -5,6 +5,7 @@ import type {
   TextStyle,
   ViewStyle,
 } from 'react-native';
+import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
 import {
   Host,
@@ -46,6 +47,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ScreenStack,
@@ -760,16 +762,19 @@ export function SettingsWorkspace({
   const { t } = useLocalization();
   const insets = useSafeAreaInsets();
   const header = usePaletteHeader();
-  const scroll = useRef<ScrollViewInstance>(null);
+  const scroll = useRef<KeyboardAwareScrollViewRef>(null);
   const content =
     edit === undefined ? (
-      // A control beside a field, such as the signature's Bold, acts on the first tap.
-      <ScrollView
+      // A control beside a field, such as the signature's Bold, acts on the first tap. The focused
+      // field stays above the software keyboard, and what lies below it, such as an IMAP form's
+      // Connect, scrolls into reach (#3090).
+      <KeyboardAwareScrollView
         ref={scroll}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled">
+        keyboardShouldPersistTaps="handled"
+        bottomOffset={spacing.l}>
         <SettingsScroll value={scroll}>{children}</SettingsScroll>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     ) : (
       <View style={styles.page}>{children}</View>
     );

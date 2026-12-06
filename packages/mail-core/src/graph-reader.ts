@@ -103,6 +103,7 @@ import {
   graphFolders,
   graphDelta,
   graphFolderMessage,
+  graphHistoryMessages,
   graphFolderTotal,
   graphMessages,
   graphLabels,
@@ -425,10 +426,22 @@ export function createGraphReader(
   ) {
     const changed = yield* readChanged(scope, view, items);
     const merged = merge(document.messages, changed);
-    const current = { kind: 'graph-current', link } as const;
+    // Only a full listing proves the cache kept every message's list.
+    const lists =
+      document.checkpoint.kind === 'graph-current' &&
+      document.checkpoint.lists === true;
+    const current: GraphCheckpoint = {
+      kind: 'graph-current',
+      link,
+      ...(lists ? { lists } : {}),
+    };
     let messages = merged.slice(0, cacheLimit);
     const edge = cacheEdge(document);
-    if (edge !== undefined && merged.length < cacheLimit) {
+    // Mail moved in from before the edge can fill the cache past rows Graph never named.
+    if (
+      edge !== undefined &&
+      merged.filter(({ receivedAt }) => receivedAt >= edge).length < cacheLimit
+    ) {
       const kept = new Set(merged.map(({ id }) => id));
       // Filter at the provider so pending newer arrivals cannot crowd older refill rows out.
       const listed = yield* listGraph(scope, document, {
@@ -508,7 +521,12 @@ export function createGraphReader(
       return Option.some(
         next === undefined
           ? yield* listGraph(scope, document, {
-              checkpoint: { kind: 'graph-current', link },
+              checkpoint: {
+                kind: 'graph-current',
+                link,
+                // Only the Inbox listing keeps each message's list.
+                ...(view === 'INBOX' ? { lists: true } : {}),
+              },
               view,
             })
           : { ...document, checkpoint: { kind: 'graph-listing', link } },
@@ -1043,7 +1061,7 @@ export function createGraphReader(
     const edge = new Set(entry.edge);
     let url =
       entry.scan ??
-      graphMessages(
+      graphHistoryMessages(
         entry.folder,
         historyPageSize,
         entry.history.current.pageToken,

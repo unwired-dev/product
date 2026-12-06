@@ -113,6 +113,7 @@ import {
   createBodyLoads,
   downloadFailure,
   foregroundPermit,
+  listCount,
   reportArrivals,
   sendRejection,
 } from './inbox-store.ts';
@@ -1159,6 +1160,8 @@ export function createImapInbox(
   let sending: string | undefined = undefined;
   let notice: ImapNotice | undefined = undefined;
   let originalIds: ReadonlyMap<string, string> = new Map();
+  // Folders a move delivered a message to, until they are read again.
+  const movedInto = new Set<string>();
   // Undo changes, until the folder they move a message back to is read again.
   const restoring = new Map<
     string,
@@ -1864,6 +1867,8 @@ export function createImapInbox(
         uidValidity: selection.uidValidity,
         uidNext: Math.max(selection.uidNext, uidAfter(messages)),
         reset: true,
+        total: selection.messages,
+        examinedNext: selection.uidNext,
         messages,
         flags: [],
       } satisfies FolderRead;
@@ -1908,6 +1913,8 @@ export function createImapInbox(
       uidValidity: selection.uidValidity,
       uidNext: Math.max(next, cached.uidNext, uidAfter(messages)),
       reset: false,
+      total: selection.messages,
+      examinedNext: selection.uidNext,
       messages,
       flags,
       earlier,
@@ -2058,6 +2065,7 @@ export function createImapInbox(
       settled.delete(name);
     }
     retireRestorations(name);
+    movedInto.delete(name);
     if (name === inboxFolder) {
       // Shows the new mail, and the folders and capabilities just listed, before reporting it.
       render();
@@ -2405,6 +2413,10 @@ export function createImapInbox(
       return undefined;
     }
     if (answer.outcome === 'copied') {
+      // The copy is in its destination even if deleting the source later fails.
+      if (moves(head.action)) {
+        movedInto.add(head.action.destination);
+      }
       yield* commit({
         ...document,
         pending: [
@@ -2417,6 +2429,10 @@ export function createImapInbox(
         ],
       });
       return {};
+    }
+    const delivered = deliveredTo(head, answer);
+    if (delivered !== undefined) {
+      movedInto.add(delivered);
     }
     yield* commitSettled(head, answer);
     if (!applied(answer)) {
@@ -2432,7 +2448,7 @@ export function createImapInbox(
     settleViews(head, answer);
     announce(head, answer);
     render();
-    return { delivered: deliveredTo(head, answer) };
+    return { delivered };
   });
 
   // Sends the oldest saved change and keeps its answer. Resolves the folder a move delivered to,
@@ -4100,6 +4116,23 @@ export function createImapInbox(
       const body = documents.get(id);
       return visibleRow(id) && !superseded(id) && body?.headers !== undefined
         ? body
+        : undefined;
+    },
+    // How many messages in the Inbox the list with Mailing List Identity `identity` sent in the 30
+    // days before `now`, in milliseconds since the epoch; undefined unless the Inbox cache holds the
+    // whole Inbox and the last synchronization completed. A partial cache keeps the newest UIDs, whose
+    // dates cannot show how far back it reaches: a message moved in keeps its older date. A move into
+    // the Inbox leaves the count unknown until the Inbox is read again.
+    listCount: (identity: string, now: number) => {
+      const cache = cacheOf(inboxFolder);
+      return state.kind === 'ready' &&
+        state.status === 'current' &&
+        cache?.whole === true &&
+        !changes().some(
+          ({ action }) => moves(action) && action.destination === inboxFolder,
+        ) &&
+        !movedInto.has(inboxFolder)
+        ? listCount([], state.messages, { identity, now, whole: true })
         : undefined;
     },
     savedBodies,

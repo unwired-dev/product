@@ -199,7 +199,10 @@ In `registration-unsubscribe`, the synthetic Gmail Inbox also lists three newsle
 from Trail Notes, Market Weekly and City Bulletin, each with a one-click
 [unsubscribe offer](unsubscribe.md), received a day before the session started, so
 each banner [counts](unsubscribe.md#counting-the-lists-messages) one message
-([#3555](https://github.com/unwired-dev/product/issues/3555)). Every mock build's one-click request answers
+([#3555](https://github.com/unwired-dev/product/issues/3555)). Its synthetic Microsoft Inbox
+lists Field Notes' newsletter the same way, so a Microsoft mailbox connected by hand
+shows the count too ([#3581](https://github.com/unwired-dev/product/issues/3581)).
+Every mock build's one-click request answers
 with the last segment of its URL (`sent`, `failed` or `uncertain`), and `failed`
 for any other URL, without reaching a server.
 In `registration-forward`, the synthetic Gmail Inbox also lists Priya Natarajan's

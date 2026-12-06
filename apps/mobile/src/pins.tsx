@@ -54,31 +54,65 @@ export function usePinned(connections: readonly string[]) {
     pinned.has(key(connection, pinnedThread(message)));
 }
 
+// fallow-ignore-start code-duplication -- The apps share no UI package; the Mac window and iPad's selection pane pin a selection's Threads the same way.
+// Pins, or unpins when `pinned`, each listed message's Thread once, as iPad's selection pane does,
+// and resolves to the messages whose Threads storage refused. The changes it refuses are explained in
+// one system alert, which counts them when more than one Thread changed.
+export function usePinMessages() {
+  const store = use(PinsContext);
+  const { t } = useLocalization();
+  return async <Message extends Listed>(
+    messages: ReadonlyArray<Readonly<{ connection: string; message: Message }>>,
+    pinned: boolean,
+  ) => {
+    const threads = new Map(
+      messages.map(({ connection, message }) => {
+        const thread = pinnedThread(message);
+        return [key(connection, thread), { connection, thread }] as const;
+      }),
+    );
+    const changed = await store.changeEach([...threads.values()], pinned);
+    // Another account signed in, so the change was stopped, not refused.
+    if (changed === undefined) {
+      return [];
+    }
+    const refused = new Set(
+      changed.refused.map(({ connection, thread }) => key(connection, thread)),
+    );
+    const failed = refused.size;
+    if (failed === 0) {
+      return [];
+    }
+    const name = pinned ? 'unpin' : 'pin';
+    Alert.alert(
+      changed.asked === 1
+        ? t(`pins.${name}Failed`)
+        : t(`pins.${name}FailedCount`, { count: failed }),
+      failed === changed.asked
+        ? t('pins.tryAgain')
+        : t('pins.tryAgainCount', { count: failed }),
+      [{ text: t('common.ok') }],
+    );
+    return messages.filter(({ connection, message }) =>
+      refused.has(key(connection, pinnedThread(message))),
+    );
+  };
+}
+
 // Pin, or Unpin when `pinned`, for a message's Thread in `connection`, as a row or toolbar action.
 // A change storage refuses is explained in a system alert.
 export function usePinAction() {
-  const store = use(PinsContext);
   const { t } = useLocalization();
+  const pin = usePinMessages();
   return (connection: string, message: Listed, pinned: boolean) => {
     const name = pinned ? 'unpin' : 'pin';
-    const change = async () => {
-      const thread = pinnedThread(message);
-      if (
-        !(await (pinned
-          ? store.unpin(connection, thread)
-          : store.pin(connection, thread)))
-      ) {
-        Alert.alert(t(`pins.${name}Failed`), t('pins.tryAgain'), [
-          { text: t('common.ok') },
-        ]);
-      }
-    };
     return {
       name,
       label: t(`contextMenu.${name}`),
       run: () => {
-        void change();
+        void pin([{ connection, message }], pinned);
       },
     } as const;
   };
 }
+// fallow-ignore-end code-duplication

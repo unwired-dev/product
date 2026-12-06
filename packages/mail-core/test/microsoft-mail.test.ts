@@ -264,6 +264,7 @@ describe('reading Microsoft mail through Graph', () => {
       receivedAt: expect.stringMatching(/^2026-09-01T\d\d:\d\d:00\.000Z$/u),
       unread: true,
       labels: ['INBOX', 'UNREAD'],
+      list: '',
     });
     // Microsoft mail offers Graph's actions, without Gmail's star.
     expect(

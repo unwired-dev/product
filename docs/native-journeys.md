@@ -702,6 +702,30 @@ same time, above the footer naming this Mac. Escape closes it. The sidebar and t
 accessibility audit and are kept as attachments. The capsule shown with a hidden
 sidebar is covered by the Mac Jest tests.
 
+## Mac Unsubscribe journey
+
+The `testUnsubscribe` journey and its `Dark` variant run on a `Testing` build of
+`registration-unsubscribe`, whose synthetic Gmail Inbox lists three
+[one-click newsletters](mock-mail-sessions.md)
+([#2988](https://github.com/unwired-dev/product/issues/2988)):
+
+```sh
+UNWIRED_MOCK_SCENARIO=registration-unsubscribe \
+mise exec -- pnpm --filter @private-email/macos native:build Testing
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testUnsubscribe
+```
+
+The journey signs in with Google, confirms the Recovery Key and sizes the window to the
+frames' 1280×800. It opens each newsletter, checks that the banner counts its one message
+in this Inbox in the last 30 days, waits for **Unsubscribe…** to be enabled, clicks it,
+confirms in the popover and waits for the outcome
+([#2967](https://github.com/unwired-dev/product/issues/2967)): sent for Trail Notes,
+failed for Market Weekly and uncertain for City Bulletin. It captures the banner, the
+confirmation and each outcome, named with the appearance, for the
+[design judge](agents/design-judge.md).
+
 ## Mac Edit Favorites journey
 
 The `testEditFavorites` journey and its `Dark` variant use the same
@@ -1148,7 +1172,10 @@ Build it as in [Mock Mail Sessions](mock-mail-sessions.md) with
 `UNWIRED_MOCK_SCENARIO=registration-unsubscribe` and run it once per appearance
 (`UNWIRED_APPEARANCE=light`, then `dark`), as the
 [IMAP folder journey](#iphone-and-ipad-imap-spam-and-trash-folder-journey) does.
-It opens each newsletter, checks that the banner counts its one message in this Inbox
+It first adds the synthetic Microsoft mailbox in Settings › Email Accounts, opens
+Field Notes' newsletter, checks that its banner counts its one message the same way
+([#3581](https://github.com/unwired-dev/product/issues/3581)) and captures it.
+It then opens each Gmail newsletter, checks that the banner counts its one message in this Inbox
 in the last 30 days ([#3555](https://github.com/unwired-dev/product/issues/3555)),
 presses the banner's **Unsubscribe…**, confirms in the
 system alert and waits for the outcome: sent for Trail Notes, failed for Market
@@ -1177,7 +1204,10 @@ device.
 It then checks the steps of the [Mac journey](#mac-imap-spam-and-trash-folder-journey)
 on iPhone and iPad, including the catalogued provider's filled-in servers and found note
 ([#2189](https://github.com/unwired-dev/product/issues/2189)) and the SMTP **Security** pop-up, whose system
-menu changes it to **STARTTLS** and back ([#3162](https://github.com/unwired-dev/product/issues/3162)), with these differences. Settings names the connection's folders
+menu changes it to **STARTTLS** and back ([#3162](https://github.com/unwired-dev/product/issues/3162)). The focused
+**Email address** and **Password** fields stay above the software keyboard, and **Connect** is
+scrolled above it and tapped while the keyboard is open
+([#3090](https://github.com/unwired-dev/product/issues/3090)). It differs from the Mac journey as follows. Settings names the connection's folders
 as the iPhone row's value and as the iPad row's summary beside its button. Close
 dismisses the sheet and Save saves it; the iPhone row opens the sheet from Settings,
 the iPad row's Change… button does. Each step's capture is named with the
@@ -1362,8 +1392,11 @@ landscape it connects the synthetic Gmail mailbox and taps **Select** beside the
 **Done** and **Select All** take the list's heading, the reader's place shows the hint "Tap a row
 to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows selects them
 ("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
-**Undo** returns them. The captures "iPad Inbox with Select", "iPad Bulk Selection" and "iPad Bulk
-Undo" are named with the appearance.
+**Undo** returns them. Selecting both again, the pane's **Pin**
+([#3565](https://github.com/unwired-dev/product/issues/3565)) pins their Threads and ends selecting;
+selected again, both pinned, the pane offers **Unpin**, which unpins them. The captures "iPad Inbox
+with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
+the appearance.
 
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).

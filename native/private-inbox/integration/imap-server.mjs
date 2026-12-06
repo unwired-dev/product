@@ -77,16 +77,17 @@ const uidNextOf = (command) =>
   Object.entries(uidNexts).find(([folder]) => command.includes(folder))?.[1] ??
   12;
 const operations = new Set();
-// The controlled message's References field, folded over two lines, and its Content-Type: the
-// controlled message is `multipart/mixed` and UID 12 plain text. UID 15's fields are declared past
+// The controlled message's References field, folded over two lines, its Content-Type and List-Id:
+// the controlled message is `multipart/mixed` and names no list, UID 12 is plain text from a list.
+// UID 15's fields are declared past
 // the read's MIME header budget and UID 16's past the session's literal limit; each must refuse the
 // read before its bytes.
 const listedFields = (uid) =>
-  `References: <root@example.invalid>\r\n <parent@example.invalid>\r\nContent-Type: ${uid === 12 ? 'text/plain; charset=utf-8' : 'Multipart/Mixed;\r\n boundary="mixed"'}\r\n\r\n`;
+  `References: <root@example.invalid>\r\n <parent@example.invalid>\r\nContent-Type: ${uid === 12 ? 'text/plain; charset=utf-8\r\nList-Id: Weekly news\r\n <news.example.invalid>' : 'Multipart/Mixed;\r\n boundary="mixed"'}\r\n\r\n`;
 const oversizedReferences = { 15: 256 * 1024 + 1, 16: 40 * 1024 * 1024 + 1 };
 const referencesOf = (uid) => {
   const oversized = oversizedReferences[uid];
-  const section = 'BODY[HEADER.FIELDS (References Content-Type)]';
+  const section = 'BODY[HEADER.FIELDS (References Content-Type List-Id)]';
   if (oversized === undefined) {
     const fields = listedFields(uid);
     return `${section} {${fields.length}}\r\n${fields}`;
@@ -112,7 +113,7 @@ const metadataFields = (command, uid) => [
       ]
     : []),
   // SwiftMail quotes the field name.
-  ...(/BODY\.PEEK\[HEADER\.FIELDS \("?REFERENCES"? "?CONTENT-TYPE"?\)\]/iu.test(
+  ...(/BODY\.PEEK\[HEADER\.FIELDS \("?REFERENCES"? "?CONTENT-TYPE"? "?LIST-ID"?\)\]/iu.test(
     command,
   )
     ? [referencesOf(uid)]

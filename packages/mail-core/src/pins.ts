@@ -307,6 +307,8 @@ export function createPins(
   }>,
 ) {
   const semaphore = Semaphore.makeUnsafe(1);
+  // Holds each `changeEach`, so the next one waits for it.
+  const batching = Semaphore.makeUnsafe(1);
   // Counts kept Pins and Unpins, so hosts read the Pins again after each, also one storage already
   // held: a host whose last read failed then recovers.
   const changes = createSubscribable(0);
@@ -497,30 +499,59 @@ export function createPins(
     unpin: (connection: string, thread: string) =>
       changing(connection, thread, unpinningOf(connection, thread)),
     // Pins, or unpins when `pinned`, each of `threads` in turn for the Product Account signed in
-    // now, and resolves those storage refused; it stops, resolving undefined, when no account is
-    // signed in or another one signs in meanwhile.
-    changeEach: async (
+    // now, after any earlier call finished. Resolves those storage refused and does not hold as
+    // asked, with how many it did not already hold as asked; it stops, resolving undefined, when no
+    // account is signed in or another one signs in meanwhile.
+    changeEach: (
       threads: ReadonlyArray<Readonly<{ connection: string; thread: string }>>,
       pinned: boolean,
     ) => {
       const account = signedIn();
-      const refused: Array<(typeof threads)[number]> = [];
-      for (const each of threads) {
-        // Checked in the same turn `changing` reads the account it writes.
-        if (account === undefined || signedIn() !== account) {
+      const batch = Effect.promise(async () => {
+        const refused: Array<(typeof threads)[number]> = [];
+        let asked = 0;
+        for (const each of threads) {
+          // Checked in the same turn `changing` reads the account it writes.
+          if (account === undefined || signedIn() !== account) {
+            return undefined;
+          }
+          const { connection, thread } = each;
+          const change = (pinned ? unpinningOf : pinning)(connection, thread);
+          let held = false;
+          const kept = await changing(connection, thread, (stored) => {
+            const next = change(stored);
+            held = next === stored;
+            return next;
+          });
+          asked += held ? 0 : 1;
+          if (!kept) {
+            refused.push(each);
+          }
+        }
+        // A Thread whose read failed may already be as asked: storage is read once more to tell, and
+        // hosts read the Pins again when it is.
+        const stored =
+          refused.length === 0 || signedIn() !== account
+            ? undefined
+            : await runLogged(
+                opened(account).pipe(Effect.orElseSucceed(() => undefined)),
+              );
+        if (signedIn() !== account) {
           return undefined;
         }
-        const { connection, thread } = each;
-        const kept = await changing(
-          connection,
-          thread,
-          (pinned ? unpinningOf : pinning)(connection, thread),
-        );
-        if (!kept) {
-          refused.push(each);
+        const left =
+          stored === undefined
+            ? refused
+            : refused.filter(
+                ({ connection, thread }) =>
+                  stored.pins.some(isPin(connection, thread)) === pinned,
+              );
+        if (left.length < refused.length) {
+          changed();
         }
-      }
-      return signedIn() === account ? refused : undefined;
+        return { refused: left, asked: asked - (refused.length - left.length) };
+      });
+      return runLogged(batch.pipe(batching.withPermit));
     },
     // Carries `connection`'s Pin of Thread `from` to `to`, keeping its date, also where `to` was
     // pinned again since, as an IMAP message's to the ID a move gave it; without `to`, the Pin is
