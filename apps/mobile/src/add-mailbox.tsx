@@ -56,7 +56,8 @@ const styles = StyleSheet.create({
   // The title, subtitle and list scroll when larger text outgrows the window, keeping the actions
   // in view.
   list: { flexGrow: 0, flexShrink: 1 },
-  listContent: { gap: 18 },
+  // The frames put the providers 19pt below the subtitle.
+  listContent: { gap: 19 },
   title: { ...typography.ipadList.title2 },
   subtitle: { ...typography.ipadList.body },
   actions: {

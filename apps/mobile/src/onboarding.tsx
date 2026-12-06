@@ -254,6 +254,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.row * ipadListScale,
   },
   providerText: { flex: 1, gap: 1 },
+  // The frames' 60pt iPad row: their 18.4 and 16.1pt lines, rounded down, leave 3pt between.
+  ipadProviderText: { gap: 3 },
   providerName: { ...textStyles.body },
   providerDetail: { ...textStyles.footnote },
   ipadProviderName: { ...typography.ipadList.body, fontWeight: '600' },
@@ -858,7 +860,8 @@ export function ProviderRow({
                   size={ipad ? 13 * ipadListScale : 17}
                 />
               </View>
-              <View style={styles.providerText}>
+              <View
+                style={[styles.providerText, ipad && styles.ipadProviderText]}>
                 <Text
                   style={[
                     styles.providerName,
