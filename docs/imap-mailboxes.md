@@ -28,8 +28,9 @@ Choosing an IMAP provider asks for no Google or Microsoft grant. Saved Gmail and
 Microsoft mailboxes that all need authorization again are still authorized again right
 after sign-in; an IMAP password is only ever entered again in Settings' **Email Accounts**. Once
 any mailbox is connected, Settings' **Email Accounts** also adds one: on iPhone and iPad
-**Add Account…** opens **Add a Mailbox**, whose **iCloud Mail** and **Other IMAP Account**
-rows open the form (a Fastmail address fills in Fastmail's servers there), and on Mac
+**Add Account…** opens **Add a Mailbox**, where **iCloud Mail** and **Other IMAP Account**
+open the form (a Fastmail address fills in Fastmail's servers there): at once on iPhone, and
+after **Continue** on iPad, whose rows only choose the provider. On Mac
 **Add an IMAP Mailbox** lists the IMAP providers.
 
 ## Endpoints and passwords
