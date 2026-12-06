@@ -403,7 +403,7 @@ function DestinationRow({
   const { t } = useLocalization();
   const unavailable = row.current || !row.selectable;
   const path = pathName(row.path);
-  const secondary = dense ? !row.selectable : unavailable;
+  const secondary = dense ? !row.selectable && !row.current : unavailable;
   return (
     <SheetRow
       label={unavailable ? path : t('gmailActions.moveTo', { label: path })}
