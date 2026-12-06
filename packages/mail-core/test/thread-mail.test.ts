@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
 import {
@@ -100,6 +102,32 @@ describe('the saved Gmail mail of some Threads', () => {
     expect(gmail.requests).toHaveLength(requests);
     expect(answers).toStrictEqual([[lone, second, first], []]);
     expect(answers.flat()).not.toContain(other);
+  });
+
+  it('answers with messages its actions apply to, listed or only saved', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({
+      at: day(1),
+      thread: 'pinned',
+      unread: true,
+    });
+    gmail.archive(archived);
+    const listed = gmail.deliver({
+      at: day(2),
+      thread: 'pinned',
+      unread: true,
+    });
+    const inbox = await synchronized(createInbox(gmail.native));
+    const answer = await inbox.savedThreadMail(['pinned']);
+    assert.ok(answer?.kind === 'read');
+    for (const message of answer.messages) {
+      await inbox.organize(message, gmailAction.read);
+    }
+    expect(gmail.modifies.map(({ id, remove }) => [id, remove])).toStrictEqual([
+      [listed, ['UNREAD']],
+      [archived, ['UNREAD']],
+    ]);
   });
 
   it('leaves out a message Gmail removed, and reads what was saved offline', async () => {

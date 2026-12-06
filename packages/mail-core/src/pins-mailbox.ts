@@ -23,13 +23,20 @@ interface Followed {
   answer: Mail | undefined;
 }
 
-// The folder or view a pinned message is listed in, whose actions it has: an IMAP message's folder;
-// for Gmail and Microsoft, Spam, Trash or the Inbox by its labels, and All Mail otherwise.
-const folderOf = (message: GmailMessage | ImapMessage) => {
+// The folder or view a pinned message is listed in, whose actions it has: an IMAP message's folder,
+// a Microsoft message's folder, which its first label names; for Gmail, Spam, Trash or the Inbox by
+// its labels, and All Mail otherwise.
+const folderOf = (
+  mailbox: BrowsableMailbox,
+  message: GmailMessage | ImapMessage,
+) => {
   if ('folder' in message) {
     return message.folder;
   }
   const labels = labelsOf(message);
+  if (mailbox.provider === 'microsoft-graph') {
+    return labels[0] ?? inboxFolder;
+  }
   return (
     ['SPAM', 'TRASH', inboxFolder].find((label) => labels.includes(label)) ??
     allMail
@@ -167,7 +174,7 @@ export function createPinsMailbox<
                 .map((message) => ({
                   mailbox,
                   message,
-                  folder: folderOf(message),
+                  folder: folderOf(mailbox, message),
                 }))
             : [];
         }),

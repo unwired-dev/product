@@ -754,12 +754,33 @@ const listState = (
   };
 };
 
+// Whether the list shows as loading: while a mailbox checks for mail, and while Pins still reads its
+// Pins or a mailbox's saved mail.
+const listLoading = (
+  checkingMail: boolean,
+  {
+    view,
+    unlisted,
+    failure,
+  }: Readonly<{
+    view: MailboxView;
+    unlisted: boolean;
+    failure: string | undefined;
+  }>,
+) => checkingMail || (view.pins === true && unlisted && failure === undefined);
+
 const hasNoMail = ({
   ready,
   syncing,
   count,
-}: Readonly<{ ready: boolean; syncing: boolean; count: number }>) =>
-  ready && !syncing && count === 0;
+  failure,
+}: Readonly<{
+  ready: boolean;
+  syncing: boolean;
+  count: number;
+  // A list that could not be read says so instead.
+  failure: string | undefined;
+}>) => ready && !syncing && count === 0 && failure === undefined;
 
 // A signed-in window's Profile that owns no mailbox has no Inbox, only a way to manage Profiles.
 const unconnectedProfile = (
@@ -1283,9 +1304,14 @@ export function Inbox({
     () => ({ selected, saved, composing }),
     [selected, saved, composing],
   );
-  const { ready, syncing } = listState(searchedMailboxes, {
+  const { ready, syncing: checkingMail } = listState(searchedMailboxes, {
     everyHidden,
     reading,
+  });
+  const syncing = listLoading(checkingMail, {
+    view,
+    unlisted,
+    failure,
   });
   // A hidden connection's name stays out of All Inboxes, as its mail does.
   const scopeName = scopeOf(t, searchedMailboxes, {
@@ -1546,7 +1572,12 @@ export function Inbox({
         downloading={downloading}
         oldest={listed.at(-1)}
         now={now}
-        empty={hasNoMail({ ready, syncing, count: inboxRows.length })}
+        empty={hasNoMail({
+          ready,
+          syncing,
+          count: inboxRows.length,
+          failure,
+        })}
         syncing={syncing}>
         {empty}
       </InboxFooter>

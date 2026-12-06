@@ -2464,7 +2464,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
   it('lists the pinned Threads in Pins, which a Pin and an Unpin change at once', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday', unread: false });
     gmail.deliver({ subject: 'Trip plans', unread: false });
     const { registration } = await connectedRegistration();
     const { pins } = pinStorage(registration);
@@ -2479,20 +2479,23 @@ describe('mac windows over a connected Gmail mailbox', () => {
     );
     try {
       const first = within(app.getByTestId('inbox-window-first'));
-      await fireEvent.press(
-        await first.findByRole('button', { name: /Lunch on Friday/u }),
-      );
-      await fireEvent.press(await first.findByRole('button', { name: 'Pin' }));
-      await first.findByRole('button', { name: 'Unpin' });
+      await first.findByRole('button', { name: /Lunch on Friday/u });
       await fireEvent.press(
         first.getByRole('button', { name: 'Pins. In All Mailboxes' }),
       );
       expect(first.getByRole('header', { name: 'Pins' })).toBeVisible();
-      await expect(
-        first.findByRole('button', { name: /Lunch on Friday/u }),
-      ).resolves.toBeVisible();
+      await expect(first.findByText('No Mail')).resolves.toBeVisible();
+      // A Pin made while Pins is open lists its Thread there at once.
+      await act(async () => {
+        await pins.pin(alex, lunch);
+      });
+      await fireEvent.press(
+        await first.findByRole('button', { name: /Lunch on Friday/u }),
+      );
       expect(first.queryByRole('button', { name: /Trip plans/u })).toBeNull();
-      await fireEvent.press(first.getByRole('button', { name: 'Unpin' }));
+      await fireEvent.press(
+        await first.findByRole('button', { name: 'Unpin' }),
+      );
       await waitFor(() => {
         expect(
           first.queryByRole('button', { name: /Lunch on Friday/u }),
@@ -2534,9 +2537,10 @@ describe('mac windows over a connected Gmail mailbox', () => {
           'Pins couldn’t be read on this device. They’re read again when your mail next updates.',
         ),
       ).resolves.toBeVisible();
-      expect(
-        first.queryByRole('button', { name: /Lunch on Friday/u }),
-      ).toBeNull();
+      expect({
+        lunch: first.queryByRole('button', { name: /Lunch on Friday/u }),
+        empty: first.queryByText('No Mail'),
+      }).toStrictEqual({ lunch: null, empty: null });
     } finally {
       await app.unmount();
     }

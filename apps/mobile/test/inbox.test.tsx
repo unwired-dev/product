@@ -5072,17 +5072,18 @@ describe('pinning', () => {
     ).resolves.toBeVisible();
   });
 
-  it('lists a pinned Thread in Pins until it is unpinned', async () => {
+  it('lists a Thread pinned while Pins is open, until it is unpinned', async () => {
     expect.hasAssertions();
     const { first, pins } = await openThread();
-    await chooseFromMenu(screen.getByLabelText('More'), 'Pin');
-    await screen.findByRole('button', { name: `${row}. Pinned` });
     await fireEvent.press(
       screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
     );
     expect(
       screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
     ).toBeSelected();
+    await act(async () => {
+      await pins.pin(alex, first);
+    });
     // Each row names its mailbox, as in a Unified Mailbox.
     await expect(
       screen.findByRole('button', {
@@ -5097,6 +5098,34 @@ describe('pinning', () => {
         screen.queryByRole('button', { name: /Saturday, by the river\?/u }),
       ).toBeNull();
     });
+  });
+
+  it('tells Pins that could not be read apart from no Pins', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    await renderConnected(gmail.native, 'gmail', {
+      pinsFor: (registration) =>
+        createPins(
+          {
+            openPins: () => Promise.reject(new Error('Storage is locked')),
+            commitPins: () => Promise.reject(new Error('Storage is locked')),
+          },
+          registration,
+        ),
+    });
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Pins. In All Mailboxes' }),
+    );
+    await expect(
+      screen.findByText(
+        'Pins couldn’t be read on this device. They’re read again when your mail next updates.',
+      ),
+    ).resolves.toBeVisible();
+    expect({
+      lunch: screen.queryByRole('button', { name: /Lunch on Friday/u }),
+      empty: screen.queryByText('No Mail'),
+    }).toStrictEqual({ lunch: null, empty: null });
   });
 
   it('pins a Thread from the reader without changing the provider', async () => {

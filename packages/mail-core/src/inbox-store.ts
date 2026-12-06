@@ -4130,23 +4130,33 @@ export function createInboxStore(
     return owner === reading ? answered : undefined;
   });
 
-  // Holds saved messages no view lists for the reader, as search results are, and tells the windows
-  // only when that changes what is held.
-  const holdSaved = (messages: readonly GmailMessage[]) => {
+  // The saved `messages` as this store owns them, so their actions apply: a listed message is the
+  // listed one, and one no view lists is held for the reader, as search results are, and claimed.
+  // The windows hear only when that changes what is held.
+  const ownSaved = (messages: readonly GmailMessage[]) => {
     if (state.kind !== 'ready') {
-      return;
+      return messages;
     }
-    const newly = messages.filter(
-      (message) =>
-        !listed(message.id) &&
-        JSON.stringify(found.get(message.id)) !== JSON.stringify(message),
+    const shownState = state;
+    const owned = messages.map((message) => {
+      const kept = found.get(message.id);
+      return (
+        listedMessage(shownState, message.id) ??
+        (JSON.stringify(kept) === JSON.stringify(message) ? kept : undefined) ??
+        message
+      );
+    });
+    const newly = owned.filter(
+      (message) => !listed(message.id) && found.get(message.id) !== message,
     );
     for (const message of newly) {
       found.set(message.id, message);
     }
+    claim(owned.filter((message) => !listed(message.id)));
     if (newly.length > 0) {
       publish(render());
     }
+    return owned;
   };
 
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
@@ -4857,8 +4867,8 @@ export function createInboxStore(
         fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
       ),
     // Every saved message of these Threads, without asking the provider; undefined when the Inbox
-    // has no saved mail to read, or closed or changed meanwhile. The messages no view lists are
-    // held for the reader, as search results are, so each one opens.
+    // has no saved mail to read, or closed or changed meanwhile. Each message is the store's own, so
+    // it opens and its actions apply.
     savedThreadMail: (
       threads: readonly string[],
     ): Promise<ThreadMail<GmailMessage> | undefined> =>
@@ -4868,12 +4878,11 @@ export function createInboxStore(
           threadMail,
           'Thread mail',
         ).pipe(
-          Effect.map((answer) => {
-            if (answer?.kind === 'read') {
-              holdSaved(answer.messages);
-            }
-            return answer;
-          }),
+          Effect.map((answer) =>
+            answer?.kind === 'read'
+              ? { ...answer, messages: ownSaved(answer.messages) }
+              : answer,
+          ),
         ),
       ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.

@@ -213,6 +213,33 @@ describe('the Pins mailbox of a window', () => {
     expect(window.changed).toHaveBeenCalledWith();
   });
 
+  it('lists each pinned message in the folder whose actions it has', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const filed = graph.deliver({
+      at: day(1),
+      conversation: 'budget',
+      folder: 'archive',
+    });
+    const reply = graph.deliver({ at: day(2), conversation: 'budget' });
+    const { pins } = pinStorage();
+    await pins.pin('outlook', 'budget');
+    const inbox = await gmailInbox(graph.native, 'microsoft-graph');
+    await inbox.openView('ARCHIVE');
+    const window = pinsWindow(pins, [
+      { id: 'outlook', provider: 'microsoft-graph', inbox },
+    ]);
+    await window.listed();
+    expect(
+      window.mailbox
+        .listed()
+        .entries.map(({ message, folder }) => [message.id, folder]),
+    ).toStrictEqual([
+      [reply, 'INBOX'],
+      [filed, 'ARCHIVE'],
+    ]);
+  });
+
   it('lists again after a Pin, an Unpin and new mail in a pinned Thread', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

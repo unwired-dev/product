@@ -693,12 +693,33 @@ function inboxSections<M>({
   ];
 }
 
+// Whether the list shows as loading: while a mailbox checks for mail, and while Pins still reads its
+// Pins or a mailbox's saved mail.
+const listLoading = (
+  checkingMail: boolean,
+  {
+    view,
+    unlisted,
+    failure,
+  }: Readonly<{
+    view: MailboxView;
+    unlisted: boolean;
+    failure: string | undefined;
+  }>,
+) => checkingMail || (view.pins === true && unlisted && failure === undefined);
+
 const hasNoMail = ({
   ready,
   syncing,
   count,
-}: Readonly<{ ready: boolean; syncing: boolean; count: number }>) =>
-  ready && !syncing && count === 0;
+  failure,
+}: Readonly<{
+  ready: boolean;
+  syncing: boolean;
+  count: number;
+  // A list that could not be read says so instead.
+  failure: string | undefined;
+}>) => ready && !syncing && count === 0 && failure === undefined;
 
 // A mail server an explicit online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
@@ -1452,7 +1473,10 @@ export function Inbox({
       composeSearch.reveal();
     }
   });
-  const syncing = shown.some(({ state }) => checking(state));
+  const syncing = listLoading(
+    shown.some(({ state }) => checking(state)),
+    { view, unlisted, failure },
+  );
   // Synchronizing clears a recovered connection's status; a listed IMAP folder is read again after
   // it, since the folder read hides an evicted folder's rows from the synchronization's body prune.
   const load = (loaded: readonly InboxMailbox[]) => async () => {
@@ -1810,7 +1834,12 @@ export function Inbox({
                 unconnected={unconnected}
                 profile={profile}
                 results={results}
-                noMail={hasNoMail({ ready, syncing, count: messages.length })}
+                noMail={hasNoMail({
+                  ready,
+                  syncing,
+                  count: messages.length,
+                  failure,
+                })}
                 ready={ready}
                 unlisted={unlisted}
                 scope={emptyScope}
