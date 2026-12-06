@@ -728,7 +728,7 @@ sender and subject, one row per folder or label with its role's symbol in the ac
 and a search field at the bottom. Nested folders sit indented beneath their parent,
 named on their own; VoiceOver reads their full path. The message's current folder or
 labels, the Inbox for Gmail and Microsoft mail, and IMAP folders that hold only other
-folders are dimmed and unavailable. The Inbox shows its unread count when this device
+folders are unavailable, their symbol, name and count in the secondary ink. The Inbox shows its unread count when this device
 knows it. A search lists the folders that can hold mail by their full path, such as
 "Travel / Lisbon". **Back** lists the account, since mail moves only within its own
 account; choosing the account returns to its folders. **Cancel**, Close or a swipe down
@@ -736,7 +736,8 @@ closes the picker without moving anything. The system keeps the
 sheet above the keyboard, so search results and the no-match explanation stay reachable while
 typing. Choosing a folder closes the picker and moves the message once it has dismissed. On iPad,
 **Folders**, or **Move to…** in **More**, opens the picker in a system popover on **Folders**: a
-search field, the account, then its folders as above. A tap outside or Escape closes it without
+search field, the account, then its folders as above, except that the message's own folder
+keeps the primary ink, as the frames draw it. A tap outside or Escape closes it without
 moving anything, the system keeps it clear of the keyboard, and choosing a folder closes it and
 moves the message. On
 iPhone, **Labels** in More's menu or the Reply sheet opens the label checkboxes in a system

@@ -394,7 +394,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   monogram: {
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
