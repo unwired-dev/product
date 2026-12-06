@@ -644,8 +644,19 @@ export const unifiedRow = (t: Translate, role: UnifiedRole) => ({
   icon: gmailViewSymbol(role),
 });
 
+// A row's label followed by its Outlook categories, when it has any.
+const categorized = (
+  t: Translate,
+  row: string,
+  categories: readonly string[],
+) =>
+  categories.length === 0
+    ? row
+    : t('inbox.rowCategories', { row, categories: categories.join(', ') });
+
 // A Message Row's VoiceOver label: whether it is unread, its sender and subject, whether it has an
-// attachment, and whether it is pinned, which mailbox it is in and its saved-body status.
+// attachment, its Outlook categories, and whether it is pinned, which mailbox it is in and its
+// saved-body status.
 export const messageRowLabel = (
   t: Translate,
   message: Readonly<{
@@ -653,6 +664,7 @@ export const messageRowLabel = (
     sender: string;
     subject: string;
     attachment?: true | undefined;
+    labels?: readonly string[];
   }>,
   {
     pinned,
@@ -672,11 +684,15 @@ export const messageRowLabel = (
     ]
       .filter((part) => part !== undefined)
       .join('_'),
-    row: t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
-      ...(message.attachment ? { context: 'attachment' } : {}),
-      sender: message.sender,
-      subject: message.subject,
-    }),
+    row: categorized(
+      t,
+      t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
+        ...(message.attachment ? { context: 'attachment' } : {}),
+        sender: message.sender,
+        subject: message.subject,
+      }),
+      outlookCategoryNames(message.labels ?? []),
+    ),
     mailbox,
     status,
   });

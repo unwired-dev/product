@@ -56,7 +56,7 @@ describe('Outlook categories on Mac rows', () => {
     graph.deliver({
       subject: 'Q4 planning offsite',
       preview: 'The offsite is confirmed',
-      categories: ['Planning', 'Travel'],
+      categories: ['Travel', 'Planning'],
     });
     graph.deliver({ subject: 'Budget', preview: '', categories: ['Finance'] });
     graph.deliver({ subject: 'Laptop', preview: 'Ready for pickup' });
@@ -83,9 +83,14 @@ describe('Outlook categories on Mac rows', () => {
       </>,
     );
     expect(
-      screen.getByText('Planning · Travel — The offsite is confirmed'),
+      screen.getByText('Travel · Planning — The offsite is confirmed'),
     ).toBeVisible();
     expect(screen.getByText('Finance')).toBeVisible();
     expect(screen.getByText('Ready for pickup')).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: /Q4 planning offsite\. Categories: Travel, Planning$/u,
+      }),
+    ).toBeVisible();
   });
 });

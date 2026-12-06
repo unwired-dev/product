@@ -3310,16 +3310,21 @@ describe('connected Gmail Inbox', () => {
     graph.deliver({
       subject: 'Q4 planning offsite',
       preview: 'The offsite is confirmed',
-      categories: ['Planning', 'Travel'],
+      categories: ['Travel', 'Planning'],
     });
     graph.deliver({ subject: 'Budget', preview: '', categories: ['Finance'] });
     graph.deliver({ subject: 'Laptop', preview: 'Ready for pickup' });
     await renderConnected(graph.native, 'microsoft-graph');
     await expect(
-      screen.findByText('Planning · Travel — The offsite is confirmed'),
+      screen.findByText('Travel · Planning — The offsite is confirmed'),
     ).resolves.toBeVisible();
     expect(screen.getByText('Finance')).toBeVisible();
     expect(screen.getByText('Ready for pickup')).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: /Q4 planning offsite\. Categories: Travel, Planning$/u,
+      }),
+    ).toBeVisible();
   });
 
   it('runs only the action chosen from More, which opens no panel', async () => {
