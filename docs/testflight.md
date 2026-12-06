@@ -56,6 +56,48 @@ After the upload, App Store Connect processes the build for several minutes. It
 then appears under **Unwired Mail** in the TestFlight app on every device of the
 internal testing group.
 
+## Error reporting qualification build
+
+The owner's signed-device and PostHog EU checks of native crash reporting
+([#2820](https://github.com/unwired-dev/product/issues/2820), under
+[#1050](https://github.com/unwired-dev/product/issues/1050)) run on an internal
+qualification build ([#3004](https://github.com/unwired-dev/product/issues/3004)).
+Dispatch it with the `qualification` input:
+
+```sh
+gh workflow run testflight.yml --ref main -f platform=both -f qualification=true
+```
+
+Locally, add `--qualification`: `mise exec -- zsh scripts/testflight.zsh both --qualification`.
+
+It goes through the same archive, signing, inspection, upload and
+[symbol upload](#release-symbols) as any other build. Only its error reporting
+configuration differs: it is generated with
+`UNWIRED_ERROR_REPORTING_QUALIFICATION=1`,
+`UNWIRED_ERROR_REPORTING_CHANNEL=qualification` and
+`UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1`, so native crash collection is
+available and its reports reach PostHog under the `qualification` channel, apart
+from `testflight` reports. Reporting consent still starts off on a fresh
+install. Every other upload, nightly and release included, has no such input:
+it is generated with channel `testflight` and both qualification flags at `0`.
+The archive inspection refuses an archive whose channel or native flag differs
+from its run's.
+
+Like every upload, the build reaches only the internal testing group. No step
+adds a build to an external group or submits it for App Store review; never
+submit a qualification build. Its build number is its upload time, so the next
+nightly becomes the newest build; install the qualification build by its build
+number in the TestFlight app. Identify it and its artifacts by:
+
+- its **What to Test** notes, which end with "Error reporting qualification
+  build for internal testers only (#3004). Not for routine testing or App Store
+  submission.";
+- the first line of `status.txt`, which ends with `channel: qualification`
+  (`channel: testflight` for other builds);
+- the run's status artifact, named `testflight-qualification-<host>-<run>-<attempt>`;
+- `<host>-inventory.json`, whose `reporting` records channel `qualification` and
+  `nativeQualified` `true`.
+
 ## Upload from a Mac
 
 ```sh
@@ -97,7 +139,7 @@ the retained raw logs as private; do not attach them to a public issue or run.
 ## What the script does
 
 ```text
-scripts/testflight.zsh ios|macos|both
+scripts/testflight.zsh ios|macos|both [--qualification]
   refuse a selected Mock Mail Session scenario or a missing Gmail push topic
   generate the native project and install Pods
   xcodebuild archive        # Release, automatic signing through the API key, dSYM
@@ -160,8 +202,9 @@ composed map, then the script confirms the archived bundle and map match those
 compiled outputs. Both checks reject mock modules. The archive
 inspection also checks backend configuration, version, build number and source
 commit, and rejects known native Mock Mail Session and external test markers.
-It also refuses an archive whose native error-reporting qualification flag is
-not off. This checks the trusted build's packaged boundaries, not arbitrary malicious
+It also refuses an archive whose error reporting channel or native
+qualification flag differs from the run's: `testflight` and off, or
+`qualification` and on for a [qualification build](#error-reporting-qualification-build). This checks the trusted build's packaged boundaries, not arbitrary malicious
 changes to the checked-out build script.
 
 ## Release symbols

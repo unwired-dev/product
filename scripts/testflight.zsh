@@ -13,11 +13,19 @@ unset UNWIRED_TESTFLIGHT_ENV_LOADED ASC_PRIVATE_KEY
 if [[ -n ${RUNNER_TEMP:-} ]]; then
   rm -f "$RUNNER_TEMP/current-testflight-evidence"
 fi
-export UNWIRED_ERROR_REPORTING_CHANNEL=testflight
 platform=${1:-}
-if [[ "$platform" != ios && "$platform" != macos && "$platform" != both ]]; then
-  print -u2 'Usage: scripts/testflight.zsh ios|macos|both'
+if [[ "$platform" != ios && "$platform" != macos && "$platform" != both || $# -gt 2 ||
+      $# -eq 2 && "$2" != --qualification ]]; then
+  print -u2 'Usage: scripts/testflight.zsh ios|macos|both [--qualification]'
   exit 2
+fi
+# Only an explicit qualification build enables native crash reporting (#3004).
+if [[ "${2:-}" == --qualification ]]; then
+  export UNWIRED_ERROR_REPORTING_CHANNEL=qualification UNWIRED_ERROR_REPORTING_QUALIFICATION=1 UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=1
+  native=true
+else
+  export UNWIRED_ERROR_REPORTING_CHANNEL=testflight UNWIRED_ERROR_REPORTING_QUALIFICATION=0 UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED=0
+  native=false
 fi
 if [[ -n "${UNWIRED_MOCK_SCENARIO:-}" ]]; then
   print -u2 'Mock Mail Sessions are never uploaded'
@@ -67,7 +75,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'cleanup 130; trap - EXIT; exit 130' INT
 trap 'cleanup 143; trap - EXIT; exit 143' TERM
-print -r -- "Source: $UNWIRED_COMMIT; build: $UNWIRED_BUILD_NUMBER" > "$artifacts/status.txt"
+print -r -- "Source: $UNWIRED_COMMIT; build: $UNWIRED_BUILD_NUMBER; channel: $UNWIRED_ERROR_REPORTING_CHANNEL" > "$artifacts/status.txt"
 authentication=(-allowProvisioningUpdates -authenticationKeyPath "${ASC_KEY_PATH:A}"
   -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 cat > "$artifacts/ExportOptions.plist" <<PLIST
@@ -139,8 +147,9 @@ upload() {
     print -u2 "Refusing to upload $host: unexpected archive configuration"
     exit 1
   fi
-  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :UnwiredNativeErrorReportingQualified' "$app[1]/$info" 2>/dev/null)" != false ]]; then
-    print -u2 "Refusing to upload $host: native error reporting stays unqualified"
+  if [[ "$(/usr/libexec/PlistBuddy -c 'Print :UnwiredNativeErrorReportingQualified' "$app[1]/$info" 2>/dev/null)" != "$native" ||
+    "$(/usr/libexec/PlistBuddy -c 'Print :UnwiredErrorReportingChannel' "$app[1]/$info" 2>/dev/null)" != "$UNWIRED_ERROR_REPORTING_CHANNEL" ]]; then
+    print -u2 "Refusing to upload $host: unexpected error reporting configuration"
     exit 1
   fi
   local resources="$app[1]" executable="$app[1]/UnwiredMail"
@@ -194,7 +203,7 @@ upload() {
   if [[ -n ${RUNNER_TEMP:-} ]]; then
     print -r -- "$artifacts" > "$RUNNER_TEMP/current-testflight-evidence"
   fi
-  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
+  ruby "$tools/testflight-notes.rb" "$host" "$version" "$UNWIRED_BUILD_NUMBER" "$UNWIRED_COMMIT" "$UNWIRED_ERROR_REPORTING_CHANNEL" > "$artifacts/$host-notes.log" 2>&1 || report "$artifacts/$host-notes.log"
   print -r -- "Test notes updated: $host" >> "$artifacts/status.txt"
   print "Uploaded $host $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app[1]/$info") ($UNWIRED_BUILD_NUMBER) from $UNWIRED_COMMIT"
 }

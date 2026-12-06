@@ -42,6 +42,15 @@ const signedScenarios = new Set([
   'unsigned-archive',
   'other-identity',
 ]);
+// These scenarios upload an error reporting qualification build.
+const reportingMode = (scenario) =>
+  ['qualification', 'unqualified-reporting'].includes(scenario)
+    ? {
+        flags: ['--qualification'],
+        channel: 'qualification',
+        nativeQualified: true,
+      }
+    : { flags: [], channel: 'testflight', nativeQualified: false };
 
 // fallow-ignore-next-line complexity -- One fixture builds the whole fake checkout and toolchain every release scenario shares.
 function fixture(scenario, { dotenv = false } = {}) {
@@ -186,7 +195,10 @@ if (command === 'pnpm' && args.includes('native:generate') && args.includes('@pr
   fs.writeFileSync(path.join(base, 'generated-profile'), process.env.UNWIRED_MAC_PROFILE ?? '');
 }
 if (command === 'xcodebuild') {
-  if (process.env.UNWIRED_ERROR_REPORTING_CHANNEL !== 'testflight') throw Error('TestFlight archive lacks its reporting channel');
+  const mode = ${JSON.stringify(reportingMode(scenario))};
+  const flag = mode.nativeQualified ? '1' : '0';
+  if (process.env.UNWIRED_ERROR_REPORTING_CHANNEL !== mode.channel || process.env.UNWIRED_ERROR_REPORTING_QUALIFICATION !== flag ||
+    process.env.UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED !== flag) throw Error('TestFlight archive lacks its reporting configuration');
   record('commands', args[0]);
   if (process.env.ASC_PRIVATE_KEY) console.log(process.env.ASC_PRIVATE_KEY);
   if (args[0] === '-exportArchive') {
@@ -214,14 +226,15 @@ if (command === 'xcodebuild') {
   const app = path.join(value('-archivePath'), 'Products/Applications/UnwiredMail.app');
   const info = path.join(app, host === 'ios' ? 'Info.plist' : 'Contents/Info.plist');
   fs.mkdirSync(path.dirname(info), { recursive: true });
-  const fields = { CFBundleVersion: process.env.UNWIRED_BUILD_NUMBER, CFBundleShortVersionString: '0.1.0', CFBundleIdentifier: 'dev.unwired.mail', CFBundleExecutable: 'UnwiredMail', UnwiredCommit: process.env.UNWIRED_COMMIT, UnwiredConvexURL: process.env.UNWIRED_CONVEX_URL, GIDClientID: process.env.UNWIRED_GOOGLE_CLIENT_ID, UnwiredGmailTopic: process.env.UNWIRED_GMAIL_PUBSUB_TOPIC, UnwiredNativeErrorReportingQualified: 'false' };
-  if (scenario === 'qualified-reporting') fields.UnwiredNativeErrorReportingQualified = 'true';
+  const fields = { CFBundleVersion: process.env.UNWIRED_BUILD_NUMBER, CFBundleShortVersionString: '0.1.0', CFBundleIdentifier: 'dev.unwired.mail', CFBundleExecutable: 'UnwiredMail', UnwiredCommit: process.env.UNWIRED_COMMIT, UnwiredConvexURL: process.env.UNWIRED_CONVEX_URL, GIDClientID: process.env.UNWIRED_GOOGLE_CLIENT_ID, UnwiredGmailTopic: process.env.UNWIRED_GMAIL_PUBSUB_TOPIC, UnwiredErrorReportingChannel: process.env.UNWIRED_ERROR_REPORTING_CHANNEL, UnwiredNativeErrorReportingQualified: mode.nativeQualified };
+  if (scenario === 'qualified-reporting') fields.UnwiredNativeErrorReportingQualified = true;
+  if (scenario === 'unqualified-reporting') fields.UnwiredNativeErrorReportingQualified = false;
   if (scenario === 'mock-plist') fields.UnwiredMockScenario = 'open-read-relaunch';
   if (scenario === 'wrong-backend') fields.UnwiredConvexURL = 'https://wrong.convex.cloud';
   if (scenario === 'missing-topic') delete fields.UnwiredGmailTopic;
   if (scenario === 'wrong-sha') fields.UnwiredCommit = 'b'.repeat(40);
   if (scenario === 'wrong-number') fields.CFBundleVersion = '1';
-  fs.writeFileSync(info, '<?xml version="1.0"?><plist version="1.0"><dict>' + Object.entries(fields).map(([key, val]) => '<key>' + key + '</key><string>' + val + '</string>').join('') + '</dict></plist>');
+  fs.writeFileSync(info, '<?xml version="1.0"?><plist version="1.0"><dict>' + Object.entries(fields).map(([key, val]) => '<key>' + key + '</key>' + (typeof val === 'boolean' ? '<' + val + '/>' : '<string>' + val + '</string>')).join('') + '</dict></plist>');
   const resources = host === 'ios' ? app : path.join(app, 'Contents/Resources');
   const executable = host === 'ios' ? path.join(app, 'UnwiredMail') : path.join(app, 'Contents/MacOS/UnwiredMail');
   fs.mkdirSync(resources, { recursive: true }); fs.mkdirSync(path.dirname(executable), { recursive: true });
@@ -285,6 +298,9 @@ for (const [scenario, platform, expected, workflowRevision] of [
   ['missing-map', 'ios', 1],
   ['stale-mac-bundle', 'macos', 1],
   ['qualified-reporting', 'ios', 1],
+  ['qualification', 'both', 0],
+  ['qualification', 'macos', 0, true],
+  ['unqualified-reporting', 'ios', 1],
 ]) {
   test(
     `TestFlight runner protects release boundary: ${scenario}, ${platform}${workflowRevision ? ', older build ref' : ''}`,
@@ -300,7 +316,12 @@ for (const [scenario, platform, expected, workflowRevision] of [
           env.TESTFLIGHT_IDENTITY_SHA1 = identity;
         }
         // Run from outside the checkout, as the script must not rely on it.
-        let args = [path.join(checkout, 'scripts/testflight.zsh'), platform];
+        const { flags, channel, nativeQualified } = reportingMode(scenario);
+        let args = [
+          path.join(checkout, 'scripts/testflight.zsh'),
+          platform,
+          ...flags,
+        ];
         if (workflowRevision) {
           const tools = path.join(
             checkout,
@@ -364,6 +385,7 @@ for (const [scenario, platform, expected, workflowRevision] of [
             .replaceAll(/^ {10}/gmu, '');
           env.RUNNER_TEMP = directory;
           env.HOST = platform;
+          env.QUALIFICATION = flags.join('');
           args = ['-e', '-o', 'pipefail', '-c', script];
         }
         const result = spawnSync('/bin/zsh', args, {
@@ -374,7 +396,8 @@ for (const [scenario, platform, expected, workflowRevision] of [
         assert.equal(result.status, expected, result.stdout + result.stderr);
         const refusal = {
           'missing-topic': `Refusing to upload ${platform}: unexpected archive configuration`,
-          'qualified-reporting': `Refusing to upload ${platform}: native error reporting stays unqualified`,
+          'qualified-reporting': `Refusing to upload ${platform}: unexpected error reporting configuration`,
+          'unqualified-reporting': `Refusing to upload ${platform}: unexpected error reporting configuration`,
         }[scenario];
         if (refusal) {
           assert.equal(result.stderr.trim(), refusal);
@@ -415,7 +438,7 @@ for (const [scenario, platform, expected, workflowRevision] of [
           const status = readFileSync(path.join(run, 'status.txt'), 'utf8');
           assert.equal(
             status,
-            `Source: ${sha}; build: ${number}\nExit status: 1\n`,
+            `Source: ${sha}; build: ${number}; channel: testflight\nExit status: 1\n`,
           );
           assert.ok(!existsSync(path.join(directory, 'notes')));
         }
@@ -433,9 +456,14 @@ for (const [scenario, platform, expected, workflowRevision] of [
               : [],
           );
           for (const host of hosts) {
-            const { build, withoutPrivacyManifest } = decodeJson(
+            const { build, reporting, withoutPrivacyManifest } = decodeJson(
               readFileSync(path.join(run, `${host}-inventory.json`), 'utf8'),
             );
+            assert.deepEqual(reporting, {
+              channel,
+              nativeQualified,
+              backendConfigured: true,
+            });
             assert.deepEqual(build, {
               bundleId: 'dev.unwired.mail',
               version: '0.1.0',
@@ -493,7 +521,12 @@ for (const [scenario, platform, expected, workflowRevision] of [
           );
           assert.ok(
             readFileSync(path.join(directory, 'notes'), 'utf8').includes(
-              `${number} ${sha}`,
+              `${number} ${sha} ${channel}`,
+            ),
+          );
+          assert.ok(
+            readFileSync(path.join(run, 'status.txt'), 'utf8').startsWith(
+              `Source: ${sha}; build: ${number}; channel: ${channel}\n`,
             ),
           );
         } else if (scenario !== 'export-failure') {
@@ -557,16 +590,23 @@ test(
         }
         assert.ok(!existsSync(path.join(directory, 'commands')));
       }
-      const result = spawnSync(
-        '/bin/zsh',
-        ['scripts/testflight.zsh', 'bogus'],
-        {
-          cwd: checkout,
-          env,
-          encoding: 'utf8',
-        },
-      );
-      assert.equal(result.status, 2);
+      for (const args of [
+        ['bogus'],
+        ['ios', '--bogus'],
+        ['ios', '--qualification', 'extra'],
+      ]) {
+        const result = spawnSync(
+          '/bin/zsh',
+          ['scripts/testflight.zsh', ...args],
+          {
+            cwd: checkout,
+            env,
+            encoding: 'utf8',
+          },
+        );
+        assert.equal(result.status, 2);
+        assert.match(result.stderr, /Usage:/u);
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -646,6 +686,29 @@ test('TestFlight rejects tracked changes and untracked source files before gener
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('Only a dispatched TestFlight run builds for error reporting qualification', () => {
+  const workflow = readFileSync(
+    path.join(root, '.github/workflows/testflight.yml'),
+    'utf8',
+  );
+  const [triggers] = workflow.split('\npermissions:\n');
+  const [dispatch, call] = triggers.split('\n  workflow_call:\n');
+  assert.match(
+    dispatch,
+    /\n {6}qualification:\n {8}description: .*\n {8}type: boolean\n {8}default: false$/u,
+  );
+  // Nightly and release uploads cannot ask for one.
+  assert.doesNotMatch(call, /qualification/u);
+  assert.doesNotMatch(
+    readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8'),
+    /qualification/u,
+  );
+  assert.match(
+    workflow,
+    /\n {10}QUALIFICATION: \$\{\{ inputs\.qualification == true && '--qualification' \|\| '' \}\}\n/u,
+  );
 });
 
 test('TestFlight notes authenticate and update the exact build without network access', () => {

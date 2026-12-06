@@ -57,10 +57,11 @@ end
 # App Store Connect betaBuildLocalizations are the TestFlight "What to Test" notes.
 # https://developer.apple.com/documentation/appstoreconnectapi/beta-build-localizations
 class TestFlightNotes < AppStoreConnect
-  def initialize(host, version, number, commit)
-    @host, @version, @number, @commit = host, version, number, commit
+  def initialize(host, version, number, commit, channel = 'testflight')
+    @host, @version, @number, @commit, @channel = host, version, number, commit, channel
     raise 'Invalid notes platform' unless %w[ios macos].include?(host)
     raise 'Invalid source commit' unless commit.match?(/\A[0-9a-f]{40}\z/)
+    raise 'Invalid reporting channel' unless %w[testflight qualification].include?(channel)
     super()
   end
 
@@ -92,6 +93,7 @@ class TestFlightNotes < AppStoreConnect
     raise 'Invalid TestFlight localizations response' unless localizations.is_a?(Array)
     english = localizations.find { |item| item.fetch('attributes').fetch('locale') == 'en-US' }
     notes = "Source commit: #{@commit}\n#{@host} #{@version} (#{@number})"
+    notes += "\nError reporting qualification build for internal testers only (#3004). Not for routine testing or App Store submission." if @channel == 'qualification'
     if english
       request('Patch', "betaBuildLocalizations/#{english.fetch('id')}", {}, {
         data: { type: 'betaBuildLocalizations', id: english.fetch('id'), attributes: { whatsNew: notes } }
