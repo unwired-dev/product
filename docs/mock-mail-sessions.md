@@ -202,6 +202,9 @@ each banner [counts](unsubscribe.md#counting-the-lists-messages) one message
 ([#3555](https://github.com/unwired-dev/product/issues/3555)). Its synthetic Microsoft Inbox
 lists Field Notes' newsletter the same way, so a Microsoft mailbox connected by hand
 shows the count too ([#3581](https://github.com/unwired-dev/product/issues/3581)).
+That newsletter carries the Outlook categories Newsletters and Reading, which its row
+shows before the preview unless the Mac's Preview lines setting is None
+([#3608](https://github.com/unwired-dev/product/issues/3608)).
 Every mock build's one-click request answers
 with the last segment of its URL (`sent`, `failed` or `uncertain`), and `failed`
 for any other URL, without reaching a server.

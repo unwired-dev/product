@@ -4,7 +4,10 @@ import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
 
 import { rowContextMenu } from '@private-email/mail-core/context-menu';
-import { messageRowLabel } from '@private-email/mail-core/mailboxes';
+import {
+  messageRowLabel,
+  messageRowPreview,
+} from '@private-email/mail-core/mailboxes';
 import { useState } from 'react';
 import {
   ActivityIndicator,
@@ -178,7 +181,7 @@ export function MessageRow({
               <Text
                 style={[styles.preview, { color: secondaryColor }]}
                 numberOfLines={previewLines}>
-                {message.preview}
+                {messageRowPreview(t, message)}
               </Text>
             )}
             {mailbox === undefined ? null : (

@@ -13,6 +13,7 @@ import {
 import {
   matchedRanges,
   messageRowLabel,
+  messageRowPreview,
 } from '@private-email/mail-core/mailboxes';
 import { radius } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
@@ -240,7 +241,7 @@ export function MessageRow({
             <Text
               style={[styles.preview, { color: secondaryColor }]}
               numberOfLines={previewLines}>
-              {message.preview}
+              {messageRowPreview(t, message)}
             </Text>
             {mailbox === undefined ? null : (
               <Text
