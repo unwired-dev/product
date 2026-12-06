@@ -398,7 +398,12 @@ function ProfileSwitcher({
 
 // The frames draw Pins' `pin` smaller than the other rows' symbols in iPhone Mailboxes and iPad
 // Edit Favorites: about 14pt and 16pt tall, which these sizes match.
-const framePin = { mailboxes: 12, edit: 14 };
+const framePin = {
+  mailboxes: compact ? 12 : undefined,
+  edit: compact ? undefined : 14,
+};
+const pinSize = (icon: string, size: number | undefined) =>
+  icon === 'pin' ? size : undefined;
 
 // A sidebar item: the system button, with its tinted symbol, label and unread count as its label;
 // selection shows as fill, weight and the selected trait.
@@ -451,9 +456,7 @@ function Item({
               <SFSymbol
                 name={icon}
                 color={colors.accentInk}
-                size={
-                  icon === 'pin' && compact ? framePin.mailboxes : undefined
-                }
+                size={pinSize(icon, framePin.mailboxes)}
               />
             </View>
             <Text
@@ -1028,7 +1031,7 @@ function EditRow({
           <SFSymbol
             name={icon}
             color={colors.accentInk}
-            size={icon === 'pin' && !compact ? framePin.edit : undefined}
+            size={pinSize(icon, framePin.edit)}
           />
         </View>
       )}
