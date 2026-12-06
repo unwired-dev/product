@@ -273,6 +273,7 @@ type Result = Readonly<{
   message: Readonly<{ id: string }>;
 }>;
 
+// fallow-ignore-start code-duplication -- iPhone and iPad keep these search hooks in their own mailbox.tsx: the apps share no UI package.
 // Whether each search result's body opens from this device, by `resultKey`; absent while unknown.
 // Each answer belongs to the results and `refresh` it was asked for, so a slower reply for an
 // earlier query, scope or set of mailboxes never replaces the current one. A new `refresh`, such
@@ -344,3 +345,4 @@ export function useGmailSearch(
     typed: search.typed,
   };
 }
+// fallow-ignore-end code-duplication
