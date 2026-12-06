@@ -675,15 +675,23 @@ export function createSyntheticVault(
         return reject('unavailable');
       }
       microsoft.settings.push(access);
-      if (microsoft.outcome === undefined && microsoft.grantsSettings) {
-        microsoft.scopes = [
-          ...microsoft.scopes,
-          access === 'read'
-            ? 'MailboxSettings.Read'
-            : 'MailboxSettings.ReadWrite',
-        ];
+      const granted = await operations.signInMailbox(
+        id,
+        false,
+        'microsoft-graph',
+      );
+      if (!microsoft.grantsSettings || live.authorization === undefined) {
+        return granted;
       }
-      return operations.signInMailbox(id, false, 'microsoft-graph');
+      // Only this sign-in's grant holds the settings scope.
+      const scopes = [
+        ...live.authorization.scopes,
+        access === 'read'
+          ? 'MailboxSettings.Read'
+          : 'MailboxSettings.ReadWrite',
+      ];
+      live.authorization = { ...live.authorization, scopes };
+      return { scopes };
     },
     verifyMailbox: () =>
       attempt(() => {

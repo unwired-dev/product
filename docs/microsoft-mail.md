@@ -298,10 +298,11 @@ shows them yet.
   ([#3594](https://github.com/unwired-dev/product/issues/3594)) runs a saved Microsoft
   connection's sign-in again, with its address as the hint, asking for the mail scopes
   plus `MailboxSettings.Read` (`read`) or `MailboxSettings.ReadWrite` (`write`). It
-  stores the verified grant on that connection, as authorizing it again does, and
-  resolves true only when the grant holds the asked access; the category and
-  automatic-replies requests then use it. A Gmail, IMAP or removed connection asks
-  nothing. A cancelled, declined or failed request, a grant without that scope, or
+  renews the verified grant on that connection in place, as a refresh does, and
+  resolves true only when the grant holds the asked access; the open Inbox's next
+  category or automatic-replies request uses it. It neither renews the Product
+  Sign-In nor runs Product Sync. A Gmail, IMAP or removed connection, or a removed
+  device, asks nothing. A cancelled, declined or failed request, a grant without that scope, or
   another account resolves false and changes nothing: the connection keeps its grant,
   mail stays available and no failure shows. The first sign-in and authorizing a
   connection again still ask for no settings scope. No screen calls it yet.

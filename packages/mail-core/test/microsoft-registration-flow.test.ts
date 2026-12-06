@@ -80,10 +80,9 @@ describe('microsoft registration flow', () => {
     },
   );
 
-  it('asks a Microsoft connection for mailbox settings only when a feature needs it and changes nothing when that fails', async () => {
-    /* oxlint-disable vitest/max-expects -- One journey proves each outcome of the settings request. */
+  it('asks a Microsoft connection for mailbox settings only when a feature needs it and renews only its grant', async () => {
     expect.hasAssertions();
-    const { vault, flow, relaunch, microsoft } = launch();
+    const { vault, flow, relaunch, device, microsoft } = launch();
     await flow.signIn('google');
     await flow.addMailbox('gmail', false);
     const casey = 'synthetic-connection-casey';
@@ -92,8 +91,12 @@ describe('microsoft registration flow', () => {
     await flow.authorizeMailbox(casey);
     expect(microsoft.settings).toStrictEqual([]);
     const connected = await flow.snapshot();
-    expect(connected).toMatchObject({ kind: 'connected' });
     const store = createRegistration(vault);
+    const credential = () =>
+      device.record?.connections.find(
+        ({ address }) => address === microsoft.address,
+      )?.credential;
+    const saved = credential();
 
     // Only a saved Microsoft connection is asked.
     for (const other of ['synthetic-connection-alex', 'removed-connection']) {
@@ -101,27 +104,57 @@ describe('microsoft registration flow', () => {
         false,
       );
     }
-    // A cancelled or declined consent, or a grant without the settings scope, keeps the
-    // connection, its grant and mail as they were, and shows no failure.
+    expect(microsoft.settings).toStrictEqual([]);
+    // A cancelled or declined consent, a grant without the settings scope, or another account
+    // keeps the connection, its grant and mail as they were, and shows no failure.
     microsoft.grantsSettings = false;
     for (const outcome of ['cancelled', 'declined', undefined]) {
       microsoft.outcome = outcome;
       await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
         false,
       );
-      await expect(relaunch().snapshot()).resolves.toStrictEqual(connected);
-      expect(store.getSnapshot()).toMatchObject({ busy: false, failed: false });
     }
-    expect(microsoft.settings).toStrictEqual(['read', 'read', 'read']);
-
-    // Granted, the connection's own account holds it on the same connection.
     microsoft.grantsSettings = true;
+    const { subject } = microsoft;
+    microsoft.subject = 'synthetic-microsoft-other';
+    await expect(store.authorizeMailboxSettings(casey, 'read')).resolves.toBe(
+      false,
+    );
+    microsoft.subject = subject;
+    expect(credential()).toBe(saved);
+    await expect(relaunch().snapshot()).resolves.toStrictEqual(connected);
+    expect(store.getSnapshot()).toMatchObject({ busy: false, failed: false });
+
+    // Granted, the connection's own account renews its grant in place.
     await expect(store.authorizeMailboxSettings(casey, 'write')).resolves.toBe(
       true,
     );
-    expect(microsoft.settings.at(-1)).toBe('write');
+    expect(microsoft.settings).toStrictEqual([
+      'read',
+      'read',
+      'read',
+      'read',
+      'write',
+    ]);
     expect(microsoft.hints.at(-1)).toBe('casey@example.invalid');
-    expect(microsoft.scopes).toContain('MailboxSettings.ReadWrite');
+    expect(credential()).toBe(Number(saved) + 1);
     await expect(relaunch().restore()).resolves.toStrictEqual(connected);
+  });
+
+  it('asks a revoked device for no mailbox settings grant', async () => {
+    expect.hasAssertions();
+    const { vault, flow, backend, microsoft } = launch();
+    await flow.signIn('google');
+    await flow.addMailbox('microsoft-graph', false);
+    backend.revoked = true;
+    const store = createRegistration(vault);
+    await expect(
+      store.authorizeMailboxSettings('synthetic-connection-casey', 'read'),
+    ).resolves.toBe(false);
+    expect(microsoft.settings).toStrictEqual([]);
+    expect(store.getSnapshot().snapshot).toStrictEqual({
+      kind: 'signed-out',
+      notice: 'revoked',
+    });
   });
 });

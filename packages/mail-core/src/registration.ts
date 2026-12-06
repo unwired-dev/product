@@ -806,7 +806,13 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailboxSettings(connection, access)).pipe(
           Effect.map((snapshot) => {
-            authorized = true;
+            authorized =
+              snapshot.kind === 'connected' &&
+              mailboxesOf(snapshot).some(
+                (mailbox) =>
+                  mailbox.id === connection &&
+                  mailbox.state !== 'authorization',
+              );
             return snapshot;
           }),
         ),

@@ -59,6 +59,8 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   // The mailbox settings grant each sign-in asked for.
   var settings: [MailboxSettingsAccess?] = []
   var refreshes = 0
+  // The credential each refresh renewed.
+  var refreshed: [Data] = []
   var graphRequests: [URL] = []
   // Writes as Graph receives them: method, URL and JSON body.
   var graphWrites: [(method: String, url: String, body: [String: Any])] = []
@@ -80,9 +82,13 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
     hints.append(hint)
     self.settings.append(settings)
-    return identity()
+    guard let settings else { return identity() }
+    return MicrosoftMailIdentity(
+      credential: Data("microsoft-\(settings.rawValue)".utf8), accessToken: "synthetic-graph-token",
+      scopes: scopes.union([settings.scope]))
   }
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
+    refreshed.append(credential)
     if let refreshFailure { throw refreshFailure }
     refreshes += 1
     return identity()
@@ -400,6 +406,10 @@ extension PrivateInboxTests {
     #expect(microsoft.settings.dropLast().allSatisfy { $0 == nil })
     _ = try await store.verifyMailbox()
     try store.confirmMailbox(id)
+    // The open Inbox's next settings read renews the new grant, with no new generation.
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last == Data("microsoft-read".utf8))
     let asked = microsoft.settings.count
     for other in [nil, MailboxConnection.id(subject: "synthetic-product-subject")] {
       await #expect(throws: RegistrationError.unavailable) {

@@ -629,18 +629,11 @@ export function createRegistrationFlow(
   // Authorizes the named connection's provider again, or adds a mailbox of `added` when none is
   // named. Adding a mailbox that is already connected repairs that connection instead of
   // duplicating it. The first Gmail mailbox suggests the Google sign-in unless the person chooses
-  // another account. `settings` also asks a saved Microsoft connection for that mailbox settings
-  // grant; its failure leaves everything as it was, so mail stays available.
+  // another account.
   const authorizeMailbox = Effect.fnUntraced(function* (
     connection: string | null,
     added: MailGrantProvider,
-    {
-      chooseAccount = false,
-      settings,
-    }: Readonly<{
-      chooseAccount?: boolean;
-      settings?: MailboxSettingsAccess;
-    }> = {},
+    chooseAccount: boolean,
   ) {
     const value = yield* saved;
     // Mailbox authorization follows admission; a Pending Device holds no mailbox.
@@ -654,11 +647,7 @@ export function createRegistrationFlow(
     }
     const provider = existing?.provider ?? added;
     // An IMAP password is entered again in its own setup, never through a provider's sign-in.
-    if (
-      provider === 'imap' ||
-      (settings !== undefined &&
-        (existing === undefined || provider !== 'microsoft-graph'))
-    ) {
+    if (provider === 'imap') {
       return yield* failWith('unavailable');
     }
     // A failure leaves other usable mailboxes as they are; the host reports it.
@@ -669,22 +658,14 @@ export function createRegistrationFlow(
     // Confirm the retained Product Sign-In independently of the mailbox selection.
     const refusal = yield* signInRefusal(value);
     if (refusal !== undefined) {
-      return yield* settings === undefined
-        ? unconfirmed(value, refusal, keepsMailboxes)
-        : failWith(refusal);
+      return yield* unconfirmed(value, refusal, keepsMailboxes);
     }
     const suggest = suggestsSignIn(value, provider, chooseAccount);
     return yield* Effect.gen(function* () {
       const { scopes } = yield* native(
-        () =>
-          settings === undefined || connection === null
-            ? vault.signInMailbox(connection, suggest, provider)
-            : vault.signInMailboxSettings(connection, settings),
+        () => vault.signInMailbox(connection, suggest, provider),
         MailboxIdentity,
       );
-      if (settings !== undefined && !grantsSettings(settings, scopes)) {
-        return yield* failWith('declined');
-      }
       const receipt = yield* checkedMailbox(provider, scopes);
       // Reauthorization repairs this connection; another account is added separately.
       if (existing !== undefined && existing.id !== receipt.connection) {
@@ -697,13 +678,38 @@ export function createRegistrationFlow(
       return yield* current;
     }).pipe(
       Effect.catchIf(
-        (error) =>
-          settings === undefined &&
-          !endsAccess.has(error.code) &&
-          !keepsMailboxes,
+        (error) => !endsAccess.has(error.code) && !keepsMailboxes,
         ({ code }) => failure(setupReason(provider, code)),
       ),
     );
+  });
+
+  // Asks a saved Microsoft connection's own account for a mailbox settings grant and renews that
+  // connection's grant in place, as a refresh does, so its open Inbox keeps working. Any failure,
+  // or another account, leaves everything as it was.
+  const authorizeMailboxSettings = Effect.fnUntraced(function* (
+    connection: string,
+    access: MailboxSettingsAccess,
+  ) {
+    const value = yield* saved;
+    const existing = value.mailboxes.find(({ id }) => id === connection);
+    if (
+      value.product === undefined ||
+      value.product.pending ||
+      existing?.provider !== 'microsoft-graph'
+    ) {
+      return yield* failWith('unavailable');
+    }
+    const { scopes } = yield* native(
+      () => vault.signInMailboxSettings(connection, access),
+      MailboxIdentity,
+    );
+    if (!grantsSettings(access, scopes)) {
+      return yield* failWith('declined');
+    }
+    yield* checkedMailbox('microsoft-graph', scopes);
+    yield* step(() => vault.confirmMailbox(connection));
+    return yield* current;
   });
 
   // Connects an IMAP mailbox after its login verifies, or repairs the connection for the same
@@ -1055,16 +1061,15 @@ export function createRegistrationFlow(
     // Adds a mailbox of the provider; the first Gmail one suggests the Google sign-in unless
     // `chooseAccount`. Adding a mailbox that is already connected authorizes it again instead.
     addMailbox: (provider: MailGrantProvider, chooseAccount: boolean) =>
-      program(authorizeMailbox(null, provider, { chooseAccount })),
+      program(authorizeMailbox(null, provider, chooseAccount)),
     // Authorizes one Mailbox Connection's provider again, with the same account.
     authorizeMailbox: (connection: string) =>
-      program(authorizeMailbox(connection, 'gmail')),
-    // Asks a Microsoft connection's own account for a mailbox settings grant when a settings
-    // feature needs it; mail stays as it was when it is declined.
+      program(authorizeMailbox(connection, 'gmail', false)),
+    // Asks a Microsoft connection for a mailbox settings grant when a settings feature needs it.
     authorizeMailboxSettings: (
       connection: string,
       access: MailboxSettingsAccess,
-    ) => program(authorizeMailbox(connection, 'gmail', { settings: access })),
+    ) => program(authorizeMailboxSettings(connection, access)),
     // Connects an IMAP mailbox at a reviewed endpoint, or repairs the connection for its account.
     connectImap: (setup: ImapSetup) => program(connectImap(setup)),
     // The removal then reaches Product Sync and every Trusted Device.
