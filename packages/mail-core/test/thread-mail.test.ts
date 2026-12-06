@@ -317,6 +317,36 @@ describe('the saved Microsoft mail of some Threads', () => {
     ]);
   });
 
+  it("answers the folder its history recorded, not a stale view's", async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const moved = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+      recipients: { to: ['maya@example.invalid'] },
+    });
+    const archive = refusingOnce(
+      graph.native,
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    graph.move(moved, 'sentitems');
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const answer = await inbox.savedThreadMail(['pinned']);
+      assert.ok(answer?.kind === 'read');
+      expect(answer.messages.map(({ labels }) => labels)).toStrictEqual([
+        ['SENT', 'UNREAD'],
+      ]);
+    });
+    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toStrictEqual([moved]);
+  });
+
   it('counts no cached row whose recorded removal its folder history folded in', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

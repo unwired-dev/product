@@ -4130,29 +4130,31 @@ export function createInboxStore(
     return owner === reading ? answered : undefined;
   });
 
-  // The saved `messages` as this store owns them, so their actions apply: a listed message is the
-  // listed one, and one no view lists is held for the reader, as search results are, and claimed.
-  // The windows hear only when that changes what is held.
+  // The saved `messages` as this store owns them, so their actions apply: a message a view lists
+  // as saved is the listed one, and any other, such as one a stale view lists in another folder,
+  // is held for the reader, as search results are, and claimed. The windows hear only when that
+  // changes what is held.
   const ownSaved = (messages: readonly GmailMessage[]) => {
     if (state.kind !== 'ready') {
       return messages;
     }
     const shownState = state;
-    const owned = messages.map((message) => {
-      const kept = found.get(message.id);
-      return (
-        listedMessage(shownState, message.id) ??
-        (JSON.stringify(kept) === JSON.stringify(message) ? kept : undefined) ??
-        message
-      );
-    });
-    const newly = owned.filter(
-      (message) => !listed(message.id) && found.get(message.id) !== message,
+    const owned = messages.map(
+      (message) =>
+        [listedMessage(shownState, message.id), found.get(message.id)].find(
+          (copy) => JSON.stringify(copy) === JSON.stringify(message),
+        ) ?? message,
+    );
+    const unlisted = owned.filter(
+      (message) => listedMessage(shownState, message.id) !== message,
+    );
+    const newly = unlisted.filter(
+      (message) => found.get(message.id) !== message,
     );
     for (const message of newly) {
       found.set(message.id, message);
     }
-    claim(owned.filter((message) => !listed(message.id)));
+    claim(unlisted);
     if (newly.length > 0) {
       publish(render());
     }
