@@ -304,6 +304,49 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(nextAvailable())
   }
 
+  // #3576: Shift-Down and Shift-Up (Extend Selection) start selecting from the open message and add
+  // the rows below and above, Escape (Clear Selection) ends selecting as Done does, and a focused
+  // text field keeps Shift-Down.
+  func testExtendAndClearSelection() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let selected = window.buttons.matching(
+      NSPredicate(format: "selected == YES AND label CONTAINS %@", ". In "))
+    // J twice opens the second message row.
+    app.typeKey("j", modifierFlags: [])
+    waitUntil { selected.count == 1 }
+    let first = selected.firstMatch.label
+    app.typeKey("j", modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != first }
+    app.typeKey(.downArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("2 Messages Selected", in: window).waitForExistence(timeout: 10))
+    XCTAssertTrue(window.buttons["Done"].exists)
+    // Shift-Up extends from the row below, so the open message adds nothing and the first row joins.
+    app.typeKey(.upArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("2 Messages Selected", in: window).exists)
+    app.typeKey(.upArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("3 Messages Selected", in: window).waitForExistence(timeout: 10))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
+    XCTAssertFalse(text("3 Messages Selected", in: window).exists)
+    // In the search field, Shift-Down stays with the text and starts no selection.
+    let search = window.textFields["Search senders and subjects"]
+    search.click()
+    waitForFocus(search)
+    app.typeText("ab")
+    app.typeKey(.downArrow, modifierFlags: .shift)
+    XCTAssertEqual(search.value as? String, "ab")
+    XCTAssertTrue(window.buttons["Select"].exists)
+    XCTAssertFalse(window.buttons["Done"].exists)
+  }
+
   // #2271: @ in an empty body opens Recipient Suggestions under it without a Contacts prompt;
   // Return adds the first to To with a greeting, and one Undo restores the @. #2976: in written
   // text Return inserts the name alone, and a person already in To shows their role.

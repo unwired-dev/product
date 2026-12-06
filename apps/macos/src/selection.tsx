@@ -19,6 +19,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { InboxMailbox } from './private-storage.ts';
 
+import { useMenuCommand, useWindowIdentifier } from './command-palette.tsx';
 import { Glass, GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
 import { styles as inboxStyles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
@@ -26,6 +27,7 @@ import { useLocalization } from './localization.ts';
 import { ReaderToolbar } from './message-detail.tsx';
 import { ActionButton, useFocusRing } from './organize.tsx';
 import { usePinMessages } from './pins.tsx';
+import { windowHost } from './settings-window-client.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 const styles = StyleSheet.create({
@@ -222,6 +224,25 @@ function useListSelection(rows: readonly Row[], scope: string) {
         }
         return { scope, chosen, last: row };
       });
+    },
+    // Shift-Down and Shift-Up (`step` 1 and -1) select the row after or before the one last clicked
+    // or extended to, which Shift-click then extends from. Outside selecting they start selecting
+    // with row `from` and the row after or before it, or with the first or last row when `from` is
+    // -1. Gives the index of the row selected, if any.
+    extend: (step: 1 | -1, from: number) => {
+      const at =
+        made === undefined
+          ? from
+          : rows.findIndex(({ row }) => row === made.last);
+      const first = step === 1 ? 0 : rows.length - 1;
+      const to = at === -1 ? first : at + step;
+      const next = rows[to];
+      if (next === undefined) {
+        return undefined;
+      }
+      const kept = made?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
+      setState({ scope, chosen: new Set([...kept, next.key]), last: next.row });
+      return to;
     },
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
     request: () => {
@@ -516,6 +537,19 @@ export function useInboxSelection({
     scope,
   );
   const { made, reported, setMade } = useSelectionMade(mailboxes);
+  // Escape, View's hidden Clear Selection, ends selecting as Done does; AppKit offers it only while
+  // the window is selecting, so Escape otherwise reaches whatever else takes it.
+  const window = useWindowIdentifier();
+  useEffect(() => {
+    if (!selection.selecting) {
+      return undefined;
+    }
+    windowHost()?.setInboxSelecting(window, true);
+    return () => {
+      windowHost()?.setInboxSelecting(window, false);
+    };
+  }, [window, selection.selecting]);
+  useMenuCommand('clearSelection', selection.end);
   const pinMessages = usePinMessages(pinAnchor);
   const chosen = selection.chosen.flatMap((key) => {
     const item = selectable.get(key);
@@ -603,6 +637,15 @@ export function useInboxSelection({
       }
     },
     selectAll: selection.selectAll,
+    // Extend Selection: as `useListSelection`'s, with `from` and the result indexes into `listed`;
+    // starting to select closes the reader, as Select does.
+    extend: (step: 1 | -1, from: number) => {
+      const to = selection.extend(step, from);
+      if (to !== undefined && !selection.selecting) {
+        onClose?.();
+      }
+      return to;
+    },
     end: selection.end,
     pane:
       chosen.length === 0 ? undefined : (

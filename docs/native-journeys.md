@@ -1082,6 +1082,26 @@ row above the floating search bar. After a click into the Inbox search field,
 typing j and k enters "jk" there and both items are unavailable. The list's ends
 and events for another window are covered by Jest.
 
+## Mac Extend Selection journey
+
+The `testExtendAndClearSelection` journey uses the same `registration-performance`
+`Testing` build and sign-in as the [performance journey](#mac-performance-journey)
+([#3576](https://github.com/unwired-dev/product/issues/3576)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testExtendAndClearSelection
+```
+
+J twice opens the second message row. Shift-Down then starts selecting with it
+and the row below ("2 Messages Selected", Done in the title row). Shift-Up
+extends from that lower row, so the open message adds nothing, and a second
+Shift-Up adds the first row ("3 Messages Selected"). Escape ends selecting, so
+Select returns. In the search field, after typing "ab", Shift-Down leaves the
+field's text and starts no selection. The list's ends, the first or last row
+without an open message, and the window's report of selecting are covered by Jest.
+
 ## Mac Move to… shortcut journey
 
 The `testMoveShortcut` journey uses the same `registration-performance`

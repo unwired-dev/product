@@ -58,6 +58,8 @@ type MenuEvent =
   | 'undo'
   | 'zoom'
   | 'moveSelection'
+  | 'extendSelection'
+  | 'clearSelection'
   | 'allInboxes'
   | 'search'
   | 'print'

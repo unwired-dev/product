@@ -210,6 +210,8 @@
     "refresh": "Refresh",
     "nextMessage": "Next Message",
     "previousMessage": "Previous Message",
+    "extendSelection": "Extend Selection",
+    "clearSelection": "Clear Selection",
     "allInboxes": "All Inboxes",
     "zoomIn": "Zoom In",
     "zoomOut": "Zoom Out",

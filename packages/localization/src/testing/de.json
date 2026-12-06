@@ -97,6 +97,8 @@
     "refresh": "Aktualisieren",
     "nextMessage": "Nächste E-Mail",
     "previousMessage": "Vorherige E-Mail",
+    "extendSelection": "Auswahl erweitern",
+    "clearSelection": "Auswahl aufheben",
     "allInboxes": "Alle Posteingänge",
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",
