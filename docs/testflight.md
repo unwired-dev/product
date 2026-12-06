@@ -85,10 +85,12 @@ The archive inspection refuses an archive whose channel or native flag differs
 from its run's.
 
 The export sets `testFlightInternalTestingOnly`, so App Store Connect never lets
-the build reach external TestFlight testers or the App Store. Like every
-upload, it reaches the internal testing group by automatic distribution. Its build number is its upload time, so the next
-nightly becomes the newest build; install the qualification build by its build
-number in the TestFlight app. Identify it and its artifacts by:
+the build reach external TestFlight testers or the App Store. Like every upload,
+it reaches the internal testing group by automatic distribution. Its build
+number is its upload time, so the next nightly becomes the newest build: install
+the qualification build by its build number in the TestFlight app, and turn off
+the app's **Automatic Updates** in TestFlight during the checks so a nightly does
+not replace it. Identify it and its artifacts by:
 
 - its **What to Test** notes, which end with "Error reporting qualification
   build for internal testers only (#3004). Not for routine testing or App Store
