@@ -5713,8 +5713,6 @@ final class InboxTests: XCTestCase {
     attachScreen("After Send Now", of: app, to: self)
   }
 
-  // #3528: iPhone's Inbox More (…) offers Select Messages; Select All, the count and Done take the
-  // bar, a tap selects a row, and Archive in the toolbar archives both with one toast and one Undo.
   // #3620: a long press on an Inbox row opens its menu. Pin, Unpin and Archive close the menu while
   // the list redraws the row, or removes it, and the app keeps running; Undo returns the row.
   func testRowMenu() throws {
@@ -5755,6 +5753,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 15))
   }
 
+  // #3528: iPhone's Inbox More (…) offers Select Messages; Select All, the count and Done take the
+  // bar, a tap selects a row, and Archive in the toolbar archives both with one toast and one Undo.
   func testSelectMessages() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "Selecting is iPhone's here")
     continueAfterFailure = false
