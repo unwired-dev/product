@@ -106,6 +106,13 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(progress.waitForExistence(timeout: 30))
     XCTAssertGreaterThanOrEqual(settledFrame(of: progress).height, 44)
     try audit(app, "Sync Status Progress")
+    // #3263: once the audit's text sizes return, the Command Palette hint keeps its Dismiss on
+    // screen.
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      let dismiss = app.buttons["Dismiss hint"]
+      XCTAssertTrue(dismiss.waitForExistence(timeout: 10))
+      XCTAssertLessThanOrEqual(dismiss.frame.maxX, app.windows.firstMatch.frame.maxX)
+    }
     progress.tap()
     let title = app.staticTexts["Sync Status"].firstMatch
     XCTAssertTrue(title.waitForExistence(timeout: 10))
