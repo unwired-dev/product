@@ -33,6 +33,7 @@ import {
 } from './gmail-actions.ts';
 import { imapHoldsAll, imapOwnFolder, imapRoleFolder } from './imap-actions.ts';
 import { imapFolderFailed, imapFolderName, inboxFolder } from './imap-inbox.ts';
+import { outlookCategoryNames } from './microsoft-graph.ts';
 
 // The mailboxes owned by exactly `profile`, in the order the connections were added.
 export const profileMailboxes = <L extends Readonly<{ profile: string }>>(
@@ -679,6 +680,20 @@ export const messageRowLabel = (
     mailbox,
     status,
   });
+
+// A Message Row's preview line: a Microsoft message's Outlook categories, then its preview.
+export const messageRowPreview = (
+  t: Translate,
+  message: Readonly<{ preview: string; labels?: readonly string[] }>,
+) => {
+  const categories = outlookCategoryNames(message.labels ?? []).join(' · ');
+  if (categories === '') {
+    return message.preview;
+  }
+  return message.preview === ''
+    ? categories
+    : t('inbox.categoriesPreview', { categories, preview: message.preview });
+};
 
 const imapRoles = {
   SENT: 'sent',

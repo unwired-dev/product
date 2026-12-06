@@ -22,6 +22,7 @@
     "downloadingOlder": "Downloading older mail…",
     "downloadingOlderDetail": "Mail from before {{month}} appears here as it arrives. Everything above is ready to use.",
     "inMailbox": "In {{mailbox}}",
+    "categoriesPreview": "{{categories}} — {{preview}}",
     "about": "{{address}}: {{text}}",
     "subtitleLabel": "{{scope}} · {{status}}",
     "emptyDetail": "New messages in {{scope}} will appear here.",

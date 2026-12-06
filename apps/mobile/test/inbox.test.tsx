@@ -3304,6 +3304,24 @@ describe('connected Gmail Inbox', () => {
     ).toBeVisible();
   });
 
+  it('shows a Microsoft row’s Outlook categories before its preview, and only its preview without them', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
+    graph.deliver({
+      subject: 'Q4 planning offsite',
+      preview: 'The offsite is confirmed',
+      categories: ['Planning', 'Travel'],
+    });
+    graph.deliver({ subject: 'Budget', preview: '', categories: ['Finance'] });
+    graph.deliver({ subject: 'Laptop', preview: 'Ready for pickup' });
+    await renderConnected(graph.native, 'microsoft-graph');
+    await expect(
+      screen.findByText('Planning · Travel — The offsite is confirmed'),
+    ).resolves.toBeVisible();
+    expect(screen.getByText('Finance')).toBeVisible();
+    expect(screen.getByText('Ready for pickup')).toBeVisible();
+  });
+
   it('runs only the action chosen from More, which opens no panel', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
