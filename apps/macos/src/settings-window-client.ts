@@ -82,8 +82,8 @@ interface WindowHost extends TurboModule {
   // Offers File › Print… while `window`'s reader can print its open message; its choice arrives
   // as a `print` event naming the window.
   readonly setMessagePrintable: (window: string, printable: boolean) => void;
-  // Offers View's hidden Clear Selection (Escape) while `window`'s list is selecting messages; its
-  // choice arrives as a `clearSelection` event naming the window.
+  // Takes Escape while `window`'s list is selecting messages; it arrives as a `clearSelection`
+  // event naming the window.
   readonly setInboxSelecting: (window: string, selecting: boolean) => void;
   // Opens the system print panel as a sheet on `window` for `html`, a self-contained page that
   // loads nothing, as the job `title`. Resolves once the panel closes, printed or cancelled, and
