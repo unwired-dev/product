@@ -207,8 +207,9 @@ export function createAttachmentDownloads<S extends Scope, E>(
   // Saved files with a presentation waiting for a renewed generation, which native code repeats
   // from the window it was asked in; another request for one meanwhile is not presented.
   const renewing = new Set<string>();
-  // How many times the Inbox failed to open its mailbox; a waiting presentation gives up at one.
-  let failures = 0;
+  // Whether the Inbox's latest attempt to open its cache failed for a reason other than a pending
+  // restore; a presentation waiting for a renewed generation gives up meanwhile.
+  let unopened = false;
   const discardSaved = (
     saved: Readonly<{ scope: S; file: string }> | undefined,
   ) => {
@@ -414,7 +415,6 @@ export function createAttachmentDownloads<S extends Scope, E>(
       return Effect.void;
     }
     const reading = owner();
-    const failuresBefore = failures;
     presentations += 1;
     const request = String(presentations);
     const kept = () => downloads.get(attachmentKey(id, locator)) === saved;
@@ -426,7 +426,7 @@ export function createAttachmentDownloads<S extends Scope, E>(
         }
       });
     // The open mailbox once its generation is no longer `previous`, or undefined once this Inbox
-    // closes or fails to open a mailbox after this request, or its message no longer keeps the file.
+    // closes or cannot open its cache, or its message no longer keeps the file.
     const renewed = Effect.fnUntraced(function* (previous: S) {
       for (;;) {
         yield* Effect.sleep(renewalPoll);
@@ -437,7 +437,7 @@ export function createAttachmentDownloads<S extends Scope, E>(
         if (next.generation !== previous.generation) {
           return next;
         }
-        if (failures !== failuresBefore) {
+        if (unopened) {
           return undefined;
         }
       }
@@ -644,10 +644,10 @@ export function createAttachmentDownloads<S extends Scope, E>(
         },
       };
     },
-    // The Inbox could not open its mailbox: a presentation waiting for a renewed generation fails
-    // and keeps its file for another try.
-    failed: () => {
-      failures += 1;
+    // The Inbox opened its cache, or could not: while it cannot, a presentation waiting for a
+    // renewed generation fails and keeps its file for another try.
+    cacheOpened: (unreadable: boolean) => {
+      unopened = unreadable;
     },
     // Drops the downloads of one message, or of every message, deleting their saved files. With
     // a reason, their rows say why they cannot be downloaded again.

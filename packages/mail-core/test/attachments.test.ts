@@ -658,6 +658,8 @@ describe('received attachments', () => {
     await inbox.load();
 
     await expect(again).resolves.toBe('failed');
+    // One asked after the reopen failed settles too.
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
     expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
       kind: 'downloaded',
     });
@@ -687,6 +689,13 @@ describe('received attachments', () => {
     expect(inbox.getSnapshot()).toMatchObject({ sync: 'retry' });
     const requests = gmail.requests.length;
     gmail.restore();
+    // While the paused Inbox cannot open its cache, a save fails and keeps the file.
+    gmail.failOpen('unavailable');
+    await inbox.load();
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toBe('failed');
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
+      kind: 'downloaded',
+    });
     const again = inbox.saveAttachmentCopy(id, notes);
     // Returning to the app reloads the paused Inbox from its cache, asking Gmail nothing.
     await inbox.load();

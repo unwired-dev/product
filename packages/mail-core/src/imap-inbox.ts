@@ -1550,7 +1550,9 @@ export function createImapInbox(
   };
 
   // Opens the cache through `read`: the connection's own open, or one several connections share.
-  const openWith = Effect.fnUntraced(function* (read: () => Promise<unknown>) {
+  const openCacheWith = Effect.fnUntraced(function* (
+    read: () => Promise<unknown>,
+  ) {
     const cache = yield* decodeCache(yield* call(read)).pipe(
       Effect.mapError(malformed),
     );
@@ -1595,6 +1597,21 @@ export function createImapInbox(
     yield* restoreRelocations(stored);
     return cache.availability === undefined;
   });
+  // Tells the attachment downloads whether opening failed for a reason other than a restore still
+  // verifying the mailbox.
+  const openWith = (read: () => Promise<unknown>) =>
+    openCacheWith(read).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          cacheOpened(false);
+        }),
+      ),
+      Effect.tapError(({ kind }) =>
+        Effect.sync(() => {
+          cacheOpened(kind !== 'invalidated');
+        }),
+      ),
+    );
   const open = openWith(() => native.openMailbox());
 
   const commit = Effect.fnUntraced(function* (
@@ -2085,10 +2102,6 @@ export function createImapInbox(
   function loadFailed({ kind, diagnostic }: Failure) {
     if (forgotten) {
       return Effect.void;
-    }
-    // Any failure but the restore's own ends a presentation waiting for the renewed generation.
-    if (kind !== 'invalidated') {
-      attachmentsFailed();
     }
     if (keepsShown(kind)) {
       if (!interrupted) {
@@ -3003,8 +3016,8 @@ export function createImapInbox(
   function discardAttachments(id?: string, reason?: AttachmentFailure) {
     attachments.discard(id, reason);
   }
-  function attachmentsFailed() {
-    attachments.failed();
+  function cacheOpened(failed: boolean) {
+    attachments.cacheOpened(failed);
   }
   // A message of a folder the cache now records at another UIDVALIDITY. Like saved bodies, its
   // attachments follow the committed folder identity, even while a reader still shows it.
