@@ -970,6 +970,10 @@ export function createSyntheticGmail({
     expireHistory: () => {
       expiredBefore = historyId + 1;
     },
+    // A foreground restore verifies the same mailbox again: its generation changes, its files stay.
+    restore: () => {
+      generation += 1;
+    },
     // Another Gmail mailbox is connected on the device.
     reselect: (next: string) => {
       address = next;

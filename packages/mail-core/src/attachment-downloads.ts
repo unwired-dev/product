@@ -382,8 +382,9 @@ export function createAttachmentDownloads<S extends Scope, E>(
   };
 
   // Hands a Downloaded Attachment to the system, succeeding with the native reply, or undefined
-  // when it was not presented. A file the device no longer has, or one saved before the mailbox
-  // changed, is downloaded again.
+  // when it was not presented. A file the device no longer has, or one saved for another mailbox,
+  // is downloaded again. One saved before a foreground restore renewed the same mailbox's
+  // generation is presented through the current generation, which native code checks.
   const present = (id: string, locator: string, action: AttachmentAction) => {
     const saved = downloads.get(attachmentKey(id, locator));
     const opened = scope();
@@ -398,7 +399,7 @@ export function createAttachmentDownloads<S extends Scope, E>(
           discardSaved(file);
         }
       });
-    if (!savedIn(file, opened)) {
+    if (file.scope.address !== opened.address) {
       return stale().pipe(Effect.as(undefined));
     }
     return Effect.tryPromise({

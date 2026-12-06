@@ -612,6 +612,33 @@ describe('received attachments', () => {
     ]);
   });
 
+  it('saves, opens and shares a file downloaded before a foreground restore renewed the mailbox', async () => {
+    expect.hasAssertions();
+    const { gmail, id, inbox } = await opened();
+    const notes = locatorOf(inbox, id, 'notes.txt');
+    await inbox.downloadAttachment(id, notes);
+    await inbox.saveAttachmentCopy(id, notes);
+    // Show opened Files; returning to the app renewed the mailbox's generation.
+    gmail.restore();
+    await inbox.load();
+
+    await expect(inbox.saveAttachmentCopy(id, notes)).resolves.toMatchObject({
+      name: 'notes 2.txt',
+    });
+    await inbox.presentAttachment(id, notes, 'open');
+    await inbox.presentAttachment(id, notes, 'share');
+    expect(stateOf(inbox, id, 'notes.txt')).toStrictEqual({
+      kind: 'downloaded',
+    });
+    expect(gmail.presentations.map(({ action }) => action)).toStrictEqual([
+      'save',
+      'save',
+      'open',
+      'share',
+    ]);
+    expect(attachmentRequests(gmail)).toHaveLength(1);
+  });
+
   it('lists attachments for a body cached before their metadata was kept, once Gmail answers', async () => {
     expect.hasAssertions();
     const { gmail, id, inbox, close } = await opened();

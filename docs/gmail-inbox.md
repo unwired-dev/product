@@ -1808,7 +1808,10 @@ message again.
   that file. Another **Open** or **Share** of the same attachment before the system shows
   its preview or share sheet waits for that one instead of presenting a second
   ([#2815](https://github.com/unwired-dev/product/issues/2815)). If the file is gone,
-  the row offers **Download** again.
+  the row offers **Download** again. Returning to the app renews the mailbox's
+  generation, which leaves its Downloaded Attachments in place: **Open**, **Share**
+  and **Save to Files…** still use them, so a second save after **Show** opened Files
+  saves as the first did ([#3187](https://github.com/unwired-dev/product/issues/3187)).
 - **Save to Files.** On iPhone and iPad the attachment's menu also offers **Save to
   Files…** ([#2469](https://github.com/unwired-dev/product/issues/2469), a slice of
   [#1681](https://github.com/unwired-dev/product/issues/1681)). It opens the system
