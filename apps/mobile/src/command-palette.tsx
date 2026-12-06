@@ -1349,7 +1349,10 @@ export function PaletteHint() {
     return null;
   }
   return (
+    // A text size change keeps the large-text values on the mounted views, so the text overflowed
+    // and Dismiss left the screen (#3263); each layout mounts its own.
     <View
+      key={large ? 'stacked' : 'row'}
       style={[
         styles.hint,
         large && styles.hintStacked,
