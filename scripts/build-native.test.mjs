@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   cpSync,
   mkdirSync,
@@ -15,26 +16,42 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-// Runs the Mac build script against stubbed pnpm, ruby and xcodebuild; `failures` is how
-// many pod installs fail before one succeeds.
-function build(t, failures) {
+function createFixture(t, { host, podFailures = 0 }) {
   mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
   const directory = mkdtempSync(path.join(root, 'scratchpad/build-native-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const checkout = path.join(directory, 'checkout');
   const bin = path.join(directory, 'bin');
-  mkdirSync(path.join(checkout, 'apps/macos/scripts'), { recursive: true });
+  mkdirSync(path.join(checkout, `apps/${host}/scripts`), { recursive: true });
+  mkdirSync(path.join(checkout, 'scripts'), { recursive: true });
   mkdirSync(path.join(checkout, 'native/private-inbox'), { recursive: true });
   mkdirSync(bin);
   cpSync(
-    path.join(root, 'apps/macos/scripts/build-native.zsh'),
-    path.join(checkout, 'apps/macos/scripts/build-native.zsh'),
+    path.join(root, `apps/${host}/scripts/build-native.zsh`),
+    path.join(checkout, `apps/${host}/scripts/build-native.zsh`),
+  );
+  cpSync(
+    path.join(root, 'scripts/native-build-lock.zsh'),
+    path.join(checkout, 'scripts/native-build-lock.zsh'),
+  );
+  cpSync(
+    path.join(root, 'scripts/native-build-fingerprint.mjs'),
+    path.join(checkout, 'scripts/native-build-fingerprint.mjs'),
   );
   writeFileSync(
     path.join(checkout, 'native/private-inbox/Package.resolved'),
     '{}',
   );
+  if (host === 'mobile') {
+    writeFileSync(path.join(checkout, 'apps/mobile/app.config.ts'), '// v1\n');
+  } else {
+    writeFileSync(
+      path.join(checkout, 'apps/macos/scripts/create-project.rb'),
+      '# v1\n',
+    );
+  }
   const log = path.join(directory, 'commands');
+  const nativeDir = host === 'mobile' ? 'ios' : 'macos';
   const stub = `#!${process.execPath}
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,35 +59,63 @@ const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, [command, ...args].join(' ') + '\\n');
 if (command === 'ruby') process.stdout.write(${JSON.stringify(bin)});
-if (command === 'pnpm' && args[0] === 'native:pods') {
-  const attempts = fs.readFileSync(${JSON.stringify(log)}, 'utf8').split('\\n').filter((line) => line === 'pnpm native:pods').length;
-  if (attempts <= ${failures}) process.exit(77);
+if (command === 'pnpm' && args[0] === 'native:generate') {
+  fs.mkdirSync(path.join(process.cwd(), ${JSON.stringify(nativeDir)}, 'UnwiredMail.xcworkspace'), { recursive: true });
+}
+if ((command === 'pnpm' && args[0] === 'native:pods') || (command === 'pod' && args[0] === 'install')) {
+  const expected = command === 'pod' ? 'pod install' : 'pnpm native:pods';
+  const attempts = fs.readFileSync(${JSON.stringify(log)}, 'utf8').split('\\n').filter((line) => line === expected).length;
+  if (attempts <= ${podFailures}) process.exit(77);
+  const podsBase = command === 'pod' ? process.cwd() : path.join(process.cwd(), 'macos');
+  fs.mkdirSync(path.join(podsBase, 'Pods'), { recursive: true });
+  fs.writeFileSync(path.join(podsBase, 'Podfile.lock'), 'PODS: 1\\n');
+  fs.writeFileSync(path.join(podsBase, 'Pods/Manifest.lock'), 'PODS: 1\\n');
 }
 `;
-  for (const name of ['pnpm', 'ruby', 'xcodebuild']) {
+  for (const name of ['pnpm', 'pod', 'ruby', 'xcodebuild']) {
     writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
   }
-  const result = spawnSync(
-    '/bin/zsh',
-    [path.join(checkout, 'apps/macos/scripts/build-native.zsh'), 'Debug'],
-    {
-      cwd: checkout,
-      encoding: 'utf8',
-      env: {
-        // Keep host-wide Nix zsh initialization from replacing the stub-only PATH.
-        __ETC_ZSHENV_SOURCED: '1',
-        PATH: `${bin}:${inheritedEnv.PATH}`,
-        HOME: directory,
-        UNWIRED_DEVELOPMENT_TEAM: 'SYNTHETIC1',
-      },
+  const lockFile = path.join(directory, 'native-build.lock');
+  return {
+    directory,
+    checkout,
+    bin,
+    log,
+    lockFile,
+    run(configuration, extraEnv = {}) {
+      writeFileSync(log, '');
+      const result = spawnSync(
+        '/bin/zsh',
+        [
+          path.join(checkout, `apps/${host}/scripts/build-native.zsh`),
+          configuration,
+        ],
+        {
+          cwd: checkout,
+          encoding: 'utf8',
+          env: {
+            // Keep host-wide Nix zsh initialization from replacing the stub-only PATH.
+            __ETC_ZSHENV_SOURCED: '1',
+            PATH: `${bin}:${path.dirname(process.execPath)}:${inheritedEnv.PATH}`,
+            HOME: directory,
+            UNWIRED_DEVELOPMENT_TEAM: 'SYNTHETIC1',
+            UNWIRED_NATIVE_BUILD_LOCK_FILE: lockFile,
+            ...extraEnv,
+          },
+        },
+      );
+      const commands = readFileSync(log, 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean);
+      return { ...result, commands };
     },
-  );
-  const commands = readFileSync(log, 'utf8').trim().split('\n');
-  return { ...result, commands };
+  };
 }
 
 test('a failed pod install is repeated, then the signed build runs', (t) => {
-  const { status, commands } = build(t, 1);
+  const fixture = createFixture(t, { host: 'macos', podFailures: 1 });
+  const { status, commands, stdout } = fixture.run('Debug');
   assert.equal(status, 0);
   assert.equal(
     commands.filter((line) => line === 'pnpm native:pods').length,
@@ -82,10 +127,12 @@ test('a failed pod install is repeated, then the signed build runs', (t) => {
     xcodebuild[0],
     / CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=SYNTHETIC1 /u,
   );
+  assert.match(stdout, /Built app: .*Debug\/UnwiredMail\.app/u);
 });
 
 test('three failed pod installs stop the build', (t) => {
-  const { status, stderr, commands } = build(t, 3);
+  const fixture = createFixture(t, { host: 'macos', podFailures: 3 });
+  const { status, stderr, commands } = fixture.run('Debug');
   assert.equal(status, 1);
   assert.match(stderr, /CocoaPods installation failed/u);
   assert.equal(
@@ -93,4 +140,170 @@ test('three failed pod installs stop the build', (t) => {
     3,
   );
   assert.ok(!commands.some((line) => line.startsWith('xcodebuild ')));
+});
+
+test('Mac build reuses unchanged workspace and regenerates on input change or force flag', (t) => {
+  const fixture = createFixture(t, { host: 'macos' });
+  const first = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+  });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(
+    first.commands.filter((line) => line === 'pnpm native:generate').length,
+    1,
+  );
+  assert.equal(
+    first.commands.filter((line) => line === 'pnpm native:pods').length,
+    1,
+  );
+
+  // Unchanged inputs skip project generation and CocoaPods.
+  const second = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+  });
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(
+    second.commands.filter((line) => line === 'pnpm native:generate').length,
+    0,
+  );
+  assert.equal(
+    second.commands.filter((line) => line === 'pnpm native:pods').length,
+    0,
+  );
+  assert.equal(
+    second.commands.filter((line) => line.startsWith('xcodebuild ')).length,
+    1,
+  );
+
+  // Changing the mock scenario invalidates the fingerprint.
+  const changed = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'registration-apple',
+  });
+  assert.equal(changed.status, 0, changed.stderr);
+  assert.equal(
+    changed.commands.filter((line) => line === 'pnpm native:generate').length,
+    1,
+  );
+
+  // Explicit force flag regenerates even with identical inputs.
+  const forced = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'registration-apple',
+    UNWIRED_FORCE_REGENERATE: '1',
+  });
+  assert.equal(forced.status, 0, forced.stderr);
+  assert.equal(
+    forced.commands.filter((line) => line === 'pnpm native:generate').length,
+    1,
+  );
+});
+
+test('Mobile build retries pod install, reuses unchanged workspace, and regenerates on native edit', (t) => {
+  const fixture = createFixture(t, { host: 'mobile', podFailures: 1 });
+  const first = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+  });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(
+    first.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+  assert.equal(
+    first.commands.filter((line) => line === 'pod install').length,
+    2,
+  );
+  assert.match(
+    first.stdout,
+    /Built app: .*Release-iphonesimulator\/UnwiredMail\.app/u,
+  );
+
+  const second = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+  });
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(
+    second.commands.filter((line) => line.startsWith('pnpm native:generate'))
+      .length,
+    0,
+  );
+  assert.equal(
+    second.commands.filter((line) => line === 'pod install').length,
+    0,
+  );
+  assert.equal(
+    second.commands.filter((line) => line.startsWith('xcodebuild ')).length,
+    1,
+  );
+
+  // Editing an Expo config or native source forces regeneration.
+  writeFileSync(
+    path.join(fixture.checkout, 'apps/mobile/app.config.ts'),
+    '// v2\n',
+  );
+  const third = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: 'open-read-relaunch',
+  });
+  assert.equal(third.status, 0, third.stderr);
+  assert.equal(
+    third.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+});
+
+test('native build lock serializes concurrent builds and reports the holder pid', async (t) => {
+  const fixture = createFixture(t, { host: 'mobile' });
+  writeFileSync(fixture.lockFile, '');
+  const holder = spawn('zsh', [
+    '-c',
+    'zmodload zsh/system; zsystem flock -f fd "$1"; (print $$ > "$1"); print held; read -r',
+    'holder',
+    fixture.lockFile,
+  ]);
+  const holderClosed = once(holder, 'close');
+  await once(holder.stdout, 'data');
+  const child = spawn(
+    '/bin/zsh',
+    [
+      path.join(fixture.checkout, 'apps/mobile/scripts/build-native.zsh'),
+      'Release',
+    ],
+    {
+      cwd: fixture.checkout,
+      env: {
+        __ETC_ZSHENV_SOURCED: '1',
+        PATH: `${fixture.bin}:${path.dirname(process.execPath)}:${inheritedEnv.PATH}`,
+        HOME: fixture.directory,
+        UNWIRED_NATIVE_BUILD_LOCK_FILE: fixture.lockFile,
+      },
+    },
+  );
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk;
+    if (stdout.includes('Waiting for the native build lock')) {
+      holder.stdin.end();
+    }
+  });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  let status = null;
+  try {
+    [status] = await once(child, 'close');
+  } finally {
+    holder.stdin.end();
+    await holderClosed;
+  }
+  assert.equal(status, 0, stderr);
+  assert.match(
+    stdout,
+    new RegExp(
+      `Waiting for the native build lock held by pid ${holder.pid}\\nWaited \\d+ s for the native build lock`,
+      'u',
+    ),
+  );
 });

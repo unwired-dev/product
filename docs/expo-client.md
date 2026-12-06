@@ -346,15 +346,12 @@ Legacy Swift CI and manual qualification jobs are disabled by maintainer decisio
 
 A focused native XCTest journey is also available through the
 [isolated Mock Mail Session runner](mock-mail-sessions.md). Select
-`UNWIRED_MOCK_SCENARIO=open-read-relaunch` when generating the native project
-before building the app. Ordinary builds are rejected by this runner. First build a simulator Release
-app using isolated DerivedData (from `apps/mobile`, after native generation):
+`UNWIRED_MOCK_SCENARIO=open-read-relaunch` when building the simulator Release
+app (from `apps/mobile`, or root `pnpm native:build:ios`); ordinary builds are
+rejected by this runner:
 
 ```sh
-xcodebuild build -workspace ios/UnwiredMail.xcworkspace \
-  -scheme UnwiredMail -configuration Release -sdk iphonesimulator \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath ../../artifacts/expo-bootstrap/DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+UNWIRED_MOCK_SCENARIO=open-read-relaunch mise exec -- pnpm native:build
 mise exec -- pnpm test:native ../../artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app
 ```
 

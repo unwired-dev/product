@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+
+function makeRepo(t, { failCheck = '' } = {}) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pre-handoff-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'bin');
+  mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+  mkdirSync(bin);
+
+  cpSync(
+    path.join(root, 'scripts/pre-handoff.sh'),
+    path.join(dir, 'scripts/pre-handoff.sh'),
+  );
+  writeFileSync(
+    path.join(dir, 'scripts/check-workflow-permissions.sh'),
+    failCheck === 'workflow'
+      ? '#!/usr/bin/env bash\necho workflow-failed\nexit 1\n'
+      : '#!/usr/bin/env bash\necho workflow-ok\n',
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    path.join(dir, 'scripts/check-changesets.mjs'),
+    failCheck === 'changesets'
+      ? 'console.error("changesets-failed"); process.exit(1);\n'
+      : 'console.log("changesets-ok");\n',
+  );
+  for (const name of [
+    'check-changesets.test.mjs',
+    'release.test.mjs',
+    'auto-merge.test.mjs',
+  ]) {
+    writeFileSync(
+      path.join(dir, 'scripts', name),
+      `import { test } from 'node:test'; test(${JSON.stringify(name)}, () => {});\n`,
+    );
+  }
+  const fakePnpm = `#!${process.execPath}
+const args = process.argv.slice(2).join(' ');
+console.log('pnpm ' + args);
+if (${JSON.stringify(failCheck)} === 'tooling' && args === 'test:tooling') {
+  console.error('tooling-failed');
+  process.exit(1);
+}
+`;
+  writeFileSync(path.join(bin, 'pnpm'), fakePnpm, { mode: 0o755 });
+
+  const git = (args) => {
+    const res = spawnSync('git', args, {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+      },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  };
+  git(['init', '-q']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'init']);
+  const sha = git(['rev-parse', 'HEAD']);
+
+  return {
+    dir,
+    sha,
+    run(args = [sha]) {
+      return spawnSync(
+        'bash',
+        [path.join(dir, 'scripts/pre-handoff.sh'), ...args],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            PATH: `${bin}:${path.dirname(process.execPath)}:${process.env.PATH}`,
+          },
+        },
+      );
+    },
+  };
+}
+
+test('pre-handoff runs parallel script steps and reports PASS when every check succeeds', (t) => {
+  const repo = makeRepo(t);
+  const res = repo.run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(
+    res.stdout,
+    /[=]=> bash scripts\/check-workflow-permissions\.sh\nworkflow-ok/u,
+  );
+  assert.match(
+    res.stdout,
+    /[=]=> node scripts\/check-changesets\.mjs\nchangesets-ok/u,
+  );
+  assert.match(res.stdout, /[=]=> pnpm test:tooling\npnpm test:tooling/u);
+  assert.match(res.stdout, /pre-handoff: PASS at /u);
+});
+
+test('pre-handoff reports failing parallel steps and still completes remaining checks', (t) => {
+  const repo = makeRepo(t, { failCheck: 'tooling' });
+  const res = repo.run();
+  assert.equal(res.status, 1);
+  assert.match(
+    res.stdout,
+    /[=]=> pnpm test:tooling\npnpm test:tooling\ntooling-failed/u,
+  );
+  // Turbo and fallow still ran after the parallel step failure.
+  assert.match(res.stdout, /[=]=> pnpm exec turbo run/u);
+  assert.match(res.stdout, /[=]=> pnpm exec fallow audit/u);
+  assert.match(res.stdout, /pre-handoff: FAIL at .*pnpm test:tooling/u);
+});
+
+test('pre-handoff fails cleanly when comparison base cannot be resolved', (t) => {
+  const repo = makeRepo(t);
+  const res = repo.run(['nonexistent-ref']);
+  assert.equal(res.status, 1);
+  assert.match(res.stdout, /pre-handoff: FAIL: no comparison base/u);
+});

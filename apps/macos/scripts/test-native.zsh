@@ -73,9 +73,55 @@ allowance=120
 [[ "$journey" == testLaunchAndFirstComposer ]] && allowance=600
 [[ "$journey" == testSelectionChangeLatency ]] && allowance=600
 [[ "$UNWIRED_TEST_SCENARIO" == registration-draft-editor ]] && allowance=900
+
+# Build WindowProbe BEFORE taking the desktop UI-automation lock, and cache it locally by
+# source + toolchain hash so repeat runs skip compiling WindowTests.swift.
+zmodload zsh/system
+probe_derived_data="$probe_dir/DerivedData"
+use_probe_cache=0
+if [[ -z "${CI:-}" && "${UNWIRED_PROBE_CACHE:-1}" != "0" ]]; then
+  use_probe_cache=1
+  xcode_version=$(xcodebuild -version 2>/dev/null || true)
+  probe_hash=$(python3 -c '
+import hashlib, pathlib, sys
+h = hashlib.sha256()
+h.update(sys.argv[1].encode())
+for p in sys.argv[2:]:
+    h.update(b"\0")
+    path = pathlib.Path(p)
+    if path.exists():
+        h.update(path.read_bytes())
+print(h.hexdigest()[:24])
+' "$xcode_version" "$probe_dir/WindowTests.swift" "$probe_dir/create-project.rb")
+  probe_cache_root="${UNWIRED_PROBE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/unwired-mail/probes}"
+  mkdir -p "$probe_cache_root"
+  probe_derived_data="$probe_cache_root/macos-$probe_hash"
+fi
+
+if (( use_probe_cache )); then
+  probe_lock="${probe_derived_data}.lock"
+  : >> "$probe_lock"
+  zsystem flock -f probe_lock_fd "$probe_lock"
+  if [[ -f "$probe_derived_data/.built" && -d "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app" ]]; then
+    print "Reusing cached WindowProbe build: $probe_hash"
+  else
+    rm -f "$probe_derived_data/.built"
+    xcodebuild build-for-testing -project WindowProbe.xcodeproj -scheme WindowProbe \
+      -destination 'platform=macOS' -derivedDataPath "$probe_derived_data" \
+      CODE_SIGN_IDENTITY=- ARCHS=arm64 > "$UNWIRED_TEST_ARTIFACTS/build.log" 2>&1
+    if [[ -d "$probe_derived_data/Build/Products/Debug/WindowProbe-Runner.app" ]]; then
+      : > "$probe_derived_data/.built"
+    fi
+  fi
+  zsystem flock -u "$probe_lock_fd"
+else
+  xcodebuild build-for-testing -project WindowProbe.xcodeproj -scheme WindowProbe \
+    -destination 'platform=macOS' -derivedDataPath "$probe_derived_data" \
+    CODE_SIGN_IDENTITY=- ARCHS=arm64 > "$UNWIRED_TEST_ARTIFACTS/build.log" 2>&1
+fi
+
 # Concurrent XCUITest runs share one desktop and time out each other's event synthesis, so one
 # journey runs per user at a time. The kernel releases the lock when its owner exits.
-zmodload zsh/system
 journey_lock="$(getconf DARWIN_USER_TEMP_DIR)unwired-mac-journey.lock"
 : >> "$journey_lock"
 if ! zsystem flock -t 0.1 -f lock_fd "$journey_lock" 2>/dev/null; then
@@ -88,9 +134,9 @@ fi
 (print $$ > "$journey_lock")
 "$repo_root/scripts/record-host-load.sh" "$UNWIRED_TEST_ARTIFACTS/host-load.txt" "before $journey"
 test_exit=0
-xcodebuild test "-only-testing:WindowProbe/WindowTests/$journey" -project WindowProbe.xcodeproj -scheme WindowProbe \
+xcodebuild test-without-building "-only-testing:WindowProbe/WindowTests/$journey" -project WindowProbe.xcodeproj -scheme WindowProbe \
   -destination 'platform=macOS' -test-timeouts-enabled YES \
-  -maximum-test-execution-time-allowance "$allowance" -derivedDataPath "$probe_dir/DerivedData" \
+  -maximum-test-execution-time-allowance "$allowance" -derivedDataPath "$probe_derived_data" \
   -resultBundlePath "$UNWIRED_TEST_ARTIFACTS/WindowProbe.xcresult" CODE_SIGN_IDENTITY=- ARCHS=arm64 \
   | tee "$UNWIRED_TEST_ARTIFACTS/xcodebuild.log" || test_exit=$?
 "$repo_root/scripts/record-host-load.sh" "$UNWIRED_TEST_ARTIFACTS/host-load.txt" "after $journey"

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import * as Predicate from 'effect/Predicate';
 import * as Schema from 'effect/Schema';
 
 const parseJson = Schema.decodeUnknownSync(Schema.UnknownFromJsonString);
@@ -84,8 +85,10 @@ const blocker = (number, state, stateReason = null) => ({
   repository_url: 'https://api.github.com/repos/owner/repo',
 });
 
-// Runs the real script and jq; only the GitHub CLI is a fake boundary.
+// Runs the real script; only the GitHub CLI is a fake boundary.
 function run(t, store, ...args) {
+  const lastArg = args.at(-1);
+  const extraEnv = Predicate.isObject(lastArg) ? args.pop() : {};
   const directory = mkdtempSync(path.join(os.tmpdir(), 'next-issue-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'gh'), fakeGh, { mode: 0o755 });
@@ -101,6 +104,7 @@ function run(t, store, ...args) {
       FAKE_GH_STORE: storeFile,
       FAKE_GH_LOG: log,
       PATH: `${directory}:${process.env.PATH}`,
+      ...extraEnv,
     },
   });
   const calls = readFileSync(log, 'utf8')
@@ -265,4 +269,54 @@ test('a priority label with no matching option stops the ranking', (t) => {
     result.stderr,
     /`priority: someday` on #1 names no Priority option/u,
   );
+});
+
+test('bounded parallel lookahead preserves ranked order and never reads blockers past the limit', (t) => {
+  const result = run(
+    t,
+    {
+      issues: [
+        issue(1, { option: 101, blockers: 1 }),
+        issue(2, { option: 101, blockers: 1 }),
+        issue(3, { option: 102, blockers: 1 }),
+        issue(4, { option: 102, blockers: 1 }),
+        issue(5, { option: 103, blockers: 1 }),
+      ],
+      blockers: {
+        1: [blocker(101, 'closed', 'completed')],
+        2: [blocker(102, 'open')],
+        3: [blocker(103, 'closed', 'completed')],
+        4: [blocker(104, 'closed', 'completed')],
+        5: [blocker(105, 'open')],
+      },
+    },
+    '--limit',
+    '3',
+    { NEXT_ISSUE_CONCURRENCY: '4' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(ranking(result.output), [
+    [1, 'Urgent', 'field'],
+    [3, 'High', 'field'],
+    [4, 'High', 'field'],
+  ]);
+  assert.deepEqual(result.output.skipped, [
+    { number: 2, reason: 'open blocker owner/repo#102' },
+  ]);
+  const dependencyReads = result.calls.filter((call) =>
+    call.some((arg) => arg.includes('/dependencies/')),
+  );
+  // Issues 1, 2, 3, 4 are visited to fill 3 candidates; issue 5 is past the limit.
+  assert.equal(dependencyReads.length, 4);
+  assert.ok(
+    !dependencyReads.some((call) =>
+      call.some((arg) => arg.includes('/issues/5/')),
+    ),
+  );
+});
+
+test('rejects invalid NEXT_ISSUE_CONCURRENCY', (t) => {
+  const result = run(t, { issues: [] }, { NEXT_ISSUE_CONCURRENCY: '0' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /NEXT_ISSUE_CONCURRENCY/u);
 });
