@@ -2753,12 +2753,16 @@ describe('mac windows over a connected Gmail mailbox', () => {
         setWindowProfile: () => void;
         setMessagePrintable: () => void;
         setInboxSelecting: typeof setInboxSelecting;
+        saveFocus: () => void;
+        restoreFocus: () => void;
       }> = {
       addListener: () => undefined,
       removeListeners: () => undefined,
       setWindowProfile: () => undefined,
       setMessagePrintable: () => undefined,
       setInboxSelecting,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
     };
     const module = commandModule(host);
     const gmail = createSyntheticGmail();
@@ -2809,6 +2813,19 @@ describe('mac windows over a connected Gmail mailbox', () => {
       ).toBeVisible();
       // Past the first row nothing changes.
       await menu('extendSelection', 'previous');
+      expect(
+        app.getByRole('header', { name: '3 Messages Selected' }),
+      ).toBeVisible();
+      // The open Command Palette takes Escape first, as when one of its rows has keyboard focus.
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window: 'inbox-window-first',
+        });
+        await Promise.resolve();
+      });
+      expect(app.getByPlaceholderText('Type a command')).toBeVisible();
+      await menu('clearSelection');
+      expect(app.queryByPlaceholderText('Type a command')).toBeNull();
       expect(
         app.getByRole('header', { name: '3 Messages Selected' }),
       ).toBeVisible();

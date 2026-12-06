@@ -19,7 +19,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { InboxMailbox } from './private-storage.ts';
 
-import { useMenuCommand, useWindowIdentifier } from './command-palette.tsx';
+import {
+  useMenuCommand,
+  usePaletteClose,
+  useWindowIdentifier,
+} from './command-palette.tsx';
 import { Glass, GlassGroup, SFSymbol, ToolbarButton } from './design.tsx';
 import { styles as inboxStyles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
@@ -529,9 +533,11 @@ export function useEndedByOpening(
 }
 
 // Escape ends selecting as Done does; the app takes it only while the window reports it is
-// selecting, so Escape otherwise reaches whatever else takes it.
+// selecting, so Escape otherwise reaches whatever else takes it. The open Command Palette takes it
+// first, as when one of its rows has keyboard focus.
 function useClearSelection(selecting: boolean, end: () => void) {
   const window = useWindowIdentifier();
+  const closePalette = usePaletteClose();
   useEffect(() => {
     if (!selecting) {
       return undefined;
@@ -541,7 +547,7 @@ function useClearSelection(selecting: boolean, end: () => void) {
       windowHost()?.setInboxSelecting(window, false);
     };
   }, [window, selecting]);
-  useMenuCommand('clearSelection', end);
+  useMenuCommand('clearSelection', closePalette ?? end);
 }
 
 export function useInboxSelection({

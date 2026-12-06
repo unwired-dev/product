@@ -95,6 +95,11 @@ export function useWindowIdentifier() {
   return use(PaletteContext).identifier;
 }
 
+// Closes the window's open palette; undefined while it is closed.
+export function usePaletteClose() {
+  return use(OutsideClickContext).close;
+}
+
 // Offers commands while it is mounted, with the same handlers the owning screen's buttons use.
 // They are built outside rendering, so a handler may read a ref.
 export function RegisterCommands({
