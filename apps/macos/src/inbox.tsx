@@ -1340,17 +1340,21 @@ export function Inbox({
       ? selectableRows.findIndex((_, index) => isOpen(index))
       : last;
   };
-  // Scrolls a listed message row into view; one not rendered yet scrolls to the top when `up`.
+  // Scrolls a listed message row into view; one not rendered yet scrolls to the top when `up`. A
+  // later reveal replaces it, even before its measures answer.
   const reveal = (target: (typeof selectableRows)[number], up: boolean) => {
+    const pending = {
+      section: target.section,
+      row: rowKey(target),
+      top: up,
+      tries: 0,
+    };
+    revealing.current = pending;
     const scroll = (top: boolean) => {
-      const pending = {
-        section: target.section,
-        row: rowKey(target),
-        top,
-        tries: 0,
-      };
-      revealing.current = pending;
-      scrollToRow(pending);
+      if (revealing.current === pending) {
+        pending.top = top;
+        scrollToRow(pending);
+      }
     };
     const row = rendered.current.get(`${target.section}\n${rowKey(target)}`);
     if (row === undefined) {

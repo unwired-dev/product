@@ -14,7 +14,7 @@ import {
   selectionOutcome,
 } from '@private-email/mail-core/bulk-selection';
 import { radius, spacing } from '@private-email/mail-core/theme';
-import { createContext, use, useEffect, useRef, useState } from 'react';
+import { createContext, use, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { InboxMailbox } from './private-storage.ts';
@@ -180,6 +180,37 @@ function keptIn(
     : { ...state, chosen: new Set(chosen) };
 }
 
+// Shift-Down and Shift-Up (`step` 1 and -1) select the row after or before the one last clicked or
+// extended to, which Shift-click then extends from. Outside selecting they start selecting with row
+// `from` and the row after or before it, or `from` alone at the list's end, or with the first or
+// last row when `from` is -1. Gives the selection and the index of the row added, if any.
+function extended(
+  rows: readonly Row[],
+  current: Selecting | undefined,
+  {
+    step,
+    from,
+    scope,
+  }: Readonly<{ step: 1 | -1; from: number; scope: string }>,
+) {
+  const at =
+    current === undefined
+      ? from
+      : rows.findIndex(({ row }) => row === current.last);
+  const first = step === 1 ? 0 : rows.length - 1;
+  const beyond = at === -1 ? first : at + step;
+  const to = rows[beyond] === undefined && current === undefined ? at : beyond;
+  const next = rows[to];
+  if (next === undefined) {
+    return undefined;
+  }
+  const kept = current?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
+  return {
+    to,
+    selection: { scope, chosen: new Set([...kept, next.key]), last: next.row },
+  };
+}
+
 // Selecting messages in the list (#3527): `rows` in list order, a message listed twice once per
 // row. Another view, mailbox or search, named by `scope`, ends selecting, and a message that leaves
 // the list is no longer selected.
@@ -191,13 +222,7 @@ function useListSelection(rows: readonly Row[], scope: string) {
     setState(made);
   }
   const selecting = made !== undefined;
-  // The selection Extend Selection or Clear Selection set since the list last rendered.
-  const pending = useRef<{ state: Selecting | undefined }>(undefined);
-  useEffect(() => {
-    pending.current = undefined;
-  });
   const end = () => {
-    pending.current = { state: undefined };
     setState(undefined);
   };
   useClearSelection(selecting, end);
@@ -233,37 +258,19 @@ function useListSelection(rows: readonly Row[], scope: string) {
         return { scope, chosen, last: row };
       });
     },
-    // Shift-Down and Shift-Up (`step` 1 and -1) select the row after or before the one last clicked
-    // or extended to, which Shift-click then extends from. Outside selecting they start selecting
-    // with row `from` and the row after or before it, or `from` alone at the list's end, or with the
-    // first or last row when `from` is -1, and call `onSelect`. Gives the index of the row selected, if
-    // any.
+    // Shift-Down and Shift-Up (`step` 1 and -1), as `extended` describes, from the selection after
+    // every change still to render. Calls `onSelect`, and gives the index of the row the rendered
+    // selection extends to, if any, for scrolling it into view.
     extend: (step: 1 | -1, from: number, onSelect?: () => void) => {
-      // A key pressed before React renders extends from the selection the last key set.
-      const current =
-        pending.current === undefined ? made : pending.current.state;
-      const at =
-        current === undefined
-          ? from
-          : rows.findIndex(({ row }) => row === current.last);
-      const first = step === 1 ? 0 : rows.length - 1;
-      const beyond = at === -1 ? first : at + step;
-      const to =
-        rows[beyond] === undefined && current === undefined ? at : beyond;
-      const next = rows[to];
-      if (next === undefined) {
-        return undefined;
+      setState(
+        (current) =>
+          extended(rows, keptIn(current, scope, keys), { step, from, scope })
+            ?.selection ?? current,
+      );
+      const to = extended(rows, made, { step, from, scope })?.to;
+      if (to !== undefined) {
+        onSelect?.();
       }
-      const kept =
-        current?.chosen ?? rows.slice(at, at + 1).map(({ key }) => key);
-      const selection = {
-        scope,
-        chosen: new Set([...kept, next.key]),
-        last: next.row,
-      };
-      pending.current = { state: selection };
-      setState(selection);
-      onSelect?.();
       return to;
     },
     // Starts a Pin or Unpin of the selection, replacing any pending one as the one that narrows it.
