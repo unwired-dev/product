@@ -37,9 +37,8 @@ const choices = [
 ] as const;
 type Choice = (typeof choices)[number]['key'];
 
-// What the sheet keeps below its scrolling content for the actions, its insets and the window's
-// margins.
-const actionRoom = 200;
+// What the window keeps around the sheet: the status bar and the fitted sheet's own insets.
+const windowMargin = 2 * spacing.xxxl;
 
 const styles = StyleSheet.create({
   // iPhone's page sets its heading 150pt and its rows 24pt from the screen's edges.
@@ -56,7 +55,7 @@ const styles = StyleSheet.create({
   },
   // The title, subtitle and list scroll when larger text outgrows the window, keeping the actions
   // in view.
-  list: { flexGrow: 0 },
+  list: { flexGrow: 0, flexShrink: 1 },
   listContent: { gap: 18 },
   title: { ...typography.ipadList.title2 },
   subtitle: { ...typography.ipadList.body },
@@ -279,11 +278,14 @@ export function AddMailboxSheet({
               testID="add-mailbox"
               style={[
                 styles.sheet,
-                // The frames' 575pt, narrower in a narrow window.
-                { width: Math.min(575, window.width - 2 * spacing.l) },
+                // The frames' 575pt, narrower in a narrow window; never taller than the window.
+                {
+                  width: Math.min(575, window.width - 2 * spacing.l),
+                  maxHeight: window.height - windowMargin,
+                },
               ]}>
               <ScrollView
-                style={[styles.list, { maxHeight: window.height - actionRoom }]}
+                style={styles.list}
                 contentContainerStyle={styles.listContent}>
                 <Text
                   accessibilityRole="header"
