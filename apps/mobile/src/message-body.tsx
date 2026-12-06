@@ -1521,6 +1521,7 @@ export function GmailMessageBody({
           <Action
             expanded={quotedShown}
             textStyle={styles.quotedToggle}
+            targetStyle={styles.quotedTarget}
             label={
               quotedShown
                 ? t('messageBody.hideQuoted')
