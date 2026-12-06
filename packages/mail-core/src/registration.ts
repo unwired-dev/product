@@ -405,6 +405,13 @@ const enrollmentFailed =
     enrollmentFailure: isEnrollmentUnavailable(cause) ? 'unavailable' : failure,
   });
 
+// Whether the snapshot shows the connection connected and not waiting for authorization.
+const usable = (snapshot: RegistrationSnapshot, connection: string) =>
+  snapshot.kind === 'connected' &&
+  mailboxesOf(snapshot).some(
+    ({ id, state }) => id === connection && state !== 'authorization',
+  );
+
 // `paused` lists the connections whose Inbox waits for a time Gmail named; nothing verifies them
 // then.
 export function createRegistration(
@@ -782,13 +789,7 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailbox(connection)).pipe(
           Effect.map((snapshot) => {
-            authorized =
-              snapshot.kind === 'connected' &&
-              mailboxesOf(snapshot).some(
-                (mailbox) =>
-                  mailbox.id === connection &&
-                  mailbox.state !== 'authorization',
-              );
+            authorized = usable(snapshot, connection);
             return snapshot;
           }),
         ),
@@ -806,13 +807,7 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailboxSettings(connection, access)).pipe(
           Effect.map((snapshot) => {
-            authorized =
-              snapshot.kind === 'connected' &&
-              mailboxesOf(snapshot).some(
-                (mailbox) =>
-                  mailbox.id === connection &&
-                  mailbox.state !== 'authorization',
-              );
+            authorized = usable(snapshot, connection);
             return snapshot;
           }),
         ),
