@@ -3780,6 +3780,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
     clearOfKeyboard(email)
     enter(catalogued, into: email, in: app)
+    // Return ends editing, so no field is left behind the keyboard.
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     let found = text("Found server settings for seznam.cz.", in: app)
     XCTAssertTrue(found.waitForExistence(timeout: 15))
     XCTAssertEqual(app.textFields["IMAP server"].value as? String, "imap.seznam.cz")
