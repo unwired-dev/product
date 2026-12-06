@@ -71,13 +71,20 @@ about whether a message was opened.
 Gmail's Inbox listing requests `List-Id` beside its other metadata headers, and
 an IMAP envelope read fetches it beside References and Content-Type; each keeps
 the listed message's Mailing List Identity (`list` in its listing row, `''` for
-none), read as above; the header itself is not kept.
+none), read as above; the header itself is not kept. Microsoft Graph has
+`List-Id` only in a message's complete header collection, so its Inbox listing,
+and the read of each message a delta round names, select `internetMessageHeaders`
+and keep only the identity; a message Graph returns without the collection keeps
+none. Other folders and history pages don't ask for it.
 `listCount(identity, now)` on the Inbox store counts the Inbox's messages with
 that identity received in the 30 days before `now`, so two lists sharing an
 address are counted apart. It answers only while the listing covers the whole
 period and every message in it was listed with its `List-Id`. A Gmail listing
 covers it once completed (its checkpoint is current), reaching back past the
-period or holding the whole Inbox (fewer than its 200 newest messages). An IMAP
+period or holding the whole Inbox (fewer than its 200 newest messages). A
+Microsoft listing covers it the same way once a delta round completed with a
+full Inbox listing since listings kept `List-Id`, while no refill is pending
+after an action shortened a full cache. An IMAP
 Inbox cache covers it only when it holds the whole Inbox: its last read listed
 every message the Inbox held when examined. A partial cache keeps the Inbox's
 newest UIDs, whose dates cannot show how far back it reaches, since a message
@@ -88,10 +95,10 @@ synchronization is current: while one runs, or after one failed, such as
 offline or until the account is signed in again, newer mail may be missing; nor
 for IMAP from a move into the Inbox, such as Undo of Archive, until the Inbox is
 read again.
-Otherwise, as while a Gmail refill runs, for rows saved before `List-Id` was
-kept, for IMAP envelopes read without their header fields (past the MIME header
-budget) and for Microsoft Graph mail, whose listing doesn't keep `List-Id` yet,
-it answers nothing and the banner leaves the line out. An offer without a
+Otherwise, as while a Gmail or Microsoft refill runs, for rows saved before
+`List-Id` was kept, for a Microsoft Inbox cached before then until its next
+such listing, and for IMAP envelopes read without their header fields (past the
+MIME header budget), it answers nothing and the banner leaves the line out. An offer without a
 Mailing List Identity has no count either. The line shows while the offer
 stands; a request's state, or why the connection cannot send, takes its place.
 

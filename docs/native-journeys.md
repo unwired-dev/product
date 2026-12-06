@@ -1172,7 +1172,10 @@ Build it as in [Mock Mail Sessions](mock-mail-sessions.md) with
 `UNWIRED_MOCK_SCENARIO=registration-unsubscribe` and run it once per appearance
 (`UNWIRED_APPEARANCE=light`, then `dark`), as the
 [IMAP folder journey](#iphone-and-ipad-imap-spam-and-trash-folder-journey) does.
-It opens each newsletter, checks that the banner counts its one message in this Inbox
+It first adds the synthetic Microsoft mailbox in Settings › Email Accounts, opens
+Field Notes' newsletter, checks that its banner counts its one message the same way
+([#3581](https://github.com/unwired-dev/product/issues/3581)) and captures it.
+It then opens each Gmail newsletter, checks that the banner counts its one message in this Inbox
 in the last 30 days ([#3555](https://github.com/unwired-dev/product/issues/3555)),
 presses the banner's **Unsubscribe…**, confirms in the
 system alert and waits for the outcome: sent for Trail Notes, failed for Market

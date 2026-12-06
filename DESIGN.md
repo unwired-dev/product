@@ -895,7 +895,7 @@ app follows under the issue named:
   The line under the list name reads "N messages in this Inbox in the last 30
   days." in place of the frames' "17 since August, opened 2.", as the owner
   decided on 1 December 2026 (#2978), and is left out when the count isn't
-  known, as for Microsoft mail until its listing keeps `List-Id` and for IMAP
+  known, as for IMAP
   Inboxes of more than 200 messages, or that still hold mail never cached
   since they had more (#3570).
 - **Compact iPad window:** the reader's navigation bar holds Back and the

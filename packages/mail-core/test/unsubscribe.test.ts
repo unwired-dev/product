@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 import type { BodyDocument } from '@private-email/mail-core/message-body';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type {
@@ -483,6 +484,11 @@ describe('sent unsubscribe requests', () => {
   });
 });
 
+const ready = (state: GmailInboxState) => {
+  assert.equal(state.kind, 'ready');
+  return state;
+};
+
 describe("a list's messages in the Inbox", () => {
   const day = 86_400_000;
   const now = Date.now();
@@ -572,18 +578,269 @@ describe("a list's messages in the Inbox", () => {
     const upgraded = createInboxStore(gmail.native);
     await upgraded.load();
     expect(upgraded.listCount('a.example', now)).toBeUndefined();
+  });
 
-    // Microsoft listings don't keep List-Id yet, so even an Inbox with no recent mail counts nothing.
+  const graphListId = (identity: string) => [
+    { name: 'Received', value: 'from mx.shop.example' },
+    { name: 'list-id', value: `Shop <${identity}>` },
+  ];
+
+  const microsoft = (graph: ReturnType<typeof createSyntheticGraph>) =>
+    createInboxStore(graph.native, { provider: 'microsoft-graph' });
+
+  it('counts the Microsoft Inbox messages each list sent in the last 30 days', async () => {
+    expect.hasAssertions();
     const graph = createSyntheticGraph();
+    const from = { name: 'Shop', address: 'news@shop.example' };
     graph.deliver({
+      from,
+      at: now - day,
+      headers: graphListId('deals.shop.example'),
+    });
+    graph.deliver({
+      from,
+      at: now - 29 * day,
+      headers: graphListId('Deals . Shop.Example'),
+    });
+    graph.deliver({
+      from,
       at: now - 31 * day,
-      headers: [{ name: 'List-Id', value: 'Shop <a.example>' }],
+      headers: graphListId('deals.shop.example'),
     });
-    const graphInbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
+    // Another list from the same address is counted apart.
+    graph.deliver({
+      from,
+      at: now - 2 * day,
+      headers: graphListId('news.shop.example'),
     });
-    await graphInbox.load();
-    expect(graphInbox.listCount('a.example', now)).toBeUndefined();
+    graph.deliver({ at: now - day });
+    // Mail in another folder is not in this Inbox.
+    graph.deliver({
+      from,
+      at: now - day,
+      folder: 'archive',
+      headers: graphListId('deals.shop.example'),
+    });
+    const inbox = microsoft(graph);
+    await inbox.load();
+
+    expect(inbox.listCount('deals.shop.example', now)).toBe(2);
+    expect(inbox.listCount('news.shop.example', now)).toBe(1);
+    expect(inbox.listCount('other.example', now)).toBe(0);
+
+    // A later arrival, read for its delta change, keeps its list too.
+    graph.deliver({
+      from,
+      at: now - 3 * day,
+      headers: graphListId('deals.shop.example'),
+    });
+    await inbox.load();
+    expect(inbox.listCount('deals.shop.example', now)).toBe(3);
+  });
+
+  it('asks Graph for headers only in the Inbox listing and its changes', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    const inbox = microsoft(graph);
+    await inbox.load();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    await inbox.load();
+    graph.deliver({
+      at: now - day,
+      folder: 'archive',
+      headers: graphListId('a.example'),
+    });
+    await inbox.openView('ARCHIVE');
+    const listings = graph.requests.filter(({ pathname }) =>
+      pathname.startsWith('/v1.0/me/mailFolders/'),
+    );
+    const folders = (asking: boolean) =>
+      new Set(
+        listings
+          .filter(
+            ({ searchParams }) =>
+              String(searchParams.get('$select')).includes(
+                'internetMessageHeaders',
+              ) === asking,
+          )
+          .map(({ pathname }) => pathname.split('/')[4]),
+      );
+    expect(folders(true)).toStrictEqual(new Set(['inbox']));
+    expect(folders(false)).toContain('archive');
+  });
+
+  it('counts nothing when the Microsoft cache does not reach back over the 30 days', async () => {
+    expect.hasAssertions();
+    // The Inbox keeps its 200 newest messages; more in the period leave its start unlisted.
+    const graph = createSyntheticGraph();
+    for (let index = 0; index < 201; index += 1) {
+      graph.deliver({
+        at: now - day - index * 60_000,
+        headers: graphListId('a.example'),
+      });
+    }
+    const inbox = microsoft(graph);
+    await inbox.load();
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+
+    // Mail moved in from before the period doesn't make the cache reach back past it: the Inbox
+    // is listed again, so the recent message the cache had dropped returns in its place.
+    const older = graph.deliver({
+      at: now - 60 * day,
+      folder: 'archive',
+      headers: graphListId('a.example'),
+    });
+    const [newest] = ready(inbox.getSnapshot()).messages;
+    assert.ok(newest);
+    graph.remove(newest.id);
+    graph.move(older, 'inbox');
+    await inbox.load();
+    const moved = ready(inbox.getSnapshot());
+    expect(moved.sync).toBe('current');
+    expect(moved.messages.map(({ id }) => id)).not.toContain(older);
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+  });
+
+  it('counts nothing for Microsoft mail listed without its headers', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = async (url, scope) => {
+      const answer = await request(url, scope);
+      return {
+        ...answer,
+        body: answer.body.replaceAll(
+          /"internetMessageHeaders":\[[^\]]*\]/gu,
+          '"internetMessageHeaders":null',
+        ),
+      };
+    };
+    const inbox = microsoft(graph);
+    await inbox.load();
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      sync: 'current',
+      messages: [{ subject: 'A note' }],
+    });
+    expect(inbox.listCount('a.example', now)).toBeUndefined();
+  });
+
+  it('counts nothing for saved Microsoft rows without their list or awaiting a refill', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    const earlier = microsoft(graph);
+    await earlier.load();
+    expect(earlier.listCount('a.example', now)).toBe(1);
+    const saved = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.StructWithRest(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+            checkpoint: Schema.Record(Schema.String, Schema.Unknown),
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)],
+        ),
+      ),
+    )(String(graph.commits.at(-1)));
+    const mailbox = { address: 'casey@example.invalid', generation: '0' };
+
+    // Rows saved before List-Id was kept don't know their list.
+    await graph.native.commitMailbox(
+      mailbox,
+      graph.commits.length,
+      JSON.stringify({
+        ...saved,
+        messages: saved.messages.map(({ list: _list, ...row }) => row),
+      }),
+    );
+    const upgraded = microsoft(graph);
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
+
+    // A cache an action shortened awaits its refill, so older recent mail may be missing from it,
+    // even when the cache reaches back past the period.
+    const [recent] = saved.messages;
+    await graph.native.commitMailbox(
+      mailbox,
+      graph.commits.length,
+      JSON.stringify({
+        ...saved,
+        messages: [
+          ...saved.messages,
+          {
+            ...recent,
+            id: 'older',
+            receivedAt: new Date(now - 60 * day).toISOString(),
+          },
+        ],
+        checkpoint: {
+          ...saved.checkpoint,
+          refillUntil: '2026-01-01T00:00:00Z',
+        },
+      }),
+    );
+    const refilling = microsoft(graph);
+    await refilling.load();
+    expect(refilling.listCount('a.example', now)).toBeUndefined();
+  });
+
+  it('counts nothing for a Microsoft Inbox cached before listings kept lists until it is listed again', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    graph.deliver({ at: now - 2 * day, headers: graphListId('a.example') });
+    const earlier = microsoft(graph);
+    await earlier.load();
+    const saved = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.StructWithRest(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Record(Schema.String, Schema.Unknown),
+            ),
+            checkpoint: Schema.Record(Schema.String, Schema.Unknown),
+          }),
+          [Schema.Record(Schema.String, Schema.Unknown)],
+        ),
+      ),
+    )(String(graph.commits.at(-1)));
+    // An older refill rule could keep mail moved in from before the period and skip a recent row.
+    const [missing, kept] = saved.messages;
+    const { lists: _lists, ...checkpoint } = saved.checkpoint;
+    await graph.native.commitMailbox(
+      { address: 'casey@example.invalid', generation: '0' },
+      graph.commits.length,
+      JSON.stringify({
+        ...saved,
+        messages: [
+          kept,
+          {
+            ...kept,
+            id: 'older',
+            receivedAt: new Date(now - 60 * day).toISOString(),
+          },
+        ],
+        checkpoint,
+      }),
+    );
+    // Delta reads keep counting off, however many rows they give a list.
+    const upgraded = microsoft(graph);
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    await upgraded.load();
+    expect(upgraded.listCount('a.example', now)).toBeUndefined();
+
+    // The next full listing replaces the cache, including the row it lacked.
+    graph.expireDelta();
+    graph.deliver({ at: now - day, headers: graphListId('a.example') });
+    await upgraded.load();
+    expect(
+      ready(upgraded.getSnapshot()).messages.map(({ id }) => id),
+    ).toContain(missing?.id);
+    expect(upgraded.listCount('a.example', now)).toBe(4);
   });
 
   it('counts nothing after a failed Inbox synchronization', async () => {

@@ -4731,11 +4731,16 @@ export function createInboxStore(
     listCount: (identity: string, now: number) =>
       state.kind === 'ready' &&
       state.sync === 'current' &&
-      shown?.document?.checkpoint.kind === 'current'
+      // A Microsoft listing counts once a delta round completed with a full Inbox listing, and
+      // while no refill is pending.
+      (shown?.document?.checkpoint.kind === 'current' ||
+        (shown?.document?.checkpoint.kind === 'graph-current' &&
+          shown.document.checkpoint.lists === true &&
+          shown.document.checkpoint.refillUntil === undefined))
         ? listCount(shown.document.messages, state.messages, {
             identity,
             now,
-            // Fewer than its newest messages: the Gmail listing holds the whole Inbox.
+            // Fewer than its newest messages: the listing holds the whole Inbox.
             whole: shown.document.messages.length < cacheLimit,
           })
         : undefined,
