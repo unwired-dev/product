@@ -254,7 +254,8 @@ one with a name over 255 characters, is refused and the categories stay as
 Microsoft has them. The write uses the existing `Mail.ReadWrite` grant.
 The message list shows a message's categories before its preview, joined by
 " · " and followed by " — " ("Planning · Travel — The offsite is confirmed"), or
-the names alone when the preview is empty
+the names alone when the preview is empty. VoiceOver reads them after the
+sender and subject ("Categories: Travel, Planning")
 ([#3608](https://github.com/unwired-dev/product/issues/3608)). The approved
 Categories panel and the category list in Settings are later #1684 slices.
 
