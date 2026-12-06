@@ -528,8 +528,8 @@ export function useEndedByOpening(
   }
 }
 
-// Escape, View's hidden Clear Selection, ends selecting as Done does; AppKit offers it only while
-// the window is selecting, so Escape otherwise reaches whatever else takes it.
+// Escape ends selecting as Done does; the app takes it only while the window reports it is
+// selecting, so Escape otherwise reaches whatever else takes it.
 function useClearSelection(selecting: boolean, end: () => void) {
   const window = useWindowIdentifier();
   useEffect(() => {

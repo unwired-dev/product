@@ -112,6 +112,22 @@ extern "C" void UnwiredInstallComposerFormatting(void);
 {
   [(Class<UnwiredErrorReporting>)NSClassFromString(@"UnwiredErrorReporting") start];
   [self installMenus];
+  // Escape ends the key Inbox window's selecting, as its Done does, and is taken only then: with no
+  // open sheet and outside typing, so sheets, popovers and text fields otherwise keep it. AppKit
+  // sends no menu item Escape as a key equivalent, so it is taken here; JavaScript listens for the
+  // window.
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+    NSWindow *window = NSApp.keyWindow;
+    NSEventModifierFlags modifiers = NSEventModifierFlagShift | NSEventModifierFlagControl |
+        NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    if (![event.charactersIgnoringModifiers isEqualToString:@"\033"] || (event.modifierFlags & modifiers) != 0 ||
+        !UnwiredInboxSelecting(window.identifier) || window.sheetParent != nil ||
+        window.attachedSheet != nil || UnwiredTypingFocus(window)) {
+      return event;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredClearSelection" object:window.identifier];
+    return nil;
+  }];
   UnwiredInstallComposerFormatting();
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateLanguage:)
       name:UnwiredLanguageDidChange object:nil];
@@ -570,13 +586,6 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil && !UnwiredTypingFocus(window);
   }
-  // Clear Selection is offered on the same terms, only while the window is selecting, so Escape
-  // otherwise reaches whatever else takes it.
-  if (item.action == @selector(clearSelection:)) {
-    NSWindow *window = NSApp.keyWindow;
-    return UnwiredInboxSelecting(window.identifier) && window.sheetParent == nil &&
-        window.attachedSheet == nil && !UnwiredTypingFocus(window);
-  }
   if (item.action == @selector(increaseIndent:) || item.action == @selector(decreaseIndent:)) {
     return UnwiredComposerIndents(UnwiredFocusedComposerBody(), item.action == @selector(increaseIndent:));
   }
@@ -644,13 +653,6 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 {
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredExtendSelection" object:NSApp.keyWindow.identifier
                                                   userInfo:@{@"direction": item.representedObject}];
-}
-
-// View's hidden Clear Selection (Escape) ends the key Inbox window's selecting, as its Done does;
-// its JavaScript listens for the window.
-- (void)clearSelection:(id)sender
-{
-  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredClearSelection" object:NSApp.keyWindow.identifier];
 }
 
 // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) archive, delete, or pin or unpin the
@@ -954,9 +956,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.target = self;
     item.representedObject = move[2];
   }
-  // Extend Selection (Shift-Down, Shift-Up) and Clear Selection (Escape) are hidden: the approved
-  // menu frames draw none, and the Keyboard Shortcuts sheet (a later #849 slice) lists them. They
-  // are offered only outside typing, and Clear Selection only while selecting: see validateMenuItem:.
+  // Extend Selection (Shift-Down, Shift-Up) is hidden: the approved menu frames draw none, and the
+  // Keyboard Shortcuts sheet (a later #849 slice) lists it. It is offered only outside typing: see
+  // validateMenuItem:.
   for (NSArray *extend in @[@[@(NSDownArrowFunctionKey), @"next"], @[@(NSUpArrowFunctionKey), @"previous"]]) {
     NSString *key = [NSString stringWithFormat:@"%C", (unichar)[extend[0] unsignedShortValue]];
     NSMenuItem *item = [view addItemWithTitle:UnwiredNativeText(@"extendSelection") action:@selector(extendSelection:) keyEquivalent:key];
@@ -966,11 +968,6 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.hidden = YES;
     item.allowsKeyEquivalentWhenHidden = YES;
   }
-  NSMenuItem *clear = [view addItemWithTitle:UnwiredNativeText(@"clearSelection") action:@selector(clearSelection:) keyEquivalent:@"\033"];
-  clear.keyEquivalentModifierMask = 0;
-  clear.target = self;
-  clear.hidden = YES;
-  clear.allowsKeyEquivalentWhenHidden = YES;
   [view addItem:[NSMenuItem separatorItem]];
   // A hidden Zoom In takes Command-=, the same key without Shift.
   NSArray<NSArray<NSString *> *> *zooms = @[@[@"zoomIn", @"+", @"in"], @[@"zoomIn", @"=", @"in"],

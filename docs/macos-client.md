@@ -310,12 +310,14 @@ and scroll it into view; Drafts and Outbox rows are skipped, and a row already
 selected stays selected, so they only add rows. Outside selecting they start
 selecting, closing the reader as Select does, with the open message and the
 row below or above it (the open message alone at the list's end), or with the
-first or last message row when the list shows no open message. Escape (Clear Selection) ends selecting as Done does; the
-window reports when it is selecting, and Escape is taken only then, so sheets,
-popovers, the Command Palette and text fields keep it. Both are available only
-in an Inbox window with no open sheet and no focused text field, text view or
-web view. Their View menu items are hidden, as the approved menu frames draw
-none; the Keyboard Shortcuts sheet will list them
+first or last message row when the list shows no open message. Escape ends
+selecting as Done does; the window reports when it is selecting, and Escape is
+taken only then, so sheets, popovers, the Command Palette and text fields keep
+it. AppKit sends no menu item Escape as a key equivalent, so the app takes it
+from its key events rather than from a menu item. Both are available only in an
+Inbox window with no open sheet and no focused text field, text view or web
+view. Extend Selection's View menu items are hidden, as the approved menu frames
+draw none; the Keyboard Shortcuts sheet will list both
 ([#3576](https://github.com/unwired-dev/product/issues/3576)).
 V opens the key Inbox window's Command Palette at its Move to… folder choice
 for the open message, exactly as the palette's Move to… command does, and does
