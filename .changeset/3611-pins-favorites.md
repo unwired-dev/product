@@ -1,4 +1,5 @@
 ---
+'@private-email/localization': minor
 '@private-email/mail-core': minor
 '@private-email/macos': minor
 '@private-email/mobile': minor
