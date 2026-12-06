@@ -58,6 +58,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
   var hints: [String?] = []
   // The mailbox settings grant each sign-in asked for.
   var settings: [MailboxSettingsAccess?] = []
+  var grantsSettings = true
   var refreshes = 0
   // The credential each refresh renewed.
   var refreshed: [Data] = []
@@ -85,7 +86,7 @@ private final class ControlledMicrosoftHTTP: URLProtocol, @unchecked Sendable {
     guard let settings else { return identity() }
     return MicrosoftMailIdentity(
       credential: Data("microsoft-\(settings.rawValue)".utf8), accessToken: "synthetic-graph-token",
-      scopes: scopes.union([settings.scope]))
+      scopes: grantsSettings ? scopes.union([settings.scope]) : scopes)
   }
   func refresh(_ credential: Data) async throws -> MicrosoftMailIdentity {
     refreshed.append(credential)
@@ -398,23 +399,34 @@ extension PrivateInboxTests {
     #expect(microsoft.hints.last == "casey@example.invalid")
     _ = try await store.verifyMailbox()
     try store.confirmMailbox(id)
-    // A settings feature asks the connection's own account for its grant, and only a saved
-    // Microsoft connection may be asked; no other sign-in asks for one (#3594).
-    _ = try await store.signInMailbox(id, suggest: false, settings: .read)
+    // A settings feature asks the connection's own account for its grant and saves it in place
+    // only when granted for that account; no other sign-in asks for one (#3594).
+    #expect(microsoft.settings.allSatisfy { $0 == nil })
+    microsoft.grantsSettings = false
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(id, access: .read)
+    }
+    microsoft.grantsSettings = true
+    let microsoftAccount = microsoft.subject
+    microsoft.subject = "synthetic-microsoft-other"
+    await #expect(throws: RegistrationError.unavailable) {
+      try await store.authorizeMailboxSettings(id, access: .read)
+    }
+    microsoft.subject = microsoftAccount
+    _ = try await store.graph(
+      url: categories, connection: id, address: "casey@example.invalid", generation: generation)
+    #expect(microsoft.refreshed.last != Data("microsoft-read".utf8))
+    try await store.authorizeMailboxSettings(id, access: .read)
     #expect(microsoft.hints.last == "casey@example.invalid")
-    #expect(microsoft.settings.last == .read)
-    #expect(microsoft.settings.dropLast().allSatisfy { $0 == nil })
-    _ = try await store.verifyMailbox()
-    try store.confirmMailbox(id)
+    #expect(microsoft.settings.suffix(3) == [.read, .read, .read])
     // The open Inbox's next settings read renews the new grant, with no new generation.
     _ = try await store.graph(
       url: categories, connection: id, address: "casey@example.invalid", generation: generation)
     #expect(microsoft.refreshed.last == Data("microsoft-read".utf8))
     let asked = microsoft.settings.count
-    for other in [nil, MailboxConnection.id(subject: "synthetic-product-subject")] {
+    for other in ["missing", MailboxConnection.id(subject: "synthetic-product-subject")] {
       await #expect(throws: RegistrationError.unavailable) {
-        _ = try await store.signInMailbox(
-          other, suggest: false, provider: .microsoftGraph, settings: .write)
+        try await store.authorizeMailboxSettings(other, access: .write)
       }
     }
     #expect(microsoft.settings.count == asked)

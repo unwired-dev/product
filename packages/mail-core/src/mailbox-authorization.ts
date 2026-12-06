@@ -5,7 +5,6 @@ import type {
   MailProvider,
 } from './registration-snapshot.ts';
 import type {
-  MailboxSettingsAccess,
   NativeRegistrationVault,
   RegistrationRecord,
   SetupReason,
@@ -22,21 +21,12 @@ const mailScopes: Readonly<Record<MailGrantProvider, ReadonlySet<string>>> = {
   ]),
   'microsoft-graph': new Set(['mail.read', 'mail.readwrite']),
 };
-const graphScope = (scope: string) =>
-  scope.toLowerCase().replace(/^https:\/\/graph\.microsoft\.com\//u, '');
 const grantsMail = (provider: MailGrantProvider, scope: string) =>
-  mailScopes[provider].has(provider === 'gmail' ? scope : graphScope(scope));
-// Either Microsoft mailbox settings grant reads them; only ReadWrite edits them.
-const settingsScopes: Readonly<
-  Record<MailboxSettingsAccess, ReadonlySet<string>>
-> = {
-  read: new Set(['mailboxsettings.read', 'mailboxsettings.readwrite']),
-  write: new Set(['mailboxsettings.readwrite']),
-};
-export const grantsSettings = (
-  access: MailboxSettingsAccess,
-  scopes: readonly string[],
-) => scopes.some((scope) => settingsScopes[access].has(graphScope(scope)));
+  mailScopes[provider].has(
+    provider === 'gmail'
+      ? scope
+      : scope.toLowerCase().replace(/^https:\/\/graph\.microsoft\.com\//u, ''),
+  );
 // The setup reason for a provider that refused the mailbox, its grant or its IMAP password.
 export const unavailableReason = (provider: MailProvider): SetupReason => {
   if (provider === 'imap') {

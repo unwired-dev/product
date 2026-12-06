@@ -665,34 +665,36 @@ export function createSyntheticVault(
       live.authorization = { provider, subject, scopes: source.scopes };
       return { scopes: source.scopes };
     },
-    // As native code, only a saved Microsoft connection is asked for a settings grant.
-    signInMailboxSettings: async (id, access) => {
-      const existing = saved().connections.find(
-        ({ provider, subject, address }) =>
-          connectionId(provider, subject, address) === id,
-      );
-      if (existing?.provider !== 'microsoft-graph') {
-        return reject('unavailable');
-      }
-      microsoft.settings.push(access);
-      const granted = await operations.signInMailbox(
-        id,
-        false,
-        'microsoft-graph',
-      );
-      if (!microsoft.grantsSettings || live.authorization === undefined) {
-        return granted;
-      }
-      // Only this sign-in's grant holds the settings scope.
-      const scopes = [
-        ...live.authorization.scopes,
-        access === 'read'
-          ? 'MailboxSettings.Read'
-          : 'MailboxSettings.ReadWrite',
-      ];
-      live.authorization = { ...live.authorization, scopes };
-      return { scopes };
-    },
+    // As native code: only a saved Microsoft connection is asked, and only its own account's
+    // grant holding the settings scope renews it.
+    authorizeMailboxSettings: (id, access) =>
+      attempt(() => {
+        const connection = saved().connections.find(
+          ({ provider, subject, address }) =>
+            connectionId(provider, subject, address) === id,
+        );
+        if (connection?.provider !== 'microsoft-graph') {
+          throw Object.assign(new Error('Synthetic'), { code: 'unavailable' });
+        }
+        microsoft.hints.push(connection.address);
+        microsoft.settings.push(access);
+        let code = microsoft.outcome;
+        if (code === undefined && !microsoft.grantsSettings) {
+          code = 'declined';
+        } else if (
+          code === undefined &&
+          microsoft.subject !== connection.subject
+        ) {
+          code = 'unavailable';
+        }
+        if (code !== undefined) {
+          throw Object.assign(new Error('Synthetic'), { code });
+        }
+        connection.credential += 1;
+        verified.add(id);
+        cached.delete(id);
+        return null;
+      }),
     verifyMailbox: () =>
       attempt(() => {
         if (live.authorization === undefined) {

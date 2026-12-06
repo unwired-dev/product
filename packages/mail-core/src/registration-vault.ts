@@ -585,9 +585,9 @@ export interface NativeRegistrationVault {
     suggest: boolean,
     provider: MailGrantProvider,
   ) => Promise<unknown>;
-  // The same authorization for a saved Microsoft connection's own account, also asking for that
-  // mailbox settings grant.
-  readonly signInMailboxSettings: (
+  // Asks a saved Microsoft connection's own account for that mailbox settings grant and saves it to
+  // the connection in place, only when granted for the same account; otherwise nothing changes.
+  readonly authorizeMailboxSettings: (
     connection: string,
     access: MailboxSettingsAccess,
   ) => Promise<unknown>;

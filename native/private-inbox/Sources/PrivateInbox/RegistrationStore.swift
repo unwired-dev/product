@@ -693,17 +693,12 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 
   // An interactive authorization with the mailbox's provider. A named connection suggests its
   // own account and keeps its provider; otherwise `suggest` offers the Google sign-in to Gmail.
-  // An Apple identity is never a Google account hint. `settings` also asks a saved Microsoft
-  // connection's account for that mailbox settings grant.
-  func signInMailbox(
-    _ id: String?, suggest: Bool, provider added: MailProvider = .gmail,
-    settings: MailboxSettingsAccess? = nil
-  ) async throws -> [String: Any] {
+  // An Apple identity is never a Google account hint.
+  func signInMailbox(_ id: String?, suggest: Bool, provider added: MailProvider = .gmail)
+    async throws -> [String: Any]
+  {
     let saved = try saved()
     let existing = id.flatMap(saved.connection)?.receipt
-    if settings != nil, existing?.mailProvider != .microsoftGraph {
-      throw RegistrationError.unavailable
-    }
     let grant: MailboxGrant
     switch existing?.mailProvider ?? added {
     case .gmail:
@@ -711,13 +706,38 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       grant = .google(try await provider.signIn(mail: true, hint: hint))
     case .microsoftGraph:
       grant = .microsoft(
-        try await microsoftProvider().signIn(hint: existing?.address, settings: settings))
+        try await microsoftProvider().signIn(hint: existing?.address, settings: nil))
     // An IMAP connection is authorized by its password, entered again in its own setup.
     case .imap:
       throw RegistrationError.unavailable
     }
     mailboxAuthorization = (grant, nil)
     return ["scopes": grant.scopes.sorted()]
+  }
+
+  // Asks a saved Microsoft connection's own account for a mailbox settings grant and saves the
+  // grant to that connection in place, as a refresh does, only when it holds the asked access for
+  // the same account. One operation, so no other authorization comes between consent and save.
+  func authorizeMailboxSettings(_ id: String, access: MailboxSettingsAccess) async throws {
+    guard let connection = try saved().connection(id),
+      connection.receipt.mailProvider == .microsoftGraph
+    else { throw RegistrationError.unavailable }
+    let microsoft = try microsoftProvider()
+    let identity = try await microsoft.signIn(hint: connection.receipt.address, settings: access)
+    guard access.granted(by: identity.scopes) else { throw RegistrationError.declined }
+    let receipt = try await microsoft.verify(identity)
+    var saved = try saved()
+    guard MailboxConnection.id(receipt) == id, saved.connection(id) != nil else {
+      throw RegistrationError.unavailable
+    }
+    saved.update(id) {
+      $0.credential = identity.credential
+      $0.receipt = receipt
+      $0.authorizationNeeded = nil
+    }
+    try save(saved)
+    verifiedMailboxes.insert(id)
+    cacheOnlyMailboxes.remove(id)
   }
 
   // Reads the authorized mailbox's account and address from its provider.

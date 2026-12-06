@@ -36,7 +36,6 @@ import {
 } from './mail-profiles.ts';
 import {
   createMailboxVerification,
-  grantsSettings,
   setupReason,
   suggestsSignIn,
   unavailableReason,
@@ -700,15 +699,7 @@ export function createRegistrationFlow(
     ) {
       return yield* failWith('unavailable');
     }
-    const { scopes } = yield* native(
-      () => vault.signInMailboxSettings(connection, access),
-      MailboxIdentity,
-    );
-    if (!grantsSettings(access, scopes)) {
-      return yield* failWith('declined');
-    }
-    yield* checkedMailbox('microsoft-graph', scopes);
-    yield* step(() => vault.confirmMailbox(connection));
+    yield* step(() => vault.authorizeMailboxSettings(connection, access));
     return yield* current;
   });
 

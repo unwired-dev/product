@@ -16,6 +16,14 @@ enum MailboxSettingsAccess: String {
   case read, write
 
   var scope: String { self == .read ? "MailboxSettings.Read" : "MailboxSettings.ReadWrite" }
+
+  // Either grant reads mailbox settings; only ReadWrite edits them. Graph may name it in full.
+  func granted(by scopes: Set<String>) -> Bool {
+    scopes.contains {
+      $0.lowercased().hasSuffix("mailboxsettings.readwrite")
+        || (self == .read && $0.lowercased().hasSuffix("mailboxsettings.read"))
+    }
+  }
 }
 
 @MainActor protocol MicrosoftMailProvider {
