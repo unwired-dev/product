@@ -4658,13 +4658,17 @@ final class WindowTests: XCTestCase {
       NSPredicate(format: "label CONTAINS %@", "Trail Notes. This week in Trail Notes")
     ).firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 30))
-    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-      .withOffset(CGVector(dx: -2, dy: -2))
-    corner.click(
-      forDuration: 0.2,
-      thenDragTo: corner.withOffset(
-        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
-      withVelocity: .slow, thenHoldForDuration: 0.5)
+    // A drag can end several points short, so a short drag repeats.
+    for _ in 0..<3
+    where abs(window.frame.width - 1280) > 5 || abs(window.frame.height - 800) > 5 {
+      let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -2, dy: -2))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(
+          CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
     XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
     XCTAssertEqual(window.frame.height, 800, accuracy: 5)
 
