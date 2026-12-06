@@ -764,7 +764,10 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
             200,
             item('pageToken') === '2'
               ? { messages: listed.slice(2) }
-              : { messages: listed.slice(0, 2), nextPageToken: '2' },
+              : {
+                  messages: listed.slice(0, 2),
+                  ...(listed.length > 2 ? { nextPageToken: '2' } : {}),
+                },
           );
           // `registration-performance` holds the German strings journeys' search for 30 seconds,
           // so they capture Searching before No Results.
