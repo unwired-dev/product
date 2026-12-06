@@ -102,6 +102,7 @@ import {
   graphFolders,
   graphDelta,
   graphFolderMessage,
+  graphHistoryMessages,
   graphFolderTotal,
   graphMessages,
   graphLabels,
@@ -1042,7 +1043,7 @@ export function createGraphReader(
     const edge = new Set(entry.edge);
     let url =
       entry.scan ??
-      graphMessages(
+      graphHistoryMessages(
         entry.folder,
         historyPageSize,
         entry.history.current.pageToken,

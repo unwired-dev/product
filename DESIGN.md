@@ -892,7 +892,7 @@ app follows under the issue named:
   The line under the list name reads "N messages in this Inbox in the last 30
   days." in place of the frames' "17 since August, opened 2.", as the owner
   decided on 1 December 2026 (#2978), and is left out when the count isn't
-  known, as for IMAP and Microsoft mail until their listings keep `List-Id`.
+  known, as for IMAP mail until its listing keeps `List-Id`.
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
   names them. The input there and on the composer's From row ends in the ⌘K key

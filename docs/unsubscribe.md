@@ -70,17 +70,23 @@ about whether a message was opened.
 
 Gmail's Inbox listing requests `List-Id` beside its other metadata headers and
 keeps each listed message's Mailing List Identity (`list` in its listing row,
-`''` for none), read as above; the header itself is not kept.
+`''` for none), read as above; the header itself is not kept. Microsoft Graph
+has `List-Id` only in a message's complete header collection, so its Inbox
+listing, and the read of each message a delta round names, select
+`internetMessageHeaders` and keep only the identity; a message Graph returns
+without the collection keeps none. Other folders and history pages don't ask
+for it.
 `listCount(identity, now)` on the Inbox store counts the Inbox's messages with
 that identity received in the 30 days before `now`, so two lists sharing an
 address are counted apart. It answers only while the listing covers the whole
-period: the Gmail listing completed (its checkpoint is current), it reaches back
-past the period or holds the whole Inbox (fewer than its 200 newest messages),
+period: the Gmail or Microsoft listing completed (its checkpoint is current), it reaches back
+past the period or holds the whole Inbox (fewer than its 200 newest messages,
+and for Microsoft, no refill pending after an action shortened a full cache),
 and every message in the period was listed with its `List-Id`. It also answers
 nothing unless the Inbox's synchronization is current: while one runs, or after
 one failed, such as offline or until Gmail is signed in again, newer mail may be
-missing. Otherwise, as while a refill runs, for rows saved before `List-Id` was kept and for Microsoft Graph and IMAP
-mail, whose listings don't keep `List-Id` yet, it answers nothing and the
+missing. Otherwise, as while a refill runs, for rows saved before `List-Id` was kept and for IMAP
+mail, whose listing doesn't keep `List-Id` yet, it answers nothing and the
 banner leaves the line out. An offer without a Mailing List Identity has no
 count either. The line shows while the offer stands; a request's state, or why
 the connection cannot send, takes its place.
