@@ -18,8 +18,8 @@ import { mailingListOf, messageCalendar } from './message-body.ts';
 const graphRoot = 'https://graph.microsoft.com/v1.0';
 
 const listed =
-  'id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories,hasAttachments';
-const addressed = `${listed},toRecipients,ccRecipients,bccRecipients,sentDateTime,isDraft`;
+  'id,conversationId,receivedDateTime,subject,bodyPreview,from,isRead,categories,hasAttachments,isDraft';
+const addressed = `${listed},toRecipients,ccRecipients,bccRecipients,sentDateTime`;
 // Only Sent mail keeps its recipients and when it was sent, so no other folder's are asked for.
 const messageFields = (view: string) =>
   graphFolder(view) === 'sentitems' ? addressed : listed;
@@ -571,6 +571,7 @@ export const listedMessage = (
     unread: message.isRead === false,
     labels,
     ...(message.hasAttachments === true ? { attachment: true as const } : {}),
+    ...(message.isDraft === true ? { draft: true as const } : {}),
     ...listOf(message.internetMessageHeaders),
   };
 };

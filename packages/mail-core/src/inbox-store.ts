@@ -25,6 +25,7 @@ import type {
 import type {
   Cache,
   GmailMessage,
+  GraphHistory,
   InvitationResponse,
   MailboxDocument,
   MailboxScope,
@@ -536,11 +537,12 @@ export function threadMessages(state: GmailInboxState, id: string) {
 }
 
 // The message under other labels, which keeps whom it was addressed to only while it is Sent mail.
+// The provider confirmed where the message is, so a cached row's `left` mark ends.
 const withLabels = (
   { recipients, ...message }: GmailMessage,
   labels: readonly string[],
 ): GmailMessage => ({
-  ...message,
+  ...Struct.omit(message, ['left']),
   labels,
   unread: labels.includes('UNREAD'),
   ...(recipients !== undefined && labels.includes('SENT')
@@ -718,6 +720,41 @@ const withRefills = (
   };
 };
 
+// Microsoft's folder histories once Graph confirmed `message` in `labels`: a folder it moved into
+// records it, so an older removal there no longer hides it, as a draft when its folder's history
+// last read one or it is a Sent row addressed to nobody: a row saved before Graph was asked
+// `isDraft` has no mark, and leaving Sent Items drops its recipients.
+const movedInto = (
+  history: GraphHistory,
+  message: GmailMessage,
+  labels: readonly string[],
+): GraphHistory => {
+  const read = new Map(
+    history.folders
+      .filter(({ folder }) => labelsOf(message).includes(folder))
+      .flatMap((entry) =>
+        entry.history.changes.map(({ id, message: state }) => [id, state]),
+      ),
+  ).get(message.id);
+  const state = withLabels(message, labels);
+  const known =
+    read?.draft === true ||
+    (labelsOf(message).includes('SENT') && message.recipients?.length === 0)
+      ? { ...state, draft: true as const }
+      : state;
+  return {
+    ...history,
+    folders: history.folders.map((entry) =>
+      labels.includes(entry.folder) && !labelsOf(message).includes(entry.folder)
+        ? {
+            ...entry,
+            history: recorded(entry.history, [[message.id, known]]),
+          }
+        : entry,
+    ),
+  };
+};
+
 // The document after Gmail answered its oldest pending change: confirmed labels replace the
 // cached ones, and a refused change only leaves the queue.
 const settled = (
@@ -747,6 +784,15 @@ const settled = (
           history: recorded(document.history, [
             [head.message.id, withLabels(head.message, confirmed)],
           ]),
+        }),
+    ...(document.graphHistory === undefined
+      ? {}
+      : {
+          graphHistory: movedInto(
+            document.graphHistory,
+            head.message,
+            confirmed,
+          ),
         }),
     pending: rest,
   });
