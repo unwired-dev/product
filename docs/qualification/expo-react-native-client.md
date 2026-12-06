@@ -20,7 +20,7 @@ in Light and Dark. Host load was 4–130 from other work.
 
 - With the fix, Filters opened beside the sidebar measures 420 × 222.5pt, as tall as its
   rows, ends 13.5pt above the Filter control, holds its frame and Apply's 44pt one for a
-  second, and closes at a tap on Apply.
+  second, and turns the filter off when Unread is cleared and Apply tapped.
 - The same journey on a build with the previous `@expo/ui` patch fails: the popover is
   481pt tall around 222.5pt of rows, and between reads it moves.
 - The `open-read-relaunch` preview Inbox does not show the defect on either build, so its

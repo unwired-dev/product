@@ -5428,11 +5428,15 @@ final class InboxTests: XCTestCase {
     Thread.sleep(forTimeInterval: 1)
     XCTAssertEqual(app.popovers.firstMatch.frame, popover)
     XCTAssertEqual(apply.frame, placed)
+    // Applying a cleared Unread turns the filter off, which a tap outside the popover would not.
+    let unread = app.buttons["Unread"]
+    XCTAssertTrue(unread.isSelected)
+    unread.tap()
+    waitUntil { !unread.isSelected }
     apply.tap()
     XCTAssertTrue(apply.waitForNonExistence(timeout: 10))
-    rotate(app, to: .portrait)
-    filter.tap()
     XCTAssertTrue(summary.waitForNonExistence(timeout: 10))
+    rotate(app, to: .portrait)
     rowan.tap()
     let reader = header("rowan@example.invalid", in: app)
     XCTAssertTrue(reader.waitForExistence(timeout: 10))
