@@ -597,7 +597,10 @@ form accessories, keyboards, status bar).
   close cross, and Delete Draft and Save Draft grow out of Close on iPhone and
   iPad; the Mac asks in an alert sheet. iPhone moves the format bar into a floating Liquid Glass
   pill (Aa and paperclip) with a separate Writing tools button above the keyboard;
-  Aa replaces the keyboard with the glass Format panel. Attachment Chips sit
+  Aa replaces the keyboard with the glass Format panel. The iPhone body's first
+  line starts 12pt below From, and an empty line between two written lines draws
+  as a 12pt gap, so paragraphs sit 34pt apart
+  ([#2925](https://github.com/unwired-dev/product/issues/2925)). Attachment Chips sit
   bottom-aligned above those floating buttons with a `space/m` (12pt) clearance
   gap so the controls never overlap a chip or its Remove button
   ([iOS Compose](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3602)).
@@ -892,7 +895,9 @@ app follows under the issue named:
   The line under the list name reads "N messages in this Inbox in the last 30
   days." in place of the frames' "17 since August, opened 2.", as the owner
   decided on 1 December 2026 (#2978), and is left out when the count isn't
-  known, as for IMAP mail until its listing keeps `List-Id`.
+  known, as for IMAP
+  Inboxes of more than 200 messages, or that still hold mail never cached
+  since they had more (#3570).
 - **Compact iPad window:** the reader's navigation bar holds Back and the
   Command input (#2133); the frame's Previous and Next wait for an issue that
   names them. The input there and on the composer's From row ends in the ⌘K key

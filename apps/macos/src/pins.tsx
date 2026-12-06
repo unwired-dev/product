@@ -71,7 +71,7 @@ export function usePinMessages(anchor: RefObject<View | null>) {
       return [];
     }
     const refused = new Set(
-      changed.map(({ connection, thread }) => key(connection, thread)),
+      changed.refused.map(({ connection, thread }) => key(connection, thread)),
     );
     const failed = refused.size;
     if (failed === 0) {
@@ -80,11 +80,11 @@ export function usePinMessages(anchor: RefObject<View | null>) {
     const name = pinned ? 'unpin' : 'pin';
     await askInSheet(anchor.current, {
       title:
-        threads.size === 1
+        changed.asked === 1
           ? t(`pins.${name}Failed`)
           : t(`pins.${name}FailedCount`, { count: failed }),
       detail:
-        failed === threads.size
+        failed === changed.asked
           ? t('pins.tryAgain')
           : t('pins.tryAgainCount', { count: failed }),
       buttons: [t('common.ok')],
