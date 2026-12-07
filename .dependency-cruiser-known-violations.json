@@ -1,83 +1,6 @@
 [
   {
     "type": "dependency",
-    "from": "apps/mobile/plugins/localization.cjs",
-    "to": "packages/localization/catalogs.bundle/languages.json",
-    "unresolvedTo": "../../../packages/localization/catalogs.bundle/languages.json",
-    "dependencyTypes": ["local", "require"],
-    "rule": {
-      "severity": "error",
-      "name": "entrypoint-boundary-from-app"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "native/localization/test/native.test.mjs",
-    "to": "packages/localization/src/message-date-format.ts",
-    "unresolvedTo": "../../../packages/localization/src/message-date-format.ts",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "entrypoint-boundary-from-app"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "scripts/mock-mail-build.cjs",
-    "to": "packages/draft-editor/build.cjs",
-    "unresolvedTo": "../packages/draft-editor/build.cjs",
-    "dependencyTypes": ["local", "require"],
-    "rule": {
-      "severity": "error",
-      "name": "entrypoint-boundary-from-app"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "packages/convex/test/productSync.test.ts",
-    "to": "packages/contracts/fixtures/productSync.payloadChanged.error.json",
-    "unresolvedTo": "../../contracts/fixtures/productSync.payloadChanged.error.json",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "package-by-name-across-packages"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "apps/mobile/plugins/localization.cjs",
-    "to": "packages/localization/catalogs.bundle/languages.json",
-    "unresolvedTo": "../../../packages/localization/catalogs.bundle/languages.json",
-    "dependencyTypes": ["local", "require"],
-    "rule": {
-      "severity": "error",
-      "name": "package-by-name-from-app"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "native/localization/test/native.test.mjs",
-    "to": "packages/localization/src/message-date-format.ts",
-    "unresolvedTo": "../../../packages/localization/src/message-date-format.ts",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "package-by-name-from-app"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "scripts/mock-mail-build.cjs",
-    "to": "packages/draft-editor/build.cjs",
-    "unresolvedTo": "../packages/draft-editor/build.cjs",
-    "dependencyTypes": ["local", "require"],
-    "rule": {
-      "severity": "error",
-      "name": "package-by-name-from-app"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "packages/contracts/test/health.test.ts",
     "to": "packages/contracts/fixtures/health.response.json",
     "unresolvedTo": "../fixtures/health.response.json",
@@ -266,17 +189,6 @@
   {
     "type": "dependency",
     "from": "packages/convex/test/productSync.test.ts",
-    "to": "packages/contracts/fixtures/productSync.payloadChanged.error.json",
-    "unresolvedTo": "../../contracts/fixtures/productSync.payloadChanged.error.json",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "tests-through-entrypoints"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "packages/convex/test/productSync.test.ts",
     "to": "packages/convex/convex/_generated/api.js",
     "unresolvedTo": "../convex/_generated/api.js",
     "dependencyTypes": ["local", "import"],
@@ -452,39 +364,6 @@
   },
   {
     "type": "dependency",
-    "from": "packages/draft-editor/test/editor.test.ts",
-    "to": "packages/draft-editor/build.cjs",
-    "unresolvedTo": "../build.cjs",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "tests-through-entrypoints"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "packages/draft-editor/test/editor.test.ts",
-    "to": "packages/draft-editor/src/editor.ts",
-    "unresolvedTo": "../src/editor.ts",
-    "dependencyTypes": ["local", "dynamic-import"],
-    "rule": {
-      "severity": "error",
-      "name": "tests-through-entrypoints"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "packages/localization/test/localization.test.ts",
-    "to": "packages/localization/catalogs.bundle/languages.json",
-    "unresolvedTo": "../catalogs.bundle/languages.json",
-    "dependencyTypes": ["local", "dynamic-import"],
-    "rule": {
-      "severity": "error",
-      "name": "tests-through-entrypoints"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "packages/mail-core/test/rich-reader-r2.test.ts",
     "to": "packages/mail-core/src/html-sanitizer.ts",
     "unresolvedTo": "../src/html-sanitizer.ts",
@@ -510,6 +389,17 @@
     "from": "packages/mail-core/test/rich-reader.test.ts",
     "to": "packages/mail-core/src/inline-images.ts",
     "unresolvedTo": "../src/inline-images.ts",
+    "dependencyTypes": ["local", "import"],
+    "rule": {
+      "severity": "error",
+      "name": "tests-through-entrypoints"
+    }
+  },
+  {
+    "type": "dependency",
+    "from": "packages/draft-editor/test/editor.test.ts",
+    "to": "packages/draft-editor/src/editor.ts",
+    "unresolvedTo": "../src/editor.ts",
     "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "error",

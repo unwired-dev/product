@@ -603,16 +603,18 @@ if (command === 'xcodebuild') {
   );
 }
 
-// Each scenario's Metro resolution of `moduleName`: a substituted source file or the normal module.
+// Each scenario's Metro resolution of `moduleName` through the app's own Metro config: a
+// substituted source file or the normal module.
 const seedScript = (moduleName, platform) =>
-  `const { resolveSeed } = require('./scripts/mock-mail-build.cjs'); console.log(JSON.stringify(resolveSeed({ resolveRequest: () => ({ type: 'normal' }) }, '${moduleName}', '${platform}')));`;
+  `const { resolver } = require('./metro.config.cjs'); console.log(JSON.stringify(resolver.resolveRequest({ resolveRequest: () => ({ type: 'normal' }) }, '${moduleName}', '${platform}')));`;
+const mobile = path.join(root, 'apps/mobile');
 function expectResolutions(moduleName, platform, cases) {
   for (const [scenario, expected] of cases) {
     const result = spawnSync(
       process.execPath,
       ['-e', seedScript(moduleName, platform)],
       {
-        cwd: root,
+        cwd: mobile,
         env: { ...process.env, UNWIRED_MOCK_SCENARIO: scenario },
         encoding: 'utf8',
       },
@@ -669,7 +671,7 @@ test('build selection resolves only explicit test scenarios and production keeps
   ]);
   const script = seedScript('@private-email/mail-core/inbox-seed', 'ios');
   const invalid = spawnSync(process.execPath, ['-e', script], {
-    cwd: root,
+    cwd: mobile,
     env: { ...process.env, UNWIRED_MOCK_SCENARIO: '../../production' },
     encoding: 'utf8',
   });
