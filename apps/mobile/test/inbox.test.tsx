@@ -2400,6 +2400,47 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
+  it('mounts only the first folders of a long list in the Move sheet, and its search reaches the rest', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    for (let index = 0; index < 60; index += 1) {
+      imap.addFolder(`Project ${index}`);
+    }
+    const uid = imap.deliver('INBOX', { subject: 'Project plans' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox="imap-reader"
+            id={`7.${uid}.INBOX`}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Folders' }));
+    const sheet = within(screen.getByTestId('move-sheet'));
+    expect(sheet.getByText('Project plans')).toBeVisible();
+    expect(
+      sheet.getByRole('button', { name: 'Move to Project 0' }),
+    ).toBeVisible();
+    expect(
+      sheet.queryByRole('button', { name: 'Move to Project 59' }),
+    ).toBeNull();
+    await fireEvent.changeText(sheet.getByLabelText('Search'), 'project 59');
+    await act(async () => {
+      await fireEvent.press(
+        sheet.getByRole('button', { name: 'Move to Project 59' }),
+      );
+    });
+    await waitFor(() => {
+      expect(
+        imap.server.changes.filter((change) => change.startsWith('move ')),
+      ).toStrictEqual([`move INBOX ${uid} Project 59`]);
+    });
+  });
+
   it('keeps an IMAP archive’s Undo toast while the move is sent, and Undo pressed then waits for it, even as iPad moves the bar', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
