@@ -295,6 +295,276 @@ const refusingTotals = (
       : graph.native.graphRequest(url, owner),
 });
 
+const folderPage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      value: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          displayName: Schema.String,
+          childFolderCount: Schema.Finite,
+        }),
+      ),
+      '@odata.nextLink': Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+type FolderPage = ReturnType<typeof folderPage>;
+
+// Graph's folder list replies as `rewrite` changes them; other replies are Graph's own.
+const rewritingFolders = (
+  graph: Graph,
+  rewrite: (url: URL, reply: FolderPage) => FolderPage,
+): Graph['native'] => ({
+  ...graph.native,
+  graphRequest: async (url, owner) => {
+    const reply = await graph.native.graphRequest(url, owner);
+    return /mailFolders(?:\/[^/?]+\/childFolders)?\?/u.test(url)
+      ? {
+          ...reply,
+          body: JSON.stringify(rewrite(new URL(url), folderPage(reply.body))),
+        }
+      : reply;
+  },
+});
+
+const inboxId = 'AQMkFolder-inbox=';
+const parentOf = (url: URL) =>
+  /mailFolders\/(?<id>[^/]+)\/childFolders/u.exec(url.pathname)?.groups?.id;
+const skipOf = (url: URL) => Number(url.searchParams.get('$skip') ?? 0);
+
+// The Inbox lists itself as its only folder.
+const inboxListsItself = (url: URL, page: FolderPage): FolderPage =>
+  parentOf(url) === inboxId
+    ? { value: [{ id: inboxId, displayName: 'Inbox', childFolderCount: 1 }] }
+    : page;
+
+// The one-page folder list continues to an empty page ending it.
+const continuedRoot = (url: URL, page: FolderPage): FolderPage => {
+  if (parentOf(url) !== undefined) {
+    return page;
+  }
+  if (url.searchParams.has('then')) {
+    return { value: [] };
+  }
+  const then = new URL(url);
+  then.searchParams.set('then', '1');
+  return { ...page, '@odata.nextLink': then.toString() };
+};
+
+// The folder list's second page is first an empty page continuing to the page Graph would send.
+const emptyFirst = (url: URL, page: FolderPage): FolderPage => {
+  if (
+    parentOf(url) !== undefined ||
+    skipOf(url) !== 2 ||
+    url.searchParams.has('then')
+  ) {
+    return page;
+  }
+  const then = new URL(url);
+  then.searchParams.set('then', '1');
+  return { value: [], '@odata.nextLink': then.toString() };
+};
+
+// Every page of the folder list names 100 new folders and continues, until the page after `last`.
+const endlessFolders =
+  (last: number) =>
+  (url: URL, page: FolderPage): FolderPage => {
+    const skip = skipOf(url);
+    if (parentOf(url) !== undefined || skip > last) {
+      return page;
+    }
+    const next = new URL(url);
+    next.searchParams.set('$skip', String(skip + 100));
+    return {
+      value: Array.from({ length: 100 }, (_, index) => ({
+        id: `endless-${skip + index}`,
+        displayName: `Folder ${skip + index}`,
+        childFolderCount: 0,
+      })),
+      '@odata.nextLink': next.toString(),
+    };
+  };
+
+// The folder list's second page continues with itself, then ends the list on a later visit.
+const repeatingPage = () => {
+  let visits = 0;
+  return (url: URL, page: FolderPage): FolderPage => {
+    if (parentOf(url) !== undefined || skipOf(url) !== 2) {
+      return page;
+    }
+    visits += 1;
+    return visits > 1
+      ? { value: [] }
+      : { ...page, '@odata.nextLink': url.toString() };
+  };
+};
+
+// The folder list's second page continues to its first page, named as `name` gives it, which then
+// ends the list.
+const backToFirst = (name: (first: string) => string) => () => {
+  let first: string | undefined = undefined;
+  let back = false;
+  return (url: URL, page: FolderPage): FolderPage => {
+    if (parentOf(url) !== undefined) {
+      return page;
+    }
+    if (skipOf(url) === 2) {
+      back = true;
+      return {
+        ...page,
+        '@odata.nextLink': first === undefined ? undefined : name(first),
+      };
+    }
+    first ??= url.toString();
+    return back ? { value: [] } : page;
+  };
+};
+
+// The folder list's second page continues to the Inbox's empty folder list.
+const intoInboxList =
+  () =>
+  (url: URL, page: FolderPage): FolderPage =>
+    parentOf(url) === undefined && skipOf(url) === 2
+      ? {
+          ...page,
+          '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/mailFolders('${inboxId}')/childFolders?$top=100`,
+        }
+      : page;
+
+// A request's `$skiptoken`, as sent.
+const skiptokenOf = ({ href }: URL) => {
+  const token = /[$]skiptoken=(?<token>[^&]*)/u.exec(href)?.groups?.token;
+  return token === undefined ? [] : [token];
+};
+
+// URL's query parser as the Mac's bundled one behaves: a `$skiptoken` is cut at its second `=`.
+const truncatingSkiptokens = () => {
+  const { get } =
+    Object.getOwnPropertyDescriptor(URL.prototype, 'searchParams') ?? {};
+  return vi
+    .spyOn(URL.prototype, 'searchParams', 'get')
+    .mockImplementation(function (this: URL) {
+      const own: unknown = get?.call(this);
+      return skiptokenOf(this).length === 0 && own instanceof URLSearchParams
+        ? own
+        : new URLSearchParams(
+            this.search.replace(
+              /(?<kept>[$]skiptoken=[^=&]*)=[^&]*/u,
+              '$<kept>',
+            ),
+          );
+    });
+};
+
+// The folder list's second page continues by `$skiptoken`s holding `=`: state=100, state=200,
+// then state=100 again, percent-encoded.
+const skiptokens = (url: URL, page: FolderPage): FolderPage => {
+  const [token] = skiptokenOf(url);
+  if (
+    parentOf(url) !== undefined ||
+    (token === undefined && skipOf(url) !== 2)
+  ) {
+    return page;
+  }
+  const following = new Map([
+    ['', 'state=100'],
+    ['state=100', 'state=200'],
+    ['state=200', 'state%3D100'],
+  ]).get(token ?? '');
+  return {
+    value: token === undefined ? page.value : [],
+    ...(following === undefined
+      ? {}
+      : {
+          '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/mailFolders?$select=id,displayName,childFolderCount&$top=100&$skiptoken=${following}`,
+        }),
+  };
+};
+
+// The folder list's second page continues through the empty pages `cycle=1` and `cycle=2`; the
+// last continues back to `back`, the second page itself or the first empty page.
+const cyclingPage =
+  (back: 'page' | 'empty') =>
+  (url: URL, page: FolderPage): FolderPage => {
+    if (parentOf(url) !== undefined || skipOf(url) !== 2) {
+      return page;
+    }
+    const step = Number(url.searchParams.get('cycle') ?? 0);
+    const next = new URL(url);
+    next.searchParams.set('cycle', String(step < 2 ? step + 1 : 1));
+    if (step === 2 && back === 'page') {
+      next.searchParams.delete('cycle');
+    }
+    return {
+      value: step === 0 ? page.value : [],
+      '@odata.nextLink': next.toString(),
+    };
+  };
+
+// How many times the folder list's second page, or its empty page `cycle`, was requested.
+const cycleRequests = (graph: Graph, cycle: string | null) =>
+  graph.requests.filter(
+    (url) =>
+      url.pathname.endsWith('/mailFolders') &&
+      skipOf(url) === 2 &&
+      url.searchParams.get('cycle') === cycle,
+  ).length;
+
+// The saved mailbox as an earlier release left it when first opened: its folder walk saved
+// without the continuations it followed.
+const withoutLinks = (graph: Graph): Graph['native'] => {
+  let opened = false;
+  return {
+    ...graph.native,
+    openMailbox: async () => {
+      const scope = await graph.native.openMailbox();
+      if (opened || typeof scope.document !== 'string') {
+        return scope;
+      }
+      opened = true;
+      return {
+        ...scope,
+        document: scope.document.replace(/,"links":\[[^\]]*\]/u, ''),
+      };
+    },
+  };
+};
+
+// The requests for the folder list's first page.
+const firstPages = (requests: readonly URL[]) =>
+  requests.filter(
+    (url) => url.pathname.endsWith('/mailFolders') && skipOf(url) === 0,
+  );
+
+const savedInventory = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      graphHistory: Schema.optionalKey(
+        Schema.Struct({
+          inventory: Schema.optionalKey(
+            Schema.Struct({
+              found: Schema.optionalKey(Schema.Array(Schema.String)),
+              partial: Schema.optionalKey(Schema.Boolean),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+const inventoryOf = async (graph: Graph) => {
+  const { document } = await graph.native.openMailbox();
+  return savedInventory(document ?? '{}').graphHistory?.inventory;
+};
+const walkEnded = (graph: Graph) =>
+  vi.waitFor(
+    async () => {
+      await expect(inventoryOf(graph)).resolves.toHaveProperty('found');
+    },
+    { timeout: 60_000 },
+  );
+
 describe('microsoft historical metadata backfill', () => {
   it('downloads each folder after the Inbox is usable and reports progress', async () => {
     expect.hasAssertions();
@@ -499,6 +769,211 @@ describe('microsoft historical metadata backfill', () => {
     expect(saved.get(last)).toStrictEqual(sorted(lastIds));
     expect(saved.get(nested)).toStrictEqual(sorted(nestedIds));
     // Hundreds of folder steps each commit; natively they take most of backfilled's wait.
+  }, 90_000);
+
+  it.each([
+    ['a single page', undefined],
+    ['pages', 2],
+  ])(
+    'keeps every downloaded folder when Graph lists a folder again, in %s',
+    async (_, size) => {
+      expect.hasAssertions();
+      const graph = createGraph(size);
+      const receipts = graph.createFolder('Receipts', 'inbox');
+      const ids = delivered(graph, 1, receipts);
+      const complete = createInbox(graph.native);
+      await complete.load();
+      await backfilled(complete);
+      complete.forget();
+
+      const again = createInbox(rewritingFolders(graph, inboxListsItself));
+      await again.load();
+      await vi.waitFor(async () => {
+        await expect(inventoryOf(graph)).resolves.toMatchObject({
+          partial: true,
+        });
+      });
+      const kept = await downloaded(graph);
+      expect(kept.get(receipts)).toStrictEqual(ids);
+      expect(progress(again)?.complete).not.toBe(true);
+    },
+  );
+
+  it('keeps every downloaded folder until a new folder walk completes', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    let rewrite = continuedRoot;
+    const native = rewritingFolders(graph, (url, page) => rewrite(url, page));
+    // A completed walk, then a folder Move to lists in full once the list fits one page.
+    const walked = createInbox(native);
+    await walked.load();
+    await backfilled(walked);
+    walked.forget();
+    const receipts = graph.createFolder('Receipts', 'inbox');
+    const ids = delivered(graph, 1, receipts);
+    rewrite = (_, page) => page;
+    const listed = createInbox(native);
+    await listed.load();
+    await vi.waitFor(async () => {
+      await expect(downloaded(graph)).resolves.toContainEqual([receipts, ids]);
+    });
+    listed.forget();
+
+    // The earlier walk's folders do not decide what the history keeps when a new walk is due.
+    rewrite = inboxListsItself;
+    const again = createInbox(native);
+    await again.load();
+    await vi.waitFor(async () => {
+      await expect(inventoryOf(graph)).resolves.toMatchObject({
+        partial: true,
+      });
+    });
+    const kept = await downloaded(graph);
+    expect(kept.get(receipts)).toStrictEqual(ids);
+  });
+
+  it('walks folders anew when a walk was saved without its continuations', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    let refusal: number | undefined = 503;
+    const paused = createInbox(refusingFolderPages(graph, () => refusal));
+    await paused.load();
+    await vi.waitFor(() => {
+      expect(progress(paused)?.paused).toBe(true);
+    });
+    paused.forget();
+    refusal = undefined;
+    const before = graph.requests.length;
+    const relaunched = createInbox(withoutLinks(graph));
+    await relaunched.load();
+    await backfilled(relaunched);
+    // Move to's first page, then the walk's.
+    expect(firstPages(graph.requests.slice(before))).toHaveLength(2);
+  });
+
+  it('tells continuation tokens apart by their whole value', async () => {
+    expect.hasAssertions();
+    const parser = truncatingSkiptokens();
+    const graph = createGraph(2);
+    const inbox = createInbox(rewritingFolders(graph, skiptokens));
+    await inbox.load();
+    await walkEnded(graph);
+    parser.mockRestore();
+    await expect(inventoryOf(graph)).resolves.toMatchObject({ partial: true });
+    expect(graph.requests.flatMap(skiptokenOf)).toStrictEqual([
+      'state=100',
+      'state=200',
+    ]);
+  });
+
+  it('follows an empty folder list page that continues', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    const projects = graph.createFolder('Projects');
+    const ids = delivered(graph, 1, projects);
+    const inbox = createInbox(rewritingFolders(graph, emptyFirst));
+    await inbox.load();
+    await backfilled(inbox);
+    const folders = await downloaded(graph);
+    expect(folders.get(projects)).toStrictEqual(ids);
+    await expect(inventoryOf(graph)).resolves.not.toHaveProperty('partial');
+  });
+
+  // Requests for the second page and for its first empty page.
+  it.each([
+    { name: 'the page', back: 'page', requests: [1, 1] },
+    { name: 'an empty page', back: 'empty', requests: [1, 1] },
+  ] as const)(
+    'stops walking folders when a continuation leads back to $name',
+    async ({ back, requests }) => {
+      expect.hasAssertions();
+      const graph = createGraph(2);
+      const inbox = createInbox(rewritingFolders(graph, cyclingPage(back)));
+      await inbox.load();
+      await walkEnded(graph);
+      await expect(inventoryOf(graph)).resolves.toMatchObject({
+        partial: true,
+      });
+      expect([
+        cycleRequests(graph, null),
+        cycleRequests(graph, '1'),
+      ]).toStrictEqual(requests);
+    },
+  );
+
+  it.each([
+    { name: 'its own page', cut: repeatingPage },
+    { name: 'the first page', cut: backToFirst((first) => first) },
+    {
+      name: 'the first page named otherwise',
+      cut: backToFirst((first) => {
+        const url = new URL(first);
+        url.search = new URLSearchParams(
+          [...url.searchParams].toReversed(),
+        ).toString();
+        return url.toString();
+      }),
+    },
+    { name: "another folder's list", cut: intoInboxList },
+  ])(
+    'keeps every downloaded folder when a refreshed walk continues to $name',
+    async ({ cut }) => {
+      expect.hasAssertions();
+      const graph = createGraph(2);
+      const projects = graph.createFolder('Projects');
+      const ids = delivered(graph, 2, projects);
+      const inbox = createInbox(rewritingFolders(graph, cut()));
+      await inbox.load();
+      await walkEnded(graph);
+      // The walk ended at the continuation, before Projects was listed.
+      await expect(inventoryOf(graph)).resolves.toMatchObject({
+        partial: true,
+      });
+      expect(progress(inbox)?.complete).not.toBe(true);
+      inbox.forget();
+
+      // A complete walk downloads Projects; a walk cut short later keeps it.
+      const complete = createInbox(graph.native);
+      await complete.load();
+      await backfilled(complete);
+      complete.forget();
+      const again = createInbox(rewritingFolders(graph, cut()));
+      await again.load();
+      await vi.waitFor(async () => {
+        await expect(inventoryOf(graph)).resolves.toMatchObject({
+          partial: true,
+        });
+      });
+      const kept = await downloaded(graph);
+      expect(kept.get(projects)).toStrictEqual(sorted(ids));
+      expect(progress(again)?.complete).not.toBe(true);
+    },
+  );
+
+  it('walks ten thousand folders, and stops at the next', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    const exact = createInbox(rewritingFolders(graph, endlessFolders(9900)));
+    await exact.load();
+    await walkEnded(graph);
+    const walked = await inventoryOf(graph);
+    expect(walked).not.toHaveProperty('partial');
+    expect(walked?.found).toHaveLength(10_000);
+    exact.forget();
+
+    const over = createInbox(rewritingFolders(graph, endlessFolders(10_000)));
+    await over.load();
+    await vi.waitFor(
+      async () => {
+        await expect(inventoryOf(graph)).resolves.toMatchObject({
+          partial: true,
+        });
+      },
+      { timeout: 60_000 },
+    );
+    const inventory = await inventoryOf(graph);
+    expect(inventory?.found).toHaveLength(10_000);
+    expect(inventory?.found?.at(-1)).toBe('endless-9999');
   }, 90_000);
 
   it('stays incomplete when refreshing a known folder inventory is paused', async () => {
