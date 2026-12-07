@@ -290,7 +290,7 @@ test('keeps writes inside output directory and never follows destination symlink
   const outsideSummary = path.join(directory, 'outside-summary.txt');
   writeFileSync(outsideShot, 'keep-shot');
   writeFileSync(outsideSummary, 'keep-summary');
-  symlinkSync(outsideShot, path.join(outDir, '01-Shot.png'));
+  symlinkSync(outsideShot, path.join(outDir, '01-shot.png'));
   symlinkSync(outsideSummary, path.join(outDir, 'summary.json'));
 
   const result = spawnSync(
@@ -302,7 +302,7 @@ test('keeps writes inside output directory and never follows destination symlink
   assert.equal(readFileSync(outsideShot, 'utf8'), 'keep-shot');
   assert.equal(readFileSync(outsideSummary, 'utf8'), 'keep-summary');
   assert.equal(
-    lstatSync(path.join(outDir, '01-Shot.png')).isSymbolicLink(),
+    lstatSync(path.join(outDir, '01-shot.png')).isSymbolicLink(),
     false,
   );
   assert.equal(
