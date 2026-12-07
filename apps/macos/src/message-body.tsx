@@ -125,14 +125,10 @@ export const DownloadsContext = createContext<
 
 // Hands the system web, mail and telephone addresses only, whatever the caller passes.
 export async function openLink(href: string) {
-  const destination = linkDestination(href);
-  if (destination === undefined) {
-    return;
-  }
-  try {
-    await Linking.openURL(destination);
-  } catch {
-    // A refused system handoff leaves the reader usable.
+  if (linkDestination(href) === href) {
+    await Linking.openURL(href).catch(() => {
+      // A refused system handoff leaves the reader usable.
+    });
   }
 }
 

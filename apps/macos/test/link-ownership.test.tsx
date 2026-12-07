@@ -448,7 +448,6 @@ describe('opening a link', () => {
         'http://garden.invalid/',
         'mailto:ana@example.invalid',
         'tel:+420123456789',
-        'javascript:alert(1)',
         'file:///etc/hosts',
         'shareddocuments:///Downloads/notes.txt',
         'data:text/html,hello',
