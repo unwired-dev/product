@@ -3616,11 +3616,11 @@ export function createInboxStore(
   // A search hit as a change settled after the search began left it: with the confirmed labels
   // while it is still in the place it was in before that change, otherwise none.
   const answeredResult = (message: GmailMessage, since: number) => {
-    const settled = settledResults.get(message.id);
-    if (settled === undefined || settled.at <= since) {
+    const change = settledResults.get(message.id);
+    if (change === undefined || change.at <= since) {
       return message;
     }
-    const { labels, place } = settled;
+    const { labels, place } = change;
     return labels !== undefined && inView(place, labels)
       ? withLabels(message, labels)
       : undefined;

@@ -1595,13 +1595,13 @@ export function createGmailSearch<
   };
   // Lists the answer's results again only when the Inbox holds a different set of them.
   const prune = () => {
-    const shown = state.found?.results;
+    const listed = state.found?.results;
     const found = answered === undefined ? undefined : held(answered);
     if (
       found !== undefined &&
-      (found.results.length !== shown?.length ||
+      (found.results.length !== listed?.length ||
         found.results.some(
-          ({ message }, index) => message !== shown[index]?.message,
+          ({ message }, index) => message !== listed[index]?.message,
         ))
     ) {
       publish({ ...state, found });
