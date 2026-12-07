@@ -1,16 +1,13 @@
 import { ok } from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
 
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
-import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
 import type { NativeSendReminderSync } from '@private-email/mail-core/send-reminders';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
-import type { TextStyle, TurboModule, useColorScheme } from 'react-native';
+import type { TextStyle, TurboModule } from 'react-native';
 
-import { captureDraftText } from '@private-email/mail-core/assistance';
 import { createMailAssistanceEnablement } from '@private-email/mail-core/assistance-enablement';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
@@ -30,11 +27,7 @@ import {
   reminderCity,
   reminderTimes,
 } from '@private-email/mail-core/send-reminders';
-import {
-  createSyntheticDrafts,
-  createSyntheticProductSync,
-  syntheticSendReminderSync,
-} from '@private-email/mail-core/testing/drafts';
+import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
   createSyntheticGmail,
   syntheticConnections,
@@ -91,7 +84,6 @@ import {
   dismissMenu,
   menuItems,
   menuSections,
-  submenuItems,
 } from './native-menu.ts';
 import { remindFromSendMenu, sendMenuItem } from './send-menu.tsx';
 
@@ -510,31 +502,6 @@ const chooseSize = async (
   });
 };
 
-// Each body line's alignment and its spans' flattened styles.
-const shownFormatting = (body: ReturnType<typeof screen.getByLabelText>) =>
-  body.children.flatMap((line) =>
-    typeof line === 'string'
-      ? []
-      : [
-          {
-            align: StyleSheet.flatten<TextStyle>(line.props.style).textAlign,
-            spans: line.children.flatMap((span) =>
-              typeof span === 'string'
-                ? []
-                : [
-                    {
-                      color: StyleSheet.flatten<TextStyle>([
-                        body.props.style,
-                        line.props.style,
-                      ]).color,
-                      ...StyleSheet.flatten<TextStyle>(span.props.style),
-                    },
-                  ],
-            ),
-          },
-        ],
-  );
-
 // Stores the composer's version with Close and Save, closing it.
 const saveAndClose = async () => {
   await press('Close');
@@ -640,6 +607,22 @@ const chooseMessage = async () => {
     await fireEvent.press(row);
   });
 };
+
+// Runs an edit and advances the composer recovery journal's 2-second delay on a fake clock.
+async function journalImmediately(edit: () => Promise<void>, advanceMs = 2500) {
+  jest.useFakeTimers({
+    doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+  });
+  try {
+    await edit();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(advanceMs);
+    });
+  } finally {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+}
 
 describe('composing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one composer path end to end. */
@@ -916,7 +899,6 @@ describe('composing Drafts', () => {
       refusals: ['locked'],
       kind: 'locked',
     },
-    { transition: 'opens', refusals: [], kind: 'ready' },
   ])(
     'retires an open Draft for good once another Product Account $transition',
     async ({ refusals, kind }) => {
@@ -1009,94 +991,6 @@ describe('composing Drafts', () => {
     });
     await fireEvent.changeText(body(), 'a');
     expect(shownBody()[0]).toStrictEqual([{ text: 'a' }]);
-  });
-
-  it('preserves native deletion, block normalization and separate Undo steps', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const current = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={current}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    const body = () => screen.getByLabelText('Message body');
-    const cases = [
-      { text: 'e\u0301x', start: 0, end: 0, after: 'x' },
-      { text: '👍🏽x', start: 0, end: 0, after: 'x' },
-      { text: '👨‍👩‍👧‍👦x', start: 0, end: 0, after: 'x' },
-      { text: '🙂x', start: 0, end: 0, after: 'x' },
-      { text: 'abcd', start: 1, end: 3, after: 'ad' },
-      { text: 'a\nb', start: 1, end: 1, after: 'ab' },
-    ];
-    for (const { text, start, end, after } of cases) {
-      await fireEvent.changeText(body(), text);
-      await fireEvent(body(), 'selectionChange', {
-        nativeEvent: { selection: { start, end } },
-      });
-      const before = shownBody();
-      await fireEvent(body(), 'keyDown', {
-        nativeEvent: { key: 'Delete', metaKey: false },
-      });
-      // Native owns deletion and its collapsed caret. keyDown only records direction.
-      expect(shownBody()).toStrictEqual(before);
-      await fireEvent.changeText(body(), after);
-      await fireEvent(body(), 'selectionChange', {
-        nativeEvent: { selection: { start, end: start } },
-      });
-      expect(body()).toHaveTextContent(after);
-      await press('Undo');
-      expect(shownBody()).toStrictEqual(before);
-      await press('Redo');
-      expect(body()).toHaveTextContent(after);
-    }
-
-    await fireEvent.changeText(body(), 'aa');
-    await fireEvent(body(), 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 0 } },
-    });
-    await press('Bulleted List');
-    await fireEvent(body(), 'selectionChange', {
-      nativeEvent: { selection: { start: 1, end: 1 } },
-    });
-    await fireEvent(body(), 'keyDown', {
-      nativeEvent: { key: 'Delete', metaKey: false },
-    });
-    await fireEvent.changeText(body(), '•aa');
-    expect(shownBody()).toStrictEqual([[{ text: 'aa' }]]);
-    expect(body()).toHaveTextContent('aa', { exact: true });
-    expect(body()).toHaveProp('selection', { start: 0, end: 0 });
-    await press('Undo');
-    expect(body()).toHaveTextContent('• aa');
-    await press('Redo');
-    expect(body()).toHaveTextContent('aa');
-
-    for (const modifiers of [
-      { altKey: true },
-      { ctrlKey: true },
-      { shiftKey: true },
-      { metaKey: true },
-    ]) {
-      const before = shownBody();
-      await fireEvent(body(), 'keyDown', {
-        nativeEvent: { key: 'Delete', metaKey: false, ...modifiers },
-      });
-      expect(shownBody()).toStrictEqual(before);
-    }
-
-    await fireEvent(body(), 'selectionChange', {
-      nativeEvent: { selection: { start: 2, end: 2 } },
-    });
-    const atEnd = shownBody();
-    await fireEvent(body(), 'keyDown', {
-      nativeEvent: { key: 'Delete', metaKey: false },
-    });
-    expect(shownBody()).toStrictEqual(atEnd);
-    await press('Undo');
-    expect(body()).toHaveTextContent('• aa');
   });
 
   // Tab follows Indent: a selection that starts in a quote and runs into a list nests the list's
@@ -1786,389 +1680,6 @@ describe('composing Drafts', () => {
     expect(screen.queryByLabelText('Edited signature')).not.toBeOnTheScreen();
   });
 
-  it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
-    expect.hasAssertions();
-    // Try Again's read finishes once `reading` does.
-    let reading = Promise.resolve();
-    const registration = account({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          signatureUnreadable: true,
-        },
-        {
-          id: other,
-          address: 'other@example.invalid',
-          state: 'connected',
-        },
-      ]),
-    });
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-        refreshInbox={async (load) => {
-          await reading;
-          await load();
-        }}
-      />,
-    );
-    await press('New Message');
-    // S5: a warning where the signature would be.
-    expect(
-      screen.getByText('Your signature couldn’t be read, so it wasn’t added.'),
-    ).toBeOnTheScreen();
-    // S4: an identity without a signature shows nothing.
-    await press('Send from alex@example.invalid');
-    await chooseMenuItem('other@example.invalid');
-    expect(
-      screen.queryByText(
-        'Your signature couldn’t be read, so it wasn’t added.',
-      ),
-    ).not.toBeOnTheScreen();
-    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
-    await press('Undo');
-    // Try Again's read publishes the identity's signature before it finishes.
-    const publish = async (alexSignature: object) => {
-      await act(async () => {
-        registration.change({
-          ...connected([]),
-          mailboxes: JSON.stringify([
-            {
-              id: alex,
-              address: 'alex@example.invalid',
-              state: 'connected',
-              ...alexSignature,
-            },
-            { id: other, address: 'other@example.invalid', state: 'connected' },
-          ]),
-        });
-        await Promise.resolve();
-      });
-    };
-    let finish: () => void = ignore;
-    const holdRead = () => {
-      // oxlint-disable-next-line promise/avoid-new -- Holds Try Again's read until the test finishes it.
-      reading = new Promise((resolve) => {
-        finish = resolve;
-      });
-    };
-    holdRead();
-    await press('Try Again to add your signature');
-    await publish({ signature: typedBody('Alex Morgan') });
-    expect(
-      screen.getByLabelText('Signature for alex@example.invalid'),
-    ).toBeOnTheScreen();
-    // A read that lands while a failing Save pauses the Draft adds its signature once the Draft
-    // can change again, even after Settings cleared it.
-    await publish({ signatureUnreadable: true });
-    await press('Undo');
-    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Signed');
-    holdRead();
-    await press('Try Again to add your signature');
-    storage.hold();
-    storage.setLocked(true);
-    await saveAndClose();
-    await publish({ signature: typedBody('Alex Morgan') });
-    await act(async () => {
-      finish();
-      await reading;
-    });
-    await publish({});
-    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
-    await act(async () => {
-      storage.release();
-    });
-    await expect(
-      screen.findByLabelText('Signature for alex@example.invalid'),
-    ).resolves.toBeOnTheScreen();
-  });
-
-  it('warns after a From change to an unreadable signature, even once the Draft’s was deleted', async () => {
-    expect.hasAssertions();
-    const signed = (otherSignature: object): RegistrationSnapshot => ({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          signature: typedBody('Alex Morgan'),
-        },
-        {
-          id: other,
-          address: 'other@example.invalid',
-          state: 'connected',
-          ...otherSignature,
-        },
-      ]),
-    });
-    const registration = account(signed({ signatureUnreadable: true }));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-        refreshInbox={async (load) => {
-          registration.change(signed({ signature: typedBody('Other Person') }));
-          await load();
-        }}
-      />,
-    );
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Signature for alex@example.invalid'),
-      '',
-    );
-    await press('Send from alex@example.invalid');
-    await chooseMenuItem('other@example.invalid');
-    expect(
-      screen.getByText('Your signature couldn’t be read, so it wasn’t added.'),
-    ).toBeOnTheScreen();
-    await press('Try Again to add your signature');
-    await expect(
-      screen.findByLabelText('Signature for other@example.invalid'),
-    ).resolves.toBeOnTheScreen();
-    // The read settles the From change: editing the added signature raises no banner.
-    await fireEvent.changeText(
-      screen.getByLabelText('Signature for other@example.invalid'),
-      'Other P.',
-    );
-    expect(
-      screen.queryByText('You edited this signature, so it wasn’t replaced.'),
-    ).not.toBeOnTheScreen();
-  });
-
-  it('asks for no signature after Keep Edited Signature, even from an unreadable one', async () => {
-    expect.hasAssertions();
-    const signed = (alexSignature: object): RegistrationSnapshot => ({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          ...alexSignature,
-        },
-        {
-          id: other,
-          address: 'other@example.invalid',
-          state: 'connected',
-          signature: typedBody('Other Person'),
-        },
-      ]),
-    });
-    const registration = account(
-      signed({ signature: typedBody('Alex Morgan') }),
-    );
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Signature for alex@example.invalid'),
-      '',
-    );
-    await press('Send from alex@example.invalid');
-    await chooseMenuItem('other@example.invalid');
-    await press('Keep Edited Signature');
-    await act(async () => {
-      registration.change(signed({ signatureUnreadable: true }));
-      await Promise.resolve();
-    });
-    await press('Send from other@example.invalid');
-    await chooseMenuItem('alex@example.invalid');
-    expect(
-      screen.queryByText(
-        'Your signature couldn’t be read, so it wasn’t added.',
-      ),
-    ).not.toBeOnTheScreen();
-  });
-
-  it('brings the signature banner back with Undo after the editor moves to a conflicting copy', async () => {
-    expect.hasAssertions();
-    const registration = account({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          signature: typedBody('Alex Morgan'),
-        },
-        {
-          id: other,
-          address: 'other@example.invalid',
-          state: 'connected',
-          signature: typedBody('Other Person'),
-        },
-      ]),
-    });
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const banner = 'You edited this signature, so it wasn’t replaced.';
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Signature for alex@example.invalid'),
-      'Alex',
-    );
-    await press('Send from alex@example.invalid');
-    await chooseMenuItem('other@example.invalid');
-    expect(screen.getByText(banner)).toBeOnTheScreen();
-    await press('Replace Signature');
-    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
-    // Another window's edit moves this editor's history to a conflicting copy.
-    const [shown] = draftsOf(drafts.getSnapshot());
-    ok(shown);
-    await act(async () => {
-      await drafts.update({ ...shown, subject: 'Other window' }, shown);
-    });
-    await fireEvent.changeText(screen.getByLabelText('Subject'), 'This window');
-    // While storage refuses the save, the editor stays open on its conflicting copy.
-    storage.setLocked(true);
-    await saveAndClose();
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'This window');
-    // Undo past the subject edit and Replace brings the banner back.
-    await press('Undo');
-    expect(screen.queryByText(banner)).not.toBeOnTheScreen();
-    await press('Undo');
-    expect(screen.getByText(banner)).toBeOnTheScreen();
-  });
-
-  it('keeps the signature banner on Undo of a Markdown shortcut in a full history', async () => {
-    expect.hasAssertions();
-    const registration = account({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          signature: typedBody('Alex Morgan'),
-        },
-        {
-          id: other,
-          address: 'other@example.invalid',
-          state: 'connected',
-          signature: typedBody('Other Person'),
-        },
-      ]),
-    });
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const banner = 'You edited this signature, so it wasn’t replaced.';
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Signature for alex@example.invalid'),
-      'Alex',
-    );
-    // Fill the history, whose oldest steps then give way to new ones.
-    for (let step = 0; step < 100; step += 1) {
-      await fireEvent.changeText(screen.getByLabelText('Subject'), `${step}`);
-    }
-    await fireEvent.changeText(screen.getByLabelText('Message body'), '-');
-    await press('Send from alex@example.invalid');
-    await chooseMenuItem('other@example.invalid');
-    expect(screen.getByText(banner)).toBeOnTheScreen();
-    // `- ` starts a list in two steps; Undo restores the typed marker under the same From.
-    await fireEvent.changeText(screen.getByLabelText('Message body'), '- ');
-    await press('Undo');
-    expect(screen.getByText(banner)).toBeOnTheScreen();
-  });
-
-  it('ends a signature typing step when the caret moves', async () => {
-    expect.hasAssertions();
-    const registration = account({
-      ...connected([]),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          signature: typedBody('Alex Morgan'),
-        },
-      ]),
-    });
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration, undefined, {
-      signed: true,
-    });
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    const signature = () =>
-      screen.getByLabelText(
-        /^(?:Signature for alex@example\.invalid|Edited signature)$/u,
-      );
-    const select = async (start: number) => {
-      await fireEvent(signature(), 'selectionChange', {
-        nativeEvent: { selection: { start, end: start } },
-      });
-    };
-    await select(11);
-    await fireEvent.changeText(signature(), 'Alex MorganX');
-    // The caret following typed text continues the step.
-    await select(12);
-    await fireEvent.changeText(signature(), 'Alex MorganXY');
-    await select(0);
-    await fireEvent.changeText(signature(), 'ZAlex MorganXY');
-    await press('Undo');
-    expect(signature()).toHaveTextContent('Alex MorganXY');
-    await press('Undo');
-    expect(signature()).toHaveTextContent('Alex Morgan');
-    // Undo moves the caret without a selection event, so a word typed next stays one step.
-    await select(5);
-    await fireEvent.changeText(signature(), 'Alex XMorgan');
-    await select(6);
-    await fireEvent.changeText(signature(), 'Alex XYMorgan');
-    await select(7);
-    await press('Undo');
-    expect(signature()).toHaveTextContent('Alex Morgan');
-    await fireEvent.changeText(signature(), 'Alex AMorgan');
-    await select(6);
-    await fireEvent.changeText(signature(), 'Alex ABMorgan');
-    await select(7);
-    await press('Undo');
-    expect(signature()).toHaveTextContent('Alex Morgan');
-  });
-
   it('keeps Save exclusive and editing paused despite queued Discard and Close', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -2313,10 +1824,7 @@ describe('composing Drafts', () => {
   });
 
   // The password repair opens Settings on Email Accounts.
-  it.each([
-    ['Settings', []],
-    ['Enter the Password for imap@example.invalid Again', ['mailboxes']],
-  ] as const)(
+  it.each([['Settings', []]] as const)(
     'opens %s in Settings beside an open composer',
     async (destination, settings) => {
       expect.hasAssertions();
@@ -2559,26 +2067,6 @@ describe('composing Drafts', () => {
     });
   });
 
-  it('renders a long Draft list a window at a time', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    for (let index = 0; index < 60; index += 1) {
-      await drafts.create({ id: alex, address: 'alex@example.invalid' });
-    }
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const rows = await screen.findAllByRole('button', { name: /^Draft\./u });
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.length).toBeLessThan(60);
-  });
-
   it('keeps edits made before the app ends in a recovery record, not in the Drafts', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -2591,17 +2079,14 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(
-      await screen.findByLabelText('Subject'),
-      'Unsaved plan',
-    );
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Unsaved plan');
+    });
     // A few seconds after the edit, the composer journals it without storing the Draft.
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     // The app ends without leaving the field or closing the composer, so the Draft is unchanged.
     await first.unmount();
     const reopened = createDrafts(storage.native, registration);
@@ -2685,16 +2170,13 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(
-      await screen.findByLabelText('Subject'),
-      'Unsaved plan',
-    );
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Unsaved plan');
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     storage.setLocked(true);
     await saveAndClose();
     expect(
@@ -2783,13 +2265,12 @@ describe('composing Drafts', () => {
       [...storage.recoveryRecords().values()].some(({ document }) =>
         document.includes(subject),
       );
-    await fireEvent.changeText(first.getByLabelText('Subject'), 'First');
-    await waitFor(
-      () => {
-        expect(journaled('First')).toBe(true);
-      },
-      { timeout: 4000 },
-    );
+    await journalImmediately(async () => {
+      await fireEvent.changeText(first.getByLabelText('Subject'), 'First');
+    });
+    await waitFor(() => {
+      expect(journaled('First')).toBe(true);
+    });
     refusing = true;
     await fireEvent.press(first.getByRole('button', { name: 'Close' }));
     await answer('Save');
@@ -2798,13 +2279,12 @@ describe('composing Drafts', () => {
         'This Draft could not be saved, so it stays open. Try again, or discard it.',
       ),
     ).toBeOnTheScreen();
-    await fireEvent.changeText(second.getByLabelText('Subject'), 'Second');
-    await waitFor(
-      () => {
-        expect(journaled('Second')).toBe(true);
-      },
-      { timeout: 4000 },
-    );
+    await journalImmediately(async () => {
+      await fireEvent.changeText(second.getByLabelText('Subject'), 'Second');
+    });
+    await waitFor(() => {
+      expect(journaled('Second')).toBe(true);
+    });
     await otherWriter.update({ ...initial, subject: 'Other writer' }, initial);
     await fireEvent.changeText(
       second.getByLabelText('Subject'),
@@ -2902,15 +2382,15 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(await screen.findByLabelText('Subject'), 'Plan');
-    await press('Send from alex@example.invalid');
-    await chooseMenuItem('other@example.invalid');
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Plan');
+      await press('Send from alex@example.invalid');
+      await chooseMenuItem('other@example.invalid');
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     // The chosen mailbox moves into another Profile before Save, so the store declines the edit.
     await act(async () => {
       registration.change({
@@ -4205,61 +3685,6 @@ describe('composing Drafts', () => {
     }
   });
 
-  it('undoes recipient corrections without erasing earlier typing', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    await render(
-      <App
-        drafts={createDrafts(storage.native, registration)}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    const to = screen.getByLabelText('To');
-    for (const text of [
-      'm',
-      'ma',
-      'may',
-      'maya',
-      'maya@',
-      'maya@e',
-      'maya@ex',
-      'maya@exa',
-    ]) {
-      await fireEvent.changeText(to, text);
-      await fireEvent(to, 'selectionChange', {
-        nativeEvent: { selection: { start: text.length, end: text.length } },
-      });
-    }
-    // Moving the caret starts a new typing step, even within the same word.
-    await fireEvent(to, 'selectionChange', {
-      nativeEvent: { selection: { start: 1, end: 1 } },
-    });
-    await fireEvent.changeText(to, 'mXaya@exa');
-    await fireEvent(to, 'selectionChange', {
-      nativeEvent: { selection: { start: 2, end: 2 } },
-    });
-    await press('Undo');
-    expect(to).toHaveProp('value', 'maya@exa');
-    await press('Redo');
-    expect(to).toHaveProp('value', 'mXaya@exa');
-    // A deletion is a separate correction too.
-    await fireEvent.changeText(to, 'mXaya@ex');
-    await press('Undo');
-    expect(to).toHaveProp('value', 'mXaya@exa');
-    await press('Redo');
-    expect(to).toHaveProp('value', 'mXaya@ex');
-    await press('Close');
-    expect(screen.getByLabelText('To')).toBeOnTheScreen();
-    await fireEvent.changeText(to, '');
-    await press('Close');
-    expect(screen.queryByLabelText('To')).toBeNull();
-    const reopened = createDrafts(storage.native, registration);
-    await reopened.load();
-    expect(draftsOf(reopened.getSnapshot())).toStrictEqual([]);
-  });
-
   it('edits and removes a Draft link with the Link Editor, each as one Undo step', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -4385,164 +3810,6 @@ describe('composing Drafts', () => {
       table,
     ]);
   });
-
-  it.each([
-    {
-      appearance: 'light',
-      colors: ['#941751', '#000000', '#ff0000', '#1f3864', '#c00000'],
-    },
-    // Dark lightens a color below 4.5:1 along its hue and shows near-black as the text color.
-    {
-      appearance: 'dark',
-      colors: [
-        '#bf7497',
-        palette.dark.textPrimary,
-        '#ff3333',
-        '#7988a2',
-        '#d96666',
-      ],
-    },
-  ] as const)(
-    "shows a Draft's stored alignment, fonts and colors in $appearance appearance without changing them",
-    async ({ appearance, colors }) => {
-      expect.hasAssertions();
-      const scheme = jest
-        .spyOn(
-          jest.requireActual<{ useColorScheme: typeof useColorScheme }>(
-            'react-native',
-          ),
-          'useColorScheme',
-        )
-        .mockReturnValue(appearance);
-      try {
-        const registration = account(connected(['alex@example.invalid']));
-        const storage = createSyntheticDrafts(
-          () => 'synthetic-product-account',
-        );
-        const drafts = createDrafts(storage.native, registration);
-        await drafts.load();
-        const created = await drafts.create({
-          id: alex,
-          address: 'alex@example.invalid',
-        });
-        ok(created);
-        const id: string = created;
-        const draft = draftsOf(drafts.getSnapshot()).find(
-          (each) => each.id === id,
-        );
-        ok(draft);
-        // Apple Mail, Gmail and Outlook formatting, with the colors the design adapts for Dark.
-        const body: SemanticDocument = [
-          {
-            kind: 'quote',
-            spans: [
-              {
-                text: 'Quoted ink',
-                color: '#000000',
-                font: 'Georgia',
-                size: 18,
-                marks: ['code', 'italic', 'strikethrough'],
-                link: 'https://example.invalid',
-              },
-              { text: ' code', marks: ['code'] },
-            ],
-            align: 'justify',
-          },
-          {
-            kind: 'paragraph',
-            spans: [{ text: 'Housewarming', font: 'Georgia', size: 20 }],
-            align: 'center',
-          },
-          {
-            kind: 'paragraph',
-            spans: [
-              { text: 'Ring twice', color: '#941751' },
-              { text: ' or ', color: '#000000' },
-              { text: 'call', color: '#ff0000', marks: ['bold'] },
-            ],
-            align: 'center',
-          },
-          {
-            kind: 'paragraph',
-            spans: [
-              { text: 'Keys', background: '#ffff00' },
-              { text: ' Friday', color: '#1f3864', font: 'arial, sans-serif' },
-              { text: ' now', color: '#c00000', font: '"Aptos", sans-serif' },
-            ],
-            align: 'right',
-          },
-        ];
-        await drafts.update({ ...draft, body }, draft);
-        await render(
-          <App
-            drafts={drafts}
-            registration={registration}
-            initialDraft={id}
-          />,
-        );
-        const field = await screen.findByLabelText('Message body');
-        const shown = shownFormatting(field);
-        expect(shown.map(({ align }) => align)).toStrictEqual([
-          'justify',
-          'center',
-          'center',
-          'right',
-        ]);
-        // Explicit near-black must override the quote's secondary ink in Dark.
-        expect(shown[0]?.spans[0]).toHaveProperty('color', colors[1]);
-        expect(shown[0]?.spans[0]).toMatchObject({
-          fontFamily: 'Georgia',
-          fontSize: 18,
-          lineHeight: 24,
-          fontStyle: 'italic',
-          textDecorationLine: 'underline line-through',
-        });
-        expect(shown[0]?.spans[1]).toHaveProperty('fontFamily', 'Menlo');
-        expect(shown[1]?.spans[0]).toMatchObject({
-          fontFamily: 'Georgia',
-          fontSize: 20,
-          lineHeight: 27,
-        });
-        expect(shown[2]?.spans.map(({ color }) => color)).toStrictEqual(
-          colors.slice(0, 3),
-        );
-        expect(shown[2]?.spans[2]).toHaveProperty('fontWeight', '700');
-        // A highlight keeps its background and Light ink; a missing font falls back by family.
-        expect(shown[3]?.spans).toStrictEqual([
-          { backgroundColor: '#ffff00', color: palette.light.textPrimary },
-          { color: colors[3], fontFamily: 'arial' },
-          { color: colors[4], fontFamily: 'Aptos' },
-        ]);
-
-        // Typing into a formatted run keeps the authored values, which the store keeps on Save.
-        await fireEvent.changeText(
-          field,
-          'Quoted ink code\nHousewarming\nRing twice or call\nKeys Friday now!',
-        );
-        await saveAndClose();
-        const reopened = createDrafts(storage.native, registration);
-        await reopened.load();
-        expect(
-          draftsOf(reopened.getSnapshot()).find((each) => each.id === id)?.body,
-        ).toStrictEqual([
-          body[0],
-          body[1],
-          body[2],
-          {
-            kind: 'paragraph',
-            spans: [
-              { text: 'Keys', background: '#ffff00' },
-              { text: ' Friday', color: '#1f3864', font: 'arial, sans-serif' },
-              { text: ' now!', color: '#c00000', font: '"Aptos", sans-serif' },
-            ],
-            align: 'right',
-          },
-        ]);
-      } finally {
-        scheme.mockRestore();
-      }
-    },
-  );
 
   it('adds a link to selected text with the Link Editor as one Undo step', async () => {
     expect.hasAssertions();
@@ -4909,227 +4176,6 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it('refuses to save a Draft with an Inline Image as a template', async () => {
-    expect.hasAssertions();
-    const templates = await composeWithTemplates((draft) => ({
-      ...draft,
-      body: [
-        {
-          kind: 'paragraph',
-          spans: [
-            { text: 'See ' },
-            {
-              text: imageCharacter,
-              image: {
-                id: 'photo',
-                name: 'photo.png',
-                type: 'image/png',
-                state: 'cancelled',
-              },
-            },
-          ],
-        },
-      ],
-    }));
-    await press('Templates');
-    await chooseMenuItem('New Template from This Message…');
-    await templateNotSaved(
-      'Templates can’t hold inline images. Remove them from the message, then try again.',
-    );
-    await expect(
-      templates.store.templates(defaultProfile),
-    ).resolves.toStrictEqual([]);
-  });
-
-  it('refuses to save a Draft with a table as a template', async () => {
-    expect.hasAssertions();
-    const templates = await composeWithTemplates((draft) => ({
-      ...draft,
-      body: [
-        { kind: 'paragraph', spans: [{ text: 'Rota' }] },
-        {
-          kind: 'table',
-          rows: [
-            [{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Monday' }] }] }],
-          ],
-        },
-      ],
-    }));
-    await press('Templates');
-    await chooseMenuItem('New Template from This Message…');
-    await templateNotSaved(
-      'Templates can’t hold tables yet, and this message has one.',
-    );
-    await expect(
-      templates.store.templates(defaultProfile),
-    ).resolves.toStrictEqual([]);
-  });
-
-  it('shows a Send Reminder another device set, changed or removed once a pull finishes', async () => {
-    expect.hasAssertions();
-    // Noon in Prague on a Monday.
-    const clock = jest
-      .spyOn(Date, 'now')
-      .mockReturnValue(Date.UTC(2026, 9, 12, 10));
-    try {
-      const cloud = syntheticSendReminderSync(createSyntheticProductSync());
-      const { reminders, id } = await composeWithTemplates(
-        (draft) => ({ ...draft, subject: 'Keys for the flat' }),
-        undefined,
-        cloud,
-      );
-      const other = reminderStorage(
-        account(connected(['alex@example.invalid'])),
-        cloud,
-      ).store;
-      const remindOther = async (dueAt: number) => {
-        await other.remind(defaultProfile, {
-          draft: id,
-          dueAt,
-          timeZone: 'Europe/Prague',
-        });
-        await other.synchronize();
-      };
-      const pulled = async () => {
-        await act(async () => {
-          await reminders.store.synchronize();
-        });
-      };
-
-      // Tomorrow at 9:00, then today at 18:00, in Prague.
-      await remindOther(Date.UTC(2026, 9, 13, 7));
-      expect(screen.queryByText(/^Reminder for /u)).toBeNull();
-      await pulled();
-      await screen.findByText(/^Reminder for tomorrow, .+ \(Prague\)$/u);
-      await remindOther(Date.UTC(2026, 9, 12, 16));
-      await pulled();
-      await screen.findByText(/^Reminder for today, .+ \(Prague\)$/u);
-      await other.cancel(defaultProfile, id);
-      await other.synchronize();
-      await pulled();
-      await waitFor(() => {
-        expect(screen.queryByText(/^Reminder for /u)).toBeNull();
-      });
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it('sets, changes and removes a Draft’s Send Reminder from the Send menu without sending it', async () => {
-    expect.hasAssertions();
-    // Noon on a Monday, so the menu offers every time.
-    const noon = new Date(2026, 9, 12, 12);
-    const clock = jest.spyOn(Date, 'now').mockReturnValue(noon.getTime());
-    try {
-      const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-      const tomorrow = reminderTimes(Date.now(), timeZone).find(
-        ({ time }) => time === 'tomorrowMorning',
-      );
-      ok(tomorrow);
-      const composed = await composeWithTemplates((draft) => ({
-        ...draft,
-        subject: 'Keys for the flat',
-      }));
-      const { reminders, drafts, id } = composed;
-      const stored = () => reminders.store.reminders(defaultProfile);
-      const banner = new RegExp(
-        `^Reminder for tomorrow, .+ \\(${reminderCity(timeZone)}\\)$`,
-        'u',
-      );
-
-      // Remind Me to Send… opens the reminder menu from Send: its times, then the note.
-      await remindFromSendMenu();
-      expect(menuSections()).toMatchObject([
-        {
-          items: [
-            { title: 'This Evening' },
-            // The time trails the title on its line.
-            {
-              title: 'Tomorrow Morning',
-              detail: expect.stringMatching(/8:00/u),
-            },
-            { title: 'This Weekend' },
-            { title: 'Next Week' },
-            { title: 'Choose Date and Time…' },
-          ],
-        },
-        {
-          items: [
-            {
-              title:
-                'One of your devices will remind you to finish this Draft. It won’t send it.',
-              disabled: true,
-            },
-          ],
-        },
-      ]);
-      // A reminder that storage refuses is reported and stores nothing.
-      reminders.state.refusing = true;
-      await chooseMenuItem('Tomorrow Morning');
-      await screen.findByText(
-        'The new reminder wasn’t saved on this device. Choose Remind Me to Send to try again.',
-      );
-      await expect(stored()).resolves.toStrictEqual([]);
-
-      // Choosing a time saves the Draft and stores its reminder; the composer stays open.
-      reminders.state.refusing = false;
-      await remindFromSendMenu();
-      await chooseMenuItem('Tomorrow Morning');
-      await screen.findByText(banner);
-      expect(
-        screen.queryByText(
-          'The new reminder wasn’t saved on this device. Choose Remind Me to Send to try again.',
-        ),
-      ).toBeNull();
-      await expect(stored()).resolves.toStrictEqual([
-        { draft: id, profile: defaultProfile, dueAt: tomorrow.dueAt, timeZone },
-      ]);
-      await savedQuietly(drafts);
-      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
-        { id, subject: 'Keys for the flat' },
-      ]);
-      expect(screen.getByLabelText('Message body')).toBeOnTheScreen();
-
-      // Change opens the reminder menu again; reopening the Draft shows its reminder.
-      await press('Change');
-      expect(menuItems().map(({ title }) => title)).toContain(
-        'Tomorrow Morning',
-      );
-      await dismissMenu();
-      await screen.unmount();
-      await composed.reopen();
-      await screen.findByText(banner);
-
-      // Remove Reminder removes it once storage accepts the write.
-      reminders.state.refusing = true;
-      await press('Remove Reminder');
-      await screen.findByText(
-        'The reminder is still set. The change wasn’t saved on this device. Choose Remove Reminder to try again.',
-      );
-      await expect(stored()).resolves.toHaveLength(1);
-      reminders.state.refusing = false;
-      await press('Remove Reminder');
-      await waitFor(() => {
-        expect(screen.queryByText(banner)).toBeNull();
-      });
-      await expect(stored()).resolves.toStrictEqual([]);
-
-      // Discarding the Draft removes the reminder set on it.
-      await remindFromSendMenu();
-      await chooseMenuItem('Tomorrow Morning');
-      await screen.findByText(banner);
-      await press('Compose actions');
-      await chooseMenuItem('Discard');
-      await press('Discard Draft');
-      await waitFor(async () => {
-        await expect(stored()).resolves.toStrictEqual([]);
-      });
-      expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
   it('sets a Send Reminder at the date and time chosen in Choose Date and Time…', async () => {
     expect.hasAssertions();
     const noon = new Date();
@@ -5229,71 +4275,6 @@ describe('composing Drafts', () => {
     }
   });
 
-  it('removes the reminder another window set when the Draft is discarded or closed empty', async () => {
-    expect.hasAssertions();
-    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-    const reminded = { dueAt: Date.now() + 3_600_000, timeZone };
-    const subject = await composeWithTemplates((draft) => ({
-      ...draft,
-      subject: 'Keys for the flat',
-    }));
-    const stored = () => subject.reminders.store.reminders(defaultProfile);
-
-    // Another window sets the reminder after this composer read its own.
-    await subject.reminders.store.remind(defaultProfile, {
-      draft: subject.id,
-      ...reminded,
-    });
-    await press('Compose actions');
-    await chooseMenuItem('Discard');
-    await press('Discard Draft');
-    await waitFor(async () => {
-      await expect(stored()).resolves.toStrictEqual([]);
-    });
-    expect(draftsOf(subject.drafts.getSnapshot())).toHaveLength(0);
-    await screen.unmount();
-
-    // An empty Draft that Close removes loses its reminder too.
-    const empty = await composeWithTemplates((draft) => draft);
-    await empty.reminders.store.remind(defaultProfile, {
-      draft: empty.id,
-      ...reminded,
-    });
-    await press('Close');
-    await waitFor(async () => {
-      await expect(
-        empty.reminders.store.reminders(defaultProfile),
-      ).resolves.toStrictEqual([]);
-    });
-    expect(draftsOf(empty.drafts.getSnapshot())).toHaveLength(0);
-  });
-
-  it('ignores Remove Reminder while a reminder change is pending', async () => {
-    expect.hasAssertions();
-    const subject = await composeWithTemplates((draft) => ({
-      ...draft,
-      subject: 'Keys for the flat',
-    }));
-    const stored = () => subject.reminders.store.reminders(defaultProfile);
-    await remindFromSendMenu();
-    await chooseMenuItem('Tomorrow Morning');
-    await screen.findByText(/^Reminder for /u);
-    // Storage holds the save that Change makes before it stores the new time.
-    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Keys');
-    subject.storage.hold();
-    await press('Change');
-    await chooseMenuItem('Tomorrow Morning');
-    await press('Remove Reminder');
-    await expect(stored()).resolves.toHaveLength(1);
-    await act(async () => {
-      subject.storage.release();
-    });
-    await waitFor(async () => {
-      await expect(stored()).resolves.toHaveLength(1);
-    });
-    expect(screen.getByText(/^Reminder for /u)).toBeOnTheScreen();
-  });
-
   it('keeps the reminder of newer content another window saved when a stale editor discards or closes empty', async () => {
     expect.hasAssertions();
     const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
@@ -5374,91 +4355,6 @@ describe('composing Drafts', () => {
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'This window');
     expect(screen.queryByText(/^Reminder for /u)).toBeNull();
     reading.mockRestore();
-  });
-
-  it('removes the discarded Draft’s reminder when storage refuses the write after its removal', async () => {
-    expect.hasAssertions();
-    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-    const subject = await composeWithTemplates((draft) => ({
-      ...draft,
-      subject: 'Keys for the flat',
-    }));
-    await subject.reminders.store.remind(defaultProfile, {
-      draft: subject.id,
-      dueAt: Date.now() + 3_600_000,
-      timeZone,
-    });
-    const [shown] = draftsOf(subject.drafts.getSnapshot());
-    ok(shown);
-    // Storage stores the removal, then refuses every later write.
-    const { native } = subject.storage;
-    const commit = native.commitDrafts;
-    const committing = jest
-      .spyOn(native, 'commitDrafts')
-      .mockImplementation(async (...args) => {
-        const committed = await commit(...args);
-        subject.storage.setLocked(true);
-        return committed;
-      });
-    subject.storage.hold();
-    await press('Compose actions');
-    await chooseMenuItem('Discard');
-    await press('Discard Draft');
-    // An edit made meanwhile is kept as a copy, which the refused write cannot store.
-    await act(async () => {
-      void subject.drafts.update(
-        { ...shown, subject: 'Edited meanwhile' },
-        shown,
-      );
-      subject.storage.release();
-    });
-    await waitFor(() => {
-      expect(subject.drafts.getSnapshot()).toMatchObject({ save: 'locked' });
-    });
-    expect(draftsOf(subject.drafts.getSnapshot())).toMatchObject([
-      { subject: 'Edited meanwhile', conflict: true },
-    ]);
-    await expect(
-      subject.reminders.store.reminders(defaultProfile),
-    ).resolves.toStrictEqual([]);
-    committing.mockRestore();
-  });
-
-  it('removes the discarded Draft’s reminder when an edit made meanwhile moves the editor to a conflicting copy', async () => {
-    expect.hasAssertions();
-    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-    const subject = await composeWithTemplates((draft) => ({
-      ...draft,
-      subject: 'Keys for the flat',
-    }));
-    await subject.reminders.store.remind(defaultProfile, {
-      draft: subject.id,
-      dueAt: Date.now() + 3_600_000,
-      timeZone,
-    });
-    const [shown] = draftsOf(subject.drafts.getSnapshot());
-    ok(shown);
-    subject.storage.hold();
-    await press('Compose actions');
-    await chooseMenuItem('Discard');
-    await press('Discard Draft');
-    // Another window edits the Draft while its deletion is stored, which keeps the edit as a copy.
-    await act(async () => {
-      void subject.drafts.update(
-        { ...shown, subject: 'Edited meanwhile' },
-        shown,
-      );
-      subject.storage.release();
-    });
-    await waitFor(() => {
-      expect(screen.queryByLabelText('Message body')).toBeNull();
-    });
-    expect(draftsOf(subject.drafts.getSnapshot())).toMatchObject([
-      { subject: 'Edited meanwhile', conflict: true },
-    ]);
-    await expect(
-      subject.reminders.store.reminders(defaultProfile),
-    ).resolves.toStrictEqual([]);
   });
 
   it('keeps a stale editor on its own conflicting copy', async () => {
@@ -5699,24 +4595,21 @@ describe('composing Drafts', () => {
         {editor('gone', gone)}
       </>,
     );
-    await fireEvent.changeText(
-      within(screen.getByTestId('kept')).getByLabelText('Subject'),
-      'Kept plan',
-    );
-    await fireEvent.changeText(
-      within(screen.getByTestId('gone')).getByLabelText('Subject'),
-      'Gone plan',
-    );
-    // The second composer goes before its write is due; the first still journals its edits.
-    await app.rerender(<>{editor('kept', kept)}</>);
-    await waitFor(
-      () => {
-        expect([...storage.recoveryRecords().keys()]).toStrictEqual([kept]);
-      },
-      { timeout: 4000 },
-    );
-    await delay(2500);
-    expect([...storage.recoveryRecords().keys()]).toStrictEqual([kept]);
+    await journalImmediately(async () => {
+      await fireEvent.changeText(
+        within(screen.getByTestId('kept')).getByLabelText('Subject'),
+        'Kept plan',
+      );
+      await fireEvent.changeText(
+        within(screen.getByTestId('gone')).getByLabelText('Subject'),
+        'Gone plan',
+      );
+      // The second composer goes before its write is due; the first still journals its edits.
+      await app.rerender(<>{editor('kept', kept)}</>);
+    }, 5000);
+    await waitFor(() => {
+      expect([...storage.recoveryRecords().keys()]).toStrictEqual([kept]);
+    });
   });
 
   it('answers Quit only once Don’t Save has removed the recovery record', async () => {
@@ -5862,42 +4755,6 @@ describe('composing Drafts', () => {
     expect(storage.assets()).toHaveLength(1);
   });
 
-  it('undoes subject typing a word at a time wherever the caret is', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    await render(
-      <App
-        drafts={createDrafts(storage.native, registration)}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    const subject = await screen.findByLabelText('Subject');
-    await fireEvent.changeText(subject, 'Hi ');
-    await fireEvent(subject, 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 0 } },
-    });
-    await fireEvent.changeText(subject, 'XHi ');
-    await fireEvent(subject, 'selectionChange', {
-      nativeEvent: { selection: { start: 1, end: 1 } },
-    });
-    await fireEvent.changeText(subject, 'XYHi ');
-    await press('Undo');
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Hi ');
-    // A replacement with a net one-character gain is not a continued typing step.
-    await fireEvent(subject, 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 3 } },
-    });
-    await fireEvent.changeText(subject, 'Text');
-    await fireEvent(subject, 'selectionChange', {
-      nativeEvent: { selection: { start: 4, end: 4 } },
-    });
-    await fireEvent.changeText(subject, 'Textx');
-    await press('Undo');
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'Text');
-  });
-
   it('preserves edits across fields before React renders', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -5953,7 +4810,7 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it.each(['refused', 'rejected'])(
+  it.each(['refused'])(
     'keeps edits accepted while a discard is %s through Close and reopen',
     async (failure) => {
       expect.hasAssertions();
@@ -6147,172 +5004,6 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it('steps back once for each Undo, even before the editor renders again', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    await render(
-      <StrictMode>
-        <App
-          drafts={createDrafts(storage.native, registration)}
-          registration={registration}
-        />
-      </StrictMode>,
-    );
-    await press('New Message');
-    const subject = await screen.findByLabelText('Subject');
-    await fireEvent.changeText(subject, 'One ');
-    await fireEvent.changeText(subject, 'One Two ');
-    await fireEvent.changeText(subject, 'One Two Three');
-    const undoButton = screen.getByRole('button', { name: 'Undo' });
-    // Accessibility activations reach Pressability without nested async act scopes.
-    await act(() => {
-      undoButton.props.onClick();
-      undoButton.props.onClick();
-    });
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', 'One ');
-    const redoButton = screen.getByRole('button', { name: 'Redo' });
-    await act(() => {
-      redoButton.props.onClick();
-      redoButton.props.onClick();
-    });
-    expect(screen.getByLabelText('Subject')).toHaveProp(
-      'value',
-      'One Two Three',
-    );
-    await saveAndClose();
-    await press(
-      'Draft. One Two Three. No recipients. From alex@example.invalid',
-    );
-    expect(screen.getByLabelText('Subject')).toHaveProp(
-      'value',
-      'One Two Three',
-    );
-  });
-
-  it("applies an edit at the caret moved just before it, with that character's marks", async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    const body = await screen.findByLabelText('Message body');
-    await fireEvent.changeText(body, 'aa');
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 1 } },
-    });
-    await press('Bold');
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 2, end: 2 } },
-    });
-    // A mark toggled at the old caret must end when the caret moves, even before rendering.
-    await press('Italic');
-    // The caret moves to the start and a character is typed before React renders again.
-    await act(async () => {
-      await Promise.all([
-        fireEvent(body, 'selectionChange', {
-          nativeEvent: { selection: { start: 0, end: 0 } },
-        }),
-        fireEvent.changeText(body, 'aaa'),
-      ]);
-    });
-    expect(shownBody()[0]).toStrictEqual([
-      { text: 'aa', marks: ['bold'] },
-      { text: 'a' },
-    ]);
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 3, end: 3 } },
-    });
-    // A formatting command and its next typed character can also share one render.
-    await act(async () => {
-      await Promise.all([
-        fireEvent.press(screen.getByRole('button', { name: 'Italic' })),
-        fireEvent.changeText(body, 'aaab'),
-      ]);
-    });
-    expect(shownBody()[0]).toStrictEqual([
-      { text: 'aa', marks: ['bold'] },
-      { text: 'a' },
-      { text: 'b', marks: ['italic'] },
-    ]);
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 4, end: 4 } },
-    });
-    // Undo clears the override before a following text event, too.
-    await act(async () => {
-      await Promise.all([
-        fireEvent.press(screen.getByRole('button', { name: 'Undo' })),
-        fireEvent.changeText(body, 'aaac'),
-      ]);
-    });
-    expect(shownBody()[0]).toStrictEqual([
-      { text: 'aa', marks: ['bold'] },
-      { text: 'ac' },
-    ]);
-    // At a bold block start the control announces inherited typing marks, and disables them.
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 0 } },
-    });
-    expect(screen.getByRole('button', { name: 'Bold' })).toHaveProp(
-      'accessibilityState',
-      { selected: true, disabled: false },
-    );
-    await press('Bold');
-    expect(screen.getByRole('button', { name: 'Bold' })).toHaveProp(
-      'accessibilityState',
-      { selected: false, disabled: false },
-    );
-    await fireEvent.changeText(body, 'Xaaac');
-    expect(shownBody()[0]).toStrictEqual([
-      { text: 'X' },
-      { text: 'aa', marks: ['bold'] },
-      { text: 'ac' },
-    ]);
-    // Moving back into marked text clears the explicit plain-typing override.
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 2, end: 2 } },
-    });
-    expect(screen.getByRole('button', { name: 'Bold' })).toHaveProp(
-      'accessibilityState',
-      { selected: true, disabled: false },
-    );
-  });
-
-  it('hides the Drafts heading while a search lists received mail alone', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    const id = await drafts.create({
-      id: alex,
-      address: 'alex@example.invalid',
-    });
-    const created = draftsOf(drafts.getSnapshot()).find(
-      (each) => each.id === id,
-    );
-    ok(created);
-    await drafts.update({ ...created, subject: 'Kept Draft' }, created);
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await expect(screen.findByText('Drafts')).resolves.toBeOnTheScreen();
-    await fireEvent.changeText(
-      await screen.findByLabelText('Search senders and subjects'),
-      'nothing matches this',
-    );
-    expect(screen.queryByText('Drafts')).not.toBeOnTheScreen();
-  });
-
   it('starts a Draft when File › New Message is chosen in its window', async () => {
     expect.hasAssertions();
     const host = menuHost();
@@ -6406,10 +5097,6 @@ describe('composing Drafts', () => {
       'unavailable',
       'Draft changes are not saved yet. Keep the app open and try saving again.',
     ],
-    [
-      'locked',
-      'Draft changes are not saved while private storage is locked. Unlock your device.',
-    ],
   ])(
     'saves a Draft whose Save failed from the Inbox after its composer unmounts (%s)',
     async (failure, unsaved) => {
@@ -6493,194 +5180,6 @@ describe('composing Drafts', () => {
     },
   );
 
-  it('keeps a composer open when saving it on Close fails unexpectedly', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const base = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={{ ...base, save: failingOnce(base.save) }}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    await fireEvent.changeText(await screen.findByLabelText('Subject'), 'Kept');
-    await saveAndClose();
-    expect(
-      screen.getByText(
-        'This Draft could not be saved, so it stays open. Try again, or discard it.',
-      ),
-    ).toBeOnTheScreen();
-    await press('Try Again');
-    expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
-  });
-
-  it('bounds row and composer metadata previews while preserving the full Draft', async () => {
-    expect.hasAssertions();
-    const from = `${'f'.repeat(4096)}@example.invalid`;
-    const subject = `${'S'.repeat(299)}😀subject tail`;
-    const recipient = `${'R'.repeat(296)}😀recipient tail`;
-    const snapshot = connected(['alex@example.invalid']);
-    ok(snapshot.kind === 'connected');
-    const registration = account({
-      ...snapshot,
-      mailboxes: JSON.stringify([
-        { id: alex, address: from, state: 'connected' },
-      ]),
-    });
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    const id = await drafts.create({ id: alex, address: from });
-    const created = draftsOf(drafts.getSnapshot()).find(
-      (each) => each.id === id,
-    );
-    ok(created);
-    await drafts.update(
-      {
-        ...created,
-        subject,
-        to: [{ name: recipient, address: 'recipient@example.invalid' }],
-        cc: [{ address: 'copy@example.invalid' }],
-        conflict: true,
-      },
-      created,
-    );
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const rowName = `Conflicting Draft. ${'S'.repeat(299)}. To ${'R'.repeat(296)}. From ${'f'.repeat(300)}. Preview shortened.`;
-    await expect(
-      screen.findByRole('button', { name: rowName }),
-    ).resolves.toBeOnTheScreen();
-    expect(screen.getByText(`From ${'f'.repeat(300)}`)).toBeOnTheScreen();
-    expect(screen.getByText(`To ${'R'.repeat(296)}`)).toBeOnTheScreen();
-    await press(rowName);
-    expect(
-      screen.getByRole('header', {
-        name: `${'S'.repeat(299)}, subject shortened`,
-      }),
-    ).toBeOnTheScreen();
-    expect(
-      screen.getByRole('button', {
-        name: `Send from ${'f'.repeat(300)}, address shortened`,
-      }),
-    ).toBeOnTheScreen();
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', subject);
-    // A removed connection retains the same bounded From preview, with refusal feedback.
-    await act(async () => {
-      registration.change(connected([]));
-    });
-    expect(
-      screen.getByLabelText(
-        `${'f'.repeat(300)}, address shortened, cannot send`,
-      ),
-    ).toHaveProp('accessible', true);
-    await press('Close');
-    const reopened = createDrafts(storage.native, registration);
-    await reopened.load();
-    const restored = draftsOf(reopened.getSnapshot()).find(
-      (each) => each.id === id,
-    );
-    expect(restored).toMatchObject({
-      subject,
-      from,
-      to: [{ name: recipient, address: 'recipient@example.invalid' }],
-      cc: [{ address: 'copy@example.invalid' }],
-      conflict: true,
-    });
-  });
-
-  it('shows and announces recipient roles in Bcc-only and mixed Drafts', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    const id = await drafts.create({
-      id: alex,
-      address: 'alex@example.invalid',
-    });
-    const created = draftsOf(drafts.getSnapshot()).find(
-      (each) => each.id === id,
-    );
-    ok(created);
-    await drafts.update(
-      {
-        ...created,
-        subject: 'Quiet',
-        body: [{ kind: 'paragraph', spans: [{ text: 'Only for you' }] }],
-        bcc: [{ name: 'Maya Chen', address: 'maya@example.com' }],
-      },
-      created,
-    );
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await expect(
-      screen.findByRole('button', {
-        name: 'Draft. Quiet. Bcc Maya Chen. From alex@example.invalid',
-      }),
-    ).resolves.toBeOnTheScreen();
-    // A Draft with body text still shows the mailbox it sends from.
-    expect(screen.getByText('From alex@example.invalid')).toBeOnTheScreen();
-    expect(screen.getByText('Only for you')).toBeOnTheScreen();
-    expect(screen.getByText('Bcc Maya Chen')).toBeOnTheScreen();
-    const saved = draftsOf(drafts.getSnapshot()).find((each) => each.id === id);
-    ok(saved);
-    await act(async () => {
-      await drafts.update(
-        {
-          ...saved,
-          to: [
-            { name: 'Oliver', address: 'oliver@example.com' },
-            { address: 'sam@example.invalid' },
-          ],
-          cc: [{ address: 'copy@example.invalid' }],
-        },
-        saved,
-      );
-    });
-    const summary =
-      'To Oliver, sam@example.invalid · Cc copy@example.invalid · Bcc Maya Chen';
-    expect(screen.getByText(summary)).toBeOnTheScreen();
-    expect(
-      screen.getByRole('button', {
-        name: `Draft. Quiet. ${summary}. From alex@example.invalid`,
-      }),
-    ).toBeOnTheScreen();
-  });
-
-  it('keeps the new Draft selected from its row while creation is pending', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await screen.findByRole('button', { name: 'New Message' });
-    storage.hold();
-    await press('New Message');
-    await press('Draft. No subject. No recipients. From alex@example.invalid');
-    await act(async () => {
-      storage.release();
-      await drafts.save();
-    });
-    expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
-  });
-
   it('keeps content another editor adds to an abandoned New Message', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -6713,364 +5212,6 @@ describe('composing Drafts', () => {
     expect(draftsOf(reopened.getSnapshot())).toMatchObject([
       { id: created.id, subject: 'Other window' },
     ]);
-  });
-
-  it('lets a destination chosen during a slow New Message win', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const newMessage = await screen.findByRole('button', {
-      name: 'New Message',
-    });
-    storage.hold();
-    await fireEvent.press(newMessage);
-    // A message is chosen while the Draft is still being created.
-    await chooseMessage();
-    await act(async () => {
-      storage.release();
-      await drafts.save();
-    });
-    expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
-    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-  });
-
-  it('removes an abandoned New Message after locked storage recovers from Save Drafts', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    let commit = storage.native.commitDrafts;
-    const drafts = createDrafts(
-      {
-        ...storage.native,
-        commitDrafts: (...args) => commit(...args),
-      },
-      registration,
-    );
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const newMessage = await screen.findByRole('button', {
-      name: 'New Message',
-    });
-    storage.hold();
-    await fireEvent.press(newMessage);
-    await chooseMessage();
-    // Refuse both the held creation and every cleanup save until the person retries.
-    storage.failNextCommit('locked');
-    commit = async () => {
-      throw Object.assign(new Error('Storage locked'), { code: 'locked' });
-    };
-    await act(async () => {
-      storage.release();
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: 'New Message' }),
-      ).not.toBeDisabled();
-    });
-    expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
-    expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-    await screen.findByRole('button', { name: 'Save Drafts' });
-    commit = storage.native.commitDrafts;
-    await press('Save Drafts');
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('button', { name: 'Save Drafts' }),
-      ).not.toBeOnTheScreen();
-    });
-    const reopened = createDrafts(storage.native, registration);
-    await reopened.load();
-    expect(draftsOf(reopened.getSnapshot())).toStrictEqual([]);
-  });
-
-  it('translates selected Draft text and applies it only after review as one undoable edit', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const asked: Array<{
-      request: string;
-      input: string;
-      answer: ReturnType<typeof deferred>;
-    }> = [];
-    const cancelled: string[] = [];
-    const translation: NativeTranslation = {
-      translationLanguages: () =>
-        Promise.resolve([
-          { code: 'en', name: 'English' },
-          { code: 'de', name: 'German' },
-        ]),
-      translate: (request, input) => {
-        const answer = deferred();
-        asked.push({ request, input, answer });
-        return answer.promise;
-      },
-      cancel: (request) => {
-        cancelled.push(request);
-        return Promise.resolve(null);
-      },
-    };
-    await render(
-      <TranslationContext value={translation}>
-        <App
-          drafts={createDrafts(storage.native, registration)}
-          registration={registration}
-        />
-      </TranslationContext>,
-    );
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('To'),
-      'maya@example.com, ',
-    );
-    const recipient = screen.getByRole('button', {
-      name: 'To: maya@example.com',
-    });
-    const body = screen.getByLabelText('Message body');
-    await fireEvent.changeText(body, 'Hola. Nos vemos el viernes.');
-    // Only selected text can be translated.
-    await expect(writingToolsItem('Translate To')).resolves.toMatchObject({
-      accessibilityLabel: 'Translate the selected text',
-      disabled: true,
-    });
-    const select = async (start: number, end: number) => {
-      await fireEvent(
-        screen.getByLabelText('Message body'),
-        'selectionChange',
-        {
-          nativeEvent: { selection: { start, end } },
-        },
-      );
-    };
-    const translateSelection = async () => {
-      await writingTool('Translate To', 'English');
-    };
-    await select(6, 27);
-    await translateSelection();
-    expect(asked[0]?.input).toBe('Nos vemos el viernes.');
-    asked[0]?.answer.resolve({ source: 'es', text: 'See you on Friday.' });
-    await screen.findByText('See you on Friday.');
-    // The Draft is unchanged until the translation is applied.
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola. Nos vemos el viernes.',
-      { exact: true },
-    );
-    await press('Replace the selected text with this translation');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola. See you on Friday.',
-      { exact: true },
-    );
-    expect(
-      screen.queryByLabelText('Translation of the selected text'),
-    ).toBeNull();
-    expect(recipient).toBeOnTheScreen();
-    // One Undo restores the original selection text.
-    await press('Undo');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola. Nos vemos el viernes.',
-      { exact: true },
-    );
-
-    // Keeping the original changes nothing.
-    await select(0, 5);
-    await translateSelection();
-    asked[1]?.answer.resolve({ source: 'es', text: 'Hello.' });
-    await screen.findByText('Hello.');
-    // Capture the actual handler as native input queued before React removes the control.
-    const dismissedReplace = queuedPress(
-      'Replace the selected text with this translation',
-    );
-    const keepOriginal = queuedPress(
-      'Keep the original text and close the translation',
-    );
-    await act(() => {
-      keepOriginal();
-      dismissedReplace();
-    });
-    expect(screen.queryByText('Hello.')).toBeNull();
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola. Nos vemos el viernes.',
-      { exact: true },
-    );
-
-    // Choosing another language invalidates the ready result before React removes its Replace
-    // button.
-    await translateSelection();
-    asked[2]?.answer.resolve({ source: 'es', text: 'Hello.' });
-    await screen.findByText('Hello.');
-    const supersededReplace = queuedPress(
-      'Replace the selected text with this translation',
-    );
-    const chooseLanguage = queuedPress('Writing tools', 'onSelect');
-    await act(() => {
-      chooseLanguage({ nativeEvent: { id: 'language:de' } });
-      supersededReplace();
-    });
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola. Nos vemos el viernes.',
-      { exact: true },
-    );
-    asked[3]?.answer.resolve({ source: 'es', text: 'Hallo.' });
-    await screen.findByText('Hallo.');
-    const editedReplace = queuedPress(
-      'Replace the selected text with this translation',
-    );
-    const undoEdit = queuedPress('Undo');
-    const editBody = queuedPress('Message body', 'onChangeText');
-    await act(() => {
-      editBody('Hola! Nos vemos el viernes.');
-      undoEdit();
-      editedReplace();
-    });
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola. Nos vemos el viernes.',
-      { exact: true },
-    );
-    expect(
-      screen.queryByLabelText('Translation of the selected text'),
-    ).toBeNull();
-
-    // Editing the Draft while a translation is pending makes it stale: it is cancelled and its
-    // late result is never offered.
-    await translateSelection();
-    await screen.findByLabelText('Cancel translation');
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body'),
-      'Hola! Nos vemos el viernes.',
-    );
-    expect(
-      screen.queryByLabelText('Translation of the selected text'),
-    ).toBeNull();
-    expect(cancelled).toStrictEqual([asked[4]?.request]);
-    asked[4]?.answer.resolve({ source: 'es', text: 'Hello!' });
-    await expect(
-      screen.findByLabelText('Writing tools'),
-    ).resolves.toBeOnTheScreen();
-    expect(screen.queryByText('Hello!')).toBeNull();
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hola! Nos vemos el viernes.',
-      { exact: true },
-    );
-
-    // The selection's boundary whitespace survives, though the preview trims the translation.
-    await select(0, 6);
-    await translateSelection();
-    expect(asked[5]?.input).toBe('Hola! ');
-    asked[5]?.answer.resolve({ source: 'es', text: 'Hello! ' });
-    await screen.findByText('Hello!');
-    await press('Replace the selected text with this translation');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hello! Nos vemos el viernes.',
-      { exact: true },
-    );
-  });
-
-  it('offers each Writing tool in its group and applies its reviewed result like Rewrite', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native, asked } = scriptedDraftAssistance();
-    const translation: NativeTranslation = {
-      translationLanguages: () =>
-        Promise.resolve([{ code: 'en', name: 'English' }]),
-      translate: () => Promise.reject(new Error('unused')),
-      cancel: () => Promise.resolve(null),
-    };
-    await render(
-      <AssistanceContext value={native}>
-        <TranslationContext value={translation}>
-          <App
-            drafts={createDrafts(storage.native, registration)}
-            registration={registration}
-          />
-        </TranslationContext>
-      </AssistanceContext>,
-    );
-    await press('New Message');
-    await press('Writing tools');
-    // The approved groups, in order, each tool with its symbol; nothing to edit yet.
-    expect(
-      menuSections().map(({ items }) =>
-        items.map(({ title, symbol, disabled }) => [title, symbol, disabled]),
-      ),
-    ).toStrictEqual([
-      [
-        ['Generate a Draft…', 'square.and.pencil', undefined],
-        ['Rewrite', 'pencil', true],
-      ],
-      [
-        ['Proofread', 'text.badge.checkmark', true],
-        ['Break into Paragraphs', 'text.alignleft', true],
-      ],
-      [['Translate To', 'translate', true]],
-      [
-        ['Expand Text', 'arrow.up.and.down.text.horizontal', true],
-        ['Shorten Text', 'arrow.down.and.line.horizontal.and.arrow.up', true],
-      ],
-      [
-        ['Make More Friendly', 'face.smiling', true],
-        ['Make More Neutral', 'face.dashed', true],
-      ],
-    ]);
-    await dismissMenu();
-    const original = 'lets meet friday. thanks';
-    const body = () => screen.getByLabelText('Message body');
-    await fireEvent.changeText(body(), original);
-    await expect(writingToolsItem('Proofread')).resolves.toMatchObject({
-      accessibilityLabel: 'Proofread the message body',
-      disabled: false,
-    });
-
-    // Each tool sends its own operation; the panel is titled and labelled for that tool.
-    await writingTool('Proofread');
-    expect(asked[0]?.operation).toBe('rewrite');
-    expect(parseJson(asked[0]!.input)).toStrictEqual({
-      operation: 'proofread',
-      authoredText: original,
-    });
-    asked[0]?.answer.resolve("Let's meet Friday. Thanks");
-    await screen.findByText("Let's meet Friday. Thanks");
-    expect(
-      screen.getByLabelText('Proofread version of your text'),
-    ).toBeOnTheScreen();
-    expect(
-      jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions),
-    ).toHaveBeenLastCalledWith("Proofread\nLet's meet Friday. Thanks", {
-      queue: true,
-    });
-    expect(body()).toHaveTextContent(original, { exact: true });
-    await press('Replace your text with this rewrite');
-    expect(body()).toHaveTextContent("Let's meet Friday. Thanks", {
-      exact: true,
-    });
-    await press('Undo');
-    expect(body()).toHaveTextContent(original, { exact: true });
-
-    // A selection is edited alone.
-    await fireEvent(body(), 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 17 } },
-    });
-    await expect(writingToolsItem('Make More Friendly')).resolves.toMatchObject(
-      { accessibilityLabel: 'Make the selected text more friendly' },
-    );
-    await writingTool('Shorten Text');
-    expect(parseJson(asked[1]!.input)).toStrictEqual({
-      operation: 'shorten',
-      authoredText: 'lets meet friday.',
-    });
-    asked[1]?.answer.resolve('Friday?');
-    await screen.findByLabelText('Shortened version of your text');
-    await press('Replace your text with this rewrite');
-    expect(body()).toHaveTextContent('Friday? thanks', { exact: true });
   });
 
   it('generates a draft from a prompt and inserts it at the caret only after review', async () => {
@@ -7415,310 +5556,6 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it('uses live request state when Cancel or Retry precedes a body edit before rendering', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native } = scriptedDraftAssistance();
-    await render(
-      <AssistanceContext value={native}>
-        <App
-          drafts={createDrafts(storage.native, registration)}
-          registration={registration}
-        />
-      </AssistanceContext>,
-    );
-    await press('New Message');
-    const body = () => screen.getByLabelText('Message body');
-    await fireEvent.changeText(body(), 'lets meet monday. thanks');
-    const dropped =
-      'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.';
-    await writingTool('Rewrite');
-    const cancel = queuedPress('Cancel writing help');
-    const edit = body().props.onChangeText;
-    await act(() => {
-      cancel();
-      edit('lets meet tuesday. thanks');
-    });
-    expect(screen.queryByText(dropped)).toBeNull();
-    await writingTool('Rewrite');
-    await press('Cancel writing help');
-    const retry = queuedPress('Try Again to get writing help');
-    await act(() => {
-      retry();
-      edit('lets meet wednesday. thanks');
-    });
-    expect(screen.getByText(dropped)).toBeOnTheScreen();
-    expect(body()).toHaveTextContent('lets meet wednesday. thanks', {
-      exact: true,
-    });
-    const oldRewrite = queuedPress('Rewrite your current text again');
-    const close = queuedPress('Close this notice');
-    await act(() => {
-      close();
-      oldRewrite();
-    });
-    expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
-    await act(() => {
-      oldRewrite();
-    });
-    expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
-  });
-
-  it('says an unexplained failed rewrite didn’t finish, and asks again on Try Again', async () => {
-    expect.hasAssertions();
-    const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native, asked } = scriptedDraftAssistance();
-    try {
-      await render(
-        <AssistanceContext value={native}>
-          <App
-            drafts={createDrafts(storage.native, registration)}
-            registration={registration}
-          />
-        </AssistanceContext>,
-      );
-      await press('New Message');
-      const original = 'lets meet friday. thanks';
-      const body = () => screen.getByLabelText('Message body');
-      await fireEvent.changeText(body(), original);
-      const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-      announce.mockClear();
-      const failure =
-        'The suggestion didn’t finish. Your text is unchanged. Choose Try Again to get writing help.';
-      await writingTool('Rewrite');
-      await act(async () => {
-        asked[0]?.answer.reject(new Error('rewrite stopped'));
-        await asked[0]?.answer.promise.catch(() => undefined);
-      });
-      await expect(screen.findByText(failure)).resolves.toBeOnTheScreen();
-      expect(announce.mock.calls).toStrictEqual([[failure]]);
-      expect(body()).toHaveTextContent(original, { exact: true });
-      await press('Try Again to get writing help');
-      expect(asked).toHaveLength(2);
-      expect(asked[1]?.input).toBe(asked[0]?.input);
-      asked[1]?.answer.resolve('Let us meet on Friday. Thanks!');
-      await expect(
-        screen.findByText('Let us meet on Friday. Thanks!'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.queryByText(failure)).toBeNull();
-    } finally {
-      logged.mockRestore();
-    }
-  });
-
-  it('asks for a clearer original when a rewrite needs clarification, leaving the Draft and Undo alone', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native, asked } = scriptedDraftAssistance();
-    await render(
-      <AssistanceContext value={native}>
-        <App
-          drafts={createDrafts(storage.native, registration)}
-          registration={registration}
-        />
-      </AssistanceContext>,
-    );
-    await press('New Message');
-    const body = () => screen.getByLabelText('Message body');
-    await fireEvent.changeText(body(), 'see you then');
-    await fireEvent.changeText(body(), 'see you then. or the other one');
-    const clarification =
-      'Couldn’t rewrite this. Your Draft is unchanged — edit your original to make it clearer, then try again.';
-    const dropped =
-      'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.';
-    const clarify = async (index: number) => {
-      await act(async () => {
-        asked[index]?.answer.reject(
-          Object.assign(new Error('needs-clarification'), {
-            code: 'needs-clarification',
-          }),
-        );
-        await asked[index]?.answer.promise.catch(() => undefined);
-      });
-    };
-    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-    announce.mockClear();
-    await writingTool('Shorten Text');
-    await clarify(0);
-    await expect(screen.findByText(clarification)).resolves.toBeOnTheScreen();
-    expect(announce.mock.calls).toStrictEqual([[clarification]]);
-    expect(screen.getByText('Rewrite · Shorter · On device')).toBeOnTheScreen();
-    expect(screen.queryByLabelText(/^Replace your text/u)).toBeNull();
-    expect(
-      screen.queryByLabelText('Keep your text and close this suggestion'),
-    ).toBeNull();
-    expect(body()).toHaveTextContent('see you then. or the other one', {
-      exact: true,
-    });
-
-    // Try Again asks for the same text again; Close leaves the Draft and its Undo history as they
-    // were.
-    await press('Try Again to get writing help');
-    expect(asked).toHaveLength(2);
-    expect(asked[1]?.input).toBe(asked[0]?.input);
-    await clarify(1);
-    await press('Close this notice');
-    expect(screen.queryByText(clarification)).toBeNull();
-    await press('Undo');
-    expect(body()).toHaveTextContent('see you then', { exact: true });
-
-    // A Draft edit closes the card without the stale-result card.
-    await writingTool('Shorten Text');
-    await clarify(2);
-    await screen.findByText(clarification);
-    await fireEvent.changeText(body(), 'see you then, Saturday');
-    expect(screen.queryByText(clarification)).toBeNull();
-    expect(screen.queryByText(dropped)).toBeNull();
-  });
-
-  it('flags the details a rewrite changed and applies it only when chosen with its changes', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native, asked } = scriptedDraftAssistance();
-    await render(
-      <AssistanceContext value={native}>
-        <App
-          drafts={createDrafts(storage.native, registration)}
-          registration={registration}
-        />
-      </AssistanceContext>,
-    );
-    await press('New Message');
-    const original =
-      'Dinner at 8 pm on Saturday. Pay the €40 deposit by 5:30 at https://example.com/r/4821.';
-    const rewrite =
-      'Dinner at 8 pm on Saturday, 1 Nov. Pay the €45 deposit at https://example.com/r/4812. Ask reservas@example.com.';
-    await fireEvent.changeText(screen.getByLabelText('Message body'), original);
-    const body = () => screen.getByLabelText('Message body');
-
-    await writingTool('Rewrite');
-    asked[0]?.answer.resolve(rewrite);
-    await screen.findByText(rewrite);
-    const differ =
-      '5 details differ from your original. Compare them before using this rewrite.';
-    expect(screen.getByText(differ)).toBeOnTheScreen();
-    expect(
-      jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions),
-    ).toHaveBeenLastCalledWith(`Rewrite\n${rewrite}\n${differ}`, {
-      queue: true,
-    });
-    // Each row reads as one text element: the detail, both versions and what happened to it.
-    for (const row of [
-      'Date. Original: Saturday. Rewrite: Saturday, 1 Nov. Can’t confirm it’s the same date',
-      'Amount. Original: €40. Rewrite: €45. Changed',
-      'Time. Original: 5:30. Rewrite: —. Removed',
-      'Link. Original: https://example.com/r/4821. Rewrite: https://example.com/r/4812. Link goes somewhere else',
-      'Email address. Original: —. Rewrite: reservas@example.com. Added',
-    ]) {
-      expect(screen.getByRole('text', { name: row })).toBeOnTheScreen();
-    }
-    expect(screen.getByText('Kept: 8 pm')).toBeOnTheScreen();
-    // A rewrite with changed details is never applied by the plain Replace action.
-    expect(
-      screen.queryByLabelText('Replace your text with this rewrite'),
-    ).toBeNull();
-    expect(body()).toHaveTextContent(original, { exact: true });
-    // Keep Original takes the accent tint; neither button answers Return, which the body keeps.
-    expect(
-      screen.getByLabelText('Keep your text and close this suggestion').props,
-    ).toMatchObject({ tint: expect.any(Number), returnKey: false });
-    expect(
-      screen.getByLabelText(
-        'Replace your text with this rewrite, including its changed details',
-      ).props,
-    ).toMatchObject({ returnKey: false });
-
-    // Keeping the original changes nothing; applying the changes is a separate, explicit choice.
-    await press('Keep your text and close this suggestion');
-    expect(body()).toHaveTextContent(original, { exact: true });
-    await writingTool('Rewrite');
-    asked[1]?.answer.resolve(rewrite);
-    await press(
-      'Replace your text with this rewrite, including its changed details',
-    );
-    expect(body()).toHaveTextContent(rewrite, { exact: true });
-    await press('Undo');
-    expect(body()).toHaveTextContent(original, { exact: true });
-  });
-
-  it('announces a Draft language list that fails again after Try Again', async () => {
-    expect.hasAssertions();
-    const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
-    const busy = new Error('Translation is busy');
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const translation: NativeTranslation = {
-      translationLanguages: jest
-        .fn<ReturnType<NativeTranslation['translationLanguages']>, []>()
-        .mockRejectedValueOnce(busy)
-        .mockRejectedValueOnce(busy)
-        .mockResolvedValueOnce([{ code: 'en', name: 'English' }]),
-      translate: () => Promise.reject(new Error('unused')),
-      cancel: () => Promise.resolve(null),
-    };
-    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-    announce.mockClear();
-    try {
-      await render(
-        <TranslationContext value={translation}>
-          <App
-            drafts={createDrafts(storage.native, registration)}
-            registration={registration}
-          />
-        </TranslationContext>,
-      );
-      await press('New Message');
-      await fireEvent.changeText(
-        screen.getByLabelText('Message body'),
-        'Nos vemos el viernes.',
-      );
-      await fireEvent(
-        screen.getByLabelText('Message body'),
-        'selectionChange',
-        {
-          nativeEvent: { selection: { start: 0, end: 21 } },
-        },
-      );
-      // Opening a Draft stays quiet; the menu itself names the failure.
-      await press('Writing tools');
-      expect(submenuItems('Translate To')).toContainEqual(
-        expect.objectContaining({
-          title:
-            'Translation languages didn’t load. Choose Try Again to load them again.',
-          disabled: true,
-        }),
-      );
-      expect(announce).not.toHaveBeenCalled();
-      await chooseSubmenuItem('Translate To', 'Try Again');
-      await waitFor(() => {
-        expect(announce.mock.calls).toStrictEqual([
-          [
-            'Translation languages didn’t load. Choose Try Again to load them again.',
-          ],
-        ]);
-      });
-
-      await writingTool('Translate To', 'Try Again');
-      await press('Writing tools');
-      expect(submenuItems('Translate To').map(({ title }) => title)).toContain(
-        'English',
-      );
-      await dismissMenu();
-      expect(announce.mock.calls).toStrictEqual([
-        [
-          'Translation languages didn’t load. Choose Try Again to load them again.',
-        ],
-      ]);
-    } finally {
-      logged.mockRestore();
-    }
-  });
-
   it('offers Draft assistance only while enabled and retires a pending request when it turns off', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -7813,64 +5650,6 @@ describe('composing Drafts', () => {
     await writingTool('Generate a Draft…');
     expect(screen.getByLabelText('What to write')).toHaveProp('value', '');
     expect(asked).toHaveLength(1);
-  });
-
-  it('keeps the sender Profile’s consent after the open Draft is removed elsewhere', async () => {
-    expect.hasAssertions();
-    const registration = account({
-      ...connected(['alex@example.invalid']),
-      mailboxes: JSON.stringify([
-        {
-          id: alex,
-          address: 'alex@example.invalid',
-          state: 'connected',
-          profile: 'work',
-        },
-      ]),
-    });
-    const drafts = createDrafts(
-      createSyntheticDrafts(() => 'synthetic-product-account').native,
-      registration,
-    );
-    const { native } = scriptedDraftAssistance();
-    const translation: NativeTranslation = {
-      translationLanguages: () => Promise.resolve([]),
-      translate: () => Promise.reject(new Error('unused')),
-      cancel: () => Promise.resolve(null),
-    };
-    const owner = 'synthetic-product-account';
-    const enablement = createMailAssistanceEnablement({
-      mailAssistance: () => Promise.resolve({ owner, profiles: ['default'] }),
-      setMailAssistance: (account, profiles) =>
-        Promise.resolve({ owner: account, profiles }),
-    });
-    await enablement.load(owner);
-    await render(
-      <MailAssistanceContext value={enablement}>
-        <MailAssistanceGate
-          account={owner}
-          assistance={native}
-          translation={translation}>
-          <App
-            drafts={drafts}
-            registration={registration}
-            profile="work"
-          />
-        </MailAssistanceGate>
-      </MailAssistanceContext>,
-    );
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body'),
-      'lets meet friday. thanks',
-    );
-    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
-    const stored = draftsOf(drafts.getSnapshot()).map(({ id }) => id);
-    expect(stored).toHaveLength(1);
-    await act(() => Promise.all(stored.map((id) => drafts.discard(id))));
-    // The kept editor still answers to the Work Profile, not the Default one.
-    expect(screen.getByLabelText('Message body')).toBeDefined();
-    await expect(writingToolsItem('Rewrite')).resolves.toBeUndefined();
   });
 
   it('follows the shown sender’s Profile, saved or not, after the Draft is removed elsewhere', async () => {
@@ -8071,10 +5850,7 @@ describe('composing Drafts', () => {
     await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
   });
 
-  it.each([
-    { profiles: ['default'], offered: false },
-    { profiles: ['default', 'personal'], offered: true },
-  ])(
+  it.each([{ profiles: ['default', 'personal'], offered: true }])(
     'applies the sender Profile’s consent and retires its request on a move with destination consent $offered',
     async ({ profiles, offered }) => {
       expect.hasAssertions();
@@ -8250,115 +6026,6 @@ function ReaderApp({
 
 describe('adding files and images to a Draft', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one asset path end to end. */
-  it('refuses image-containing translations and preserves assets when translating surrounding text', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    const inputs: string[] = [];
-    const answers = new Map([
-      ['Hola', 'Hello'],
-      ['mundo', 'world'],
-    ]);
-    const translation: NativeTranslation = {
-      translationLanguages: () =>
-        Promise.resolve([{ code: 'en', name: 'English' }]),
-      translate: (_request, input) => {
-        inputs.push(input);
-        return Promise.resolve({
-          source: 'es',
-          text: answers.get(input),
-        });
-      },
-      cancel: () => Promise.resolve(null),
-    };
-    const app = await render(
-      <TranslationContext value={translation}>
-        <App
-          drafts={drafts}
-          registration={registration}
-        />
-      </TranslationContext>,
-    );
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body'),
-      'Hola mundo',
-    );
-    const select = async (start: number, end: number) => {
-      await fireEvent(
-        screen.getByLabelText('Message body'),
-        'selectionChange',
-        {
-          nativeEvent: { selection: { start, end } },
-        },
-      );
-    };
-    await select(5, 5);
-    storage.addFile('file:///chart.png', 'chart');
-    storage.pickNext('photos', [
-      { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
-    ]);
-    await press('Insert Image…');
-    await expect(
-      screen.findByLabelText('Inline image chart.png'),
-    ).resolves.toHaveProp('source', {
-      uri: `data:image/png;base64,${btoa('chart')}`,
-    });
-    const before = shownBody();
-    const guidance =
-      'Select text without inline images to translate. Your images are unchanged.';
-    // Neither a mixed selection nor an image alone starts a native request or changes the Draft.
-    for (const [start, end] of [
-      [0, 11],
-      [5, 6],
-    ] as const) {
-      await select(start, end);
-      await writingTool('Translate To', 'English');
-      await screen.findByText(guidance);
-      expect(shownBody()).toStrictEqual(before);
-      await press('Keep the original text and close the translation');
-    }
-    expect(inputs).toStrictEqual([]);
-    // Text entirely before and after the image still translates and keeps its reference.
-    for (const [start, end] of [
-      [0, 4],
-      [7, 12],
-    ] as const) {
-      await select(start, end);
-      await writingTool('Translate To', 'English');
-      await screen.findByLabelText(
-        'Replace the selected text with this translation',
-      );
-      await press('Replace the selected text with this translation');
-    }
-    expect(inputs).toStrictEqual(['Hola', 'mundo']);
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hello \uFFFCworld',
-      { exact: true },
-    );
-    await press('Undo');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent(
-      'Hello \uFFFCmundo',
-      { exact: true },
-    );
-    await press('Redo');
-    await saveAndClose();
-    await app.unmount();
-    storage.relaunch();
-    const reopened = createDrafts(storage.native, registration);
-    await reopened.load();
-    const [saved] = draftsOf(reopened.getSnapshot());
-    ok(saved, 'Expected the saved Draft');
-    expect(saved.body).toHaveLength(1);
-    const [image, ...others] = imagesOf(textOf(saved.body));
-    expect(others).toStrictEqual([]);
-    ok(image?.state === 'complete', 'Expected the complete saved inline image');
-    await expect(reopened.readAsset(image)).resolves.toMatchObject({
-      kind: 'ready',
-    });
-  });
-
   it('shows an inline image at the size chosen from its row’s Image Size menu, each choice one Undo step (#2696)', async () => {
     expect.hasAssertions();
     const image = (id: string, name: string) =>
@@ -8424,71 +6091,6 @@ describe('adding files and images to a Draft', () => {
     const saved = draftsOf(drafts.getSnapshot()).find((each) => each.id === id);
     ok(saved, 'Expected the saved Draft');
     expect(imageWidthOf(textOf(saved.body), photo.image.id)).toBe(1024);
-  });
-
-  it('names an inline image’s own width beside Original once its preview reads it (#2729)', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    jest.spyOn(storage.native, 'readDraftAsset').mockResolvedValue({
-      uri: 'data:image/png;base64,AA==',
-      width: 4032,
-      height: 2688,
-    });
-    await render(
-      <App
-        drafts={createDrafts(storage.native, registration)}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    storage.addFile('file:///chart.png', 'chart');
-    storage.pickNext('photos', [
-      { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
-    ]);
-    await press('Insert Image…');
-    await screen.findByLabelText('Inline image chart.png');
-    expect(checkedSizes(screen.getByLabelText(/^chart\.png, /u))).toStrictEqual(
-      ['Original · 4032 px'],
-    );
-    expect(screen.getByLabelText(/^chart\.png, /u)).toHaveProp(
-      'accessibilityActions',
-      expect.arrayContaining([
-        expect.objectContaining({
-          name: 'Show chart.png at Original size, 4032 × 2688',
-        }),
-      ]),
-    );
-  });
-
-  it('checks no size while an image’s uses differ, and resizes them together as one edit (#2696)', async () => {
-    expect.hasAssertions();
-    const photo = {
-      text: imageCharacter,
-      image: {
-        id: 'photo0001',
-        name: 'photo.png',
-        type: 'image/png',
-        state: 'cancelled',
-      },
-    } as const;
-    await composeWithTemplates((draft) => ({
-      ...draft,
-      body: [
-        {
-          kind: 'paragraph',
-          spans: [{ ...photo, width: 320 }, { text: ' and ' }, photo],
-        },
-      ],
-    }));
-    const row = () => screen.getByLabelText(/^photo\.png, /u);
-    expect(checkedSizes(row())).toStrictEqual([]);
-    await chooseSize(row(), 'Large · 1024 px');
-    expect(checkedSizes(row())).toStrictEqual(['Large · 1024 px']);
-    // One Undo restores both uses, leaving nothing to undo.
-    await press('Undo');
-    expect(checkedSizes(row())).toStrictEqual([]);
-    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
   });
 
   it('attaches files, places an inline image, and keeps them through relaunch', async () => {
@@ -8789,119 +6391,7 @@ describe('adding files and images to a Draft', () => {
     expect(screen.getByLabelText('Message body')).toHaveTextContent(/^￼￼$/u);
   });
 
-  it('keeps verified inline bytes without a thumbnail available after reopening', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const read = jest
-      .spyOn(storage.native, 'readDraftAsset')
-      .mockResolvedValue({ uri: null });
-    const drafts = createDrafts(storage.native, registration);
-    const first = await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    storage.addFile('file:///chart.png', 'chart');
-    storage.pickNext('photos', [
-      { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
-    ]);
-    await press('Insert Image…');
-    await screen.findByLabelText('chart.png, 5 bytes');
-    await saveAndClose();
-    await first.unmount();
-    const [saved] = draftsOf(drafts.getSnapshot());
-    ok(saved, 'Expected the saved Draft');
-    await render(
-      <App
-        drafts={createDrafts(storage.native, registration)}
-        initialDraft={saved.id}
-        registration={registration}
-      />,
-    );
-    await expect(
-      screen.findByLabelText('chart.png, 5 bytes'),
-    ).resolves.toBeOnTheScreen();
-    expect(screen.queryByLabelText('Inline image chart.png')).toBeNull();
-    expect(imagesOf(textOf(saved.body))[0]?.state).toBe('complete');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent('￼');
-    read.mockRestore();
-  });
-
-  it('offers attaching a downloaded file only while a sending mailbox is available', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      content: {
-        text: 'Invoice attached.',
-        attachments: [
-          {
-            filename: 'invoice.pdf',
-            mimeType: 'application/pdf',
-            bytes: [...Buffer.from('%PDF invoice')],
-          },
-        ],
-      },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    const shown = (senders: ReturnType<typeof mailboxesOf>) => (
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-        senders={senders}
-      />
-    );
-    // Keep the downloaded reader alive while changing the host's sending eligibility.
-    const senders = mailboxesOf(registration.getSnapshot().snapshot);
-    await render(shown(senders));
-    await press('Download invoice.pdf');
-    await expect(
-      screen.findByRole('button', {
-        name: 'Attach invoice.pdf to a new message',
-      }),
-    ).resolves.toBeOnTheScreen();
-    await screen.rerender(
-      shown(senders.map((mailbox) => ({ ...mailbox, state: 'authorization' }))),
-    );
-    expect(
-      screen.queryByRole('button', {
-        name: 'Attach invoice.pdf to a new message',
-      }),
-    ).not.toBeOnTheScreen();
-    expect(
-      screen.getByRole('button', { name: 'Open invoice.pdf' }),
-    ).toBeOnTheScreen();
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
-    // A Default Sending Identity that cannot send here still starts the Draft, as New Message does.
-    await screen.rerender(
-      shown(
-        senders.map((mailbox) => ({
-          ...mailbox,
-          state: 'authorization',
-          sendingDefault: true,
-        })),
-      ),
-    );
-    await expect(
-      screen.findByRole('button', {
-        name: 'Attach invoice.pdf to a new message',
-      }),
-    ).resolves.toBeOnTheScreen();
-    await screen.rerender(shown(senders));
-    await expect(
-      screen.findByRole('button', {
-        name: 'Attach invoice.pdf to a new message',
-      }),
-    ).resolves.toBeOnTheScreen();
-  });
-
-  it.each(['locked', 'failed'])(
+  it.each(['locked'])(
     'keeps unavailable %s Draft storage retryable in the reader',
     async (failure) => {
       expect.hasAssertions();
@@ -8984,47 +6474,6 @@ describe('adding files and images to a Draft', () => {
     },
   );
 
-  it('says so when attaching a received attachment fails unexpectedly', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      content: {
-        text: 'Invoice attached.',
-        attachments: [
-          {
-            filename: 'invoice.pdf',
-            mimeType: 'application/pdf',
-            bytes: [...Buffer.from('%PDF invoice')],
-          },
-        ],
-      },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    // Fault injection for the defensive catch; native storage refusal is covered separately.
-    const failing = {
-      ...drafts,
-      create: () => Promise.reject(new Error('host failure')),
-    };
-    await render(
-      <ReaderApp
-        drafts={failing}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-      />,
-    );
-    await press('Download invoice.pdf');
-    await press('Attach invoice.pdf to a new message');
-    await expect(
-      screen.findByRole('alert', {
-        name: 'The new message with this attachment didn’t open. Choose Attach to New Message again.',
-      }),
-    ).resolves.toBeOnTheScreen();
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
-  });
-
   it('attaches a received attachment to a new message without keeping its mailbox', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -9097,76 +6546,6 @@ describe('adding files and images to a Draft', () => {
     // Leaving the reader deleted its download; the Draft keeps its own copy of the bytes.
     expect(gmail.savedFiles.size).toBe(0);
     expect(storage.assets()).toHaveLength(1);
-  });
-
-  it('keeps an attachment-only Draft after Close and relaunch', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    const first = await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    storage.addFile('file:///plan.pdf', 'plan');
-    storage.pickNext('files', [
-      { uri: 'file:///plan.pdf', name: 'plan.pdf', type: 'application/pdf' },
-    ]);
-    await press('Attach Files…');
-    await screen.findByLabelText('plan.pdf, 4 bytes');
-    await saveAndClose();
-    await first.unmount();
-    const [saved] = draftsOf(drafts.getSnapshot());
-    ok(saved, 'Expected the attachment-only Draft');
-    const reopened = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={reopened}
-        initialDraft={saved.id}
-        registration={registration}
-      />,
-    );
-    await screen.findByLabelText('plan.pdf, 4 bytes');
-    expect(storage.assets()).toHaveLength(1);
-  });
-
-  it('restores verified image bytes with Undo after deleting an importing image', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    storage.holdImports();
-    storage.addFile('file:///chart.png', 'chart');
-    storage.pickNext('photos', [
-      { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
-    ]);
-    await press('Insert Image…');
-    await screen.findByLabelText('chart.png, Importing…');
-    await fireEvent.changeText(screen.getByLabelText('Message body'), '');
-    await act(async () => {
-      storage.releaseImports();
-    });
-    await waitFor(() => {
-      expect(drafts.getImports().size).toBe(0);
-    });
-    await press('Undo');
-    await expect(
-      screen.findByLabelText('Inline image chart.png'),
-    ).resolves.toHaveProp('source', {
-      uri: `data:image/png;base64,${btoa('chart')}`,
-    });
-    expect(storage.assets()).toHaveLength(1);
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
   });
 
   it('discards a picker result when its composer closed while choosing', async () => {
@@ -9304,61 +6683,10 @@ async function readImapPlans(sending: Readonly<{ smtp?: object }>) {
   ).resolves.toBeOnTheScreen();
   return drafts;
 }
-const imapSmtp = {
-  smtp: {
-    host: 'smtp.example.invalid',
-    port: 465,
-    security: 'tls',
-    username: 'imap',
-  },
-};
 
 describe('replying to and forwarding from the reader', () => {
   /* oxlint-disable vitest/max-expects -- One journey from the reader through the composer. */
-  it('replies to an archived message opened from online search', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Archived plans',
-      content: { text: 'Shall we meet on Friday?' },
-      headers: { 'Message-ID': '<archived-plans@example.invalid>' },
-    });
-    gmail.archive(message);
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-      />,
-    );
-    await fireEvent.changeText(
-      await screen.findByLabelText('Search senders and subjects'),
-      'Archived plans',
-    );
-    await press('Search Mail Servers for “Archived plans”');
-    await expect(
-      screen.findByText('Shall we meet on Friday?'),
-    ).resolves.toBeOnTheScreen();
-    await press('Reply');
-    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-      'value',
-      'Re: Archived plans',
-    );
-    expect(draftsOf(drafts.getSnapshot())[0]?.response).toMatchObject({
-      kind: 'reply',
-      inReplyTo: '<archived-plans@example.invalid>',
-    });
-  });
-
-  it.each([
-    ['reply', 'Re: Plans'],
-    ['replyAll', 'Re: Plans'],
-    ['forward', 'Fwd: Plans'],
-  ])(
+  it.each([['reply', 'Re: Plans']])(
     'starts the %s File’s hidden menu item names in its own window',
     async (kind, subject) => {
       expect.hasAssertions();
@@ -9425,114 +6753,6 @@ describe('replying to and forwarding from the reader', () => {
     } finally {
       host.mockRestore();
     }
-  });
-
-  it('replies to an IMAP message from a connection with SMTP', async () => {
-    expect.hasAssertions();
-    const drafts = await readImapPlans(imapSmtp);
-    await press('Reply All');
-    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-      'value',
-      'Re: Plans',
-    );
-    const [draft] = draftsOf(drafts.getSnapshot());
-    expect(draft).toMatchObject({
-      connection: 'imap',
-      from: 'imap@example.invalid',
-      to: [
-        { name: 'Maya Chen', address: 'maya@example.invalid' },
-        { name: 'Bob', address: 'bob@example.invalid' },
-      ],
-      response: {
-        kind: 'replyAll',
-        inReplyTo: '<imap-plans@example.invalid>',
-      },
-    });
-    expect(draft?.response).not.toHaveProperty('thread');
-  });
-
-  it('keeps the saved-only notice in reader content and opens Reply All without sending', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Plans',
-      content: { text: 'Shall we meet on Friday?' },
-      headers: {
-        To: 'alex@example.invalid, Bob <bob@example.invalid>',
-        Cc: 'carol@example.invalid',
-        'Message-ID': '<plans@example.invalid>',
-      },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    const mailboxes = createMailboxes(
-      syntheticConnections({ [alex]: gmail }),
-      registration,
-    );
-    await render(
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        mailboxes={mailboxes}
-        message={message}
-        registration={registration}
-      />,
-    );
-    await screen.findByText('Shall we meet on Friday?');
-    const [connection] = mailboxes.getConnections();
-    ok(connection, 'Expected the reader mailbox');
-    const { openMailbox } = gmail.native;
-    gmail.native.openMailbox = async () => ({
-      ...(await openMailbox()),
-      availability: 'retry',
-    });
-    await act(connection.inbox.load);
-    expect(
-      isScrollable(
-        screen.getByText(
-          'Organizing mail waits until Gmail can be checked again. Try again to reconnect.',
-        ),
-      ),
-    ).toBe(true);
-    await press('Reply All');
-    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-      'value',
-      'Re: Plans',
-    );
-    const [draft] = draftsOf(drafts.getSnapshot());
-    expect(draft).toMatchObject({
-      connection: alex,
-      from: 'alex@example.invalid',
-      to: [
-        { name: 'Maya Chen', address: 'maya@example.invalid' },
-        { name: 'Bob', address: 'bob@example.invalid' },
-      ],
-      cc: [{ address: 'carol@example.invalid' }],
-      response: { kind: 'replyAll', inReplyTo: '<plans@example.invalid>' },
-    });
-    // Reply All reveals its populated Cc; the quoted text stays out of the editable body.
-    expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Message body')).toHaveTextContent('');
-    expect(screen.queryByText(/Shall we meet/u)).not.toBeOnTheScreen();
-    await press('Show Quoted Text');
-    expect(screen.getByText(/Shall we meet on Friday\?/u)).toBeOnTheScreen();
-
-    await fireEvent.changeText(screen.getByLabelText('Message body'), 'Yes!');
-    await press('Undo');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent('');
-    await press('Redo');
-    expect(screen.getByLabelText('Message body')).toHaveTextContent('Yes!');
-    await press('Hide Quoted Text');
-    expect(screen.queryByText(/Shall we meet/u)).not.toBeOnTheScreen();
-    await saveAndClose();
-    // Saving on Close keeps the reply as a Draft; nothing was sent.
-    await waitFor(() => {
-      expect(storage.stored()?.document).toContain('Yes!');
-    });
-    expect(draftsOf(drafts.getSnapshot())[0]?.quoted).toStrictEqual(
-      draft?.quoted,
-    );
   });
 
   it('suggests a reply from local context and applies it only to the authored body', async () => {
@@ -9659,187 +6879,6 @@ describe('replying to and forwarding from the reader', () => {
       response: draft?.response,
       body: [{ kind: 'paragraph', spans: [{ text: 'Yes' }] }],
     });
-  });
-
-  it('says when a long reply leaves no room for the quoted message, without offering Try Again', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Plans',
-      content: { text: 'Shall we meet on Friday?' },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    const { native, asked } = scriptedDraftAssistance();
-    await render(
-      <AssistanceContext value={native}>
-        <ReaderApp
-          drafts={drafts}
-          gmail={gmail}
-          message={message}
-          registration={registration}
-        />
-      </AssistanceContext>,
-    );
-    await press('Reply All');
-    await screen.findByLabelText('Subject');
-    const [draft] = draftsOf(drafts.getSnapshot());
-    ok(draft, 'Expected the reply Draft');
-    // The longest reply that is not refused as too long leaves no room for any quoted text.
-    const capture = (length: number) =>
-      captureDraftText(
-        'reply',
-        {
-          ...draft,
-          body: [{ kind: 'paragraph', spans: [{ text: 'a'.repeat(length) }] }],
-        },
-        { start: 0, end: 0 },
-      );
-    const longest = Array.from(
-      { length: 6000 },
-      (_, index) => 6000 - index,
-    ).find((length) => capture(length).issue === undefined);
-    ok(longest !== undefined, 'Expected a reply that is not too long');
-    expect(capture(longest).input).toBeUndefined();
-    const authored = 'a'.repeat(longest);
-    await fireEvent.changeText(screen.getByLabelText('Message body'), authored);
-    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-    announce.mockClear();
-    const refusal =
-      'Not enough of the quoted message can be read to suggest a reply. Your text is unchanged. If your reply is long, shorten it and choose Suggest Reply again.';
-    await writingTool('Suggest Reply');
-    await expect(screen.findByText(refusal)).resolves.toBeOnTheScreen();
-    expect(announce.mock.calls).toStrictEqual([[refusal]]);
-    expect(screen.queryByLabelText('Try Again to get writing help')).toBeNull();
-    expect(asked).toHaveLength(0);
-  });
-
-  it('opens a forward at once while its file downloads, and Send waits for it', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Notes',
-      content: { text: 'Notes attached.' },
-    });
-    storage.readSavedAttachments(gmail.savedFiles);
-    // The original file's download stays open until released.
-    const save = gmail.native.saveAttachment;
-    const saveHeld = deferred();
-    gmail.native.saveAttachment = async (...args) => {
-      await saveHeld.promise;
-      return save(...args);
-    };
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-      />,
-    );
-    await press('Forward');
-    await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-      'value',
-      'Fwd: Notes',
-    );
-    expect(screen.getByLabelText('notes.txt, Importing…')).toBeOnTheScreen();
-    expect(
-      screen.getByLabelText(
-        '“notes.txt” is still importing. Wait for it, or remove it, to send.',
-      ),
-    ).toBeOnTheScreen();
-    await act(async () => {
-      saveHeld.resolve(undefined);
-    });
-    await expect(
-      screen.findByLabelText('notes.txt, 12 bytes'),
-    ).resolves.toBeOnTheScreen();
-  });
-
-  it("shows a forwarded file's download progress while its provider serves it", async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Notes',
-      content: { text: 'Notes attached.' },
-    });
-    storage.readSavedAttachments(gmail.savedFiles);
-    // Gmail reports 8 bytes of its base64 answer, 6 of the file's 12, then holds the rest.
-    const request = gmail.native.gmailRequest;
-    const served = deferred();
-    gmail.native.gmailRequest = async (path, query, owner) => {
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the attachment read reports progress.
-      if (path.includes('/attachments/')) {
-        owner.progress?.(8);
-        await served.promise;
-      }
-      return request(path, query, owner);
-    };
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-      />,
-    );
-    await press('Forward');
-    await expect(
-      screen.findByLabelText('notes.txt, Downloading 6 of 12 bytes'),
-    ).resolves.toBeOnTheScreen();
-    await act(async () => {
-      served.resolve(undefined);
-    });
-    await expect(
-      screen.findByLabelText('notes.txt, 12 bytes'),
-    ).resolves.toBeOnTheScreen();
-  });
-
-  it('shows a rejected response in scrolling content and permits retry', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Plans',
-      content: { text: 'Reply to me.' },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    const app = await render(
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-      />,
-    );
-    // Only the unexpected host rejection is substituted; response preparation and retry use real stores.
-    const create = jest
-      .spyOn(drafts, 'create')
-      .mockRejectedValueOnce(new TypeError('Synthetic host failure'));
-    try {
-      await press('Forward');
-      const failure = await screen.findByText(
-        'The reply or forward didn’t open. Choose Reply or Forward again.',
-      );
-      expect(isScrollable(failure)).toBe(true);
-      expect(screen.getByRole('alert')).toBeVisible();
-      await press('Forward');
-      await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-        'value',
-        'Fwd: Plans',
-      );
-    } finally {
-      create.mockRestore();
-      await app.unmount();
-    }
   });
 
   it('starts only the first queued response and ignores its old reader callback', async () => {

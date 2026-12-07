@@ -93,11 +93,7 @@ function ReportingAction({
   );
 }
 
-export function ErrorReportingEntry({
-  onPress,
-}: {
-  readonly onPress: () => void;
-}) {
+function ErrorReportingEntry({ onPress }: { readonly onPress: () => void }) {
   const { t } = useLocalization();
   const colors = usePalette();
   const store = useContext(ErrorReportingContext);

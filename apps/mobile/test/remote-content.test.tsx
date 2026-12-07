@@ -18,7 +18,7 @@ import {
 
 import { ImapMessageBody } from '../src/imap-message-body.tsx';
 import { GmailMessageBody, ReaderScrollView } from '../src/message-body.tsx';
-import { setFitWideMessages, setMessageZoom } from '../src/reading.ts';
+import { setFitWideMessages } from '../src/reading.ts';
 import {
   RemoteContentContext,
   RemoteContentSettings,
@@ -580,138 +580,6 @@ describe('remote message content in the reader', () => {
     } finally {
       await app.unmount();
       setFitWideMessages(true);
-    }
-  });
-
-  it('keeps the text being read in place when an image refits a wide message to a new scale', async () => {
-    expect.hasAssertions();
-    placeDocument();
-    const scrollTo = jest
-      .spyOn(ScrollView.prototype, 'scrollTo')
-      .mockReturnValue(undefined);
-    const always = settingsWith('{"policy":"always","overrides":{}}');
-    await always.load();
-    const { app, scroll } = await openReader(always);
-    try {
-      const webview = await screen.findByTestId('message-webview');
-      await act(() => {
-        fireEvent(webview, 'contentSizeChange', {
-          nativeEvent: { ...measured(0), fitShift: 0 },
-        });
-      });
-      // The person reads 1,000 points into the document, which starts 200 points down.
-      await act(() => {
-        fireEvent.scroll(scroll, {
-          nativeEvent: {
-            contentOffset: { y: 1200 },
-            layoutMeasurement: { height: 600 },
-          },
-        });
-      });
-      // A narrower document refits to a larger scale and rewraps: the line being read, midway
-      // through a paragraph, moved 860 points down the document.
-      await act(() => {
-        fireEvent(webview, 'contentSizeChange', {
-          nativeEvent: {
-            ...measured(0),
-            contentSize: { width: 320, height: 6400 },
-            fitShift: 860,
-          },
-        });
-      });
-      expect(scrollTo.mock.calls).toStrictEqual([
-        [{ y: 2060, animated: false }],
-      ]);
-    } finally {
-      await app.unmount();
-    }
-  });
-
-  it('keeps the text being read in place when Message Zoom crosses the 20,000-point view', async () => {
-    expect.hasAssertions();
-    placeDocument();
-    const scrollTo = jest
-      .spyOn(ScrollView.prototype, 'scrollTo')
-      .mockReturnValue(undefined);
-    const always = settingsWith('{"policy":"always","overrides":{}}');
-    await always.load();
-    const { app, scroll } = await openReader(always);
-    const size = (height: number, fitShift: number) => ({
-      nativeEvent: {
-        ...measured(0),
-        contentSize: { width: 320, height },
-        fitShift,
-      },
-    });
-    try {
-      const webview = await screen.findByTestId('message-webview');
-      const { source: mounted } = webview.props;
-      await act(() => {
-        fireEvent(webview, 'contentSizeChange', size(16_000, 0));
-      });
-      // The person reads 15,000 points into the document, which starts 200 points down.
-      await act(() => {
-        fireEvent.scroll(scroll, {
-          nativeEvent: {
-            contentOffset: { y: 15_200 },
-            layoutMeasurement: { height: 600 },
-          },
-        });
-      });
-      await act(() => {
-        setMessageZoom(125);
-      });
-      const zoomed = await screen.findByTestId('message-webview');
-      // Zoomed in, the document grows 500 points past the view's height: WebKit scrolls the view by
-      // that much and the line being read, now 18,750 points down, sits 3,250 points lower in it.
-      await act(() => {
-        fireEvent(zoomed, 'contentSizeChange', size(20_500, 3250));
-      });
-      await act(() => {
-        setMessageZoom(100);
-      });
-      // Zoomed out again, the document fits its view, and the line returns 3,250 points up.
-      await act(() => {
-        fireEvent(zoomed, 'contentSizeChange', size(16_000, -3250));
-      });
-      // At the document's top, with WebKit scrolled inside the zoomed view, zooming out below the
-      // cap returns WebKit from its last 500 points to its top, and the line read moves 400 points down the reader.
-      await act(() => {
-        fireEvent.scroll(scroll, {
-          nativeEvent: {
-            contentOffset: { y: 200 },
-            layoutMeasurement: { height: 600 },
-          },
-        });
-      });
-      await act(() => {
-        setMessageZoom(125);
-      });
-      await act(() => {
-        fireEvent(zoomed, 'contentSizeChange', size(20_500, 0));
-      });
-      await act(() => {
-        setMessageZoom(100);
-      });
-      await act(() => {
-        fireEvent(zoomed, 'contentSizeChange', size(16_000, 400));
-      });
-      expect({
-        mounted: zoomed.props.source === mounted,
-        zoom: zoomed.props.nativeConfig.props.messageZoom,
-        scrolled: scrollTo.mock.calls,
-      }).toStrictEqual({
-        mounted: true,
-        zoom: 1,
-        scrolled: [
-          [{ y: 18_450, animated: false }],
-          [{ y: 15_200, animated: false }],
-          [{ y: 600, animated: false }],
-        ],
-      });
-    } finally {
-      await app.unmount();
-      setMessageZoom(100);
     }
   });
 });

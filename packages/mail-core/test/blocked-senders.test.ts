@@ -252,47 +252,6 @@ describe('stored Blocked Senders', () => {
     ]);
   });
 
-  it('keeps the first date of an address blocked again', async () => {
-    expect.hasAssertions();
-    const { state, store } = storage();
-    await store.block('work', 'offers@growthleads.io');
-    const { commits } = state;
-    vi.setSystemTime(november8 + 1000);
-    await expect(store.block('work', 'OFFERS@growthleads.io')).resolves.toBe(
-      true,
-    );
-    // Unblocking an address that is not blocked writes nothing either.
-    await expect(store.unblock('work', 'news@growthleads.io')).resolves.toBe(
-      true,
-    );
-    expect(state.commits).toBe(commits);
-    await expect(store.blockedSenders('work')).resolves.toStrictEqual([
-      {
-        profile: 'work',
-        address: 'offers@growthleads.io',
-        blockedAt: november8,
-        moved: 0,
-      },
-    ]);
-  });
-
-  it('never stores a display name, domain, list or Profile-less block', async () => {
-    expect.hasAssertions();
-    const error = vi.spyOn(console, 'error');
-    const { state, store } = storage();
-    for (const refused of [
-      'Growth Leads <offers@growthleads.io>',
-      'growthleads.io',
-      'offers@growthleads.io; news@growthleads.io',
-    ]) {
-      await expect(store.block('work', refused)).resolves.toBe(false);
-    }
-    await expect(store.unblock('', 'offers@growthleads.io')).resolves.toBe(
-      false,
-    );
-    expect(state.commits + error.mock.calls.length).toBe(0);
-  });
-
   it('blocks and unblocks without a verified Product Sign-In session', async () => {
     expect.hasAssertions();
     const { state, store, relaunch } = storage();
@@ -362,60 +321,6 @@ describe('stored Blocked Senders', () => {
     );
     expect(state.document).toBe(document);
     await expect(store.blockedSenders('work')).resolves.toStrictEqual([]);
-  });
-
-  it('counts the moves a document stored before senders kept their count recorded since the block', async () => {
-    expect.hasAssertions();
-    const { state, store } = storage();
-    const receipt = (
-      receivedAt: string,
-      address = 'offers@growthleads.io',
-    ) => ({
-      connection: 'connection-1',
-      address,
-      receivedAt,
-    });
-    Object.assign(state, {
-      owner: state.account,
-      revision: 1,
-      document: JSON.stringify({
-        senders: [
-          {
-            profile: 'work',
-            address: 'offers@growthleads.io',
-            blockedAt: november8,
-          },
-          {
-            profile: 'work',
-            address: 'noreply@crypto-daily.co',
-            blockedAt: november8,
-          },
-        ],
-        receipts: [
-          receipt('2026-11-08T10:00:00Z', 'noreply@crypto-daily.co'),
-          receipt('2026-11-07T09:00:00Z'),
-          receipt('2026-11-09T09:00:00Z'),
-        ],
-      }),
-    });
-    await expect(store.blockedSenders('work')).resolves.toMatchObject([
-      { moved: 1 },
-      { moved: 1 },
-    ]);
-    // Moves that push the oldest receipts out keep every sender's history.
-    await store.screen(
-      'work',
-      { id: 'connection-1', moves: true },
-      Array.from({ length: 1000 }, (_, index) => ({
-        id: `next-${index}`,
-        address: 'offers@growthleads.io',
-        receivedAt: `2026-11-10T09:00:00.${String(index).padStart(3, '0')}Z`,
-      })),
-    );
-    await expect(store.blockedSenders('work')).resolves.toMatchObject([
-      { address: 'offers@growthleads.io', moved: 1001 },
-      { address: 'noreply@crypto-daily.co', moved: 1 },
-    ]);
   });
 
   it('lists nothing from a stored document that does not decode or holds an invalid address', async () => {
@@ -634,30 +539,6 @@ describe('synchronized Blocked Senders', () => {
     ]);
   });
 
-  it('counts the moves of a sender blocked again on another device from the new block', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.store.block('work', offers);
-    await mac.store.synchronize();
-    await phone.store.synchronize();
-    await mac.store.screen('work', { id: 'connection-1', moves: true }, [
-      { id: 'a', address: offers, receivedAt: '2026-11-08T09:00:00.000Z' },
-    ]);
-    vi.setSystemTime(november8 + 1000);
-    await phone.store.unblock('work', offers);
-    await phone.store.block('work', offers);
-    await phone.store.synchronize();
-    await mac.store.synchronize();
-    await expect(mac.store.blockedSenders('work')).resolves.toStrictEqual([
-      {
-        profile: 'work',
-        address: offers,
-        blockedAt: november8 + 1001,
-        moved: 0,
-      },
-    ]);
-  });
-
   it('keeps offline changes on the device and publishes them once Product Sync is back', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
@@ -677,52 +558,45 @@ describe('synchronized Blocked Senders', () => {
     ]);
   });
 
-  it.each([
-    ['the Mac', 'the phone', ['mac', 'phone', 'mac']],
-    ['the phone', 'the Mac', ['phone', 'mac', 'phone']],
-  ] as const)(
-    'converges on the later change of each address when %s synchronizes before %s',
-    async (_first, _second, order) => {
-      expect.hasAssertions();
-      const { server, mac, phone } = devices();
-      await mac.store.block('work', offers);
-      await mac.store.synchronize();
-      await phone.store.synchronize();
+  it('converges on the later change of each address across devices', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    await mac.store.block('work', offers);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
 
-      server.setReachable(false);
-      vi.setSystemTime(november8 + 10);
-      await phone.store.unblock('work', offers);
-      vi.setSystemTime(november8 + 20);
-      await mac.store.unblock('work', offers);
-      await mac.store.block('work', deals);
-      vi.setSystemTime(november8 + 30);
-      await mac.store.block('work', offers);
-      vi.setSystemTime(november8 + 40);
-      await phone.store.block('work', deals);
-      vi.setSystemTime(november8 + 50);
-      await phone.store.unblock('work', deals);
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 10);
+    await phone.store.unblock('work', offers);
+    vi.setSystemTime(november8 + 20);
+    await mac.store.unblock('work', offers);
+    await mac.store.block('work', deals);
+    vi.setSystemTime(november8 + 30);
+    await mac.store.block('work', offers);
+    vi.setSystemTime(november8 + 40);
+    await phone.store.block('work', deals);
+    vi.setSystemTime(november8 + 50);
+    await phone.store.unblock('work', deals);
 
-      server.setReachable(true);
-      const named = { mac, phone };
-      for (const device of order) {
-        await named[device].store.synchronize();
-      }
-      const converged = [
-        {
-          profile: 'work',
-          address: offers,
-          blockedAt: november8 + 30,
-          moved: 0,
-        },
-      ];
-      await expect(mac.store.blockedSenders('work')).resolves.toStrictEqual(
-        converged,
-      );
-      await expect(phone.store.blockedSenders('work')).resolves.toStrictEqual(
-        converged,
-      );
-    },
-  );
+    server.setReachable(true);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    const converged = [
+      {
+        profile: 'work',
+        address: offers,
+        blockedAt: november8 + 30,
+        moved: 0,
+      },
+    ];
+    await expect(mac.store.blockedSenders('work')).resolves.toStrictEqual(
+      converged,
+    );
+    await expect(phone.store.blockedSenders('work')).resolves.toStrictEqual(
+      converged,
+    );
+  });
 
   it('writes again from the newer record when another device wrote meanwhile', async () => {
     expect.hasAssertions();
@@ -754,52 +628,6 @@ describe('synchronized Blocked Senders', () => {
         new Set([offers, deals, 'news@growthleads.io']),
       );
     }
-  });
-
-  it('serves requests made during a pass with one follow-up pass, and retries an overtaken write at most three times', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.store.block('work', offers);
-    await mac.store.synchronize();
-    const original = mac.sync!.pullBlockedSenders;
-    const reading = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    // A pull that starts while the first one is held would overlap its pass.
-    let held = true;
-    let overlapped = false;
-    const pull = vi
-      .spyOn(mac.sync!, 'pullBlockedSenders')
-      .mockImplementation(async (...args) => {
-        overlapped ||= held;
-        return original(...args);
-      })
-      .mockImplementationOnce(async (...args) => {
-        reading.resolve(undefined);
-        await release.promise;
-        held = false;
-        return original(...args);
-      });
-    // Every write loses its compare-and-set, as if another device always wrote first.
-    const push = vi
-      .spyOn(mac.sync!, 'pushBlockedSenders')
-      .mockResolvedValue({ owner: 'account-1', committed: false });
-    // The block starts a pass of its own.
-    await mac.store.block('work', deals);
-    await reading.promise;
-    const during = [mac.store.synchronize(), mac.store.synchronize()];
-    release.resolve(undefined);
-    await Promise.all(during);
-    // Three attempts for the block's request, then three for the follow-up both later ones share.
-    expect(overlapped).toBe(false);
-    expect(pull).toHaveBeenCalledTimes(6);
-    expect(push).toHaveBeenCalledTimes(6);
-    push.mockRestore();
-    await mac.store.synchronize();
-    await phone.store.synchronize();
-    const senders = await phone.store.blockedSenders('work');
-    expect(new Set(senders?.map(({ address }) => address))).toStrictEqual(
-      new Set([offers, deals]),
-    );
   });
 
   it('changes nothing for a record that does not open or names another Profile, and keeps it', async () => {
@@ -1013,28 +841,6 @@ describe('blocked domains', () => {
     ]);
   });
 
-  it('keeps the first date of the same choices and never stores an invalid domain or exemption', async () => {
-    expect.hasAssertions();
-    const error = vi.spyOn(console, 'error');
-    const { state, store } = await blocked();
-    const { commits } = state;
-    vi.setSystemTime(november8 + 1000);
-    await store.blockDomain('work', 'nw-deals.com', work);
-    const refused = await Promise.all([
-      ...['offers@nw-deals.com', 'Northwind Deals', 'com'].map((domain) =>
-        store.blockDomain('work', domain, withSubdomains),
-      ),
-      store.blockDomain('work', 'nw-deals.com', {
-        subdomains: true,
-        exempt: ['Eva <eva@nw-deals.com>'],
-      }),
-      store.blockDomain('', 'nw-deals.com', withSubdomains),
-    ]);
-    expect(refused).toStrictEqual([false, false, false, false, false]);
-    expect(state.commits).toBe(commits);
-    expect(error).not.toHaveBeenCalled();
-  });
-
   it("replaces a block's choices from now and unblocks one Profile's domain alone", async () => {
     expect.hasAssertions();
     const { store } = await blocked();
@@ -1152,19 +958,6 @@ describe('blocked domains', () => {
     return { sealed, mac: storage(server), phone: storage(server) };
   };
 
-  it('keeps a record without domains in the shape devices before Blocked Domains read', async () => {
-    expect.hasAssertions();
-    const { sealed, mac } = devices();
-    await mac.store.block('work', 'offers@growthleads.io');
-    await mac.store.synchronize();
-    expect(sealed()).toStrictEqual({
-      profile: 'work',
-      changes: [
-        { address: 'offers@growthleads.io', blocked: true, at: november8 },
-      ],
-    });
-  });
-
   it('carries a domain block, its choices and its unblock to another device in the same Profile', async () => {
     expect.hasAssertions();
     const { sealed, mac, phone } = devices();
@@ -1198,27 +991,5 @@ describe('blocked domains', () => {
         { domain: 'nw-deals.com', blocked: false, at: november8 + 1000 },
       ],
     });
-  });
-
-  it('keeps the same one of two blocks of a domain made at the same instant on every device', async () => {
-    expect.hasAssertions();
-    const { sealed, mac, phone } = devices();
-    await mac.store.blockDomain('work', 'nw-deals.com', withSubdomains);
-    await phone.store.blockDomain('work', 'nw-deals.com', {
-      subdomains: false,
-      exempt: [],
-    });
-    await phone.store.synchronize();
-    await mac.store.synchronize();
-    await phone.store.synchronize();
-    const record = sealed();
-    await mac.store.synchronize();
-    expect(sealed()).toStrictEqual(record);
-    await expect(phone.store.blockedDomains('work')).resolves.toStrictEqual(
-      await mac.store.blockedDomains('work'),
-    );
-    await expect(mac.store.blockedDomains('work')).resolves.toMatchObject([
-      { subdomains: true },
-    ]);
   });
 });

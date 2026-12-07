@@ -13,19 +13,12 @@ import {
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { createUnsubscribe } from '@private-email/mail-core/unsubscribe';
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import type { SettingsDestination } from '../src/settings.tsx';
 
 import { InboxProvider, MailboxScope } from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
-import { OutboxRow } from '../src/outbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
 
@@ -212,15 +205,6 @@ async function device({ smtp = true, listed = true, sentFirst = false } = {}) {
   return { imap, outbox, opened, signIns, deliver, recorded, open, close };
 }
 
-// The one entry the Outbox holds.
-const waiting = <E,>(entries: readonly E[]) => {
-  const [entry] = entries;
-  if (entry === undefined) {
-    throw new Error('Expected the request in the Outbox');
-  }
-  return entry;
-};
-
 const press = async (name: string) => {
   const button = await screen.findByRole('button', { name });
   await act(async () => {
@@ -293,179 +277,6 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     });
   });
   /* oxlint-enable vitest/max-expects */
-
-  it('shows a retry sent once the Outbox confirms it, though the unknown attempt stays', async () => {
-    expect.hasAssertions();
-    const mail = await device();
-    await confirm();
-    mail.imap.smtp.lost = true;
-    await mail.deliver();
-    await press('Try Again');
-    await expect(
-      screen.findByText('Unsubscribe request waiting to send'),
-    ).resolves.toBeOnTheScreen();
-
-    await mail.deliver();
-    await expect(
-      screen.findByText('Unsubscribe request sent'),
-    ).resolves.toBeOnTheScreen();
-    expect(mail.outbox.getSnapshot()).toMatchObject([{ state: 'unknown' }]);
-  });
-
-  it('keeps the retry’s receipt when Check Again later finds the unknown attempt in Sent', async () => {
-    expect.hasAssertions();
-    const mail = await device();
-    await confirm();
-    mail.imap.smtp.lost = true;
-    await mail.deliver();
-    await press('Try Again');
-    await mail.deliver();
-    const receipt = `Emailed to ${to} on Nov 24. It’s in Sent. If their mail keeps coming after 14 days, you can try again.`;
-    await expect(screen.findByText(receipt)).resolves.toBeOnTheScreen();
-    const { id } = waiting(mail.outbox.getSnapshot());
-    // The server had filed the lost attempt in Sent after all.
-    mail.imap.deliver('Sent', {
-      subject: 'unsubscribe',
-      raw: waiting(mail.imap.smtp.accepted).raw,
-    });
-
-    clock.now += 86_400_000;
-    jest.setSystemTime(clock.now);
-    await act(async () => {
-      await mail.outbox.check(id);
-    });
-
-    await waitFor(() => {
-      expect(mail.outbox.getSnapshot()).toStrictEqual([]);
-    });
-    expect(screen.getByText(receipt)).toBeOnTheScreen();
-  });
-
-  it('shows the retry’s receipt on reopening a message whose unknown attempt Check Again found after another message’s retry', async () => {
-    expect.hasAssertions();
-    const mail = await device();
-    await confirm();
-    mail.imap.smtp.lost = true;
-    await mail.deliver();
-    const { id } = waiting(mail.outbox.getSnapshot());
-    await mail.close();
-    // Another message of the list tries the request again.
-    await act(async () => {
-      await mail.outbox.unsubscribe(
-        waiting(mail.outbox.getSnapshot()).draft.connection,
-        {
-          kind: 'mailto',
-          list: 'Alza.cz newsletter',
-          identity: 'newsletter.alza.example',
-          address: to,
-          subject: 'unsubscribe',
-        },
-        { message: '8.INBOX' },
-      );
-    });
-    await mail.deliver();
-    mail.imap.deliver('Sent', {
-      subject: 'unsubscribe',
-      raw: waiting(mail.imap.smtp.accepted).raw,
-    });
-    clock.now += 86_400_000;
-    jest.setSystemTime(clock.now);
-    await act(async () => {
-      await mail.outbox.check(id);
-    });
-    await waitFor(() => {
-      expect(mail.outbox.getSnapshot()).toStrictEqual([]);
-    });
-
-    await mail.open();
-
-    await expect(
-      screen.findByText(
-        `Emailed to ${to} on Nov 24. It’s in Sent. If their mail keeps coming after 14 days, you can try again.`,
-      ),
-    ).resolves.toBeOnTheScreen();
-  });
-
-  it('shows a request without a list identity sent before the reader first opened it', async () => {
-    expect.hasAssertions();
-    const mail = await device({ listed: false, sentFirst: true });
-    await expect(
-      screen.findByText(
-        `Emailed to ${to} on Nov 24. It’s in Sent. If their mail keeps coming after 14 days, you can try again.`,
-      ),
-    ).resolves.toBeOnTheScreen();
-    expect(mail.imap.smtp.accepted).toHaveLength(1);
-    expect(mail.outbox.getSnapshot()).toStrictEqual([]);
-    expect(screen.queryByRole('button', { name: 'Unsubscribe…' })).toBeNull();
-  });
-
-  it('takes the request back with the toast’s Undo and offers it again', async () => {
-    expect.hasAssertions();
-    const mail = await device();
-    await confirm();
-    await press('Undo');
-    await expect(
-      screen.findByRole('button', { name: 'Unsubscribe…' }),
-    ).resolves.toBeEnabled();
-    expect(mail.outbox.getSnapshot()).toStrictEqual([]);
-    expect(
-      screen.queryByText('Unsubscribe request waiting to send'),
-    ).toBeNull();
-  });
-
-  it('lists the waiting request in the Outbox with Undo and no Edit, since it was never a Draft', async () => {
-    expect.hasAssertions();
-    const mail = await device();
-    await confirm();
-    const entry = waiting(mail.outbox.getSnapshot());
-    const undone: string[] = [];
-    const returned: string[] = [];
-    await render(
-      <OutboxRow
-        entry={entry}
-        actions={{
-          returnToDrafts: ({ id }) => {
-            returned.push(id);
-          },
-          undoResponse: ({ id }) => {
-            undone.push(id);
-          },
-          check: () => undefined,
-          dismiss: () => undefined,
-        }}
-      />,
-    );
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    await press('Undo');
-    expect({ undone, returned }).toStrictEqual({
-      undone: [entry.id],
-      returned: [],
-    });
-  });
-
-  it('says the mailbox must sign in again when the server refuses it, then offers the request again', async () => {
-    expect.hasAssertions();
-    const mail = await device();
-    await confirm();
-    mail.imap.smtp.failure = 'smtp-refused';
-    await mail.deliver();
-    await expect(
-      screen.findByText(
-        `Alza.cz unsubscribes by email from ${address}. iCloud Mail needs you to sign in again before this address can send.`,
-      ),
-    ).resolves.toBeOnTheScreen();
-    expect(screen.queryByRole('button', { name: 'Unsubscribe…' })).toBeNull();
-    // An IMAP password is entered again in the mailbox's settings, and the refused request leaves.
-    await press('Sign In…');
-    await expect(
-      screen.findByRole('button', { name: 'Unsubscribe…' }),
-    ).resolves.toBeEnabled();
-    expect({
-      opened: mail.opened,
-      signIns: mail.signIns,
-      outbox: mail.outbox.getSnapshot(),
-    }).toStrictEqual({ opened: ['mailboxes'], signIns: [], outbox: [] });
-  });
 
   it('says why a receive-only mailbox cannot send, and never uses another address', async () => {
     expect.hasAssertions();

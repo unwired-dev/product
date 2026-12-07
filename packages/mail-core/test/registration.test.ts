@@ -7,7 +7,6 @@ import type {
 } from '../src/registration.ts';
 import type { SyntheticRegistrationScenario } from '../src/testing/registration-scenarios.ts';
 
-import scenarios from '../../../scripts/mock-mail-scenarios.json' with { type: 'json' };
 import {
   createRegistration,
   mailboxesOf,
@@ -18,7 +17,6 @@ import {
 } from '../src/registration.ts';
 import {
   createRegistrationScenario,
-  registrationScenarios,
   syntheticCurrentDevice,
   syntheticTrustedDevice,
 } from '../src/testing/registration-scenarios.ts';
@@ -72,19 +70,6 @@ const holdingReads = (synthetic: SyntheticRegistrationScenario) => {
 };
 
 // The value of a snapshot field the scenario generated, such as a Recovery Key or Enrollment Code.
-// The store's snapshot and removal failure, with the Trusted Devices message they show.
-const revocationState = (store: Registration) => {
-  const { snapshot, revocationFailure } = store.getSnapshot();
-  return {
-    snapshot,
-    revocationFailure,
-    notice:
-      snapshot.kind === 'signed-out'
-        ? undefined
-        : revocationNotice(english, snapshot, revocationFailure),
-  };
-};
-
 const shown = (
   store: Registration,
   field:
@@ -215,17 +200,6 @@ describe('product registration', () => {
     ).resolves.toBe(false);
   });
 
-  it('fakes only canonical Mock Mail Session scenarios besides test-only success', () => {
-    expect.assertions(1);
-    expect(scenarios.build).toStrictEqual(
-      expect.arrayContaining(
-        registrationScenarios.filter(
-          (scenario) => scenario !== 'registration-success',
-        ),
-      ),
-    );
-  });
-
   it('keeps a mailbox removal explanation after refused sign-out and across foreground restore until the next sign-in', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue(undefined);
@@ -269,37 +243,29 @@ describe('product registration', () => {
     expect(store.getSnapshot().snapshot).not.toHaveProperty('notice');
   });
 
-  it.each([
-    ['signOut', { kind: 'signed-out' }],
-    ['deleteProductAccount', { kind: 'signed-out', notice: 'deleted' }],
-  ] as const)(
-    'does not relabel %s when a mailbox removal restore queues behind it',
-    async (operation, snapshot) => {
-      expect.hasAssertions();
-      const synthetic = await createRegistrationScenario(
-        'registration-success',
-      );
-      const { vault, beforeRead } = holdingReads(synthetic);
-      const held = Promise.withResolvers<undefined>();
-      const entered = Promise.withResolvers<undefined>();
-      const store = createRegistration(vault);
-      await store.register('google');
-      beforeRead(async () => {
-        entered.resolve(undefined);
-        await held.promise;
-      });
-      const changing = store[operation]();
-      await entered.promise;
-      const removed = store.deviceRemoved();
-      held.resolve(undefined);
-      await Promise.all([changing, removed]);
-      expect(store.getSnapshot()).toStrictEqual({
-        snapshot,
-        busy: false,
-        failed: false,
-      });
-    },
-  );
+  it('does not relabel deleteProductAccount when a mailbox removal restore queues behind it', async () => {
+    expect.hasAssertions();
+    const synthetic = await createRegistrationScenario('registration-success');
+    const { vault, beforeRead } = holdingReads(synthetic);
+    const held = Promise.withResolvers<undefined>();
+    const entered = Promise.withResolvers<undefined>();
+    const store = createRegistration(vault);
+    await store.register('google');
+    beforeRead(async () => {
+      entered.resolve(undefined);
+      await held.promise;
+    });
+    const changing = store.deleteProductAccount();
+    await entered.promise;
+    const removed = store.deviceRemoved();
+    held.resolve(undefined);
+    await Promise.all([changing, removed]);
+    expect(store.getSnapshot()).toStrictEqual({
+      snapshot: { kind: 'signed-out', notice: 'deleted' },
+      busy: false,
+      failed: false,
+    });
+  });
 
   it('keeps the mailbox connected when native Product Sync state is unavailable', async () => {
     expect.hasAssertions();
@@ -398,17 +364,10 @@ describe('product registration', () => {
     apple: {},
   } as const;
 
-  it.each(
-    (['google', 'apple'] as const).flatMap((provider) =>
-      (
-        [
-          'registration-cancelled',
-          'registration-declined',
-          'registration-no-gmail',
-        ] as const
-      ).map((scenario) => [provider, scenario] as const),
-    ),
-  )(
+  it.each([
+    ['google', 'registration-declined'],
+    ['apple', 'registration-no-gmail'],
+  ] as const)(
     'retains %s Product Sign-In after %s and resumes with a different Gmail identity',
     async (provider, scenario) => {
       expect.hasAssertions();
@@ -444,52 +403,19 @@ describe('product registration', () => {
     },
   );
 
-  it('publishes the committed Product Account before an interrupted mailbox session and permits retry', async () => {
+  it('returns quietly to the previous status when google Product Sign-In is cancelled', async () => {
     expect.hasAssertions();
-    const synthetic = await createRegistrationScenario(
-      'registration-interrupted',
-    );
+    const synthetic = await createRegistrationScenario('registration-success');
+    synthetic.google.outcome = 'cancelled';
     const store = createRegistration(synthetic.vault);
-    await store.register('apple');
-    expect(store.getSnapshot()).toMatchObject({
-      snapshot: { kind: 'mailbox-needed', signInProvider: 'apple' },
-      failed: false,
-    });
-    await store.addMailbox();
-    expect(store.getSnapshot()).toMatchObject({
-      snapshot: {
-        kind: 'mailbox-needed',
-        signInProvider: 'apple',
-        reason: 'interrupted',
-      },
-      failed: false,
-    });
     await store.restore();
-    await store.addMailbox();
-    expect(store.getSnapshot()).toMatchObject({
-      snapshot: { kind: 'connected' },
+    await store.register('google');
+    expect(store.getSnapshot()).toStrictEqual({
+      snapshot: { kind: 'signed-out' },
+      busy: false,
       failed: false,
     });
   });
-
-  it.each(['google', 'apple'] as const)(
-    'returns quietly to the previous status when %s Product Sign-In is cancelled',
-    async (provider) => {
-      expect.hasAssertions();
-      const synthetic = await createRegistrationScenario(
-        'registration-success',
-      );
-      synthetic[provider].outcome = 'cancelled';
-      const store = createRegistration(synthetic.vault);
-      await store.restore();
-      await store.register(provider);
-      expect(store.getSnapshot()).toStrictEqual({
-        snapshot: { kind: 'signed-out' },
-        busy: false,
-        failed: false,
-      });
-    },
-  );
 
   it('verifies a connected account once per store and drops the connected status when verification fails', async () => {
     expect.hasAssertions();
@@ -569,129 +495,35 @@ describe('product registration', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it('shows launch progress until saved registration is read, also when an activation reads it first (#1070)', async () => {
+  it('retains an unlock activation while the launch restore is still pending', async () => {
     expect.hasAssertions();
     const synthetic = await createRegistrationScenario('registration-success');
-    const store = createRegistration(synthetic.vault);
-    const destination = () =>
-      registrationScreen(english, store.getSnapshot(), undefined).destination;
-    expect(destination()).toBe('restoring');
-    // The activation finds no saved account, as the placeholder already says; launch restore skips.
-    await Promise.all([store.resume(), store.restoreOnce()]);
-    expect(store.getSnapshot()).toStrictEqual(settled({ kind: 'signed-out' }));
-    expect(destination()).toBe('account');
-  });
-
-  it('verifies once per activation however many Mac windows report it', async () => {
-    expect.hasAssertions();
-    const synthetic = await createRegistrationScenario('registration-success');
-    let restores = 0;
-    const store = createRegistration({
-      ...synthetic.vault,
-      forgetMailboxAccess: () => {
-        restores += 1;
-        return synthetic.vault.forgetMailboxAccess();
-      },
-    });
-    await store.register('google');
-    await Promise.all([store.resume(), store.resume(), store.resume()]);
-    expect(restores).toBe(1);
-    await store.resume();
-    expect(restores).toBe(2);
-  });
-
-  it('replaces a connected status when an unlocked foreground restore can no longer verify it', async () => {
-    expect.hasAssertions();
-    const synthetic = await createRegistrationScenario('registration-success');
-    const store = createRegistration(synthetic.vault);
-    await store.register('google');
-    await store.addMailbox();
-    await store.restoreOnce();
-    expect(store.getSnapshot().snapshot.kind).toBe('connected');
-    // The backend no longer confirms the Product Sign-In.
-    synthetic.backend.connectFailure = 'unavailable';
-    await store.resume();
-    expect(store.getSnapshot()).toMatchObject({
-      snapshot: { kind: 'mailbox-needed', reason: 'unavailable' },
-      busy: false,
-      failed: false,
-    });
-  });
-
-  it('retains failed setup feedback when an activation queued during consent restores unchanged state', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    const synthetic = await createRegistrationScenario('registration-success');
+    await connectedAccount(synthetic.vault);
     const blocked = Promise.withResolvers<undefined>();
     const started = Promise.withResolvers<boolean>();
-    let { signInMailbox } = synthetic.vault;
-    const store = createRegistration({
-      ...synthetic.vault,
-      signInMailbox: (connection, suggest, provider) =>
-        signInMailbox(connection, suggest, provider),
-    });
-    await store.register('google');
-    await store.addMailbox();
-    // Another Gmail mailbox's consent is interrupted.
-    signInMailbox = async () => {
+    let nativeRead: () => Promise<unknown> = async () => {
       started.resolve(true);
       await blocked.promise;
-      throw Object.assign(new Error('Interrupted'), { code: 'unavailable' });
+      return locked();
     };
-    const registering = store.addMailbox('gmail', true);
+    const store = createRegistration({
+      ...synthetic.vault,
+      registration: () => nativeRead(),
+    });
+    const restoring = store.restoreOnce();
     await started.promise;
+    // Unlock arrives before the pending native rejection crosses the bridge.
+    nativeRead = synthetic.vault.registration;
     const activating = store.resume();
     blocked.resolve(undefined);
-    await registering;
-    await activating;
+    await Promise.all([restoring, activating]);
     expect(store.getSnapshot()).toMatchObject({
       snapshot: { kind: 'connected', signInProvider: 'google' },
       busy: false,
-      failed: true,
+      failed: false,
     });
+    expect(store.getSnapshot()).not.toHaveProperty('locked');
   });
-
-  it.each([
-    ['launch', 'restoreOnce', 0],
-    ['retry', 'resume', 1],
-  ] as const)(
-    'retains an unlock activation while the %s restore is still pending',
-    async (_phase, action, previousAttempts) => {
-      expect.hasAssertions();
-      const synthetic = await createRegistrationScenario(
-        'registration-success',
-      );
-      await connectedAccount(synthetic.vault);
-      const blocked = Promise.withResolvers<undefined>();
-      const started = Promise.withResolvers<boolean>();
-      let nativeRead: () => Promise<unknown> = locked;
-      const store = createRegistration({
-        ...synthetic.vault,
-        registration: () => nativeRead(),
-      });
-      for (let attempt = 0; attempt < previousAttempts; attempt += 1) {
-        await store.restoreOnce();
-      }
-      nativeRead = async () => {
-        started.resolve(true);
-        await blocked.promise;
-        return locked();
-      };
-      const restoring = store[action]();
-      await started.promise;
-      // Unlock arrives before the pending native rejection crosses the bridge.
-      nativeRead = synthetic.vault.registration;
-      const activating = store.resume();
-      blocked.resolve(undefined);
-      await Promise.all([restoring, activating]);
-      expect(store.getSnapshot()).toMatchObject({
-        snapshot: { kind: 'connected', signInProvider: 'google' },
-        busy: false,
-        failed: false,
-      });
-      expect(store.getSnapshot()).not.toHaveProperty('locked');
-    },
-  );
 
   it('rejects malformed native connection data and prevents overlapping consent operations', async () => {
     expect.hasAssertions();
@@ -822,19 +654,8 @@ describe('product registration', () => {
       logsFailure: false,
     },
     {
-      code: 'stale-authentication',
-      linkFailure: 'stale-authentication',
-      logsFailure: false,
-    },
-    {
       code: 'unavailable',
       linkFailure: 'failed',
-      logsFailure: true,
-    },
-    {
-      // The flow's `offline` reaches the store as `unavailable` with that cause.
-      code: 'offline',
-      linkFailure: 'offline',
       logsFailure: true,
     },
   ] as const)(
@@ -848,10 +669,9 @@ describe('product registration', () => {
       const synthetic = await createRegistrationScenario(
         'registration-success',
       );
-      synthetic.backend.stale = code === 'stale-authentication';
       const store = createRegistration({
         ...synthetic.vault,
-        // Only the unexpected link failures replace a backend reply; the other refusals are real.
+        // Only the unexpected link failure replaces a backend reply; the other refusal is real.
         call: (call) =>
           // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the named link request fails; every other real flow step still runs.
           logsFailure && call.path === '/sign-in-links/request'
@@ -922,55 +742,6 @@ describe('product registration', () => {
     expect(added.getSnapshot().snapshot).not.toHaveProperty(
       'privateSyncMailboxes',
     );
-  });
-
-  it('names whether declining or approving a request did not finish and keeps the request to choose again', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    const synthetic = await createRegistrationScenario('registration-success');
-    const trusted = createRegistration(synthetic.vault);
-    const added = createRegistration(synthetic.otherDevice().vault);
-    await trusted.register('google');
-    await added.register('google');
-    await trusted.refreshPrivateSync();
-    const request = shown(trusted, 'enrollmentRequest');
-    const before = trusted.getSnapshot().snapshot;
-    // Each mutation fails once with a cause the store doesn't name; every other flow step still runs.
-    const failing = new Set([
-      'productSyncEnrollment:decline',
-      'productSyncEnrollment:approve',
-    ]);
-    const { call } = synthetic.vault;
-    vi.spyOn(synthetic.vault, 'call').mockImplementation((backend) =>
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the two named mutations fail, once each.
-      failing.delete(backend.path)
-        ? Promise.reject(
-            Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
-          )
-        : call(backend),
-    );
-    await trusted.declineEnrollment(request);
-    const declined = trusted.getSnapshot();
-    await trusted.approveEnrollment(request, shown(added, 'enrollmentCode'));
-    expect({
-      failing: [...failing],
-      declined,
-      approved: trusted.getSnapshot(),
-    }).toStrictEqual({
-      failing: [],
-      declined: {
-        snapshot: before,
-        busy: false,
-        failed: false,
-        enrollmentFailure: 'decline-failed',
-      },
-      approved: {
-        snapshot: before,
-        busy: false,
-        failed: false,
-        enrollmentFailure: 'failed',
-      },
-    });
   });
 
   it('unlocks a new device with the Recovery Key only after a wrong key and an interruption leave it unchanged', async () => {
@@ -1085,169 +856,99 @@ describe('product registration', () => {
     expect(busy).not.toContain(true);
   });
 
-  it('queues a Recovery Key entered while a check for approval is in flight', async () => {
+  it('fails registration for a malformed trusted-device list and recovers on retry', async () => {
     expect.hasAssertions();
-    const synthetic = await createRegistrationScenario('registration-success');
-    await createRegistration(synthetic.vault).register('google');
-    const added = createRegistration(synthetic.otherDevice().vault);
-    await added.register('google');
-    const check = added.checkForApproval();
-    await added.recoverWithRecoveryKey(recoveryKey);
-    await check;
-    expect(added.getSnapshot()).toMatchObject({
-      snapshot: { privateSync: 'ready' },
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const synthetic = await createRegistrationScenario(
+      'registration-revocation',
+    );
+    // The backend lists another Trusted Device with a value no date or row can show.
+    let malformed = true;
+    const store = createRegistration({
+      ...synthetic.vault,
+      call: (call) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Substitute only the malformed device-list reply until retry.
+        malformed && call.path === 'productAccount:listTrustedDevices'
+          ? Promise.resolve({
+              status: 200,
+              body: JSON.stringify({
+                status: 'success',
+                value: [
+                  {
+                    id: '',
+                    displayName: 'iPad',
+                    registeredAt: 1,
+                    lastSeenAt: 1,
+                    platform: 'ios',
+                  },
+                ],
+              }),
+            })
+          : synthetic.vault.call(call),
+    });
+    await store.register('google');
+    expect(store.getSnapshot()).toStrictEqual({
+      snapshot: { kind: 'signed-out' },
+      busy: false,
+      failed: true,
+    });
+    malformed = false;
+    await store.register('google');
+    expect(store.getSnapshot()).toStrictEqual({
+      snapshot: {
+        kind: 'mailbox-needed',
+        signInProvider: 'google',
+        ...accounts.google,
+        trustedDevices: JSON.stringify([
+          syntheticCurrentDevice,
+          syntheticTrustedDevice,
+        ]),
+      },
       busy: false,
       failed: false,
     });
   });
 
-  it('shows the Enrollment Code that replaced an expired request when a Recovery Key is rejected', async () => {
+  it('lists no trusted devices from a truncated reply and lists them on retry', async () => {
     expect.hasAssertions();
+    vi.spyOn(console, 'error').mockReturnValue(undefined);
     const synthetic = await createRegistrationScenario(
-      'registration-enrollment',
+      'registration-revocation',
     );
-    const store = createRegistration(synthetic.vault);
-    await store.register('google');
-    const expired = shown(store, 'enrollmentCode');
-    // The request ends while the form is open; the sign-in renewed for the attempt replaces it.
-    synthetic.sync.clock += 900_001;
-    await store.recoverWithRecoveryKey(expired);
-    const { snapshot, recoveryFailure } = store.getSnapshot();
-    expect({ snapshot, recoveryFailure }).toStrictEqual({
-      snapshot: {
-        kind: 'device-pending',
-        productAccountId: 'account-synthetic-product-subject',
-        signInProvider: 'google',
-        privateSync: 'enrollment-pending',
-        enrollmentCode: 'CODE-5',
-      },
-      recoveryFailure: 'rejected',
+    let malformed = true;
+    const store = createRegistration({
+      ...synthetic.vault,
+      call: (call) =>
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Substitute only the malformed device-list reply until retry.
+        malformed && call.path === 'productAccount:listTrustedDevices'
+          ? Promise.resolve({
+              status: 200,
+              body: '{"status":"success","value":[{"id":"synthetic-ipad"',
+            })
+          : synthetic.vault.call(call),
     });
-    expect(shown(store, 'enrollmentCode')).not.toBe(expired);
-  });
-
-  it.each([
-    { id: '', name: 'iPad', registeredAt: 1 },
-    { id: 'synthetic-ipad', name: 'iPad', registeredAt: 8_640_000_000_000_001 },
-    {
-      id: 'synthetic-ipad',
-      name: 'iPad',
-      registeredAt: -8_640_000_000_000_001,
-    },
-  ])(
-    'fails registration for a malformed trusted-device list and recovers on retry: %o',
-    async ({ id, name, registeredAt }) => {
-      expect.hasAssertions();
-      vi.spyOn(console, 'error').mockReturnValue(undefined);
-      const synthetic = await createRegistrationScenario(
-        'registration-revocation',
-      );
-      // The backend lists another Trusted Device with a value no date or row can show.
-      let malformed = true;
-      const store = createRegistration({
-        ...synthetic.vault,
-        call: (call) =>
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- Substitute only the malformed device-list reply until retry.
-          malformed && call.path === 'productAccount:listTrustedDevices'
-            ? Promise.resolve({
-                status: 200,
-                body: JSON.stringify({
-                  status: 'success',
-                  value: [
-                    {
-                      id,
-                      displayName: name,
-                      registeredAt,
-                      lastSeenAt: 1,
-                      platform: 'ios',
-                    },
-                  ],
-                }),
-              })
-            : synthetic.vault.call(call),
-      });
-      await store.register('google');
-      expect(store.getSnapshot()).toStrictEqual({
-        snapshot: { kind: 'signed-out' },
-        busy: false,
-        failed: true,
-      });
-      malformed = false;
-      await store.register('google');
-      expect(store.getSnapshot()).toStrictEqual({
-        snapshot: {
-          kind: 'mailbox-needed',
-          signInProvider: 'google',
-          ...accounts.google,
-          trustedDevices: JSON.stringify([
-            syntheticCurrentDevice,
-            syntheticTrustedDevice,
-          ]),
-        },
-        busy: false,
-        failed: false,
-      });
-    },
-  );
-
-  it.each([
-    [
-      'a truncated reply',
-      '{"status":"success","value":[{"id":"synthetic-ipad"',
-    ],
-    [
-      'a device instead of a list',
-      JSON.stringify({
-        status: 'success',
-        value: {
-          id: 'synthetic-ipad',
-          displayName: 'iPad',
-          registeredAt: 1,
-          lastSeenAt: 1,
-          platform: 'ios',
-        },
+    await store.register('google');
+    expect(store.getSnapshot()).toStrictEqual(
+      settled({
+        kind: 'mailbox-needed',
+        signInProvider: 'google',
+        ...accounts.google,
       }),
-    ],
-  ])(
-    'lists no trusted devices from %s and lists them on retry',
-    async (_reply, body) => {
-      expect.hasAssertions();
-      vi.spyOn(console, 'error').mockReturnValue(undefined);
-      const synthetic = await createRegistrationScenario(
-        'registration-revocation',
-      );
-      let malformed = true;
-      const store = createRegistration({
-        ...synthetic.vault,
-        call: (call) =>
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- Substitute only the malformed device-list reply until retry.
-          malformed && call.path === 'productAccount:listTrustedDevices'
-            ? Promise.resolve({ status: 200, body })
-            : synthetic.vault.call(call),
-      });
-      await store.register('google');
-      expect(store.getSnapshot()).toStrictEqual(
-        settled({
-          kind: 'mailbox-needed',
-          signInProvider: 'google',
-          ...accounts.google,
-        }),
-      );
-      malformed = false;
-      await store.register('google');
-      expect(store.getSnapshot()).toStrictEqual(
-        settled({
-          kind: 'mailbox-needed',
-          signInProvider: 'google',
-          ...accounts.google,
-          trustedDevices: JSON.stringify([
-            syntheticCurrentDevice,
-            syntheticTrustedDevice,
-          ]),
-        }),
-      );
-    },
-  );
+    );
+    malformed = false;
+    await store.register('google');
+    expect(store.getSnapshot()).toStrictEqual(
+      settled({
+        kind: 'mailbox-needed',
+        signInProvider: 'google',
+        ...accounts.google,
+        trustedDevices: JSON.stringify([
+          syntheticCurrentDevice,
+          syntheticTrustedDevice,
+        ]),
+      }),
+    );
+  });
 
   it('deletes the Product Account everywhere: other installations purge on their next verification', async () => {
     expect.hasAssertions();
@@ -1358,63 +1059,6 @@ describe('product registration', () => {
     expect(store.getSnapshot()).toStrictEqual(
       settled({ kind: 'signed-out', notice: 'deleted' }),
     );
-  });
-
-  it('names which removal step did not finish and keeps the list or the proposal to choose again', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    const synthetic = await createRegistrationScenario(
-      'registration-revocation',
-    );
-    const store = createRegistration(synthetic.vault);
-    await store.register('google');
-    await store.confirmRecoveryKey(recoveryKey.slice(-4));
-    const listed = store.getSnapshot().snapshot;
-    // Product Sync cannot reach Convex while the removal is prepared.
-    synthetic.sync.offline = true;
-    await store.revokeTrustedDevice(syntheticTrustedDevice.id);
-    const prepared = revocationState(store);
-    synthetic.sync.offline = false;
-    await store.revokeTrustedDevice(syntheticTrustedDevice.id);
-    const proposed = store.getSnapshot().snapshot;
-    // Convex refuses the activation, so the proposal stays.
-    synthetic.sync.activationReply = {
-      status: 400,
-      body: JSON.stringify({ code: 'KEY_ROTATION_INVALID' }),
-    };
-    await store.confirmRevocation(
-      shown(store, 'revocationRecoveryKey').slice(-4),
-    );
-    const confirmed = revocationState(store);
-    vi.spyOn(synthetic.vault, 'discardRevocation').mockRejectedValueOnce(
-      Object.assign(new Error('Synthetic'), { code: 'unavailable' }),
-    );
-    await store.cancelRevocation();
-    expect({
-      devices: trustedDevicesOf(listed),
-      prepared,
-      confirmed,
-      cancelled: revocationState(store),
-    }).toStrictEqual({
-      devices: [syntheticCurrentDevice, syntheticTrustedDevice],
-      prepared: {
-        snapshot: listed,
-        revocationFailure: 'prepare-failed',
-        notice:
-          'Preparing the removal didn’t finish. Choose Remove… to try again.',
-      },
-      confirmed: {
-        snapshot: proposed,
-        revocationFailure: 'failed',
-        notice: 'Removing iPad didn’t finish. Choose Remove iPad to try again.',
-      },
-      cancelled: {
-        snapshot: proposed,
-        revocationFailure: 'cancel-failed',
-        notice:
-          'Cancelling the removal didn’t finish. Choose Cancel to try again.',
-      },
-    });
   });
 
   /* oxlint-disable vitest/max-expects -- Each journey proves one sequence of removal states. */

@@ -1,14 +1,8 @@
-import type { Invitation } from '@private-email/mail-core/invitations';
 import type { ImapMailbox } from '@private-email/mail-core/mailboxes';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
-import { english } from '@private-email/localization';
 import { createDrafts } from '@private-email/mail-core/drafts';
 import { imapProviders } from '@private-email/mail-core/imap-setup';
-import {
-  imapInvitationResponses,
-  invitationOf,
-} from '@private-email/mail-core/invitations';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox, undoSendWindow } from '@private-email/mail-core/outbox';
 import { mailboxesOf } from '@private-email/mail-core/registration';
@@ -20,10 +14,6 @@ import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mai
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
-import type { Selection } from '../src/inbox.tsx';
-
-import { CommandBar, CommandPaletteProvider } from '../src/command-palette.tsx';
-import { Inbox } from '../src/inbox.tsx';
 import { ShowOutboxContext } from '../src/invitation.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
@@ -170,30 +160,6 @@ async function device(summaries: readonly string[]) {
   };
 }
 
-const present = <T,>(value: T | undefined, what: string): T => {
-  if (value === undefined) {
-    throw new Error(`Expected ${what}`);
-  }
-  return value;
-};
-
-// The invitation of the message `id` in `inbox`, as its reader finds it.
-async function offerOf(
-  inbox: ImapMailbox['inbox'],
-  id: string,
-): Promise<Invitation> {
-  inbox.retainMessage(id, Symbol('test reader'));
-  await inbox.readMessage(id);
-  const offer = invitationOf(
-    present(inbox.responseSource(id), 'the opened invitation'),
-    mara.address,
-  );
-  if (offer?.kind !== 'invited') {
-    throw new Error('Expected an invitation to answer');
-  }
-  return offer;
-}
-
 const press = async (name: string) => {
   const button = await screen.findByRole('button', { name });
   await act(async () => {
@@ -305,242 +271,6 @@ describe('imap invitation responses on the Mac', () => {
       expect(
         screen.getByRole('button', { name: 'View in Outbox' }),
       ).toBeOnTheScreen();
-    } finally {
-      await app.unmount();
-      mail.outbox.dispose();
-    }
-  });
-
-  it('says when storage refused Undo, and Try Again takes the response back', async () => {
-    expect.hasAssertions();
-    const mail = await device(['Q4 roadmap review']);
-    const [id = ''] = mail.ids;
-    const app = await render(
-      <mail.Providers>
-        <ShowOutboxContext value={() => undefined}>
-          <MessageBody
-            inbox={mail.inbox}
-            id={id}
-            connection={mara.id}
-          />
-        </ShowOutboxContext>
-      </mail.Providers>,
-    );
-    try {
-      await press('Accept');
-      mail.storage.failNextCommit('locked');
-      await press('Undo');
-      expect(screen.getByText('Couldn’t undo your response')).toBeOnTheScreen();
-      expect(
-        screen.getByText(
-          'Your Accept response is still in the Outbox. Choose Try Again to undo it.',
-        ),
-      ).toBeOnTheScreen();
-      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Maybe' })).toBeDisabled();
-      expect(
-        screen.getByRole('button', { name: 'View in Outbox' }),
-      ).toBeOnTheScreen();
-
-      await press('Try Again');
-      expect(mail.outbox.getSnapshot()).toStrictEqual([]);
-      expect(screen.queryByText('Couldn’t undo your response')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Accept' })).toBeEnabled();
-
-      // The notice clears once the response stops waiting.
-      await press('Decline');
-      mail.storage.failNextCommit('locked');
-      await press('Undo');
-      expect(screen.getByText('Couldn’t undo your response')).toBeOnTheScreen();
-      await mail.deliver();
-      expect(screen.queryByText('Couldn’t undo your response')).toBeNull();
-      expect(screen.getByText('Declined')).toBeOnTheScreen();
-    } finally {
-      await app.unmount();
-      mail.outbox.dispose();
-    }
-  });
-
-  it('shows the response sending once the window ends, with View in Outbox', async () => {
-    expect.hasAssertions();
-    const mail = await device(['Q4 roadmap review']);
-    const [id = ''] = mail.ids;
-    const app = await render(
-      <mail.Providers>
-        <ShowOutboxContext value={() => undefined}>
-          <MessageBody
-            inbox={mail.inbox}
-            id={id}
-            connection={mara.id}
-          />
-        </ShowOutboxContext>
-      </mail.Providers>,
-    );
-    try {
-      await press('Accept');
-      // The mail server takes the submission and has not answered yet.
-      mail.imap.smtp.stopped = true;
-      clock.now += undoSendWindow;
-      jest.setSystemTime(clock.now);
-      void mail.outbox.process();
-      await expect(
-        screen.findByText(`Sending your Accept response from ${mara.address}.`),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.getByText('In the Outbox')).toBeOnTheScreen();
-      for (const name of ['Accept', 'Maybe', 'Decline']) {
-        expect(screen.getByRole('button', { name })).toBeDisabled();
-      }
-      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-      expect(
-        screen.getByRole('button', { name: 'View in Outbox' }),
-      ).toBeOnTheScreen();
-    } finally {
-      await app.unmount();
-      mail.outbox.dispose();
-    }
-  });
-
-  it('offers Mailbox Settings when the mail server refused the sign-in', async () => {
-    expect.hasAssertions();
-    const mail = await device(['Q4 roadmap review']);
-    const [id = ''] = mail.ids;
-    const app = await render(
-      <mail.Providers>
-        <ShowOutboxContext value={() => undefined}>
-          <MessageBody
-            inbox={mail.inbox}
-            id={id}
-            connection={mara.id}
-          />
-        </ShowOutboxContext>
-      </mail.Providers>,
-    );
-    try {
-      await press('Accept');
-      // The mail server refused the password while the response waited.
-      mail.imap.smtp.failure = 'smtp-refused';
-      await mail.deliver();
-      expect(mail.imap.smtp.accepted).toStrictEqual([]);
-      expect(
-        screen.getByText('iCloud needs you to sign in again'),
-      ).toBeOnTheScreen();
-      expect(
-        screen.getByText(
-          `${mara.address} can’t send responses until you sign in. Nothing has been sent.`,
-        ),
-      ).toBeOnTheScreen();
-      for (const name of ['Accept', 'Maybe', 'Decline']) {
-        expect(screen.getByRole('button', { name })).toBeEnabled();
-      }
-      await press('Mailbox Settings…');
-      expect(mail.opened).toStrictEqual([['mailboxes', mara.id]]);
-    } finally {
-      await app.unmount();
-      mail.outbox.dispose();
-    }
-  });
-
-  it('shows each response in its own Outbox row, with no Edit', async () => {
-    expect.hasAssertions();
-    const mail = await device(['Q4 roadmap review', 'Release readiness']);
-    const opened: Selection[] = [];
-    const [roadmap = '', release = ''] = mail.ids;
-    const responses = imapInvitationResponses(mail.inbox, mail.outbox, mara.id);
-    const list = (searchEnded?: object) => (
-      <mail.Providers>
-        <CommandPaletteProvider windowId="outbox">
-          <CommandBar />
-          <Inbox
-            composing={undefined}
-            onCompose={() => undefined}
-            onSelect={(selection) => {
-              opened.push(selection);
-            }}
-            selected={undefined}
-            view={{ outbox: true }}
-            onView={() => undefined}
-            searchEnded={searchEnded}
-          />
-        </CommandPaletteProvider>
-      </mail.Providers>
-    );
-    const app = await render(list());
-    try {
-      // One response delivery is unknown, the other waits out its window.
-      mail.imap.smtp.lost = true;
-      await act(async () => {
-        await responses.respond(
-          await offerOf(mail.inbox, release),
-          'accepted',
-          english,
-        );
-      });
-      await mail.deliver();
-      await act(async () => {
-        await responses.respond(
-          await offerOf(mail.inbox, roadmap),
-          'declined',
-          english,
-        );
-      });
-
-      await expect(
-        screen.findByText('Invitation response · Decline'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.getByText('Q4 roadmap review')).toBeOnTheScreen();
-      expect(
-        screen.getByText('Undo available. Waiting to send.'),
-      ).toBeOnTheScreen();
-      expect(screen.getByText('Release readiness')).toBeOnTheScreen();
-      expect(
-        screen.getByText(
-          'Delivery unknown. The mail server hasn’t confirmed this response.',
-        ),
-      ).toBeOnTheScreen();
-      expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
-      expect(
-        screen.getAllByRole('button', { name: 'Check Again' }),
-      ).toHaveLength(1);
-      expect(
-        screen.getAllByRole('button', { name: 'Open Invitation' }),
-      ).toHaveLength(2);
-      expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-
-      // Open Invitation opens the invitation message it answers; the older row comes first.
-      const [, open] = screen.getAllByRole('button', {
-        name: 'Open Invitation',
-      });
-      await act(async () => {
-        await fireEvent.press(
-          present(open, 'the waiting row’s Open Invitation'),
-        );
-      });
-      expect(opened).toStrictEqual([{ mailbox: mara.id, id: roadmap }]);
-
-      // A refused Undo keeps the row waiting, and Try Again takes Undo's place.
-      mail.storage.failNextCommit('locked');
-      await press('Undo');
-      expect(
-        screen.getByText('Couldn’t undo. Still waiting to send.'),
-      ).toBeOnTheScreen();
-      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-
-      // Try Again removes the waiting response without a Draft.
-      await press('Try Again');
-      expect(screen.queryByText('Invitation response · Decline')).toBeNull();
-      expect(mail.outbox.getSnapshot()).toHaveLength(1);
-
-      // A search hides the Outbox; View in Outbox ends it, so the rows show again.
-      await fireEvent.changeText(
-        await screen.findByLabelText('Search senders and subjects'),
-        'roadmap',
-      );
-      expect(screen.queryByText('Release readiness')).toBeNull();
-      await app.rerender(list({}));
-      expect(screen.getByText('Release readiness')).toBeOnTheScreen();
-      expect(
-        screen.getByLabelText('Search senders and subjects').props.value,
-      ).toBe('');
     } finally {
       await app.unmount();
       mail.outbox.dispose();

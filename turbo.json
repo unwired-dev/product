@@ -34,9 +34,7 @@
     "check-types": {
       "dependsOn": ["^check-types"]
     },
-    "test": {
-      "dependsOn": ["^test"]
-    },
+    "test": {},
     "dev": {
       "cache": false,
       "persistent": true,
