@@ -12,12 +12,12 @@ private final class AppleAuthorizationSession: NSObject, ASAuthorizationControll
   ASAuthorizationControllerPresentationContextProviding
 {
   let anchor: ASPresentationAnchor
-  let continuation: CheckedContinuation<ASAuthorization, any Error>
+  let reply: SingleReply<ASAuthorization>
 
   init(anchor: ASPresentationAnchor, continuation: CheckedContinuation<ASAuthorization, any Error>)
   {
     self.anchor = anchor
-    self.continuation = continuation
+    reply = SingleReply(continuation)
   }
 
   func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
@@ -27,12 +27,12 @@ private final class AppleAuthorizationSession: NSObject, ASAuthorizationControll
     controller: ASAuthorizationController,
     didCompleteWithAuthorization authorization: ASAuthorization
   ) {
-    continuation.resume(returning: authorization)
+    reply.resume(.success(authorization))
   }
   func authorizationController(
     controller: ASAuthorizationController, didCompleteWithError error: any Error
   ) {
-    continuation.resume(throwing: error)
+    reply.resume(.failure(error))
   }
 }
 

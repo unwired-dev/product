@@ -1055,6 +1055,12 @@ final class InboxTests: XCTestCase {
     // Setup is confirmed, so relaunch opens the unified Inbox from the encrypted Microsoft cache.
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCTAssertTrue(app.staticTexts["All Inboxes"].firstMatch.waitForExistence(timeout: 20))
+    } else {
+      // #3406: iPhone restores the reader the scene showed over the list (#3407).
+      XCTAssertTrue(jordanHeader.waitForExistence(timeout: 20))
+      app.navigationBars.buttons.matching(
+        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+      ).firstMatch.tap()
     }
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
     jordan.tap()
@@ -1123,7 +1129,8 @@ final class InboxTests: XCTestCase {
     kept.lifetime = .keepAlways
     add(kept)
     post(".draft-saves-restore")
-    composer.buttons["Try Again"].tap()
+    // A system button: XCUITest finds it from the app, not from the composer's view (#3295).
+    app.buttons["Try Again"].tap()
     waitUntil { !composer.exists }
     XCTAssertTrue(reader.waitForExistence(timeout: 10))
     waitUntil { back.isHittable }
@@ -3717,7 +3724,6 @@ final class InboxTests: XCTestCase {
   // #1928: an IMAP server that marks no Spam or Trash folder leaves its connection out of All Mail
   // until the person chooses both, from the All Mail notice or Settings › Email Accounts. The
   // runner's appearance names each capture for comparison with the Light and Dark frames.
-  // swiftlint:disable:next function_body_length
   private func imapFoldersJourney(_ app: XCUIApplication) throws {
     let phone = UIDevice.current.userInterfaceIdiom == .phone
     let address = "pat@example.invalid"
@@ -4687,7 +4693,6 @@ final class InboxTests: XCTestCase {
         "elementType": issue.element?.elementType.rawValue ?? -1,
         "label": issue.element?.label ?? "", "knownGap": gap ?? "",
       ]
-      // swiftlint:disable:next force_try
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil

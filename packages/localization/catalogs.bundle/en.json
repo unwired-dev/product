@@ -1002,6 +1002,7 @@
     "generateRegion": "Generated draft",
     "progress": "Writing",
     "generating": "Writing on this device…",
+    "rewriting_mac": "Rewriting on this Mac…",
     "cancelLabel": "Cancel writing help",
     "retryLabel": "Try Again to get writing help",
     "rewriteTitle": "Rewrite",

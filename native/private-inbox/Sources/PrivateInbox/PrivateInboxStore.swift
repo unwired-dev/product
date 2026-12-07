@@ -1296,7 +1296,6 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   private func encode(_ snapshot: InboxSnapshot) throws -> String {
     // JSONEncoder always produces UTF-8.
-    // swiftlint:disable:next optional_data_string_conversion
     String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
   }
 

@@ -24,6 +24,30 @@ const cases = [
   ],
   ['export const j = (value: { parse: () => 1 }) => value.parse();', null],
   ['export class Failure extends Error {}', 'error'],
+  [
+    'export const k = (text: string): unknown => globalThis.JSON.parse(text);',
+    'parse',
+  ],
+  ['export const l = JSON.parse;', 'parse'],
+  [
+    'export const m = (texts: string[]): unknown[] => texts.map(JSON.parse);',
+    'parse',
+  ],
+  ['export const { parse: n } = JSON;', 'parse'],
+  ['let o: unknown; ({ parse: o } = globalThis.JSON);', 'parse'],
+  ["export const s = ({ parse } = JSON): unknown => parse('{}');", 'parse'],
+  [
+    'export const p = (value: { JSON: { parse: () => 1 } }) => value.JSON.parse();',
+    null,
+  ],
+  [
+    "export const q = (value: unknown) => { switch (typeof value) { case 'string': return 1; case 'object': return 2; default: return 3; } };",
+    'guard',
+  ],
+  [
+    "export const r = (value: unknown) => { switch (typeof value) { case 'string': return 1; default: return 2; } };",
+    null,
+  ],
 ];
 const codes = {
   guard: 'effect-boundaries(no-object-typeof-guard)',

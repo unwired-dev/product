@@ -502,15 +502,20 @@ extension UnwiredRegistration {
     }
   }
 
-  // Shows `count` on the application's icon; 0 removes the badge.
+  // Shows `count` on the application's icon; 0 removes the badge. A count that is NaN, infinite or
+  // beyond `Int` is refused, since converting it would stop the app.
   @objc(setBadgeCount:resolver:rejecter:)
   func setBadgeCount(
     _ count: Double, resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
+    guard let whole = Int(exactly: count.rounded(.towardZero)) else {
+      reject("invalid-count", nil, nil)
+      return
+    }
     Task {
       do {
-        try await UNUserNotificationCenter.current().setBadgeCount(max(0, Int(count)))
+        try await UNUserNotificationCenter.current().setBadgeCount(max(0, whole))
         resolve(NSNull())
       } catch {
         reject("badge-unavailable", nil, nil)

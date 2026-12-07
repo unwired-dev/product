@@ -512,6 +512,28 @@ describe('saving a received attachment to Files', () => {
     }
   });
 
+  // #3628: Show opens Files links only; the reader's link opening never takes a saved copy.
+  it('opens nothing from Show for a saved copy reported by a file URL', async () => {
+    expect.hasAssertions();
+    const show = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const { gmail, app, save } = await openSaving();
+    jest.spyOn(gmail.native, 'presentAttachment').mockResolvedValueOnce({
+      name: 'notes 2.txt',
+      folder: 'Downloads',
+      show: 'file:///Downloads/notes%202.txt',
+    });
+    try {
+      await save();
+      await fireEvent.press(
+        await screen.findByLabelText('Show notes 2.txt in Files'),
+      );
+      expect(show).not.toHaveBeenCalled();
+    } finally {
+      await app.unmount();
+      jest.restoreAllMocks();
+    }
+  });
+
   it('gives its place back to the reader’s other toast once the saved toast closes', async () => {
     expect.hasAssertions();
     // Only the saved toast's timer is controlled.
