@@ -20,6 +20,8 @@ import {
   createContext,
   use,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -53,6 +55,7 @@ export type SendReminders = typeof defaultSendReminders;
 const DraftsContext = createContext<Drafts>(defaultDrafts);
 const MailTemplatesContext = createContext(defaultMailTemplates);
 const SendRemindersContext = createContext(defaultSendReminders);
+// fallow-ignore-next-line code-duplication -- iPhone and iPad keep the same contexts and leave guard: the apps share no UI package.
 const OutboxContext = createContext<Outbox>(defaultOutbox);
 // The Mail Profile whose mail the hooks below read.
 const ProfileContext = createContext(defaultProfile);
@@ -65,6 +68,16 @@ export function useComposerNavigation() {
 }
 export function useLeaveComposer() {
   return useComposerNavigation().leave;
+}
+// While mounted and `enabled`, leaving for another destination first runs the composer's latest
+// `finish`, registered once rather than on every render.
+export function useLeaveGuard(finish: () => Promise<boolean>, enabled = true) {
+  const navigation = useComposerNavigation();
+  const latest = useEffectEvent(finish);
+  useLayoutEffect(
+    () => (enabled ? navigation.register(() => latest()) : undefined),
+    [enabled, navigation],
+  );
 }
 
 const waitingForMailbox = { kind: 'loading' } as const;
