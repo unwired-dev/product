@@ -45,14 +45,14 @@ const commandEvents = () => {
 };
 
 // Holds the first listing of `label` (a non-search `messages` request) until released, and
-// signals once a search request (`q`) has also answered while that listing is still held.
+// answers online search (`q`) with an empty page so only the folder-loading guard prevents
+// `No Results` before `label` finishes listing.
 const holdFolderListing = (
   gmail: ReturnType<typeof createSyntheticGmail>,
   label: string,
 ) => {
   const listingStarted = Deferred.makeUnsafe<undefined>();
   const releaseListing = Deferred.makeUnsafe<undefined>();
-  const searchFinished = Deferred.makeUnsafe<undefined>();
   let held = false;
   const { gmailRequest } = gmail.native;
   gmail.native.gmailRequest = async (path, query, owner) => {
@@ -66,15 +66,13 @@ const holdFolderListing = (
       Effect.runSync(Deferred.succeed(listingStarted, undefined));
       await Effect.runPromise(Deferred.await(releaseListing));
     }
-    const response = await gmailRequest(path, query, owner);
-    if (isSearch && held) {
-      Effect.runSync(Deferred.succeed(searchFinished, undefined));
+    if (isSearch) {
+      return { status: 200, body: '{}' };
     }
-    return response;
+    return gmailRequest(path, query, owner);
   };
   return {
     listingStarted: () => Effect.runPromise(Deferred.await(listingStarted)),
-    searchFinished: () => Effect.runPromise(Deferred.await(searchFinished)),
     release: () => {
       Effect.runSync(Deferred.succeed(releaseListing, undefined));
     },
@@ -182,14 +180,14 @@ describe('message list', () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const travel = gmail.createLabel('Travel');
-    gmail.setLabel(
-      gmail.deliver({ subject: 'Flight to Zagreb' }),
-      travel,
-      true,
-    );
+    gmail.deliver({ subject: 'Zagreb itinerary' });
+    const flight = gmail.deliver({ subject: 'Flight to Zagreb' });
+    gmail.setLabel(flight, 'INBOX', false);
+    gmail.setLabel(flight, travel, true);
     const held = holdFolderListing(gmail, travel);
     const inbox = createInboxStore(gmail.native);
     const mailboxes = singleMailbox(inbox, 'work-mailbox');
+    const saved = 'Unread. Maya Chen. Flight to Zagreb. Attachment';
     const show = (view: MailboxView) => (
       <InboxProvider mailboxes={mailboxes}>
         <Inbox
@@ -204,28 +202,23 @@ describe('message list', () => {
       .mockClear();
     try {
       const app = await render(show({}));
-      await screen.findByRole('button', { name: /Flight to Zagreb/u });
+      await screen.findByRole('button', { name: /Zagreb itinerary/u });
       await fireEvent.changeText(
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
       await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
       await held.listingStarted();
-      await held.searchFinished();
-      await act(async () => {
-        await Promise.resolve();
-      });
-      // While the folder's first listing is pending, the search must not announce No Results.
+      // Wait for the empty online search answer to render while the folder's listing is still held.
+      await screen.findByText('Mail servers found no mail matching “zagreb”.');
+      expect(screen.queryByRole('button', { name: saved })).toBeNull();
       expect(screen.queryByText('No Results')).toBeNull();
       expect(
         AccessibilityInfo.announceForAccessibilityWithOptions,
       ).not.toHaveBeenCalledWith('No Results', expect.anything());
       held.release();
-      // The saved row, not the mail servers' copy that the search may already list.
       await expect(
-        screen.findByRole('button', {
-          name: 'Unread. Maya Chen. Flight to Zagreb. Attachment',
-        }),
+        screen.findByRole('button', { name: saved }),
       ).resolves.toBeVisible();
       expect(
         AccessibilityInfo.announceForAccessibilityWithOptions,

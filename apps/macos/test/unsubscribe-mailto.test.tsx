@@ -323,6 +323,9 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     await confirm();
     mail.imap.smtp.lost = true;
     await mail.deliver();
+    await expect(
+      screen.findByRole('button', { name: 'Try Again' }),
+    ).resolves.toBeOnTheScreen();
     await screen.findByRole('button', { name: 'Check Again' });
     const accepted = waiting(mail.imap.smtp.accepted);
     mail.imap.deliver('Sent', {
