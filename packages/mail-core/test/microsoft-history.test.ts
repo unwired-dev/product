@@ -392,6 +392,48 @@ const repeatingPage = () => {
   };
 };
 
+// The folder list names the Inbox with no folders of its own, then names it again with them.
+const inboxFoldersLater = (url: URL, page: FolderPage): FolderPage => {
+  if (parentOf(url) !== undefined || page['@odata.nextLink'] !== undefined) {
+    return {
+      ...page,
+      value: page.value.map((folder) =>
+        folder.id === inboxId ? { ...folder, childFolderCount: 0 } : folder,
+      ),
+    };
+  }
+  return {
+    ...page,
+    value: [
+      ...page.value,
+      { id: inboxId, displayName: 'Inbox', childFolderCount: 1 },
+    ],
+  };
+};
+
+// The folder list's second page continues to an empty page that continues back to it.
+const cyclingPage = (url: URL, page: FolderPage): FolderPage => {
+  if (parentOf(url) !== undefined || skipOf(url) !== 2) {
+    return page;
+  }
+  const next = new URL(url);
+  if (url.searchParams.has('cycle')) {
+    next.searchParams.delete('cycle');
+    return { value: [], '@odata.nextLink': next.toString() };
+  }
+  next.searchParams.set('cycle', '1');
+  return { ...page, '@odata.nextLink': next.toString() };
+};
+
+// The requests for the folder list's second page that `cyclingPage` continues from.
+const cycleStarts = (graph: Graph) =>
+  graph.requests.filter(
+    (url) =>
+      url.pathname.endsWith('/mailFolders') &&
+      skipOf(url) === 2 &&
+      !url.searchParams.has('cycle'),
+  );
+
 const savedInventory = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -664,6 +706,28 @@ describe('microsoft historical metadata backfill', () => {
     await expect(inventoryOf(graph)).resolves.not.toHaveProperty('partial');
   });
 
+  it('reads the folders of a folder Graph lists again with folders of its own', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    const receipts = graph.createFolder('Receipts', 'inbox');
+    const ids = delivered(graph, 1, receipts);
+    const inbox = createInbox(rewritingFolders(graph, inboxFoldersLater));
+    await inbox.load();
+    await backfilled(inbox);
+    const folders = await downloaded(graph);
+    expect(folders.get(receipts)).toStrictEqual(ids);
+  });
+
+  it('stops walking folders when a continuation leads back to a page already read', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    const inbox = createInbox(rewritingFolders(graph, cyclingPage));
+    await inbox.load();
+    await walkEnded(graph);
+    await expect(inventoryOf(graph)).resolves.toMatchObject({ partial: true });
+    expect(cycleStarts(graph)).toHaveLength(2);
+  });
+
   it('keeps every downloaded folder when a refreshed walk is cut short', async () => {
     expect.hasAssertions();
     const graph = createGraph(2);
@@ -694,14 +758,28 @@ describe('microsoft historical metadata backfill', () => {
     expect(progress(cut)?.complete).not.toBe(true);
   });
 
-  it('stops walking folders at ten thousand', async () => {
+  it('walks ten thousand folders, and stops at the next', async () => {
     expect.hasAssertions();
     const graph = createGraph(2);
-    const inbox = createInbox(rewritingFolders(graph, endlessFolders(10_000)));
-    await inbox.load();
+    const exact = createInbox(rewritingFolders(graph, endlessFolders(9900)));
+    await exact.load();
     await walkEnded(graph);
+    const walked = await inventoryOf(graph);
+    expect(walked).not.toHaveProperty('partial');
+    expect(walked?.found).toHaveLength(10_000);
+    exact.forget();
+
+    const over = createInbox(rewritingFolders(graph, endlessFolders(10_000)));
+    await over.load();
+    await vi.waitFor(
+      async () => {
+        await expect(inventoryOf(graph)).resolves.toMatchObject({
+          partial: true,
+        });
+      },
+      { timeout: 60_000 },
+    );
     const inventory = await inventoryOf(graph);
-    expect(inventory?.partial).toBe(true);
     expect(inventory?.found).toHaveLength(10_000);
     expect(inventory?.found?.at(-1)).toBe('endless-9999');
   }, 90_000);
