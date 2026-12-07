@@ -467,12 +467,11 @@ type Held = Readonly<{ message: GmailMessage; at: number }>;
 // A change settled, or a deletion confirmed, while a provider read was under way: the labels its
 // provider confirmed, or none once it no longer had the message.
 type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
-// A change made here while a provider read was under way, with the message's labels before it: as
-// its provider last confirmed them, and as shown with the changes not yet settled.
+// A change made here while a provider read was under way, with the labels the message could have
+// at its provider before it: before each change not yet settled, in order, then as shown.
 type Made = Readonly<{
   at: number;
-  confirmed: readonly string[] | undefined;
-  asShown: readonly string[] | undefined;
+  before: ReadonlyArray<readonly string[] | undefined>;
 }>;
 
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
@@ -4340,16 +4339,14 @@ export function createInboxStore(
     shown !== undefined &&
     sameMailbox(shown.scope, mailbox);
   // A search answer for a message changed here after its request began. Changes reach the
-  // provider one at a time, in order: an answer in the place the message had before the change, as
-  // last confirmed or as shown, was read before it; any other was read after the provider applied
-  // it and every change before, so the search found the message where it was shown.
-  const foundBefore = (
-    message: GmailMessage,
-    { confirmed, asShown }: Made,
-  ): GmailMessage => {
+  // provider one at a time, in order: an answer in a place the message could have had before the
+  // change was read before it; any other was read after the provider applied it and every change
+  // before, so the search found the message where it was shown.
+  const foundBefore = (message: GmailMessage, { before }: Made) => {
     const place = resultView(message, provider);
+    const asShown = before.at(-1);
     return asShown === undefined ||
-      [confirmed, asShown].some(
+      before.some(
         (labels) =>
           labels !== undefined &&
           resultView(withLabels(message, labels), provider) === place,
@@ -4526,20 +4523,20 @@ export function createInboxStore(
       pending: { action, message, ...(quiet ? { quiet: true as const } : {}) },
       ...(label === undefined ? {} : { label }),
     }));
-    // The labels each message had before every change not yet settled, as its provider last
-    // confirmed them.
+    // The labels each message could have at its provider, as the changes not yet settled reach it.
     const unsettled = [
       ...(shown.document?.pending ?? []),
       ...queued.map((item) => item.pending),
     ];
     for (const { message } of changes) {
-      const earliest = unsettled.find(
-        (change) => change.message.id === message.id,
-      );
       logged(madeResults, message.id, {
         at: stamp(),
-        confirmed: (earliest?.message ?? message).labels,
-        asShown: message.labels,
+        before: [
+          ...unsettled
+            .filter((change) => change.message.id === message.id)
+            .map((change) => change.message.labels),
+          message.labels,
+        ],
       });
     }
     queued.push(...requests);
