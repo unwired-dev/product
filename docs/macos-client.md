@@ -409,8 +409,11 @@ mise exec -- pnpm native:build
 open ../../artifacts/macos-inbox/DerivedData/Build/Products/Release/UnwiredMail.app
 ```
 
-`native:build` regenerates the ignored Xcode project, installs Pods
-using the committed `Podfile.lock`, and builds arm64 with isolated DerivedData.
+`native:build` acquires the shared per-user native build lock outside CI,
+regenerates the ignored Xcode project and installs Pods using the committed
+`Podfile.lock` whenever native inputs change (reusing the existing workspace on
+JS-only rebuilds unless `UNWIRED_FORCE_REGENERATE=1` is set), and builds arm64
+with isolated DerivedData.
 The Mac Podfile loads `scripts/cocoapods-paths.rb` to avoid CocoaPods' intermittent
 `pathname contains null byte` failure when creating groups for pnpm-linked pods
 ([upstream #12798](https://github.com/CocoaPods/CocoaPods/issues/12798)). The

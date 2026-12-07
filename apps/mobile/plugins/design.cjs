@@ -5,6 +5,11 @@ const { withXcodeProject } = require('expo/config-plugins');
 // Compiles the SF Symbol and other native design views the Mac host shares into the app target.
 module.exports = function design(config) {
   return withXcodeProject(config, (result) => {
+    const stamp = path.join(
+      result.modRequest.platformProjectRoot,
+      'UnwiredMail.xcworkspace/.unwired-build-fingerprint',
+    );
+    fs.rmSync(stamp, { force: true });
     const project = result.modResults;
     const destination = path.join(
       result.modRequest.platformProjectRoot,
