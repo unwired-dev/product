@@ -1,10 +1,9 @@
 import type { DummyRuleMap } from 'oxlint';
 
 import convexPlugin from '@convex-dev/eslint-plugin';
-import * as EffectPresets from '@effect/tsgo/oxlint-presets';
 import { buildOxlintConfig } from '@rajzik/oxlint-config';
 
-import { boundaryRules, effectRules } from './scripts/oxlint-effect-policy.ts';
+import { effectConfig } from './scripts/oxlint-effect-policy.ts';
 
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the plugin declares its recommended configuration as `any`.
 const convexRecommended = convexPlugin.configs.recommended as ReadonlyArray<{
@@ -17,33 +16,13 @@ export default buildOxlintConfig({
   node: true,
   turbo: true,
   overrides: {
-    jsPlugins: [
-      {
-        name: 'effect-imports',
-        specifier: './scripts/oxlint-effect-imports.mjs',
-      },
-      {
-        name: 'effect-boundaries',
-        specifier: './scripts/oxlint-effect-boundaries.mjs',
-      },
-      '@convex-dev/eslint-plugin',
-    ],
-    extends: [EffectPresets.recommended],
+    jsPlugins: ['@convex-dev/eslint-plugin'],
+    extends: [effectConfig],
     ignorePatterns: [
       '**/convex/_generated/**',
       // The Expo and animation skill bundles are pinned upstream code, not application code.
       '.agents/skills/expo-*/**',
     ],
-    rules: {
-      'effect-imports/namespace-imports': 'deny',
-      'import/no-namespace': ['warn', { ignore: ['effect/**', '@effect/**'] }],
-      ...effectRules,
-      ...boundaryRules,
-      'unicorn/max-nested-calls': 'allow',
-      'eslint/one-var': 'allow',
-      // Function declarations are hoisted.
-      'eslint/no-use-before-define': ['deny', { functions: false }],
-    },
     overrides: [
       ...convexRecommended.map(({ files, rules }) => ({
         files,

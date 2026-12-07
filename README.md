@@ -119,7 +119,9 @@ Fallow job commands from that workflow, comparing against the merge-base with
 `origin/main` by default, and ends with one `pre-handoff: PASS` or `FAIL` line.
 
 `pnpm lint` and `pnpm format` run Oxlint and Oxfmt once from the root over the
-whole repository; the app configurations apply to their own files. `pnpm lint:fix`
+whole repository; the app configurations apply to their own files. Oxlint does not
+merge them with the root one, so both build theirs with `scripts/oxlint-app-config.ts`,
+which adds React to the root's JSDoc, Turbo and Effect rules. `pnpm lint:fix`
 and `pnpm format:fix` apply fixes. Turborepo caches them as the root `lint` and
 `format` tasks; add `--filter=//` when filtering `turbo run` to packages.
 Run `pnpm format:fix` after `pnpm changeset` to format generated frontmatter before CI.

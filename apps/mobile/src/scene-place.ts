@@ -135,6 +135,9 @@ export function useScenePlace({
  * @param {Function} options.onPlace Saves the place.
  * @param {MailboxView} options.view The chosen view.
  * @param {object} options.reader The route's selected message.
+ * @param {string | undefined} options.reader.id The message's id.
+ * @param {string | undefined} options.reader.mailbox Its mailbox.
+ * @param {string | undefined} options.reader.folder Its IMAP folder, if any.
  * @param {Function} options.onUnlisted Closes the reader.
  * @returns {Function | undefined} The Inbox's check of the restored message.
  */
