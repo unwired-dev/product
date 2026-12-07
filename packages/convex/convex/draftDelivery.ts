@@ -16,12 +16,40 @@ import {
 // keys, so the claim names no message, recipient or content.
 const claimIdentifierPattern = /^draft-delivery\.[\da-f]{32}$/u;
 
+// A claim its credential does not prove. Only a revoked device's own credential learns of its
+// revocation; every other caller gets the same refusal, whether the device is active, revoked or
+// absent.
+async function refuseUnproven(
+  ctx: MutationCtx,
+  {
+    productAccountId,
+    trustedDeviceId,
+  }: Readonly<{
+    productAccountId?: Id<'productAccounts'>;
+    trustedDeviceId: Id<'trustedDevices'>;
+  }>,
+  digest: string | undefined,
+): Promise<never> {
+  if (digest !== undefined && productAccountId !== undefined) {
+    const revocation = await ctx.db
+      .query('revokedTrustedDevices')
+      .withIndex('by_productAccountId_and_trustedDeviceId', (q) =>
+        q
+          .eq('productAccountId', productAccountId)
+          .eq('trustedDeviceId', trustedDeviceId),
+      )
+      .unique();
+    if (revocation?.credentialDigest === digest) {
+      throwTrustedDeviceRevoked();
+    }
+  }
+  return throwTrustedDeviceReconnectRequired();
+}
+
 // The claiming device's Product Account, proven by the Trusted Device's own credential without a
-// Product Sign-In, while it is not being deleted. The credential is checked first, so a caller
-// without it gets the same refusal whether the device is active, revoked or absent; only a revoked
-// device's own credential learns of its revocation. A device without a credential digest, as one
-// that predates device credentials, must reconnect. A build from before #983 names no account; its
-// device record does.
+// Product Sign-In, while it is not being deleted. The credential is checked before anything about
+// the device is revealed. A device without a credential digest, as one that predates device
+// credentials, must reconnect. A build from before #983 names no account; its device record does.
 async function requireDeviceCredential(
   ctx: MutationCtx,
   {
@@ -39,24 +67,7 @@ async function requireDeviceCredential(
     : undefined;
   const trustedDevice = await ctx.db.get('trustedDevices', trustedDeviceId);
   if (digest === undefined || trustedDevice?.credentialDigest !== digest) {
-    if (
-      digest !== undefined &&
-      trustedDevice === null &&
-      productAccountId !== undefined
-    ) {
-      const revocation = await ctx.db
-        .query('revokedTrustedDevices')
-        .withIndex('by_productAccountId_and_trustedDeviceId', (q) =>
-          q
-            .eq('productAccountId', productAccountId)
-            .eq('trustedDeviceId', trustedDeviceId),
-        )
-        .unique();
-      if (revocation?.credentialDigest === digest) {
-        throwTrustedDeviceRevoked();
-      }
-    }
-    throwTrustedDeviceReconnectRequired();
+    return refuseUnproven(ctx, { productAccountId, trustedDeviceId }, digest);
   }
   const accountId = productAccountId ?? trustedDevice.productAccountId;
   if (trustedDevice.productAccountId !== accountId) {

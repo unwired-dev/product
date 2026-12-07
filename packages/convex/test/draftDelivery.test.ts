@@ -2,11 +2,12 @@
 
 /* oxlint-disable vitest/no-conditional-in-test -- Table cases exercise distinct removal protocols against the same no-takeover invariant. */
 
+import { createHash } from 'node:crypto';
+
 import { convexTest } from 'convex-test';
 import { ConvexError } from 'convex/values';
 
 import { api } from '../convex/_generated/api.js';
-import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
 import schema from '../convex/schema.js';
 import { connectTrusted } from './devices.js';
 
@@ -17,6 +18,14 @@ const identity = (subject: string) => ({
   subject,
   tokenIdentifier: `https://appleid.apple.com|${subject}`,
 });
+
+// The SHA-256 digest Convex stores for a Trusted Device credential.
+const credentialDigest = (
+  device: Readonly<{ trustedDeviceCredential?: string }>,
+) =>
+  createHash('sha256')
+    .update(device.trustedDeviceCredential ?? '')
+    .digest('hex');
 
 const claimIdentifier = `draft-delivery.${'0123456789abcdef'.repeat(2)}`;
 
@@ -171,9 +180,7 @@ describe('claiming a Draft for delivery', () => {
       } else {
         await t.run(async (ctx) => {
           await ctx.db.insert('revokedTrustedDevices', {
-            credentialDigest: await trustedDeviceCredentialDigest(
-              phone.trustedDeviceCredential ?? '',
-            ),
+            credentialDigest: credentialDigest(phone),
             deviceIdentifier: 'device-001',
             productAccountId: phone.productAccountId,
             productSyncKeyEpoch: 1,
@@ -206,6 +213,7 @@ describe('claiming a Draft for delivery', () => {
       ]);
     },
   );
+
   it('refuses a wrong credential alike for an active, revoked or absent device', async () => {
     expect.hasAssertions();
     const t = convexTest(schema, modules);
@@ -227,9 +235,7 @@ describe('claiming a Draft for delivery', () => {
     });
     await t.run(async (ctx) => {
       await ctx.db.insert('revokedTrustedDevices', {
-        credentialDigest: await trustedDeviceCredentialDigest(
-          revoked.trustedDeviceCredential ?? '',
-        ),
+        credentialDigest: credentialDigest(revoked),
         deviceIdentifier: 'device-002',
         productAccountId: revoked.productAccountId,
         productSyncKeyEpoch: 1,
