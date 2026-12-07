@@ -2523,6 +2523,7 @@ describe('product registration', () => {
   /* oxlint-enable vitest/max-expects */
 
   /* oxlint-disable vitest/max-expects -- One journey proves asking, reading, failures and stale answers. */
+  // Opening the result waits out the reader's mark-as-read delay.
   it('searches Gmail online once typing pauses, opens a result, keeps saved results through an outage, and drops a stale answer', async () => {
     expect.hasAssertions();
     const synthetic = await createRegistrationScenario('registration-success');
@@ -2755,7 +2756,7 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(gmail.alex.savedFiles.size).toBe(0);
     });
-  });
+  }, 15_000);
   /* oxlint-enable vitest/max-expects */
 
   it('links Google from account settings and keeps both sign-in methods after remount', async () => {
