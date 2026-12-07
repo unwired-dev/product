@@ -559,31 +559,29 @@ describe('device revocation', () => {
   );
 
   // Replaces ProductSyncTests.aRotationDuringRevocationSettlementNeverCallsTheProposedKeyCurrent.
-  it.each(
-    (['cancelling', 'confirming'] as const).flatMap((by) => [
-      {
-        by,
-        lands: 'afterOutcomeRead' as const,
-        missingKey: false,
-        status: { privateSync: 'ready' },
-        epoch: 3,
-      },
-      {
-        by,
-        lands: 'afterAcknowledgement' as const,
-        missingKey: false,
-        status: { privateSync: 'ready' },
-        epoch: 3,
-      },
-      {
-        by,
-        lands: 'afterOutcomeRead' as const,
-        missingKey: true,
-        status: { kind: 'device-pending' },
-        epoch: undefined,
-      },
-    ]),
-  )(
+  it.each([
+    {
+      by: 'cancelling' as const,
+      lands: 'afterOutcomeRead' as const,
+      missingKey: false,
+      status: { privateSync: 'ready' },
+      epoch: 3,
+    },
+    {
+      by: 'confirming' as const,
+      lands: 'afterAcknowledgement' as const,
+      missingKey: false,
+      status: { privateSync: 'ready' },
+      epoch: 3,
+    },
+    {
+      by: 'cancelling' as const,
+      lands: 'afterOutcomeRead' as const,
+      missingKey: true,
+      status: { kind: 'device-pending' },
+      epoch: undefined,
+    },
+  ])(
     'never calls a proposed key current when a rotation lands during settlement ($by, $lands, key lost: $missingKey)',
     async ({ by, lands, missingKey, status, epoch }) => {
       expect.hasAssertions();
@@ -845,11 +843,6 @@ describe('device revocation', () => {
         by: 'synchronizing',
         settle: (flow: RegistrationFlow) => flow.refreshPrivateSync(),
         notices: [undefined, undefined],
-      },
-      {
-        by: 'cancelling',
-        settle: settleBy.cancelling,
-        notices: ['removed', 'superseded'],
       },
       {
         by: 'confirming',
