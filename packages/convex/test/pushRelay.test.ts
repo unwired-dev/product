@@ -4222,40 +4222,46 @@ describe('gmail push relay', () => {
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
-    const leases = async () =>
-      (
-        await t.run((ctx) =>
-          ctx.db.system.query('_scheduled_functions').collect(),
-        )
-      ).filter(
-        ({ args, name }) =>
-          name === 'apns:deliverMicrosoftGraphWakeup' &&
-          args[0]?.scheduledAt === wakeup!.scheduledAt,
-      ).length;
-
     // Each claim's delivery is lost before it completes, so only its lease claims it again.
     const claims = [];
-    const attemptCounts = [];
+    const states = [];
     for (let index = 0; index < 6; index += 1) {
-      const recipient = await t.mutation(
-        internal.pushRelay.claimMicrosoftGraphWakeup,
-        { routeId: route.routeId, scheduledAt: wakeup!.scheduledAt },
+      claims.push(
+        await t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
+          routeId: route.routeId,
+          scheduledAt: wakeup!.scheduledAt,
+        }),
       );
-      claims.push(recipient?.routeId ?? null);
-      attemptCounts.push(
-        (
-          await t.run((ctx) =>
-            ctx.db.query('microsoftGraphWakeupStates').unique(),
-          )
-        )?.attemptCount ?? null,
+      states.push(
+        await t.run((ctx) =>
+          ctx.db.query('microsoftGraphWakeupStates').unique(),
+        ),
       );
     }
+    const jobs = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
 
-    expect({ attemptCounts, claims, leases: await leases() }).toStrictEqual({
-      attemptCounts: [1, 2, 3, 4, 5, null],
-      claims: [...Array.from({ length: 5 }, () => route.routeId), null],
+    expect({
+      claims,
+      deliveries: jobs
+        .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
+        .map(({ args }) => args[0]),
+      states,
+    }).toMatchObject({
+      claims: [
+        ...Array.from({ length: 5 }, () => ({ routeId: route.routeId })),
+        null,
+      ],
       // The enqueued delivery and one lease per claimed attempt; the ended wakeup adds none.
-      leases: 6,
+      deliveries: Array.from({ length: 6 }, () => ({
+        routeId: route.routeId,
+        scheduledAt: wakeup!.scheduledAt,
+      })),
+      states: [
+        ...[1, 2, 3, 4, 5].map((attemptCount) => ({ attemptCount })),
+        null,
+      ],
     });
   });
 
