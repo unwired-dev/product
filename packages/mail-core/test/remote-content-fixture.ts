@@ -1,5 +1,3 @@
-import { deflateSync } from 'node:zlib';
-
 import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
 
 const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
@@ -24,12 +22,13 @@ const chunk = (type: string, data: readonly number[]) => {
   const content = [...ascii(type), ...data];
   return [...u32(data.length), ...content, ...u32(crc32(content))];
 };
+// Valid zlib-compressed 5-byte IDAT payload; inline-images inspects PNG chunks and IHDR dimensions without decoding pixels.
+const emptyIdat = [120, 156, 99, 96, 0, 2, 0, 0, 5, 0, 1];
 export const png = (width: number, height: number) =>
   Buffer.from([
     ...ascii('\u0089PNG\r\n\u001A\n'),
     ...chunk('IHDR', [...u32(width), ...u32(height), 8, 6, 0, 0, 0]),
-    // oxlint-disable-next-line node/no-sync -- Small controlled PNG fixtures are prepared synchronously in tests.
-    ...chunk('IDAT', [...deflateSync(Buffer.alloc((width * 4 + 1) * height))]),
+    ...chunk('IDAT', emptyIdat),
     ...chunk('IEND', []),
   ]).toString('base64');
 

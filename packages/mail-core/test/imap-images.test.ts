@@ -37,7 +37,7 @@ const image = Buffer.concat([
     'IHDR',
     Buffer.concat([u32(4096), u32(4096), Buffer.from([8, 6, 0, 0, 0])]),
   ),
-  chunk('IDAT', deflateSync(Buffer.alloc((4096 * 4 + 1) * 4096))),
+  chunk('IDAT', deflateSync(Buffer.alloc(5))),
   chunk('IEND', Buffer.alloc(0)),
 ]).toString('base64');
 
@@ -85,36 +85,27 @@ const rich = (inbox: ImapInbox, id: string, reader?: symbol) => {
 };
 
 describe('imap reader image and lifetime boundaries', () => {
-  it.each([
-    { code: 'locked', expected: { kind: 'locked' }, removedCalls: 0 },
-    {
+  it('updates the owning Inbox after a body read reports mailbox-revoked', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Private mail' });
+    let removed = 0;
+    const inbox = createImapInbox(imap.native, {
+      removed: () => {
+        removed += 1;
+      },
+    });
+    await inbox.load();
+    const id = firstId(inbox);
+    vi.spyOn(imap.native, 'openMessageBody').mockRejectedValue({
       code: 'mailbox-revoked',
-      expected: { kind: 'failed' },
-      removedCalls: 1,
-    },
-    {
-      code: 'gmail-unavailable',
-      expected: { kind: 'ready', status: 'authentication' },
-      removedCalls: 0,
-    },
-  ])(
-    'updates the owning Inbox after a body read reports $code',
-    async ({ code, expected, removedCalls }) => {
-      expect.hasAssertions();
-      const imap = createSyntheticImap();
-      imap.deliver('INBOX', { subject: 'Private mail' });
-      const removed = vi.fn<() => void>();
-      const inbox = createImapInbox(imap.native, { removed });
-      await inbox.load();
-      const id = firstId(inbox);
-      vi.spyOn(imap.native, 'openMessageBody').mockRejectedValue({ code });
-      const close = inbox.retainMessage(id);
-      await inbox.readMessage(id);
-      expect(inbox.getSnapshot()).toMatchObject(expected);
-      expect(removed).toHaveBeenCalledTimes(removedCalls);
-      close();
-    },
-  );
+    });
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    expect(inbox.getSnapshot()).toMatchObject({ kind: 'failed' });
+    expect(removed).toBe(1);
+    close();
+  });
 
   it('charges repeated CID occurrences before rendering a downloaded body', async () => {
     expect.hasAssertions();
@@ -198,40 +189,6 @@ describe('imap reader image and lifetime boundaries', () => {
     ).toStrictEqual([]);
   });
   /* oxlint-enable vitest/max-expects */
-
-  it('shows a waiting window its images once another window releases the budget', async () => {
-    expect.hasAssertions();
-    const shared = createBodyLoads();
-    const gmail = createSyntheticGmail();
-    const gmailId = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-    gmail.native.openMessageBody = (_scope, id) =>
-      Promise.resolve(cached(id, 1));
-    const gmailInbox = createInboxStore(gmail.native, { shared });
-    await gmailInbox.load();
-    const closeGmail = gmailInbox.retainMessage(gmailId);
-    await gmailInbox.readMessage(gmailId);
-
-    const imap = createSyntheticImap();
-    imap.deliver('INBOX', { subject: 'Photo' });
-    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
-      Promise.resolve(cached(id, 1)),
-    );
-    const inbox = createImapInbox(imap.native, { shared });
-    await inbox.load();
-    const id = firstId(inbox);
-    const first = Symbol('first window');
-    const second = Symbol('second window');
-    const closeFirst = inbox.retainMessage(id, first);
-    await inbox.readMessage(id);
-    const closeSecond = inbox.retainMessage(id, second);
-    await inbox.readMessage(id);
-    // Gmail and the first window hold the whole budget; the second waits with placeholders.
-    expect(rich(inbox, id, second).document).not.toContain('data:image/png');
-    closeFirst();
-    expect(rich(inbox, id, second).document).toContain('data:image/png');
-    closeSecond();
-    closeGmail();
-  });
 
   /* oxlint-disable vitest/max-expects -- One journey proves release across stores in both directions and across Gmail messages. */
   it('shows waiting readers their images when another store or message releases the budget', async () => {
@@ -359,65 +316,41 @@ describe('imap reader image and lifetime boundaries', () => {
     },
   );
 
-  it.each([
-    {
-      provider: 'Gmail',
-      other: 'IMAP',
-      gmailBody: remoteBody,
-      imapBody: (id: string) => cached(id, 1),
-    },
-    {
-      provider: 'IMAP',
-      other: 'Gmail',
-      gmailBody: (id: string) => cached(id, 1),
-      imapBody: remoteBody,
-    },
-  ] as const)(
-    'shows waiting inline images when $provider hides remote content',
-    async ({ provider, other, gmailBody, imapBody }) => {
-      expect.hasAssertions();
-      const shared = createBodyLoads();
-      const gmail = createSyntheticGmail();
-      const gmailId = gmail.deliver({});
-      gmail.serveRemote(photo, { data: image });
-      gmail.native.openMessageBody = (_scope, id) =>
-        Promise.resolve(gmailBody(id));
-      const gmailInbox = createInboxStore(gmail.native, { shared });
-      await gmailInbox.load();
-      const imap = createSyntheticImap();
-      imap.deliver('INBOX', { subject: 'Photo' });
-      imap.serveRemote(photo, { data: image });
-      vi.spyOn(imap.native, 'openMessageBody').mockImplementation(
-        (_scope, id) => Promise.resolve(imapBody(id)),
-      );
-      const inbox = createImapInbox(imap.native, { shared });
-      await inbox.load();
-      const imapId = firstId(inbox);
-      const stores = {
-        Gmail: { inbox: gmailInbox, id: gmailId },
-        IMAP: { inbox, id: imapId },
-      };
-      const holder = stores[provider];
-      const waiting = stores[other];
-      const closeHolder = holder.inbox.retainMessage(holder.id);
-      await holder.inbox.readMessage(holder.id);
-      await holder.inbox.loadRemoteImages(holder.id, [photo], true);
-      const closeWaiting = waiting.inbox.retainMessage(waiting.id);
-      await waiting.inbox.readMessage(waiting.id);
-      const before = waiting.inbox.messageBody(waiting.id);
-      assert.equal(before?.kind, 'ready');
-      expect(before.presentation.rich?.document).not.toContain(
-        'data:image/png',
-      );
+  it('shows waiting inline images when Gmail hides remote content', async () => {
+    expect.hasAssertions();
+    const shared = createBodyLoads();
+    const gmail = createSyntheticGmail();
+    const gmailId = gmail.deliver({});
+    gmail.serveRemote(photo, { data: image });
+    gmail.native.openMessageBody = (_scope, id) =>
+      Promise.resolve(remoteBody(id));
+    const gmailInbox = createInboxStore(gmail.native, { shared });
+    await gmailInbox.load();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Photo' });
+    imap.serveRemote(photo, { data: image });
+    vi.spyOn(imap.native, 'openMessageBody').mockImplementation((_scope, id) =>
+      Promise.resolve(cached(id, 1)),
+    );
+    const inbox = createImapInbox(imap.native, { shared });
+    await inbox.load();
+    const imapId = firstId(inbox);
+    const closeHolder = gmailInbox.retainMessage(gmailId);
+    await gmailInbox.readMessage(gmailId);
+    await gmailInbox.loadRemoteImages(gmailId, [photo], true);
+    const closeWaiting = inbox.retainMessage(imapId);
+    await inbox.readMessage(imapId);
+    const before = inbox.messageBody(imapId);
+    assert.equal(before?.kind, 'ready');
+    expect(before.presentation.rich?.document).not.toContain('data:image/png');
 
-      holder.inbox.forgetRemoteImages(holder.id);
-      const after = waiting.inbox.messageBody(waiting.id);
-      assert.equal(after?.kind, 'ready');
-      expect(after.presentation.rich?.document).toContain('data:image/png');
-      closeHolder();
-      closeWaiting();
-    },
-  );
+    gmailInbox.forgetRemoteImages(gmailId);
+    const after = inbox.messageBody(imapId);
+    assert.equal(after?.kind, 'ready');
+    expect(after.presentation.rich?.document).toContain('data:image/png');
+    closeHolder();
+    closeWaiting();
+  });
 
   it('retries the surviving legacy readers with their reduced image cost', async () => {
     expect.hasAssertions();

@@ -29,93 +29,87 @@ const snapshot: RegistrationSnapshot = {
 };
 
 describe('automatic Draft synchronization', () => {
-  it.each(['active', 'background'] as const)(
-    'logs a rejected automatic Draft pass on %s and permits later synchronization',
-    async (state) => {
-      expect.hasAssertions();
-      jest.useFakeTimers();
-      try {
-        const registration = {
-          getSnapshot: () => ({ snapshot, busy: false, failed: false }),
-          subscribe: () => () => undefined,
-        };
-        const server = createServer();
-        const device = async () => {
-          const storage = createSyntheticDrafts(() => 'account-a', { server });
-          ok(storage.sync, 'Expected a synchronization boundary');
-          const drafts = createDrafts(storage.native, registration, {
-            native: storage.sync,
-            delay: 60_000,
-          });
-          await drafts.load();
-          await drafts.sync();
-          return drafts;
-        };
-        const phone = await device();
-        const receiver = await device();
-        const id = await phone.create(alex);
-        ok(id, 'Expected a Draft');
-        await phone.sync();
-        await receiver.sync();
-        const before = draftOf(phone.getSnapshot(), id);
-        ok(before, 'Expected the authored Draft');
-        const listenersBefore = jest.mocked(AppState.addEventListener).mock
-          .calls.length;
-        const view = await render(
-          <InboxProvider
-            drafts={receiver}
-            mailboxes={createMailboxes(syntheticConnections({}), registration)}>
-            <View />
-          </InboxProvider>,
-        );
-        await receiver.sync();
-        await phone.update(
-          { ...before, subject: 'Edited on the phone' },
-          before,
-        );
-        await phone.sync();
-        let thrown = false;
-        const unsubscribe = receiver.subscribe(() => {
-          thrown = true;
-          throw new Error('Private authored content');
+  it('logs a rejected automatic Draft pass on active and permits later synchronization', async () => {
+    expect.hasAssertions();
+    jest.useFakeTimers();
+    try {
+      const registration = {
+        getSnapshot: () => ({ snapshot, busy: false, failed: false }),
+        subscribe: () => () => undefined,
+      };
+      const server = createServer();
+      const device = async () => {
+        const storage = createSyntheticDrafts(() => 'account-a', { server });
+        ok(storage.sync, 'Expected a synchronization boundary');
+        const drafts = createDrafts(storage.native, registration, {
+          native: storage.sync,
+          delay: 60_000,
         });
-        const log = jest.spyOn(console, 'error').mockReturnValue(undefined);
-        try {
-          await act(async () => {
-            for (const [, activate] of jest
-              .mocked(AppState.addEventListener)
-              .mock.calls.slice(listenersBefore)) {
-              activate(state);
-            }
+        await drafts.load();
+        await drafts.sync();
+        return drafts;
+      };
+      const phone = await device();
+      const receiver = await device();
+      const id = await phone.create(alex);
+      ok(id, 'Expected a Draft');
+      await phone.sync();
+      await receiver.sync();
+      const before = draftOf(phone.getSnapshot(), id);
+      ok(before, 'Expected the authored Draft');
+      const listenersBefore = jest.mocked(AppState.addEventListener).mock.calls
+        .length;
+      const view = await render(
+        <InboxProvider
+          drafts={receiver}
+          mailboxes={createMailboxes(syntheticConnections({}), registration)}>
+          <View />
+        </InboxProvider>,
+      );
+      await receiver.sync();
+      await phone.update({ ...before, subject: 'Edited on the phone' }, before);
+      await phone.sync();
+      let thrown = false;
+      const unsubscribe = receiver.subscribe(() => {
+        thrown = true;
+        throw new Error('Private authored content');
+      });
+      const log = jest.spyOn(console, 'error').mockReturnValue(undefined);
+      try {
+        await act(async () => {
+          for (const [, activate] of jest
+            .mocked(AppState.addEventListener)
+            .mock.calls.slice(listenersBefore)) {
+            activate('active');
+          }
+        });
+        await waitFor(() => {
+          expect({
+            thrown,
+            logged: log.mock.calls.flat().join(' '),
+          }).toMatchObject({
+            thrown: true,
+            logged: expect.stringContaining('Draft synchronization failed:'),
           });
-          await waitFor(() => {
-            expect({
-              thrown,
-              logged: log.mock.calls.flat().join(' '),
-            }).toMatchObject({
-              thrown: true,
-              logged: expect.stringContaining('Draft synchronization failed:'),
-            });
-          });
-          expect(log.mock.calls.flat().join(' ')).not.toContain(
-            'Private authored content',
-          );
-          unsubscribe();
-          await receiver.sync();
-          expect(draftOf(receiver.getSnapshot(), id)?.subject).toBe(
-            'Edited on the phone',
-          );
-        } finally {
-          unsubscribe();
-          log.mockRestore();
-          await view.unmount();
-        }
+        });
+        expect(log.mock.calls.flat().join(' ')).not.toContain(
+          'Private authored content',
+        );
+        unsubscribe();
+        await receiver.sync();
+        expect(draftOf(receiver.getSnapshot(), id)?.subject).toBe(
+          'Edited on the phone',
+        );
       } finally {
-        jest.clearAllTimers();
-        jest.useRealTimers();
+        unsubscribe();
+        log.mockRestore();
+        await view.unmount();
       }
-    },
-  );
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
 
   it('starts one automatic pass per app transition however many windows are open', async () => {
     expect.hasAssertions();

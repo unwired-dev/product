@@ -166,28 +166,23 @@ describe('the recipients IMAP mail keeps on the device', () => {
     );
   });
 
-  it.each([
-    ['no folder is marked Sent', []],
-    ['the Sent folder also holds all mail', ['sent', 'all']],
-  ])('keeps none while %s', async (_, roles) => {
+  it('keeps none while the Sent role is missing, combined with All Mail, or duplicated', async () => {
     expect.hasAssertions();
-    const imap = createServer(roles);
-    imap.deliver('Sent', { subject: 'Sent', recipients });
-    const inbox = await opened(imap, 'Sent');
-    expect(bySubject(listed(inbox, 'Sent'))).toStrictEqual(
-      new Map([['Sent', undefined]]),
-    );
-  });
-
-  it('keeps none while two folders are marked Sent', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    imap.addFolder('Outgoing', ['sent']);
-    imap.deliver('Sent', { subject: 'Sent', recipients });
-    const inbox = await opened(imap, 'Sent');
-    expect(bySubject(listed(inbox, 'Sent'))).toStrictEqual(
-      new Map([['Sent', undefined]]),
-    );
+    for (const [roles, extras] of [
+      [[], []],
+      [['sent', 'all'], []],
+      [['sent'], [['Outgoing', ['sent']]]],
+    ] as const) {
+      const imap = createServer([...roles]);
+      for (const [name, extraRoles] of extras) {
+        imap.addFolder(name, [...extraRoles]);
+      }
+      imap.deliver('Sent', { subject: 'Sent', recipients });
+      const inbox = await opened(imap, 'Sent');
+      expect(bySubject(listed(inbox, 'Sent'))).toStrictEqual(
+        new Map([['Sent', undefined]]),
+      );
+    }
   });
 
   it('keeps none of mail read after the server stops marking the folder', async () => {

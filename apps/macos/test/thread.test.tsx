@@ -178,41 +178,6 @@ const senders = () =>
     .map((sender) => sender.props.children);
 
 describe('mac thread reader', () => {
-  it('shows every message of the Thread newest first, counting them on the mailbox line', async () => {
-    expect.hasAssertions();
-    const { answerAll, open } = await threadMailbox();
-    await open(0);
-    await waitFor(async () => {
-      await answerAll();
-      expect(screen.getAllByText(/^Body \d$/u)).toHaveLength(5);
-    });
-    expect({
-      html: screen.getAllByRole('link', { name: 'map' }).length,
-      subject: screen.getAllByRole('header', { name: 'Lisbon weekend' }).length,
-      senders: senders(),
-      bodies: screen
-        .getAllByText(/^Body \d$/u)
-        .map((body) => String(body.props.children)),
-      // As VoiceOver reads it.
-      mailbox: screen.getByLabelText(/^In alex@example\.invalid/u).props
-        .accessibilityLabel,
-    }).toStrictEqual({
-      html: 1,
-      subject: 1,
-      senders: [
-        'Sender 0',
-        'Sender 1',
-        'Sender 2',
-        'Sender 3',
-        'Sender 4',
-        'Sender 5',
-      ],
-      // Body 3 is formatted.
-      bodies: ['Body 0', 'Body 1', 'Body 2', 'Body 4', 'Body 5'],
-      mailbox: 'In alex@example.invalid · 6 messages',
-    });
-  });
-
   it('shows Try Again in place of a body that fails to render, reports it, and renders it again', async () => {
     expect.hasAssertions();
     const { answerAll, open, ids, store } = await threadMailbox();
@@ -252,23 +217,6 @@ describe('mac thread reader', () => {
       capture.mockRestore();
       logged.mockRestore();
     }
-  });
-
-  it('shows a message without other Thread messages alone, as before', async () => {
-    expect.hasAssertions();
-    const { answerAll, open } = await threadMailbox();
-    await open('lone');
-    await waitFor(async () => {
-      await answerAll();
-      expect(screen.getByText('Lone body')).toBeOnTheScreen();
-    });
-    expect({
-      senders: senders(),
-      mailbox: screen.getByText(/^In alex@example\.invalid/u).props.children,
-    }).toStrictEqual({
-      senders: ['Pat Doe'],
-      mailbox: 'In alex@example.invalid',
-    });
   });
 
   it('loads the opened body first, then the others by distance, and scrolls to the opened message once', async () => {

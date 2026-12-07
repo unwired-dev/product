@@ -185,6 +185,23 @@ export function createSyntheticGmail({
   let nextId = 0x1_00;
   let expiredBefore = 0;
   const messages = new Map<string, SyntheticMessage>();
+  // Cached newest-first message order; cleared whenever messages are added, removed or cleared.
+  let sortedMessages: readonly SyntheticMessage[] | undefined = undefined;
+  const invalidateOrder = () => {
+    sortedMessages = undefined;
+  };
+  const orderedMessages = () => {
+    sortedMessages ??= Arr.sort(
+      [...messages.values()],
+      Order.flip(
+        Order.mapInput(
+          Order.Number,
+          (message: SyntheticMessage) => message.internalDate,
+        ),
+      ),
+    );
+    return sortedMessages;
+  };
   const history: Array<{ id: number; kind: HistoryKind; message: string }> = [];
   const failures: Failure[] = [];
   // One-shot failures for a matching list page, after the pages before it succeeded.
@@ -266,6 +283,7 @@ export function createSyntheticGmail({
         value,
       })),
     });
+    invalidateOrder();
     record('messagesAdded', id);
     return id;
   };
@@ -286,20 +304,12 @@ export function createSyntheticGmail({
 
   // Gmail lists Spam and Trash only when asked for them, and every other message without a label.
   const newestWith = (label: string | null, spamTrash: boolean) =>
-    Arr.sort(
-      [...messages.values()].filter(({ labels }) =>
-        label === 'SPAM' || label === 'TRASH'
-          ? spamTrash && labels.has(label)
-          : !labels.has('SPAM') &&
-            !labels.has('TRASH') &&
-            (label === null || labels.has(label)),
-      ),
-      Order.flip(
-        Order.mapInput(
-          Order.Number,
-          (message: SyntheticMessage) => message.internalDate,
-        ),
-      ),
+    orderedMessages().filter(({ labels }) =>
+      label === 'SPAM' || label === 'TRASH'
+        ? spamTrash && labels.has(label)
+        : !labels.has('SPAM') &&
+          !labels.has('TRASH') &&
+          (label === null || labels.has(label)),
     );
   // Gmail's own search covers all mail outside spam and trash, sender, subject and content alike.
   // Every word must appear, ignoring case; of Gmail's operators only `-in:` is modelled, leaving
@@ -479,7 +489,37 @@ export function createSyntheticGmail({
     message: SyntheticMessage,
     params: URLSearchParams,
   ) => {
-    const payload = fullPayload(message);
+    const { content } = message;
+    const top = [
+      { name: 'From', value: message.from },
+      { name: 'Subject', value: message.subject },
+      ...message.headers,
+    ];
+    const singleMime = content.html === undefined ? 'text/plain' : 'text/html';
+    const mimeType = content.single === true ? singleMime : 'multipart/mixed';
+    const mixedHeaders = top.some(({ name }) => name === 'Content-Type')
+      ? top
+      : [
+          ...top,
+          {
+            name: 'Content-Type',
+            value: 'multipart/mixed; boundary="synthetic-mixed"',
+          },
+        ];
+    const headers: ReadonlyArray<Readonly<{ name: string; value: string }>> =
+      content.single === true
+        ? [
+            ...top,
+            {
+              name: 'Content-Type',
+              value: `${mimeType}; charset="${content.charset ?? 'utf8'}"`,
+            },
+            ...[content.disposition ?? []].flat().map((value) => ({
+              name: 'Content-Disposition',
+              value,
+            })),
+          ]
+        : mixedHeaders;
     const asked = new Set([
       'From',
       'Subject',
@@ -493,8 +533,8 @@ export function createSyntheticGmail({
       historyId: String(historyId),
       internalDate: String(message.internalDate),
       payload: {
-        mimeType: payload.mimeType,
-        headers: payload.headers.filter(({ name }) => asked.has(name)),
+        mimeType,
+        headers: headers.filter(({ name }) => asked.has(name)),
       },
     };
   };
@@ -538,8 +578,18 @@ export function createSyntheticGmail({
     if (start < expiredBefore) {
       return notFound();
     }
-    const records = history.filter((entry) => entry.id > start);
-    const page = records.slice(0, 3);
+    // `history` is strictly increasing by `id`; binary search for the first entry > `start`.
+    let low = 0;
+    let high = history.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if ((history[mid]?.id ?? 0) <= start) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    const page = history.slice(low, low + 3);
     return respond({
       ...(page.length === 0
         ? {}
@@ -549,7 +599,7 @@ export function createSyntheticGmail({
               [entry.kind]: [{ message: { id: entry.message } }],
             })),
           }),
-      ...(records.length > 3 ? { nextPageToken: 'more' } : {}),
+      ...(history.length - low > 3 ? { nextPageToken: 'more' } : {}),
       historyId: String(historyId),
     });
   };
@@ -672,6 +722,7 @@ export function createSyntheticGmail({
           value: match[1] ?? '',
         })),
     });
+    invalidateOrder();
     record('messagesAdded', id);
     sends.push({ raw, id, ...(threadId === undefined ? {} : { threadId }) });
     return id;
@@ -825,8 +876,9 @@ export function createSyntheticGmail({
         for (const [name, segment] of Object.entries(written.segments)) {
           historySegments.set(name, segment);
         }
+        const kept = new Set(written.keep);
         for (const name of historySegments.keys()) {
-          if (!written.keep.includes(name)) {
+          if (!kept.has(name)) {
             historySegments.delete(name);
           }
         }
@@ -972,6 +1024,7 @@ export function createSyntheticGmail({
     },
     remove: (id: string) => {
       messages.delete(id);
+      invalidateOrder();
       record('messagesDeleted', id);
     },
     // Gmail no longer has history up to now.
@@ -993,6 +1046,7 @@ export function createSyntheticGmail({
       attachments.savedFiles.clear();
       excludedBodies.clear();
       messages.clear();
+      invalidateOrder();
       userLabels.clear();
     },
     fail: (...next: readonly Failure[]) => {

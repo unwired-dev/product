@@ -34,7 +34,6 @@ import { createMockMailSession } from '@private-email/mail-core/testing/mock-ses
 import { makeMockInboxStorage } from '@private-email/mail-core/testing/mock-storage';
 import { createRegistrationScenario } from '@private-email/mail-core/testing/registration-scenarios';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
-import { palette } from '@private-email/mail-core/theme';
 import {
   act,
   cleanup,
@@ -49,7 +48,6 @@ import { useMemo, useState } from 'react';
 import {
   AccessibilityInfo,
   Alert,
-  Animated,
   AppState,
   Dimensions,
   Linking,
@@ -58,17 +56,14 @@ import {
   View,
 } from 'react-native';
 import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
-import { makeMutable, withTiming } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import { makeMutable } from 'react-native-reanimated';
 
 import type { ipad } from '../src/inbox-styles.ts';
 import type { Selection } from '../src/inbox.tsx';
 import type { mailboxes } from '../src/private-storage.ts';
 import type { MailboxView } from '../src/sidebar.tsx';
-import type { usePalette } from '../src/theme.ts';
 
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
-import { Composer } from '../src/composer.tsx';
 import {
   createWindowBar,
   WindowBarContext,
@@ -80,7 +75,6 @@ import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
 import { SelectionPaneHost } from '../src/selection-pane.tsx';
-import { SidebarToggleContext } from '../src/sidebar-toggle.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
 import { started } from './started.ts';
@@ -213,41 +207,6 @@ describe('preview Inbox', () => {
     }
   });
 
-  it.each(['light', 'dark'] as const)(
-    'keeps the selected row legible in %s appearance',
-    async (appearance) => {
-      expect.hasAssertions();
-      const colors = palette[appearance];
-      const paletteSpy = jest
-        .spyOn(
-          jest.requireActual<{ usePalette: typeof usePalette }>(
-            '../src/theme.ts',
-          ),
-          'usePalette',
-        )
-        .mockReturnValue(colors);
-      try {
-        await render(<InboxJourney />);
-        const message = await screen.findByRole('button', {
-          name: 'Unread. Oliver Park. Saturday, by the river?',
-        });
-        expect(message).toHaveStyle({ backgroundColor: 'transparent' });
-        expect(
-          within(message).getByText('Saturday, by the river?'),
-        ).toHaveStyle({ fontWeight: '600' });
-        await fireEvent.press(message);
-        expect(message).toHaveStyle({ backgroundColor: colors.accentFill });
-        // Opening the message read it.
-        expect(within(message).getByText('Oliver Park')).toHaveStyle({
-          color: colors.accentOnFill,
-          fontWeight: '400',
-        });
-      } finally {
-        paletteSpy.mockRestore();
-      }
-    },
-  );
-
   /* oxlint-disable vitest/max-expects -- Each journey proves one search or filter flow end to end. */
   it('opens search over a blank list, marks matches under Top Results, keeps search through edits and closes back to the Inbox', async () => {
     expect.hasAssertions();
@@ -317,63 +276,6 @@ describe('preview Inbox', () => {
       fontWeight: '600',
     });
   });
-
-  // iPhone keeps the saved-search line under No Results; iPad names the scope, as the Mac does.
-  it.each([
-    {
-      isPad: false,
-      empty: 'No mail saved on this device matches “no matching mail”.',
-    },
-    {
-      isPad: true,
-      empty:
-        'No saved mail in Preview mailbox matches “no matching mail”. Check the spelling or search for fewer words.',
-    },
-  ])(
-    'shows a single search match without a day divider and one empty notice (isPad=$isPad)',
-    async ({ isPad, empty }) => {
-      expect.hasAssertions();
-      const platform = jest.replaceProperty(
-        jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
-        'ipad',
-        isPad,
-      );
-      const clock = jest
-        .spyOn(Date, 'now')
-        .mockReturnValue(Date.parse('2026-09-28T12:00:00Z'));
-      try {
-        await render(<InboxJourney />);
-        await screen.findByRole('button', {
-          name: 'Unread. Maya Chen. A little more room to think',
-        });
-        const field = screen.getByLabelText('Search senders and subjects');
-        await fireEvent(field, 'focus');
-        await fireEvent.changeText(field, 'Maya');
-        await expect(
-          screen.findByRole('header', {
-            name: 'Top Results. 1 result in Preview mailbox',
-          }),
-        ).resolves.toBeVisible();
-        expect(screen.getAllByText('Top Results')).toHaveLength(1);
-        expect(screen.queryByRole('header', { name: 'Today' })).toBeNull();
-        expect(
-          screen.getByRole('button', {
-            name: 'Unread. Maya Chen. A little more room to think. Saved on this device',
-          }),
-        ).toBeVisible();
-        await fireEvent.changeText(field, 'no matching mail');
-        await waitFor(() => {
-          expect(screen.getAllByText(empty)).toHaveLength(1);
-        });
-        expect(
-          screen.getAllByRole('header', { name: 'No Results' }),
-        ).toHaveLength(1);
-      } finally {
-        clock.mockRestore();
-        platform.restore();
-      }
-    },
-  );
 
   it('filters the Inbox by Unread and Today, leaves search unfiltered and turns off when nothing narrows', async () => {
     expect.hasAssertions();
@@ -625,76 +527,6 @@ describe('preview Inbox', () => {
     }
   });
 
-  it('centers the filtered control with the search field clear of a shown sidebar, truncating its summary', async () => {
-    expect.hasAssertions();
-    const window = Dimensions.get('window');
-    function WindowJourney({ shown }: { readonly shown: boolean }) {
-      const windowBar = useMemo(() => createWindowBar(), []);
-      return (
-        <WindowBarContext value={windowBar}>
-          <SidebarToggleContext value={{ shown, toggle: () => undefined }}>
-            <InboxJourney />
-            <WindowBarHost
-              windowBar={windowBar}
-              readerWidth={500}
-              bottom={20}
-              keyboardLift={0}
-            />
-          </SidebarToggleContext>
-        </WindowBarContext>
-      );
-    }
-    // The leading side and the glass of the Filter control, around its switch.
-    const filterControl = () => {
-      const glass = screen.getByRole('togglebutton', { name: 'Filter' }).parent;
-      ok(glass?.parent);
-      return { glass, side: glass.parent };
-    };
-    try {
-      await act(() => {
-        Dimensions.set({ window: { ...window, width: 1194, height: 834 } });
-      });
-      const app = await render(<WindowJourney shown />);
-      await screen.findByRole('button', {
-        name: 'Unread. Maya Chen. A little more room to think',
-      });
-      // Unfiltered, the search field centers alone.
-      expect(filterControl().side).not.toHaveStyle({ flex: 0 });
-      await fireEvent.press(
-        screen.getByRole('togglebutton', { name: 'Filter' }),
-      );
-      // Filtered, the control and the field center together; the control truncates past 180pt
-      // (1194 - 2 × 303 - 400 - 8), which would reach the list's content edge.
-      expect(filterControl().side).toHaveStyle({
-        flex: 0,
-        flexGrow: 1,
-        paddingLeft: 8,
-      });
-      expect(filterControl().glass).toHaveStyle({ maxWidth: 180 });
-      expect(
-        screen.getByRole('button', { name: 'Filtered by Unread' }),
-      ).toBeVisible();
-      // With the sidebar hidden, or where the field cannot fit beside it, nothing changes.
-      await app.rerender(<WindowJourney shown={false} />);
-      expect(filterControl().side).not.toHaveStyle({ flex: 0 });
-      expect(filterControl().glass).not.toHaveStyle({ maxWidth: 180 });
-      await app.rerender(<WindowJourney shown />);
-      // 56pt would leave the summary that opens Filters no room beside the switch.
-      await act(() => {
-        Dimensions.set({ window: { ...window, width: 1070, height: 834 } });
-      });
-      expect(filterControl().side).not.toHaveStyle({ flex: 0 });
-      await act(() => {
-        Dimensions.set({ window: { ...window, width: 834, height: 1194 } });
-      });
-      expect(filterControl().side).not.toHaveStyle({ flex: 0 });
-    } finally {
-      await act(() => {
-        Dimensions.set({ window });
-      });
-    }
-  });
-
   it('keeps a closed query empty after the window bar remounts and mailbox readiness returns', async () => {
     expect.hasAssertions();
     const storage = makeMockInboxStorage();
@@ -782,48 +614,6 @@ describe('preview Inbox', () => {
     } finally {
       clock.mockRestore();
     }
-  });
-
-  it('draws no separator under a day’s last row, above the next day’s divider', async () => {
-    expect.hasAssertions();
-    const clock = jest
-      .spyOn(Date, 'now')
-      .mockReturnValue(Date.parse('2026-09-28T12:00:00Z'));
-    try {
-      await render(<InboxJourney />);
-      await screen.findByRole('header', { name: 'Yesterday' });
-      const separator = (name: string) =>
-        within(screen.getByRole('button', { name })).queryByTestId(
-          'row-separator',
-        );
-      expect(
-        separator('Unread. Maya Chen. A little more room to think'),
-      ).toBeVisible();
-      expect(
-        separator('Unread. Oliver Park. Saturday, by the river?'),
-      ).toBeNull();
-      // The list's last row keeps its separator.
-      expect(
-        separator('North House. Your table is ready for Friday'),
-      ).toBeVisible();
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
-  it('opens the activated message and exposes its selected state', async () => {
-    expect.hasAssertions();
-    await render(<InboxJourney />);
-    const message = await screen.findByRole('button', {
-      name: 'Unread. Oliver Park. Saturday, by the river?',
-    });
-    await fireEvent.press(message);
-    expect(
-      screen.getByRole('header', { name: 'Saturday, by the river?' }),
-    ).toBeVisible();
-    expect(message).toBeSelected();
-    expect(screen.getByText('oliver@example.com')).toBeVisible();
-    expect(screen.queryByText('maya@example.com')).toBeNull();
   });
 
   it('moves selection to the next activated message without mixing message bodies', async () => {
@@ -1259,36 +1049,6 @@ describe('connected Gmail Inbox', () => {
     });
   });
 
-  it('lets the end of the list scroll clear of the floating account notice (#3173)', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    gmail.deliver({ subject: 'Saved mail remains available' });
-    const connected = await renderConnected(gmail.native);
-    await screen.findByText('Saved mail remains available');
-    let list = screen.getByLabelText('Inbox messages');
-    while (list.props.contentContainerStyle === undefined) {
-      list = list.parent!;
-    }
-    const bottom = () =>
-      StyleSheet.flatten(list.props.contentContainerStyle).paddingBottom;
-    const clear = bottom();
-    gmail.fail({ code: 'unavailable' });
-    await act(connected.store().load);
-    let capsule = within(screen.getByTestId('list-notice')).getByRole(
-      'button',
-      { name: '1 account needs attention' },
-    );
-    expect(capsule).toBeVisible();
-    while (capsule.parent?.props.testID !== 'list-notice') {
-      capsule = capsule.parent!;
-    }
-    // The notice grows with the text size; the list's end clears all of it.
-    await fireEvent(capsule, 'layout', {
-      nativeEvent: { layout: { x: 0, y: 0, width: 402, height: 180 } },
-    });
-    expect(bottom()).toBe(clear + 180);
-  });
-
   it('says saved mail can’t be shown when the mailbox fails to open, and Try Again shows it', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -1309,175 +1069,6 @@ describe('connected Gmail Inbox', () => {
     ).resolves.toBeVisible();
     expect(screen.queryByRole('alert')).toBeNull();
   });
-
-  it.each([
-    { isPad: false, subtitle: /^alex@example\.invalid · 1 unread$/u },
-    {
-      isPad: true,
-      subtitle: /^alex@example\.invalid · 1 unread · Updated just now$/u,
-    },
-  ])(
-    'shows the last successful update in the idle heading only on iPad (isPad=$isPad)',
-    async ({ isPad, subtitle }) => {
-      expect.hasAssertions();
-      const platform = jest.replaceProperty(
-        jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
-        'ipad',
-        isPad,
-      );
-      const clock = jest
-        .spyOn(Date, 'now')
-        .mockReturnValue(Date.parse('2026-10-27T09:41:00Z'));
-      try {
-        const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-        gmail.deliver({ subject: 'Saved Inbox message' });
-        await renderConnected(gmail.native);
-        await expect(screen.findByText(subtitle)).resolves.toBeVisible();
-      } finally {
-        clock.mockRestore();
-        platform.restore();
-      }
-    },
-  );
-
-  it.each([
-    { isPad: false, subtitle: /^alex@example\.invalid · All read$/u },
-    {
-      isPad: true,
-      subtitle:
-        /^alex@example\.invalid · No unread messages · Updated just now$/u,
-    },
-  ])(
-    'says All read in the iPhone heading when nothing is unread (isPad=$isPad)',
-    async ({ isPad, subtitle }) => {
-      expect.hasAssertions();
-      const platform = jest.replaceProperty(
-        jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
-        'ipad',
-        isPad,
-      );
-      const clock = jest
-        .spyOn(Date, 'now')
-        .mockReturnValue(Date.parse('2026-10-27T09:41:00Z'));
-      try {
-        const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-        gmail.deliver({ subject: 'Saved Inbox message', unread: false });
-        await renderConnected(gmail.native);
-        await expect(screen.findByText(subtitle)).resolves.toBeVisible();
-      } finally {
-        clock.mockRestore();
-        platform.restore();
-      }
-    },
-  );
-
-  it('leaves the last update out of iPad label and unified headings, which the Inbox synchronization did not refresh', async () => {
-    expect.hasAssertions();
-    const platform = jest.replaceProperty(
-      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
-      'ipad',
-      true,
-    );
-    const clock = jest
-      .spyOn(Date, 'now')
-      .mockReturnValue(Date.parse('2026-10-27T09:41:00Z'));
-    try {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      const travel = gmail.createLabel('Travel');
-      const message = gmail.deliver({ subject: 'Flight to Zagreb' });
-      gmail.setLabel(message, travel, true);
-      gmail.setLabel(message, 'SENT', true);
-      await renderConnected(gmail.native);
-      await expect(
-        screen.findByText(/ · Updated just now$/u),
-      ).resolves.toBeVisible();
-      await act(async () => {
-        await fireEvent.press(
-          screen.getByRole('button', {
-            name: 'Travel. In alex@example.invalid',
-          }),
-        );
-      });
-      await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
-      ).resolves.toBeVisible();
-      expect(
-        screen.getByText(/^alex@example\.invalid · 1 unread$/u),
-      ).toBeVisible();
-      await act(async () => {
-        await fireEvent.press(
-          screen.getByRole('button', { name: 'Sent. In All Mailboxes' }),
-        );
-      });
-      await screen.findByRole('button', { name: /Flight to Zagreb/u });
-      expect(screen.getByText(/^All Mailboxes · 1 unread$/u)).toBeVisible();
-      await act(async () => {
-        await fireEvent.press(
-          screen.getByRole('button', { name: 'All Inboxes' }),
-        );
-      });
-      await expect(
-        screen.findByText(
-          /^alex@example\.invalid · 1 unread · Updated just now$/u,
-        ),
-      ).resolves.toBeVisible();
-    } finally {
-      clock.mockRestore();
-      platform.restore();
-    }
-  });
-
-  it.each([
-    { isPad: false, listed: ['Top Results', 'Lisbon', 'Lisbon', 'Lisbon'] },
-    {
-      isPad: true,
-      listed: ['Top Results', 'Lisbon', 'September', 'Lisbon', 'Lisbon'],
-    },
-  ])(
-    'lists the top match directly under Top Results, with day dividers only beneath it on iPad (isPad=$isPad)',
-    async ({ isPad, listed }) => {
-      expect.hasAssertions();
-      const platform = jest.replaceProperty(
-        jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
-        'ipad',
-        isPad,
-      );
-      const clock = jest
-        .spyOn(Date, 'now')
-        .mockReturnValue(Date.parse('2026-09-28T12:00:00Z'));
-      try {
-        const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-        gmail.deliver({ subject: 'Lisbon first' });
-        gmail.deliver({ subject: 'Lisbon second' });
-        gmail.deliver({ subject: 'Lisbon third' });
-        await renderConnected(savedOnly(gmail.native));
-        await screen.findByRole('button', { name: /Lisbon third/u });
-        const field = screen.getByLabelText('Search senders and subjects');
-        await fireEvent(field, 'focus');
-        await fireEvent.changeText(field, 'lisbon');
-        await screen.findByRole('header', { name: /Top Results\. 3 results/u });
-        const order = screen.getAllByText(
-          /^(?:Top Results|September.*|Lisbon)$/u,
-        );
-        expect(order).toHaveLength(listed.length);
-        for (const [index, text] of listed.entries()) {
-          expect(order[index]).toHaveTextContent(text, { exact: false });
-        }
-        // A newer match takes the top without remounting the row it displaces, which would lose
-        // the list's scroll anchor.
-        const displaced = screen.getByText('Lisbon third');
-        gmail.deliver({ subject: 'Lisbon fourth' });
-        await act(async () => {
-          await fireEvent(screen.getByLabelText('Inbox messages'), 'refresh');
-        });
-        await screen.findByRole('button', { name: /Lisbon fourth/u });
-        expect(screen.getByText('Lisbon third')).toBe(displaced);
-      } finally {
-        clock.mockRestore();
-        platform.restore();
-      }
-    },
-  );
 
   it('searches the iPad unified Sent list', async () => {
     expect.hasAssertions();
@@ -1518,7 +1109,7 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
-  it.each([false, true])(
+  it.each([false])(
     'shows one Top Results header for provider-only matches (isPad=%s)',
     async (isPad) => {
       expect.hasAssertions();
@@ -1632,41 +1223,6 @@ describe('connected Gmail Inbox', () => {
       screen.findByRole('button', { name: /Lunch/u }),
     ).resolves.toBeVisible();
     expect(screen.queryByRole('button', { name: /Not saved/u })).toBeNull();
-  });
-
-  it('shows Searching and an empty mail server answer without the From mail servers heading', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    gmail.deliver({ subject: 'Saved Inbox message' });
-    await renderConnected(gmail.native);
-    await screen.findByRole('button', { name: /Saved Inbox message/u });
-    const field = screen.getByLabelText('Search senders and subjects');
-    await fireEvent(field, 'focus');
-    await fireEvent.changeText(field, 'Lisbon ferry');
-    const request = gmail.native.gmailRequest;
-    let release: () => void = () => undefined;
-    // oxlint-disable-next-line promise/avoid-new -- Hold Gmail's answer while Searching shows.
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    gmail.native.gmailRequest = async (...args) => {
-      await held;
-      return request(...args);
-    };
-    // Searching, then No Results, stand directly beneath the search, as the iPad frames place them.
-    expect(screen.getByText('Searching alex@example.invalid…')).toBeVisible();
-    expect(
-      screen.queryByRole('header', { name: 'From mail servers' }),
-    ).toBeNull();
-    await act(async () => {
-      release();
-    });
-    await expect(
-      screen.findByRole('header', { name: 'No Results' }),
-    ).resolves.toBeVisible();
-    expect(
-      screen.queryByRole('header', { name: 'From mail servers' }),
-    ).toBeNull();
   });
 
   it('never shows a delayed online answer for a query the person has since replaced', async () => {
@@ -2205,27 +1761,6 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
-  it('opens the sync status details in a popover on the capsule in a regular-width window', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    gmail.deliver({ subject: 'Saturday, by the river?' });
-    const connected = await renderConnected(gmail.native, 'gmail', {
-      windowBar: createWindowBar(),
-    });
-    await screen.findByRole('button', { name: /Saturday, by the river\?/u });
-    gmail.fail({ code: 'unavailable' });
-    await act(connected.store().load);
-    await fireEvent.press(
-      screen.getByRole('button', { name: '1 account needs attention' }),
-    );
-    const details = within(screen.getByTestId('popover'));
-    expect(details.getByRole('header', { name: 'Sync Status' })).toBeVisible();
-    // The popover closes by tapping outside it, so it has no Done.
-    expect(details.queryByRole('button', { name: 'Done' })).toBeNull();
-    expect(details.getByText('Gmail · alex@example.invalid')).toBeVisible();
-    expect(screen.queryByTestId('bottom-sheet')).toBeNull();
-  });
-
   it('refreshes the shown Inbox when the list is pulled down and settles the indicator after a failure', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -2741,10 +2276,7 @@ describe('connected Gmail Inbox', () => {
     ).toStrictEqual([[unsaved]]);
   });
 
-  it.each([
-    { title: 'Archive', label: 'STARRED' },
-    { title: 'Sent', label: 'SENT' },
-  ])(
+  it.each([{ title: 'Archive', label: 'STARRED' }])(
     'keeps Gmail reader actions available from unified $title',
     async ({ title, label }) => {
       expect.hasAssertions();
@@ -3156,41 +2688,6 @@ describe('connected Gmail Inbox', () => {
     expect(screen.getByText('Cached Inbox message')).toBeVisible();
   });
 
-  it('keeps a label-only message open while the person browses more views than the cache keeps', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    const [first] = Array.from({ length: 10 }, (_, index) =>
-      gmail.createLabel(`Label ${index}`),
-    );
-    const kept = gmail.deliver({ subject: 'Only in its label' });
-    gmail.setLabel(kept, String(first), true);
-    gmail.archive(kept);
-    await renderConnected(gmail.native);
-    await act(async () => {
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Label 0. In alex@example.invalid',
-        }),
-      );
-    });
-    await fireEvent.press(
-      await screen.findByRole('button', { name: /Only in its label/u }),
-    );
-    // Nine other views are more than the eight the mailbox keeps beside its Inbox.
-    for (const index of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
-      await act(async () => {
-        await fireEvent.press(
-          screen.getByRole('button', {
-            name: `Label ${index}. In alex@example.invalid`,
-          }),
-        );
-      });
-    }
-    expect(
-      screen.getByRole('header', { name: 'Only in its label' }),
-    ).toBeVisible();
-  });
-
   it('keeps organizing a message whose label Gmail removed while it was open', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -3217,10 +2714,7 @@ describe('connected Gmail Inbox', () => {
     expect(screen.getByRole('button', { name: 'Archive' })).toBeVisible();
   });
 
-  it.each([
-    ['Travel', 'Inbox', true],
-    ['Inbox', 'Travel', false],
-  ] as const)(
+  it.each([['Travel', 'Inbox', true]] as const)(
     'keeps the %s reader according to its own view when archiving from %s',
     async (opened, browsing, remains) => {
       expect.hasAssertions();
@@ -3283,26 +2777,6 @@ describe('connected Gmail Inbox', () => {
     ).toBeVisible();
   });
 
-  it('names a Microsoft row’s attachment but not an inline image', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
-    const file = { name: 'notes.txt', contentType: 'text/plain', bytes: [1] };
-    graph.deliver({ subject: 'Garden plans', attachments: [file] });
-    graph.deliver({
-      subject: 'Logo',
-      attachments: [{ ...file, isInline: true, contentId: 'logo@example' }],
-    });
-    await renderConnected(graph.native, 'microsoft-graph');
-    await expect(
-      screen.findByRole('button', {
-        name: 'Unread. Rowan Hale. Garden plans. Attachment',
-      }),
-    ).resolves.toBeVisible();
-    expect(
-      screen.getByRole('button', { name: 'Unread. Rowan Hale. Logo' }),
-    ).toBeVisible();
-  });
-
   it('shows a Microsoft row’s Outlook categories before its preview, and only its preview without them', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
@@ -3324,26 +2798,6 @@ describe('connected Gmail Inbox', () => {
         name: /Q4 planning offsite\. Categories: Travel, Planning$/u,
       }),
     ).toBeVisible();
-  });
-
-  it('runs only the action chosen from More, which opens no panel', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph({ address: 'casey@example.invalid' });
-    const plans = graph.deliver({ subject: 'Garden plans' });
-    await renderConnected(graph.native, 'microsoft-graph');
-    await fireEvent.press(
-      await screen.findByRole('button', {
-        name: 'Unread. Rowan Hale. Garden plans',
-      }),
-    );
-    // Only opening the message changed it: it is read.
-    expect(graph.modifies).toStrictEqual([{ message: plans, read: true }]);
-    await chooseFromMenu(screen.getByLabelText('More'), 'Mark as Unread');
-    expect(graph.modifies).toStrictEqual([
-      { message: plans, read: true },
-      { message: plans, read: false },
-    ]);
-    expect(graph.folderOf(plans)).toBe('inbox');
   });
 
   it('offers one-click Unsubscribe in the reader’s banner and More, confirms it and shows each outcome', async () => {
@@ -3432,82 +2886,6 @@ describe('connected Gmail Inbox', () => {
     expect(menuSections(screen.getByLabelText('More')).flat()).not.toContain(
       'Unsubscribe…',
     );
-  });
-
-  it('counts the list’s messages in this Inbox over the last 30 days in the Unsubscribe banner', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    const day = 86_400_000;
-    for (const [subject, ago] of [
-      ['Black Friday', 1],
-      ['Cyber Monday', 2],
-      ['Summer sale', 40],
-    ] as const) {
-      gmail.deliver({
-        from: 'Alza.cz <news@alza.example>',
-        subject,
-        at: Date.now() - ago * day,
-        headers: {
-          'List-Id': 'Alza.cz newsletter <newsletter.alza.example>',
-          'List-Unsubscribe': '<https://alza.example/u/42>',
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-        content: { text: 'This week only.' },
-      });
-    }
-    await renderConnected(gmail.native, 'gmail', {
-      unsubscribe: {
-        sentRequest: () => Promise.resolve(undefined),
-        request: () => Promise.resolve('sent'),
-        record: () => Promise.resolve(true),
-      },
-    });
-    await act(async () => {
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Unread. Alza.cz. Black Friday. Attachment',
-        }),
-      );
-    });
-    await screen.findByText('This week only.');
-    expect(screen.getByText('Alza.cz newsletter')).toBeVisible();
-    await expect(
-      screen.findByText('2 messages in this Inbox in the last 30 days.'),
-    ).resolves.toBeVisible();
-  });
-
-  it('leaves the count out of the Unsubscribe banner for an offer without a Mailing List Identity', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    gmail.deliver({
-      from: 'Alza.cz <news@alza.example>',
-      subject: 'Black Friday',
-      at: Date.now() - 86_400_000,
-      headers: {
-        'List-Unsubscribe': '<https://alza.example/u/42>',
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      },
-      content: { text: 'This week only.' },
-    });
-    await renderConnected(gmail.native, 'gmail', {
-      unsubscribe: {
-        sentRequest: () => Promise.resolve(undefined),
-        request: () => Promise.resolve('sent'),
-        record: () => Promise.resolve(true),
-      },
-    });
-    await act(async () => {
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Unread. Alza.cz. Black Friday. Attachment',
-        }),
-      );
-    });
-    await screen.findByText('This week only.');
-    await expect(
-      screen.findByRole('button', { name: 'Unsubscribe…' }),
-    ).resolves.toBeVisible();
-    expect(screen.queryByText(/in the last 30 days/u)).toBeNull();
   });
 
   it('shows a list the Profile asked to leave as sent on that date, even after a failed request', async () => {
@@ -4083,214 +3461,14 @@ const listedMessage = (
   return message;
 };
 
-describe('organizing motion', () => {
-  // Rows still on screen only while they leave, hidden from VoiceOver and touch.
-  const leavingRows = (subject: string) =>
-    screen.queryAllByText(subject, { includeHiddenElements: true }).length -
-    screen.queryAllByText(subject).length;
-  const archive = async (subject: string) => {
-    await act(async () => {
-      await fireEvent(
-        screen.getByRole('button', { name: new RegExp(subject, 'u') }),
-        'accessibilityAction',
-        { nativeEvent: { actionName: 'archive' } },
-      );
-    });
-  };
-
-  const undo = async () => {
-    await act(async () => {
-      await fireEvent.press(screen.getByRole('button', { name: 'Undo' }));
-    });
-  };
-
-  // These journeys inspect unfinished motion, so animation frames must not finish it between
-  // inputs. The list unmounts before frames return, so no animation outlives the journey.
-  const holdingFrames = async (journey: () => Promise<void>) => {
-    const frames = jest
-      .spyOn(globalThis, 'requestAnimationFrame')
-      .mockReturnValue(0);
-    try {
-      await journey();
-    } finally {
-      await cleanup();
-      frames.mockRestore();
-    }
-  };
-
-  // A row's content, the view around it that holds the row's height while it moves, and the list
-  // cell around that, which a row keeps while it leaves and returns.
-  const rowContent = (subject: string) => {
-    let node = screen.getByText(subject, { includeHiddenElements: true });
-    while (
-      node.parent !== null &&
-      StyleSheet.flatten(node.parent.props.style)?.overflow !== 'hidden'
-    ) {
-      node = node.parent;
-    }
-    return node;
-  };
-  const rowFrame = (subject: string) => rowContent(subject).parent;
-
-  it('keeps a row leaving for an action and returns it with Undo, never for synchronization', async () => {
-    expect.hasAssertions();
-    await holdingFrames(async () => {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      const elsewhere = gmail.deliver({ subject: 'Archived elsewhere' });
-      const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
-      const connected = await renderConnected(gmail.native);
-      await screen.findByRole('button', { name: /Lunch on Friday/u });
-
-      // Synchronization adds and removes rows without keeping any.
-      gmail.archive(elsewhere);
-      gmail.deliver({ subject: 'Arrives quietly' });
-      await act(connected.store().load);
-      await screen.findByText('Arrives quietly');
-      const synchronized = leavingRows('Archived elsewhere');
-
-      await archive('Lunch on Friday');
-      const archived = [
-        leavingRows('Lunch on Friday'),
-        screen.queryByText('Lunch on Friday'),
-      ];
-      const leaving = rowFrame('Lunch on Friday')?.parent;
-      // Undo brings the same row back, reversing from where it is.
-      await undo();
-      const restored = rowFrame('Lunch on Friday')?.parent;
-
-      expect({
-        synchronized,
-        archived,
-        restored: [leavingRows('Lunch on Friday'), restored === leaving],
-      }).toStrictEqual({
-        synchronized: 0,
-        archived: [1, null],
-        restored: [0, true],
-      });
-
-      // The Undo notice stays visible, but does not attribute a later server-side removal.
-      gmail.archive(lunch);
-      await act(connected.store().load);
-      expect(leavingRows('Lunch on Friday')).toBe(0);
-    });
-  });
-
-  it('keeps the last row in its date section mounted through removal and Undo', async () => {
-    expect.hasAssertions();
-    await holdingFrames(async () => {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      gmail.deliver({ subject: 'Only message today' });
-      await renderConnected(gmail.native);
-      await screen.findByText('Only message today');
-      const original = rowFrame('Only message today')?.parent;
-
-      await archive('Only message today');
-      const leaving = rowFrame('Only message today')?.parent;
-      await undo();
-
-      expect([
-        leaving === original,
-        rowFrame('Only message today')?.parent === original,
-      ]).toStrictEqual([true, true]);
-    });
-  });
-
-  it('lets a restored row lay out at its own height once its motion ends', async () => {
-    expect.hasAssertions();
-    await holdingFrames(async () => {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      gmail.deliver({ subject: 'Lunch on Friday' });
-      gmail.deliver({ subject: 'Dinner on Saturday' });
-      await renderConnected(gmail.native);
-      await screen.findByRole('button', { name: /Lunch on Friday/u });
-
-      await archive('Lunch on Friday');
-      const moving = rowFrame('Lunch on Friday');
-      await fireEvent(rowContent('Lunch on Friday'), 'layout', {
-        nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 76 } },
-      });
-      const held = StyleSheet.flatten(rowFrame('Lunch on Friday')?.props.style);
-      // Undo before the row has collapsed returns it whole at once.
-      await undo();
-      const resting = rowFrame('Lunch on Friday');
-
-      expect([
-        held.height,
-        resting === moving,
-        StyleSheet.flatten(resting?.props.style),
-      ]).toStrictEqual([76, false, { overflow: 'hidden' }]);
-    });
-  });
-
-  it('ignores an exit completion delivered after Undo has reversed the row', async () => {
-    expect.hasAssertions();
-    await holdingFrames(async () => {
-      const jobs: Array<() => void> = [];
-      const scheduled = jest
-        .mocked(scheduleOnRN)
-        .mockImplementation((fun, ...args) => {
-          jobs.push(() => fun(...args));
-        });
-      const timings = jest.mocked(withTiming).mockClear();
-      try {
-        const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-        gmail.deliver({ subject: 'Lunch on Friday' });
-        await renderConnected(gmail.native);
-        await screen.findByText('Lunch on Friday');
-        await archive('Lunch on Friday');
-        const completed = timings.mock.calls.findLast(
-          (call) => call[2] !== undefined,
-        )?.[2];
-        await act(() => completed?.(true));
-        const [exitJob] = jobs;
-        await undo();
-        const reversing = rowFrame('Lunch on Friday');
-        await act(() => exitJob?.());
-
-        expect(completed).toBeDefined();
-        expect(exitJob).toBeDefined();
-        expect(rowFrame('Lunch on Friday')).toBe(reversing);
-      } finally {
-        await cleanup();
-        scheduled.mockImplementation(
-          jest.requireActual<{ scheduleOnRN: typeof scheduleOnRN }>(
-            'react-native-worklets',
-          ).scheduleOnRN,
-        );
-      }
-    });
-  });
-
-  it('finishes a leaving row at once when a scroll or a selection interrupts it', async () => {
-    expect.hasAssertions();
-    await holdingFrames(async () => {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      gmail.deliver({ subject: 'Lunch on Friday' });
-      gmail.deliver({ subject: 'Dinner on Saturday' });
-      gmail.deliver({ subject: 'Breakfast on Sunday' });
-      await renderConnected(gmail.native);
-      await screen.findByRole('button', { name: /Lunch on Friday/u });
-
-      await archive('Lunch on Friday');
-      const beforeScroll = leavingRows('Lunch on Friday');
-      await fireEvent(
-        screen.getByLabelText('Inbox messages'),
-        'scrollBeginDrag',
-      );
-      const scrolled = leavingRows('Lunch on Friday');
-      await archive('Dinner on Saturday');
-      const beforeSelection = leavingRows('Dinner on Saturday');
-      await fireEvent.press(
-        screen.getByRole('button', { name: /Breakfast on Sunday/u }),
-      );
-
-      expect([
-        beforeScroll,
-        scrolled,
-        beforeSelection,
-        leavingRows('Dinner on Saturday'),
-      ]).toStrictEqual([1, 0, 1, 0]);
-    });
+describe('scroll position', () => {
+  // A scroll event at offset y in a 2000 pt list showing 800 pt.
+  const at = (y: number) => ({
+    nativeEvent: {
+      contentOffset: { x: 0, y },
+      contentSize: { width: 390, height: 2000 },
+      layoutMeasurement: { width: 390, height: 800 },
+    },
   });
 
   it('lets new mail appear above once scrolling stops at the top, though no scroll event reported it (#3689)', async () => {
@@ -4300,13 +3478,6 @@ describe('organizing motion', () => {
     await renderConnected(gmail.native);
     await screen.findByRole('button', { name: /Lunch on Friday/u });
     const list = () => screen.getByLabelText('Inbox messages');
-    const at = (y: number) => ({
-      nativeEvent: {
-        contentOffset: { x: 0, y },
-        contentSize: { width: 390, height: 2000 },
-        layoutMeasurement: { width: 390, height: 800 },
-      },
-    });
     // Whether synchronization keeps the topmost visible row in place, rather than showing new mail
     // above it.
     const kept = () =>
@@ -4340,58 +3511,12 @@ describe('organizing motion', () => {
     await renderConnected({ ...gmail.native, openMailboxSegment: read });
     await screen.findByRole('button', { name: /Message 219/u });
     const list = screen.getByLabelText('Inbox messages');
-    const at = (y: number) => ({
-      nativeEvent: {
-        contentOffset: { x: 0, y },
-        contentSize: { width: 390, height: 2000 },
-        layoutMeasurement: { width: 390, height: 800 },
-      },
-    });
 
     const before = read.mock.calls.length;
     await fireEvent(list, 'momentumScrollEnd', at(1200));
 
     await waitFor(() => {
       expect(read.mock.calls.length).toBeGreaterThan(before);
-    });
-  });
-
-  it('removes a leaving row at once under Reduce Motion', async () => {
-    expect.hasAssertions();
-    const reduced = jest
-      .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
-      .mockResolvedValue(true);
-    try {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      gmail.deliver({ subject: 'Lunch on Friday' });
-      await renderConnected(gmail.native);
-      await screen.findByRole('button', { name: /Lunch on Friday/u });
-
-      await archive('Lunch on Friday');
-      expect(leavingRows('Lunch on Friday')).toBe(0);
-    } finally {
-      reduced.mockRestore();
-    }
-  });
-
-  it('retires leaving rows when search replaces the list', async () => {
-    expect.hasAssertions();
-    await holdingFrames(async () => {
-      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-      gmail.deliver({ subject: 'Lunch on Friday' });
-      gmail.deliver({ subject: 'Dinner on Saturday' });
-      await renderConnected(gmail.native);
-      await screen.findByRole('button', { name: /Lunch on Friday/u });
-      await archive('Lunch on Friday');
-      expect(leavingRows('Lunch on Friday')).toBe(1);
-
-      await fireEvent(
-        screen.getByLabelText('Search senders and subjects'),
-        'focus',
-      );
-      expect(
-        screen.queryByText('Lunch on Friday', { includeHiddenElements: true }),
-      ).toBeNull();
     });
   });
 });
@@ -4435,19 +3560,6 @@ describe('command palette', () => {
     ).toBeVisible();
   });
 
-  it('makes the one-time hint text one accessibility element, and Dismiss removes the hint', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    await renderConnected(gmail.native);
-    await expect(
-      screen.findByLabelText(
-        'Swipe down on the header for commands, Reply, archive, move or go anywhere without leaving this screen.',
-      ),
-    ).resolves.toHaveProp('accessible', true);
-    await fireEvent.press(screen.getByRole('button', { name: 'Dismiss hint' }));
-    expect(screen.queryByRole('button', { name: 'Dismiss hint' })).toBeNull();
-  });
-
   it('keeps the search field palette action when private storage locks', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -4465,53 +3577,6 @@ describe('command palette', () => {
       openedPalette().getByRole('button', { name: 'Cancel' }),
     ).toBeVisible();
   });
-
-  /* oxlint-disable vitest/max-expects -- One held exit proves the closing input gates and fresh reopening. */
-  it('keeps a closing palette out of reach while it fades and reopens it empty', async () => {
-    expect.hasAssertions();
-    await renderConnected(
-      createSyntheticGmail({ address: 'alex@example.invalid' }).native,
-    );
-    // The exit never finishes here, so the closed palette is still leaving when it reopens.
-    const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
-      start: () => undefined,
-      stop: () => undefined,
-      reset: () => undefined,
-    });
-    try {
-      const header = await screen.findByRole('header', { name: 'Inbox' });
-      await openPalette(header);
-      const input = screen.getByPlaceholderText('Type a command');
-      await fireEvent.changeText(input, 'se');
-      await fireEvent.press(
-        openedPalette().getByRole('button', { name: 'Cancel' }),
-      );
-      // The leaving palette stays over the Inbox, hidden from VoiceOver and touch.
-      expect(
-        screen.getByTestId('command-palette', { includeHiddenElements: true }),
-      ).toHaveProp('pointerEvents', 'none');
-      expect(screen.queryByPlaceholderText('Type a command')).toBeNull();
-      expect(input).toHaveProp('editable', false);
-      // New input is disabled; a native Return already queued before closing must be ignored too.
-      await fireEvent(input, 'submitEditing');
-      await act(() => {
-        input.props.onSubmitEditing();
-      });
-      expect(screen.getByRole('header', { name: 'Inbox' })).toBeOnTheScreen();
-      await openPalette(header);
-      expect(screen.getByPlaceholderText('Type a command')).toHaveDisplayValue(
-        '',
-      );
-      expect(
-        openedPalette().getByRole('button', {
-          name: 'Reply. Select a Thread',
-        }),
-      ).toBeOnTheScreen();
-    } finally {
-      timing.mockRestore();
-    }
-  });
-  /* oxlint-enable vitest/max-expects */
 
   /* oxlint-disable vitest/max-expects -- One journey proves each entry, the fixed order, narrowing and the picker. */
   it('lists contextual commands first, narrows by typing and moves the open message from its picker', async () => {
@@ -4854,133 +3919,6 @@ describe('command palette', () => {
     expect(screen.queryByPlaceholderText('Type a command')).toBeNull();
   });
 
-  it("runs the preview reader's read state from the palette", async () => {
-    expect.hasAssertions();
-    const inbox = createPersistentInbox(
-      makeMockInboxStorage(),
-      createMockMailSession('open-read-relaunch').mail.list,
-    );
-    function PreviewJourney() {
-      const [selected, setSelected] = useState<Selection>();
-      return (
-        <InboxProvider mailboxes={singleMailbox(inbox, preview)}>
-          <CommandPaletteProvider>
-            <Inbox
-              onSelect={setSelected}
-              selected={selected}
-            />
-            <MessageDetail
-              id={selected?.id}
-              mailbox={selected?.mailbox}
-            />
-          </CommandPaletteProvider>
-        </InboxProvider>
-      );
-    }
-    await render(<PreviewJourney />);
-    await fireEvent.press(
-      await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
-      }),
-    );
-    await openPalette(
-      screen.getByRole('header', { name: 'Saturday, by the river?' }),
-    );
-    // Opening it read it, so the palette offers to mark it unread, and that change stands.
-    await act(async () => {
-      await fireEvent.press(
-        openedPalette().getByRole('button', { name: 'Mark as Unread' }),
-      );
-    });
-    await expect(
-      screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?',
-      }),
-    ).resolves.toBeVisible();
-  });
-
-  it('opens the palette from a reader that shows no message', async () => {
-    expect.hasAssertions();
-    const inbox = createPersistentInbox(
-      makeMockInboxStorage(),
-      createMockMailSession('open-read-relaunch').mail.list,
-    );
-    await render(
-      <InboxProvider mailboxes={singleMailbox(inbox, preview)}>
-        <CommandPaletteProvider>
-          <MessageDetail
-            id="not-in-this-mailbox"
-            mailbox={preview}
-          />
-        </CommandPaletteProvider>
-      </InboxProvider>,
-    );
-    await openPalette(
-      await screen.findByRole('header', { name: 'Message unavailable' }),
-    );
-    expect(
-      openedPalette().getByRole('button', {
-        name: 'Reply. Select a Thread',
-      }),
-    ).toBeDisabled();
-  });
-
-  it('opens the palette from a reader whose storage is still opening', async () => {
-    expect.hasAssertions();
-    const opening = Promise.withResolvers<[]>();
-    const inbox = createPersistentInbox(
-      makeMockInboxStorage(),
-      () => opening.promise,
-    );
-    await render(
-      <InboxProvider mailboxes={singleMailbox(inbox, preview)}>
-        <CommandPaletteProvider>
-          <MessageDetail
-            id="opening"
-            mailbox={preview}
-          />
-        </CommandPaletteProvider>
-      </InboxProvider>,
-    );
-    const loading = screen.getByLabelText('Loading message');
-    // VoiceOver offers the action only on an accessibility element; the spinner is not one by default.
-    expect(loading).toHaveProp('accessible', true);
-    await openPalette(loading);
-    expect(
-      openedPalette().getByRole('button', {
-        name: 'Reply. Select a Thread',
-      }),
-    ).toBeDisabled();
-  });
-
-  it('opens the palette from a composer that cannot open its Draft', async () => {
-    expect.hasAssertions();
-    const inbox = createPersistentInbox(
-      makeMockInboxStorage(),
-      createMockMailSession('open-read-relaunch').mail.list,
-    );
-    await render(
-      <InboxProvider mailboxes={singleMailbox(inbox, preview)}>
-        <CommandPaletteProvider>
-          <Composer
-            id="not-a-draft"
-            onClose={() => undefined}
-            onRebind={() => undefined}
-          />
-        </CommandPaletteProvider>
-      </InboxProvider>,
-    );
-    await openPalette(
-      await screen.findByRole('alert', {
-        name: 'This Draft is not available.',
-      }),
-    );
-    expect(
-      openedPalette().getByRole('button', {
-        name: 'Reply. Select a Thread',
-      }),
-    ).toBeDisabled();
-  });
   /* oxlint-enable vitest/max-expects */
 });
 

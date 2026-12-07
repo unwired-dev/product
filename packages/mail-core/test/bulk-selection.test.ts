@@ -128,7 +128,7 @@ describe('the changes a selection across connections offers', () => {
     ]);
   });
 
-  it('offers Mark as Unread instead when none of it is unread', async () => {
+  it('offers Mark as Unread instead when none of it is unread, and nothing when empty', async () => {
     expect.hasAssertions();
     const { stores } = await connections();
     expect(selectionOffers(selection(stores, readMail))).toStrictEqual([
@@ -136,12 +136,7 @@ describe('the changes a selection across connections offers', () => {
       'archive',
       'trash',
     ]);
-  });
-
-  it('offers nothing for an empty selection', async () => {
-    expect.hasAssertions();
-    const { stores } = await connections();
-    expect(selectionOffers(selection(stores, []))).toStrictEqual([]);
+    expect(selectionOffers([])).toStrictEqual([]);
   });
 
   it('offers no change one selected connection cannot make, and makes none of it', async () => {
