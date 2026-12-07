@@ -160,6 +160,7 @@ describe('searching saved bodies', () => {
     const { gmail, inbox, lunch } = await savedGmail();
     const list = gmail.native.listMessageBodies;
     const held = Promise.withResolvers<undefined>();
+    const read = vi.spyOn(gmail.native, 'readMessageBodies');
     vi.spyOn(gmail.native, 'listMessageBodies').mockImplementationOnce(
       async (...args) => {
         await held.promise;
@@ -174,6 +175,8 @@ describe('searching saved bodies', () => {
     held.resolve(undefined);
 
     await expect(searching).resolves.toStrictEqual(new Set());
+    // Not one saved body is decrypted for it.
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('searches a body saved again by its new text, whatever an older read answers', async () => {

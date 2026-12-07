@@ -67,6 +67,9 @@ export function savedBodyTexts<E>(malformed: (error: Schema.SchemaError) => E) {
           ids.filter((id) => !texts.has(id)),
           readLimit,
         )) {
+          if (forgotten > since) {
+            return new Set<string>();
+          }
           const asked = clock;
           const reply = yield* read(chunk);
           if (forgotten > since) {
