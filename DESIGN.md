@@ -671,7 +671,9 @@ form accessories, keyboards, status bar).
   padding, 10pt between its parts (14pt above a clarification's Try Again and
   Close) and 18pt corners, without a rim, its message Body 17/22; on iPad it is
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
-  and its message 17/25. Draft Translate keeps its rimmed panel. With an
+  and its message 17/25. On the Mac a running request shows that card too, with
+  its marker, a 16pt activity indicator and its text, and Cancel alone on its row
+  ([#3280](https://github.com/unwired-dev/product/issues/3280)). Draft Translate keeps its rimmed panel. With an
   expanded iPad reply, or the iPhone sheet with the keyboard hidden, the card
   sits in the composer chrome the
   [#3258 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2832-2)

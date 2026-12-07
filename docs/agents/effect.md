@@ -95,4 +95,7 @@ Test stores and Convex functions through their public interfaces, as the
 ## Enforcement
 
 `scripts/oxlint-effect-policy.ts` applies the Effect lint rules to the root,
-mobile, and Mac configurations. Other hand-rolled parsing is a review concern.
+mobile, and Mac configurations. Its boundary rules reject `JSON.parse` in any form
+(a call, an alias or callback, destructuring, or through `globalThis.JSON`) and a
+`typeof` "object" check, whether a comparison or a `switch` case. Other
+hand-rolled parsing is a review concern.

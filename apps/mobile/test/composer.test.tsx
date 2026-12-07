@@ -67,6 +67,7 @@ import {
   AppState,
   DeviceEventEmitter,
   Dimensions,
+  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -3291,12 +3292,16 @@ describe('composing Drafts', () => {
     expect(screen.queryByText(/Not saved/u)).toBeNull();
     // A failed write is retried, so a refusal needs storage that stays locked.
     storage.setLocked(true);
+    // The notice heads the content, so the content scrolls back to show it (#3295).
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+    scrollTo.mockClear();
     await saveDraft();
     expect(
       screen.getByText(
         'This Draft could not be saved, so it stays open. Try again, or discard it.',
       ),
     ).toBeOnTheScreen();
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
     expect(
       isScrollable(
         screen.getByText(

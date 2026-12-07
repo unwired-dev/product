@@ -24,6 +24,7 @@ import type {
 
 import {
   inspectLink,
+  linkDestination,
   messageLinkAt,
 } from '@private-email/mail-core/link-inspection';
 import {
@@ -122,11 +123,12 @@ export const DownloadsContext = createContext<
   Readonly<{ remembered: boolean; remember: () => void }> | undefined
 >(undefined);
 
-async function openLink(href: string) {
-  try {
-    await Linking.openURL(href);
-  } catch {
-    // A refused system handoff leaves the reader usable.
+// Hands the system web, mail and telephone addresses only, whatever the caller passes.
+export async function openLink(href: string) {
+  if (linkDestination(href) === href) {
+    await Linking.openURL(href).catch(() => {
+      // A refused system handoff leaves the reader usable.
+    });
   }
 }
 
