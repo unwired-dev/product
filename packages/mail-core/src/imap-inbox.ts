@@ -3257,7 +3257,11 @@ export function createImapInbox(
               decodeBodyCommit(reply).pipe(Effect.mapError(malformed)),
             ),
             Effect.flatMap(({ admitted }) =>
-              admitted ? shared.cache.changed : Effect.void,
+              admitted
+                ? Effect.sync(() => {
+                    bodyTexts.drop(id);
+                  }).pipe(Effect.andThen(shared.cache.changed))
+                : Effect.void,
             ),
             Effect.catchIf(
               (failure) => !changesAccess(failure.kind),
@@ -3342,7 +3346,11 @@ export function createImapInbox(
             decodeBodyCommit(reply).pipe(Effect.mapError(malformed)),
           ),
           Effect.flatMap(({ admitted }) =>
-            admitted ? shared.cache.changed : Effect.void,
+            admitted
+              ? Effect.sync(() => {
+                  bodyTexts.drop(body.id);
+                }).pipe(Effect.andThen(shared.cache.changed))
+              : Effect.void,
           ),
         );
       }),

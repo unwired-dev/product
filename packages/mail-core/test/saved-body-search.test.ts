@@ -46,11 +46,18 @@ const search = async (
   return found.map(({ message }) => message.subject);
 };
 
-// A Gmail Inbox whose Lunch and Styled bodies are saved on this device, newest first: Lunch,
-// Receipt, Styled, Not saved.
+// A Gmail Inbox whose Lunch, Styled and Formatted bodies are saved on this device, newest first:
+// Lunch, Receipt, Styled, Formatted, Not saved.
 const savedGmail = async () => {
   const gmail = createSyntheticGmail();
   gmail.deliver({ subject: 'Not saved', content: { text: 'Café receipt' } });
+  const formatted = gmail.deliver({
+    subject: 'Formatted',
+    content: {
+      text: 'See the formatted version.',
+      html: '<p>Lisbon ferry</p>',
+    },
+  });
   const styled = gmail.deliver({
     subject: 'Styled',
     content: {
@@ -69,6 +76,7 @@ const savedGmail = async () => {
   await inbox.load();
   await inbox.readMessage(lunch);
   await inbox.readMessage(styled);
+  await inbox.readMessage(formatted);
   return { gmail, inbox, lunch, messages: listed(inbox.getSnapshot()) };
 };
 
@@ -89,6 +97,10 @@ describe('searching saved bodies', () => {
     // Markup is not body text.
     await expect(search(inbox, messages, 'style')).resolves.toStrictEqual([
       'Styled',
+    ]);
+    // The reader shows the HTML, whose words the plain alternative may leave out.
+    await expect(search(inbox, messages, 'lisbon')).resolves.toStrictEqual([
+      'Formatted',
     ]);
 
     // A closed Inbox answers nothing.
@@ -114,6 +126,31 @@ describe('searching saved bodies', () => {
       'Saved bodies could not be searched:',
       expect.anything(),
     );
+  });
+
+  it('answers nothing once the Inbox locks during a read', async () => {
+    expect.hasAssertions();
+    const { gmail, inbox, lunch } = await savedGmail();
+    const read = gmail.native.readMessageBodies;
+    const held = Promise.withResolvers<void>();
+    vi.spyOn(gmail.native, 'readMessageBodies').mockImplementation(
+      async (...args) => {
+        await held.promise;
+        return read(...args);
+      },
+    );
+    const searching = inbox.searchBodies([lunch], ['cafe']);
+    await vi.waitFor(() => {
+      expect(gmail.native.readMessageBodies).toHaveBeenCalledWith(
+        expect.anything(),
+        [lunch],
+      );
+    });
+    gmail.failOpen('locked');
+    await inbox.load();
+    held.resolve();
+
+    await expect(searching).resolves.toStrictEqual(new Set());
   });
 
   it('finds IMAP messages by the words of their saved bodies, never a prefetch exclusion marker', async () => {

@@ -391,14 +391,28 @@ describe('message list', () => {
       subject: 'Lunch',
       content: { text: 'We met at the Café.' },
     });
-    gmail.deliver({ subject: 'Not saved', content: { text: 'Café' } });
+    const later = gmail.deliver({
+      subject: 'Saved later',
+      content: { text: 'Café in Lisbon' },
+    });
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await inbox.readMessage(lunch);
+    // Says when a body is saved, as every connection's shared cache does.
+    const saved = new Set<() => void>();
+    const bodies = {
+      getSnapshot: () => saved.size,
+      subscribe: (listener: () => void) => {
+        saved.add(listener);
+        return () => {
+          saved.delete(listener);
+        };
+      },
+    };
     const read = gmail.native.readMessageBodies;
     let release: () => void = () => undefined;
     // oxlint-disable-next-line promise/avoid-new -- The cache answers only once the mail servers have.
-    const held = new Promise<void>((resolve) => {
+    let held = new Promise<void>((resolve) => {
       release = resolve;
     });
     jest
@@ -409,7 +423,8 @@ describe('message list', () => {
       });
     try {
       await render(
-        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+        <InboxProvider
+          mailboxes={{ ...singleMailbox(inbox, 'work-mailbox'), bodies }}>
           <Inbox
             onSelect={() => undefined}
             selected={undefined}
@@ -429,14 +444,31 @@ describe('message list', () => {
       await act(async () => {
         release();
       });
-      await expect(screen.findByText('Lunch')).resolves.toBeVisible();
-      expect(screen.queryByText('Not saved')).toBeNull();
+      // Found only once its saved body answers.
+      await screen.findByText('Lunch');
 
       await fireEvent.changeText(
         screen.getByLabelText('Search senders and subjects'),
         'cafe lisbon',
       );
       await expect(screen.findByText('No Results')).resolves.toBeVisible();
+
+      // A body saved meanwhile is searched before No Results shows again.
+      // oxlint-disable-next-line promise/avoid-new -- The cache answers only once released.
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await act(async () => {
+        await inbox.readMessage(later);
+        for (const listener of saved) {
+          listener();
+        }
+      });
+      expect(screen.queryByText('No Results')).toBeNull();
+      await act(async () => {
+        release();
+      });
+      await expect(screen.findByText('Saved later')).resolves.toBeVisible();
     } finally {
       await cleanup();
       inbox.forget();

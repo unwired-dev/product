@@ -17,21 +17,31 @@ const decodeDocuments = Schema.decodeUnknownEffect(
 // Bodies read per native call, so a large cache never crosses the bridge at once.
 const readLimit = 50;
 
-// The text the reader shows of a saved body, folded.
-const searchedText = (document: BodyDocument) =>
-  folded(
-    presentation(document)
-      .readable.paragraphs.map((spans) =>
-        spans.map(({ text }) => text).join(''),
-      )
-      .join('\n'),
+const shownText = (document: BodyDocument) =>
+  presentation(document)
+    .readable.paragraphs.map((spans) => spans.map(({ text }) => text).join(''))
+    .join('\n');
+
+// The text the reader shows of a saved body, folded: its HTML's when it has both, which can hold
+// words its plain alternative leaves out, and its plain text too.
+const searchedText = (document: BodyDocument) => {
+  const { text, ...html } = document;
+  return folded(
+    text === undefined
+      ? shownText(document)
+      : `${shownText(document)}\n${shownText(html)}`,
   );
+};
 
 // The searchable text of one Inbox's saved bodies, read from its encrypted cache once and kept in
-// memory only, never written anywhere. `forget` drops it when that Inbox closes or changes.
+// memory only, never written anywhere. `forget` drops it when that Inbox closes or changes, and
+// `drop` one body's when the cache saves it again.
 export function savedBodyTexts<E>(malformed: (error: Schema.SchemaError) => E) {
   let texts = new Map<string, string>();
   return {
+    drop: (id: string) => {
+      texts.delete(id);
+    },
     forget: () => {
       texts = new Map();
     },
@@ -48,6 +58,10 @@ export function savedBodyTexts<E>(malformed: (error: Schema.SchemaError) => E) {
         readLimit,
       )) {
         const reply = yield* read(chunk);
+        // An Inbox forgotten meanwhile reads no more and answers nothing.
+        if (known !== texts) {
+          return new Set<string>();
+        }
         const { documents } = yield* decodeDocuments(reply).pipe(
           Effect.mapError(malformed),
         );

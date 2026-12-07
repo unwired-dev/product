@@ -2517,7 +2517,10 @@ export function createInboxStore(
                   ),
                   Effect.tap(({ admitted }) =>
                     admitted
-                      ? shared.cache.changed.pipe(
+                      ? Effect.sync(() => {
+                          bodyTexts.drop(document.id);
+                        }).pipe(
+                          Effect.andThen(shared.cache.changed),
                           Effect.andThen(
                             keeping
                               ? keepHistoryBody(current.scope, savedDocument, {
@@ -3280,10 +3283,12 @@ export function createInboxStore(
   // invalidated the latest one while mail was shown.
   let synchronizations = 0;
   let interrupted: number | undefined = undefined;
-  // Authentication and retry keep the shown mail; locked or unreadable storage hides it. A removed
-  // device's data is already gone, so its Inbox waits for the account page instead.
+  // Authentication and retry keep the shown mail; locked or unreadable storage hides it and drops
+  // the saved bodies' searchable text. A removed device's data is already gone, so its Inbox waits
+  // for the account page instead.
   const unavailable = (kind: SyncFailure['kind']) => {
     if (kind !== 'invalidated' || shown === undefined) {
+      bodyTexts.forget();
       publish({ kind: kind === 'locked' ? 'locked' : 'failed' });
       return;
     }
@@ -4098,7 +4103,9 @@ export function createInboxStore(
         [...saved],
         words,
       );
-      return owner === reading ? matched : new Set<string>();
+      return owner === reading && state.kind === 'ready'
+        ? matched
+        : new Set<string>();
     },
     Effect.catchTag('SyncFailure', ({ diagnostic }) =>
       Effect.logError('Saved bodies could not be searched:', diagnostic).pipe(

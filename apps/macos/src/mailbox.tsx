@@ -354,7 +354,7 @@ export function useSavedBodies(
 // once, then with those whose saved body holds every word once each connection's cache has
 // answered, which `bodiesSearched` waits for. Each answer belongs to the entries and query it was
 // asked for, so a slower reply for an earlier query, scope or set of mailboxes is never shown; any
-// body saved or pruned while the results are shown asks again.
+// body saved or pruned while the results are shown asks again, and keeps them until it answers.
 export function useSavedResults(
   entries: ReadonlyArray<MailboxMessage<InboxMailbox>>,
   query: string,
@@ -368,6 +368,7 @@ export function useSavedResults(
     Readonly<{
       matched: typeof matched;
       results: ReadonlyArray<MailboxMessage<InboxMailbox>>;
+      asking?: true;
     }>
   >();
   useEffect(() => {
@@ -386,6 +387,7 @@ export function useSavedResults(
     };
     void lookup();
     const unsubscribe = bodies?.subscribe(() => {
+      setAnswer((previous) => previous && { ...previous, asking: true });
       void lookup();
     });
     return () => {
@@ -396,7 +398,8 @@ export function useSavedResults(
   const answered = answer !== undefined && answer.matched === matched;
   return {
     results: answered ? answer.results : matched,
-    bodiesSearched: matched === undefined || answered,
+    bodiesSearched:
+      matched === undefined || (answered && answer.asking === undefined),
   };
 }
 
