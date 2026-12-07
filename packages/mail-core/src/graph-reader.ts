@@ -216,22 +216,22 @@ const inventoryLimit = 10_000;
 const inventoryPages = 20_000;
 
 // The inventory after a walk's page: the walk goes on while it has lists to read, or ends with what
-// it found. It is `partial` when cut short by a continuation that brought nothing new, by a folder
-// past `inventoryLimit` or by lists left after `inventoryPages` pages.
+// it found. It is `partial` when cut short by a folder or an empty page listed again, a folder past
+// `inventoryLimit` or lists left after `inventoryPages` pages.
 const walkedPage = (
   walk: GraphInventory['walk'],
   {
     pending,
     fresh,
-    parents,
+    empty,
     roles,
-    stagnant,
+    repeated,
   }: Readonly<{
     pending: readonly string[];
     fresh: readonly string[];
-    parents: readonly string[];
+    empty: readonly string[];
     roles: FolderRoles;
-    stagnant: boolean;
+    repeated: boolean;
   }>,
 ): GraphInventory => {
   const seen = [
@@ -242,7 +242,7 @@ const walkedPage = (
   ];
   const pages = (walk?.pages ?? 0) + 1;
   if (
-    stagnant ||
+    repeated ||
     seen.length > inventoryLimit ||
     (pending.length > 0 && pages >= inventoryPages)
   ) {
@@ -258,7 +258,7 @@ const walkedPage = (
             ...(walk?.wellKnown ?? []),
             ...fresh.filter((id) => roles.has(id)),
           ],
-          parents: [...(walk?.parents ?? []), ...parents],
+          ...(empty.length > 0 ? { empty } : {}),
           pages,
         },
       };
@@ -833,20 +833,22 @@ export function createGraphReader(
       path: readonly string[];
       inbox: boolean;
     }> = [{ url: graphFolders, path: [], inbox: false }];
-    // A folder listed again, such as one Graph lists as its own folder, is left out; its folders
-    // are listed once, when it is first listed with folders of its own.
+    // A folder listed again, such as one Graph lists as its own folder, adds nothing and leaves
+    // the list limited, so the list names no folder for removal from the history.
     const found = new Set<string>();
-    const parents = new Set<string>();
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       if (listed.length >= folderLimit) {
         limited = true;
         break;
       }
       const page = yield* graphGet(scope)(next.url, decodeGraphFolders);
-      limited ||= page['@odata.nextLink'] !== undefined;
-      for (const { id, displayName } of newFolders(page.value, found)) {
+      const fresh = newFolders(page.value, found);
+      limited ||=
+        page['@odata.nextLink'] !== undefined ||
+        fresh.length < page.value.length;
+      for (const { id, displayName, childFolderCount = 0 } of fresh) {
+        const path = [...next.path, displayName];
         if (!roles.has(id)) {
-          const path = [...next.path, displayName];
           listed.push({
             id,
             name: path.join(' / '),
@@ -854,16 +856,13 @@ export function createGraphReader(
             inboxPath: next.inbox,
           });
         }
-      }
-      for (const { id, displayName } of newFolders(
-        page.value.filter(({ childFolderCount = 0 }) => childFolderCount > 0),
-        parents,
-      )) {
-        queue.push({
-          url: graphChildFolders(id),
-          path: [...next.path, displayName],
-          inbox: next.inbox || roles.get(id) === 'inbox',
-        });
+        if (childFolderCount > 0) {
+          queue.push({
+            url: graphChildFolders(id),
+            path,
+            inbox: next.inbox || roles.get(id) === 'inbox',
+          });
+        }
       }
     }
     return {
@@ -1165,11 +1164,10 @@ export function createGraphReader(
   const walked = '#folders';
   // One folder list page of the inventory's walk, which begins anew once per backfill run. Its new
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
-  // has none. A folder listed again, such as one listed as its own descendant, adds no list unless
-  // it now has folders and its list was not read. A continuation naming its own page or following
-  // a page with no new folder or list, a folder past `inventoryLimit`, or lists left after
-  // `inventoryPages` pages end the walk cut short: it is saved `partial`, so no folder leaves the
-  // history. The well-known folders stay out of the found ones.
+  // has none. A folder listed again, such as one listed as its own descendant, or an empty page
+  // continuing to one read since a page last listed a folder, a folder past `inventoryLimit`, or
+  // lists left after `inventoryPages` pages end the walk cut short: it is saved `partial`, so no
+  // folder leaves the history. The well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
     scope: MailboxScope,
     inventory: GraphInventory | undefined,
@@ -1189,16 +1187,15 @@ export function createGraphReader(
       page.value,
       new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]),
     );
-    // A folder's list is read once, when it is first listed with folders of its own.
-    const parents = newFolders(
-      page.value.filter(({ childFolderCount = 0 }) => childFolderCount > 0),
-      new Set(walk?.parents),
-    );
     const next = page['@odata.nextLink'];
+    // The empty pages read since the last page listing a folder.
+    const empty = page.value.length === 0 ? [...(walk?.empty ?? []), url] : [];
     const lists = [
       ...pending,
       ...(next === undefined ? [] : [next]),
-      ...parents.map(({ id }) => graphChildFolders(id)),
+      ...fresh.flatMap(({ id, childFolderCount = 0 }) =>
+        childFolderCount > 0 ? [graphChildFolders(id)] : [],
+      ),
     ];
     if (!lists.every(Schema.is(GraphFoldersLink))) {
       return yield* new SyncFailure({
@@ -1210,11 +1207,11 @@ export function createGraphReader(
     const after = walkedPage(walk, {
       pending: lists,
       fresh: fresh.map(({ id }) => id),
-      parents: parents.map(({ id }) => id),
+      empty,
       roles,
-      stagnant:
-        next !== undefined &&
-        (next === url || fresh.length + parents.length === 0),
+      repeated:
+        fresh.length < page.value.length ||
+        (next !== undefined && empty.includes(next)),
     });
     if (after.walk === undefined) {
       done.add(walked);

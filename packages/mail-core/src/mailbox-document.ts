@@ -161,7 +161,8 @@ export type GraphFolderHistory = typeof GraphFolderHistorySchema.Type;
 // The folders of a mailbox with more than Move to lists, walked once per backfill run a folder
 // list page at a time: `found` names those the last walk found, `partial` that it was cut short,
 // and `walk` the lists the current walk has still to read, the folders it found so far, the
-// well-known ones it listed, those whose lists it queued and the pages it read.
+// well-known ones it listed, the empty pages it read since one listed a folder and the pages
+// it read.
 const GraphInventorySchema = Schema.Struct({
   found: Schema.optionalKey(Schema.Array(GraphId)),
   partial: Schema.optionalKey(Schema.Literal(true)),
@@ -170,7 +171,7 @@ const GraphInventorySchema = Schema.Struct({
       pending: Schema.Array(GraphFoldersLink),
       seen: Schema.Array(GraphId),
       wellKnown: Schema.optionalKey(Schema.Array(GraphId)),
-      parents: Schema.optionalKey(Schema.Array(GraphId)),
+      empty: Schema.optionalKey(Schema.Array(GraphFoldersLink)),
       pages: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
     }),
   ),
