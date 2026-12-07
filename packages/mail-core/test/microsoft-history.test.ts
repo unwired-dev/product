@@ -400,6 +400,23 @@ const repeatingPage = () => {
   };
 };
 
+// The folder list's second page continues to its first page, which then ends the list.
+const backToFirst = () => {
+  let first: string | undefined = undefined;
+  let back = false;
+  return (url: URL, page: FolderPage): FolderPage => {
+    if (parentOf(url) !== undefined) {
+      return page;
+    }
+    if (skipOf(url) === 2) {
+      back = true;
+      return { ...page, '@odata.nextLink': first };
+    }
+    first ??= url.toString();
+    return back ? { value: [] } : page;
+  };
+};
+
 // The folder list's second page continues through the empty pages `cycle=1` and `cycle=2`; the
 // last continues back to `back`, the second page itself or the first empty page.
 const cyclingPage =
@@ -428,6 +445,32 @@ const cycleRequests = (graph: Graph, cycle: string | null) =>
       skipOf(url) === 2 &&
       url.searchParams.get('cycle') === cycle,
   ).length;
+
+// The saved mailbox as an earlier release left it when first opened: its folder walk saved
+// without the continuations it followed.
+const withoutLinks = (graph: Graph): Graph['native'] => {
+  let opened = false;
+  return {
+    ...graph.native,
+    openMailbox: async () => {
+      const scope = await graph.native.openMailbox();
+      if (opened || typeof scope.document !== 'string') {
+        return scope;
+      }
+      opened = true;
+      return {
+        ...scope,
+        document: scope.document.replace(/,"links":\[[^\]]*\]/u, ''),
+      };
+    },
+  };
+};
+
+// The requests for the folder list's first page.
+const firstPages = (requests: readonly URL[]) =>
+  requests.filter(
+    (url) => url.pathname.endsWith('/mailFolders') && skipOf(url) === 0,
+  );
 
 const savedInventory = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -739,6 +782,25 @@ describe('microsoft historical metadata backfill', () => {
     expect(kept.get(receipts)).toStrictEqual(ids);
   });
 
+  it('walks folders anew when a walk was saved without its continuations', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    let refusal: number | undefined = 503;
+    const paused = createInbox(refusingFolderPages(graph, () => refusal));
+    await paused.load();
+    await vi.waitFor(() => {
+      expect(progress(paused)?.paused).toBe(true);
+    });
+    paused.forget();
+    refusal = undefined;
+    const before = graph.requests.length;
+    const relaunched = createInbox(withoutLinks(graph));
+    await relaunched.load();
+    await backfilled(relaunched);
+    // Move to's first page, then the walk's.
+    expect(firstPages(graph.requests.slice(before))).toHaveLength(2);
+  });
+
   it('follows an empty folder list page that continues', async () => {
     expect.hasAssertions();
     const graph = createGraph(2);
@@ -774,35 +836,43 @@ describe('microsoft historical metadata backfill', () => {
     },
   );
 
-  it('keeps every downloaded folder when a refreshed walk is cut short', async () => {
-    expect.hasAssertions();
-    const graph = createGraph(2);
-    const projects = graph.createFolder('Projects');
-    const ids = delivered(graph, 2, projects);
-    const inbox = createInbox(rewritingFolders(graph, repeatingPage()));
-    await inbox.load();
-    await walkEnded(graph);
-    // The walk ended at the page continuing with itself, before Projects was listed.
-    await expect(inventoryOf(graph)).resolves.toMatchObject({ partial: true });
-    expect(progress(inbox)?.complete).not.toBe(true);
-    inbox.forget();
-
-    // A complete walk downloads Projects; a walk cut short later keeps it.
-    const complete = createInbox(graph.native);
-    await complete.load();
-    await backfilled(complete);
-    complete.forget();
-    const cut = createInbox(rewritingFolders(graph, repeatingPage()));
-    await cut.load();
-    await vi.waitFor(async () => {
+  it.each([
+    { name: 'its own page', cut: repeatingPage },
+    { name: 'the first page', cut: backToFirst },
+  ])(
+    'keeps every downloaded folder when a refreshed walk continues to $name',
+    async ({ cut }) => {
+      expect.hasAssertions();
+      const graph = createGraph(2);
+      const projects = graph.createFolder('Projects');
+      const ids = delivered(graph, 2, projects);
+      const inbox = createInbox(rewritingFolders(graph, cut()));
+      await inbox.load();
+      await walkEnded(graph);
+      // The walk ended at the continuation, before Projects was listed.
       await expect(inventoryOf(graph)).resolves.toMatchObject({
         partial: true,
       });
-    });
-    const kept = await downloaded(graph);
-    expect(kept.get(projects)).toStrictEqual(sorted(ids));
-    expect(progress(cut)?.complete).not.toBe(true);
-  });
+      expect(progress(inbox)?.complete).not.toBe(true);
+      inbox.forget();
+
+      // A complete walk downloads Projects; a walk cut short later keeps it.
+      const complete = createInbox(graph.native);
+      await complete.load();
+      await backfilled(complete);
+      complete.forget();
+      const again = createInbox(rewritingFolders(graph, cut()));
+      await again.load();
+      await vi.waitFor(async () => {
+        await expect(inventoryOf(graph)).resolves.toMatchObject({
+          partial: true,
+        });
+      });
+      const kept = await downloaded(graph);
+      expect(kept.get(projects)).toStrictEqual(sorted(ids));
+      expect(progress(again)?.complete).not.toBe(true);
+    },
+  );
 
   it('walks ten thousand folders, and stops at the next', async () => {
     expect.hasAssertions();

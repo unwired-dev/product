@@ -258,11 +258,26 @@ const walkedPage = (
             ...(walk?.wellKnown ?? []),
             ...fresh.filter((id) => roles.has(id)),
           ],
-          ...(links.length > 0 ? { links } : {}),
+          links,
           pages,
         },
       };
 };
+
+// Whether a continuation names a page the walk read or will read: its own page, a continuation it
+// followed, or the first page of the folder list or of a listed folder's folders.
+const revisits = (
+  walk: GraphInventory['walk'],
+  {
+    url,
+    next,
+    named,
+  }: Readonly<{ url: string; next: string; named: ReadonlySet<string> }>,
+) =>
+  next === url ||
+  next === graphFolders ||
+  (walk?.links ?? []).includes(next) ||
+  [...named].some((id) => graphChildFolders(id) === next);
 
 // The folders not yet in `found`, each once; they join `found`.
 const newFolders = <Folder extends Readonly<{ id: string }>>(
@@ -1173,7 +1188,9 @@ export function createGraphReader(
     inventory: GraphInventory | undefined,
     done: Set<string>,
   ) {
-    const walk = inventory?.walk;
+    // A walk saved without its continuations, by an earlier release, begins anew.
+    const walk =
+      inventory?.walk?.links === undefined ? undefined : inventory.walk;
     const [url = graphFolders, ...pending] = walk?.pending ?? [];
     const roles = yield* folderRoles(scope);
     const page = yield* graphGet(scope)(url, decodeGraphFolders).pipe(
@@ -1183,10 +1200,8 @@ export function createGraphReader(
         }),
       ),
     );
-    const fresh = newFolders(
-      page.value,
-      new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]),
-    );
+    const named = new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]);
+    const fresh = newFolders(page.value, named);
     const next = page['@odata.nextLink'];
     // The continuations the walk followed, so one naming a page already read ends it.
     const links = [
@@ -1214,8 +1229,7 @@ export function createGraphReader(
       roles,
       repeated:
         fresh.length < page.value.length ||
-        (next !== undefined &&
-          (next === url || (walk?.links ?? []).includes(next))),
+        (next !== undefined && revisits(walk, { url, next, named })),
     });
     if (after.walk === undefined) {
       done.add(walked);
