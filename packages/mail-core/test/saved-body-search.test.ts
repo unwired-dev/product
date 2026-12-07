@@ -3,7 +3,6 @@ import type { GmailInboxState } from '../src/inbox-store.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
-import { queryWords } from '../src/mailbox-matching.ts';
 import { savedBodyMatches, searchMessages } from '../src/mailboxes.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
@@ -140,7 +139,8 @@ describe('searching saved bodies', () => {
         return read(...args);
       },
     );
-    const searching = inbox.searchBodies([lunch], queryWords('cafe'));
+    // Search takes words folded as a query folds them.
+    const searching = inbox.searchBodies([lunch], ['CAFE']);
     await vi.waitFor(() => {
       expect(gmail.native.readMessageBodies).toHaveBeenCalledWith(
         expect.anything(),
@@ -166,7 +166,7 @@ describe('searching saved bodies', () => {
         return list(...args);
       },
     );
-    const searching = inbox.searchBodies([lunch], queryWords('cafe'));
+    const searching = inbox.searchBodies([lunch], ['CAFE']);
     gmail.failOpen('locked');
     await inbox.load();
     await inbox.load();
@@ -202,7 +202,7 @@ describe('searching saved bodies', () => {
         };
       },
     );
-    const searching = inbox.searchBodies([lunch], queryWords('notes'));
+    const searching = inbox.searchBodies([lunch], ['NOTES']);
     await vi.waitFor(() => {
       expect(imap.native.readMessageBodies).toHaveBeenCalledWith(
         expect.anything(),
@@ -215,12 +215,12 @@ describe('searching saved bodies', () => {
     held.resolve(undefined);
     await searching;
 
-    await expect(
-      inbox.searchBodies([lunch], queryWords('cafe')),
-    ).resolves.toStrictEqual(new Set([lunch]));
-    await expect(
-      inbox.searchBodies([lunch], queryWords('notes')),
-    ).resolves.toStrictEqual(new Set());
+    await expect(inbox.searchBodies([lunch], ['CAFE'])).resolves.toStrictEqual(
+      new Set([lunch]),
+    );
+    await expect(inbox.searchBodies([lunch], ['NOTES'])).resolves.toStrictEqual(
+      new Set(),
+    );
   });
 
   it('finds IMAP messages by the words of their saved bodies, never a prefetch exclusion marker', async () => {
