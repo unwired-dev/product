@@ -78,10 +78,11 @@ NSString *UnwiredWindowProfile(NSString *identifier)
   return identifier == nil ? nil : windowProfiles()[identifier];
 }
 
-// A restored window keeps its Profile even if it quits before its JavaScript reports one.
+// A restored window keeps its Profile even if it quits before its JavaScript reports one. A nil
+// Profile forgets the window's, as closing it does.
 void UnwiredRecordWindowProfile(NSString *identifier, NSString *profile)
 {
-  if (identifier != nil && profile != nil) windowProfiles()[identifier] = profile;
+  if (identifier != nil) windowProfiles()[identifier] = profile;
 }
 
 // The Inbox windows whose reader shows formatted mail, which View's zoom items zoom.

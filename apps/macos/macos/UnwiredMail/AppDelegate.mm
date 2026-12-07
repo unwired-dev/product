@@ -767,6 +767,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   }
   [NSApp removeWindowsItem:window];
   [self.mailLinks removeObjectForKey:window.identifier];
+  // Quit closes only guarded composer windows, so the Inbox windows macOS restores keep these.
+  UnwiredRecordWindowProfile(window.identifier, nil);
+  [self.windowPlaces removeObjectForKey:window.identifier];
   if (window == self.settingsWindow.window) {
     NSNumber *closedRequestSerial = self.settingsRequestSerial;
     self.settingsWindow = nil;
