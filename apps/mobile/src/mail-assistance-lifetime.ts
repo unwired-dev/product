@@ -4,6 +4,7 @@ import { mailAssistanceEnabled } from '@private-email/mail-core/assistance-enabl
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { createContext, use, useCallback, useLayoutEffect } from 'react';
 
+// fallow-ignore-start code-duplication -- The Mac keeps the same Mail Assistance consent plumbing: the apps share no UI package.
 export const MailAssistanceProfileContext = createContext(defaultProfile);
 
 // An open editor reports the sender it shows, saved or not, so its Draft's assistance follows that
@@ -49,3 +50,4 @@ export function useMailAssistanceLifetime(
   }, [store, enabled, retire]);
   return enabled;
 }
+// fallow-ignore-end code-duplication

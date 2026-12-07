@@ -62,6 +62,7 @@ const styles = StyleSheet.create({
   action: { marginVertical: settingsColumns ? 0 : -spacing.m },
 });
 
+// fallow-ignore-start code-duplication -- The Mac keeps the same Mail Assistance consent plumbing: the apps share no UI package.
 // This device's Mail Assistance Enablement.
 export const mailAssistance = createMailAssistanceEnablement({
   mailAssistance: () => native().mailAssistance(),
@@ -141,6 +142,7 @@ export function ProfileMailAssistanceGate({
   );
 }
 
+// fallow-ignore-end code-duplication
 const device = Platform.OS === 'ios' && Platform.isPad ? 'ipad' : 'iphone';
 
 // The account page's opt-in for this device: one switch for each Mail Profile, as each Profile

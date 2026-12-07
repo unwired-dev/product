@@ -1963,6 +1963,7 @@ type ComposerProps = Readonly<{
   onExpand?: (() => void) | undefined;
 }>;
 
+// fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this gate.
 // `registration-draft-editor` builds open Drafts in the Tiptap evaluation editor; every other
 // build keeps the current composer.
 export function DraftComposer(props: ComposerProps) {
@@ -1990,3 +1991,4 @@ export function DraftComposer(props: ComposerProps) {
     </ProfileMailAssistanceGate>
   );
 }
+// fallow-ignore-end code-duplication
