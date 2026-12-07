@@ -3696,7 +3696,7 @@ describe('composing Drafts', () => {
         operation: 'shorten',
         authoredText: 'Hi\n',
       });
-      await press('Keep your text and close this suggestion');
+      await press('Cancel writing help');
       await press('Undo');
       expect(lines()).toStrictEqual(['Hi', '/sho']);
 
@@ -3714,7 +3714,7 @@ describe('composing Drafts', () => {
         operation: 'generate',
         prompt: 'thank Maya',
       });
-      await press('Close this draft without inserting it');
+      await press('Cancel writing help');
 
       // Insert Image… removes the query and opens the same panel; the image goes where the / was.
       storage.addFile('file:///chart.png', 'chart');
@@ -7211,6 +7211,40 @@ describe('composing Drafts', () => {
       'Describe what to write in fewer words. Up to 6,000 characters can be read.',
     );
     expect(asked).toHaveLength(3);
+
+    // While a request runs, Escape in the body cancels it and closes the card.
+    await writingTool('Generate a Draft…');
+    await fireEvent.changeText(prompt(), description);
+    await press('Generate a draft from this description');
+    expect(body().props.keyDownEvents).toContainEqual(
+      expect.objectContaining({ key: 'Escape' }),
+    );
+    await fireEvent(body(), 'keyDown', { nativeEvent: { key: 'Escape' } });
+    expect(cancelled.at(-1)).toBe(asked[3]?.request);
+    expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
+    expect(body()).toHaveTextContent('Hi Maya,  Best, Alex', { exact: true });
+
+    // Cancel closes the card even while a Save that then fails is still storing the Draft.
+    await writingTool('Generate a Draft…');
+    await fireEvent.changeText(prompt(), description);
+    await press('Generate a draft from this description');
+    storage.hold();
+    storage.setLocked(true);
+    try {
+      await saveAndClose();
+      await press('Cancel writing help');
+      expect(cancelled.at(-1)).toBe(asked[4]?.request);
+      expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
+    } finally {
+      storage.release();
+    }
+    await expect(
+      screen.findByText(
+        'This Draft could not be saved, so it stays open. Try again, or discard it.',
+      ),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
+    expect(body()).toHaveTextContent('Hi Maya,  Best, Alex', { exact: true });
   });
 
   it('rewrites the body or a selection and applies it only after review as one undoable edit', async () => {
@@ -7322,12 +7356,16 @@ describe('composing Drafts', () => {
     expect(screen.queryByLabelText('Try Again to get writing help')).toBeNull();
     await press('Keep your text and close this suggestion');
 
-    // Cancelling stops the native request; Try again asks once more.
+    // The running card shows its marker over the progress; Cancel stops the native request and
+    // closes the card with the Draft unchanged.
     await writingTool('Rewrite');
+    expect(screen.getByLabelText('Rewrite · On device')).toBeOnTheScreen();
+    expect(screen.getByText('Rewriting on this Mac…')).toBeOnTheScreen();
     await press('Cancel writing help');
     expect(cancelled).toStrictEqual([asked[3]?.request]);
-    await screen.findByText('Cancelled. Your text is unchanged.');
-    await press('Try Again to get writing help');
+    expect(screen.queryByLabelText('Rewrite of your text')).toBeNull();
+    expect(body()).toHaveTextContent(original, { exact: true });
+    await writingTool('Rewrite');
     expect(asked).toHaveLength(5);
 
     // Editing the Draft while a rewrite is pending makes it stale: it is cancelled, its late
@@ -7418,7 +7456,7 @@ describe('composing Drafts', () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native } = scriptedDraftAssistance();
+    const { native, asked } = scriptedDraftAssistance();
     await render(
       <AssistanceContext value={native}>
         <App
@@ -7441,7 +7479,14 @@ describe('composing Drafts', () => {
     });
     expect(screen.queryByText(dropped)).toBeNull();
     await writingTool('Rewrite');
-    await press('Cancel writing help');
+    await act(async () => {
+      asked[1]?.answer.reject(
+        Object.assign(new Error('needs-clarification'), {
+          code: 'needs-clarification',
+        }),
+      );
+      await asked[1]?.answer.promise.catch(() => undefined);
+    });
     const retry = queuedPress('Try Again to get writing help');
     await act(() => {
       retry();
