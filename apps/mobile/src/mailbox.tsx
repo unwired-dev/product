@@ -19,6 +19,8 @@ import {
   createContext,
   use,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -69,6 +71,16 @@ export function useComposerNavigation() {
 }
 export function useLeaveComposer() {
   return useComposerNavigation().leave;
+}
+// While mounted and `enabled`, leaving for another destination first runs the composer's latest
+// `finish`, registered once rather than on every render.
+export function useLeaveGuard(finish: () => Promise<boolean>, enabled = true) {
+  const navigation = useComposerNavigation();
+  const latest = useEffectEvent(finish);
+  useLayoutEffect(
+    () => (enabled ? navigation.register(() => latest()) : undefined),
+    [enabled, navigation],
+  );
 }
 // The mounted Inbox's composer navigation, for links Expo Router opens outside React.
 let mountedNavigation: ComposerNavigation | undefined = undefined;
