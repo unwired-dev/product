@@ -49,6 +49,28 @@ describe('inbox rows on Mac', () => {
   );
 });
 
+type MenuNode = Parameters<typeof fireEvent.press>[0];
+// The native context menu a row's button sits in.
+const contextMenuOf = (element: MenuNode): MenuNode => {
+  const menu = element.parent;
+  if (menu === null) {
+    throw new Error('Expected the row context menu');
+  }
+  return menu.type === 'UnwiredContextMenu' ? menu : contextMenuOf(menu);
+};
+const menuItem = (menu: MenuNode, title: string) => {
+  const sections: ReadonlyArray<{
+    items: ReadonlyArray<{ id: string; title: string }>;
+  }> = menu.props.sections;
+  const item = sections
+    .flatMap((section) => section.items)
+    .find((each) => each.title === title);
+  if (item === undefined) {
+    throw new Error(`Expected ${title}`);
+  }
+  return item;
+};
+
 // The Inbox hands each row new handlers on every render; a row that does not draw again for them
 // must still run the newest.
 describe('mac row handlers', () => {
@@ -80,17 +102,9 @@ describe('mac row handlers', () => {
     await fireEvent(button, 'accessibilityAction', {
       nativeEvent: { actionName: 'archive' },
     });
-    let menu = button.parent;
-    while (menu !== null && menu.type !== 'UnwiredContextMenu') {
-      menu = menu.parent;
-    }
-    const sections: ReadonlyArray<{
-      items: ReadonlyArray<{ id: string; title: string }>;
-    }> = menu?.props.sections ?? [];
-    const archiveItem = sections
-      .flatMap((section) => section.items)
-      .find((item) => item.title === 'Archive');
-    await fireEvent(menu!, 'select', { nativeEvent: { id: archiveItem?.id } });
+    const menu = contextMenuOf(button);
+    const archiveItem = menuItem(menu, 'Archive');
+    await fireEvent(menu, 'select', { nativeEvent: { id: archiveItem.id } });
     expect({
       select: select.mock.calls,
       archive: archive.mock.calls.length,
