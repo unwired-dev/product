@@ -1402,6 +1402,14 @@ with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with 
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
 
+`testRowMenu` runs on iPhone and iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testRowMenu` ([#3620](https://github.com/unwired-dev/product/issues/3620)). It
+connects the synthetic Gmail mailbox and long-presses Rowan Hale's row three times for **Pin**
+and three times for **Unpin**, alternating, then once for **Archive**. Each choice closes the
+menu while the list redraws the row, or removes it for **Archive**, and the app must keep
+running. The row's label shows "Pinned" after each **Pin** and drops it after each **Unpin**, and
+**Undo** returns the archived row. The capture "Row menu Pin" is named with the appearance.
+
 `testSelectMessages` runs on iPhone on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testSelectMessages`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
 ([#3528](https://github.com/unwired-dev/product/issues/3528)); iPad skips it. It connects the
