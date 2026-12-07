@@ -122,9 +122,9 @@ Fallow job commands from that workflow, comparing against the merge-base with
 whole repository; the app configurations apply to their own files. `pnpm lint:fix`
 and `pnpm format:fix` apply fixes. Turborepo caches them as the root `lint` and
 `format` tasks; add `--filter=//` when filtering `turbo run` to packages.
-Each task's cache key covers only the environment variables and root files it
-reads: `turbo.json` gives the backend secrets to `@private-email/convex#test`,
-the app's client IDs to `@private-email/mobile#build`, and root files such as
+Beyond a task's own files and its dependencies' hashes, its cache key covers
+only the environment variables and root files declared for it: `turbo.json`
+gives the backend secrets to `@private-email/convex#test`, the app's client IDs to `@private-email/mobile#build`, and root files such as
 `tsconfig.effect.json` to the tasks that read them as `$TURBO_ROOT$` inputs.
 Declare a new one on the task that reads it, not globally; Turborepo's strict
 environment mode hides an undeclared variable from the task.
