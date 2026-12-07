@@ -1369,17 +1369,14 @@ export function Inbox({
     </View>
   );
 
-  // A listed message's actions at its provider, or a mail server result's at the place it is in;
-  // one that takes the open message away closes it.
+  // A listed message's actions at its provider, or a mail server result's at `place`, the place it
+  // is in; one that takes the open message away closes it.
   const rowActions = (
     mailbox: InboxMailbox,
     message: Message | GmailMessage | ImapMessage,
-    result = false,
+    place?: string,
   ): readonly RowAction[] => {
-    // A mail server result's mailbox as it is now, not as the search found it.
-    const { state, inbox } = result
-      ? (mailboxes.find(({ id }) => id === mailbox.id) ?? mailbox)
-      : mailbox;
+    const { state, inbox } = mailbox;
     const listedIn = folderOf(mailbox.id, message.id);
     const leaving = (away: boolean) => {
       if (
@@ -1415,35 +1412,39 @@ export function Inbox({
       state.organize &&
       'threadId' in message
     ) {
+      const shownIn =
+        place ??
+        gmailViewName(state, selected?.folder ?? inboxFolder, mailbox.provider);
       return [
         pin,
         ...quickActions(t, message, {
           provider: mailbox.provider ?? 'gmail',
           unavailableActions: state.unavailableActions,
-          view: result ? resultView(message, mailbox.provider) : listedIn,
+          view: place ?? listedIn,
         }).map(({ name, label, action }) => ({
           name,
           label,
           run: () => {
-            leaving(
-              leavesView(
-                result
-                  ? resultView(message, mailbox.provider)
-                  : gmailViewName(
-                      state,
-                      selected?.folder ?? inboxFolder,
-                      mailbox.provider,
-                    ),
-                message.labels ?? [],
-                action,
-              ),
-            );
+            leaving(leavesView(shownIn, message.labels ?? [], action));
             void inbox.organize(message, action);
           },
         })),
       ];
     }
     return [pin];
+  };
+  // A mail server result's actions: those of the place it is in, in its mailbox as it is now rather
+  // than as the search found it.
+  const resultActions = (
+    found: InboxMailbox,
+    message: Message | GmailMessage | ImapMessage,
+  ) => {
+    const mailbox = mailboxes.find(({ id }) => id === found.id) ?? found;
+    return rowActions(
+      mailbox,
+      message,
+      'threadId' in message ? resultView(message, mailbox.provider) : undefined,
+    );
   };
   // A selected message as its connection takes a change: its store and its quick actions there.
   const selectedRowOf = ({
@@ -1796,10 +1797,9 @@ export function Inbox({
                     }
                     message={item.message}
                     pinned={pinned(item.mailbox.id, item.message)}
-                    actions={rowActions(
-                      item.mailbox,
-                      item.message,
-                      section.key === 'gmail',
+                    actions={(section.key === 'gmail'
+                      ? resultActions(item.mailbox, item.message)
+                      : rowActions(item.mailbox, item.message)
                     ).filter(({ name }) => !paletteOnly(name))}
                     now={now}
                     // The next day's divider follows a day's last row.

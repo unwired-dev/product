@@ -830,12 +830,14 @@ function GmailMessageActions({
   ) {
     return null;
   }
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pick the reader's message the same way.
   // A label or folder the provider removed falls back to the Inbox, as the list does.
   // A mail server result the view does not list offers the actions of the place it is in.
   const { message, view } = readerMessage(state, id, {
     view: gmailViewName(state, opened, provider),
     provider,
   });
+  // fallow-ignore-end code-duplication
   // Other mail outside the view can only be zoomed.
   if (message === undefined) {
     return (
