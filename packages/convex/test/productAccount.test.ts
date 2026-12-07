@@ -3412,14 +3412,15 @@ describe('gmail operational connection registration', () => {
     ).resolves.toStrictEqual({ complete: false });
   });
 
-  it('deletes many mail routes with their wakeup states in one batch', async () => {
+  it('deletes an account with many mail routes within one deletion request', async () => {
     expect.assertions(1);
 
     const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
+    const asUser = t.withIdentity(googleIdentity);
     const currentDevice = await connectTrusted(t, asUser, {
       deviceIdentifier: 'device-001',
       platform: 'ios',
+      supportsDeviceCredentials: true,
     });
     await t.run(async (ctx) => {
       const now = Date.now();
@@ -3449,21 +3450,20 @@ describe('gmail operational connection registration', () => {
         }
       }
     });
-    const requestId = await deletionDeletingData(
-      asUser,
-      currentDevice.trustedDeviceId,
-    );
-
-    await asUser.mutation(internal.productAccountDeletionData.deleteNextBatch, {
-      requestId,
+    const deleted = await deleteRecentlyAuthenticated(asUser, {
+      trustedDeviceCredential: requiredTrustedDeviceCredential(currentDevice),
+      trustedDeviceId: currentDevice.trustedDeviceId,
     });
 
     await expect(
-      t.run(async (ctx) => ({
-        routes: await ctx.db.query('mailProviderConnections').collect(),
-        wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
-      })),
-    ).resolves.toStrictEqual({ routes: [], wakeups: [] });
+      Promise.all([
+        deleted.json(),
+        t.run(async (ctx) => ({
+          routes: await ctx.db.query('mailProviderConnections').collect(),
+          wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
+        })),
+      ]),
+    ).resolves.toStrictEqual([{ deleted: true }, { routes: [], wakeups: [] }]);
   });
 
   it('keeps a route whose wakeup states exceed one batch for the next batch', async () => {
@@ -3519,6 +3519,49 @@ describe('gmail operational connection registration', () => {
       routes: 0,
       wakeups: 0,
     });
+  });
+
+  it('deletes mail routes too large to read in one transaction across batches', async () => {
+    expect.assertions(1);
+
+    // Enforce Convex's transaction limits, including 16 MiB read per transaction.
+    const t = convexTest({ modules, schema, transactionLimits: true });
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    // Together the routes exceed the read limit for one transaction.
+    for (let index = 0; index < 20; index += 1) {
+      await t.run(async (ctx) => {
+        const now = Date.now();
+        await ctx.db.insert('mailProviderConnections', {
+          connectedAt: now,
+          lastVerifiedAt: now,
+          microsoftSubscriptionId: 's'.repeat(900 * 1024),
+          productAccountId: currentDevice.productAccountId,
+          provider: 'microsoft-graph',
+          trustedDeviceId: currentDevice.trustedDeviceId,
+          updatedAt: now,
+        });
+      });
+    }
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+
+    let complete = false;
+    while (!complete) {
+      ({ complete } = await asUser.mutation(
+        internal.productAccountDeletionData.deleteNextBatch,
+        { requestId },
+      ));
+    }
+
+    await expect(
+      t.run(async (ctx) => ctx.db.query('mailProviderConnections').collect()),
+    ).resolves.toStrictEqual([]);
   });
 
   it('deletes several Trusted Devices with their heartbeats in one batch', async () => {

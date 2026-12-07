@@ -669,34 +669,50 @@ export const completeRecoveredRevocation = internalMutation({
   returns: v.null(),
 });
 
-// One batch removes up to deletionBatchSize mail routes and wakeup states together; a
-// route whose wakeup states do not fit stays for the next batch.
+// A document is at most 1 MiB, so a batch stops while the next row still fits.
+const deletionBytesReadReserve = 2 * 1024 * 1024;
+
+async function deletionBatchFull(
+  ctx: MutationCtx,
+  deleted: number,
+): Promise<boolean> {
+  if (deleted >= deletionBatchSize) {
+    return true;
+  }
+  const { bytesRead } = await ctx.meta.getTransactionMetrics();
+  return bytesRead.remaining <= deletionBytesReadReserve;
+}
+
+// Routes vary in size, so one batch removes mail routes and their wakeup states until
+// it holds deletionBatchSize rows or nears the transaction's read limit.
 async function deleteMailRoutes(
   ctx: MutationCtx,
   productAccountId: Id<'productAccounts'>,
 ): Promise<boolean> {
-  const routes = await ctx.db
+  let deleted = 0;
+  const routes = ctx.db
     .query('mailProviderConnections')
     .withIndex('by_productAccountId_and_provider_and_emailAddress', (q) =>
       q.eq('productAccountId', productAccountId),
-    )
-    .take(deletionBatchSize);
-  let budget = deletionBatchSize;
-  for (const route of routes) {
-    const wakeups = await ctx.db
+    );
+  for await (const route of routes) {
+    const wakeups = ctx.db
       .query('microsoftGraphWakeupStates')
-      .withIndex('by_routeId', (q) => q.eq('routeId', route._id))
-      .take(budget);
-    for (const wakeup of wakeups) {
+      .withIndex('by_routeId', (q) => q.eq('routeId', route._id));
+    for await (const wakeup of wakeups) {
       await ctx.db.delete('microsoftGraphWakeupStates', wakeup._id);
-    }
-    budget -= wakeups.length;
-    if (budget === 0) {
-      break;
+      deleted += 1;
+      if (await deletionBatchFull(ctx, deleted)) {
+        return true;
+      }
     }
     await ctx.db.delete('mailProviderConnections', route._id);
+    deleted += 1;
+    if (await deletionBatchFull(ctx, deleted)) {
+      return true;
+    }
   }
-  return routes.length > 0;
+  return deleted > 0;
 }
 
 async function tombstoneSignIn(
@@ -834,7 +850,7 @@ async function deleteNextBatchData(
     )
     .take(deletionBatchSize);
   if (devices.length > 0) {
-    // Heartbeats share the batch the way wakeup states do in deleteMailRoutes.
+    // Heartbeats share the batch, so a device with many of them cannot overrun it.
     let budget = deletionBatchSize;
     for (const device of devices) {
       const { _id: deviceId } = device;
