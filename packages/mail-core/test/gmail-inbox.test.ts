@@ -441,6 +441,67 @@ describe('synchronizing a Gmail Inbox', () => {
     close();
   });
 
+  it('never organizes a search result of the mailbox the Inbox showed before another one', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const archived = gmail.deliver({ subject: 'Invoice archived' });
+    gmail.archive(archived);
+    const modified: string[] = [];
+    const inbox = createInboxStore({
+      ...gmail.native,
+      gmailModify: (change, owner) => {
+        modified.push(owner.address);
+        return gmail.native.gmailModify(change, owner);
+      },
+    });
+    await inbox.load();
+    await inbox.searchGmail('Invoice');
+    const [result] = ready(inbox.getSnapshot()).found ?? [];
+    assert.ok(result);
+
+    // Another Gmail mailbox replaces this one; its Inbox holds no result of the one before.
+    gmail.reselect('other@example.invalid');
+    await inbox.load();
+    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+    await inbox.organize(result, gmailAction.star);
+    expect(modified).toStrictEqual([]);
+  });
+
+  it('keeps a search result a change settled while an older search answer was on its way', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({ subject: 'Invoice archived' });
+    gmail.archive(archived);
+    let held: PromiseWithResolvers<void> | undefined;
+    const inbox = createInboxStore({
+      ...gmail.native,
+      gmailRequest: async (path, query, request) => {
+        const answer = gmail.native.gmailRequest(path, query, request);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the held search waits.
+        if (
+          query.some(([name, value]) => name === 'q' && value === 'Invoice')
+        ) {
+          await held?.promise;
+        }
+        return answer;
+      },
+    });
+    await inbox.load();
+    await inbox.searchGmail('Invoice');
+    const [result] = ready(inbox.getSnapshot()).found ?? [];
+    assert.ok(result);
+
+    // The search is asked again; before Gmail's answer arrives, the result is sent to Trash.
+    held = Promise.withResolvers();
+    const again = inbox.searchGmail('Invoice');
+    await inbox.organize(result, gmailAction.trash);
+    expect(gmail.labelsOf(archived)).toContain('TRASH');
+    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+    held.resolve();
+    await again;
+    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+  });
+
   it('keeps cached mail through authentication and retry states, and hides it when storage fails', async () => {
     expect.hasAssertions();
     const logged: unknown[] = [];

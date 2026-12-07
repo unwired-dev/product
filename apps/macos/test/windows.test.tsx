@@ -3524,13 +3524,14 @@ describe('mac windows over a connected Gmail mailbox', () => {
         second.queryByRole('button', { name: 'Move to Inbox' }),
       ).toBeNull();
 
-      // The other window's cached label does not grant this online result Inbox actions.
+      // The other window's cached label does not grant this online result Inbox actions; it offers
+      // All Mail's.
       await fireEvent.changeText(field, 'Archived');
       await fireEvent.press(
         await second.findByRole('button', { name: /Archived flight/u }),
       );
       expect(second.queryByRole('button', { name: 'Archive' })).toBeNull();
-      expect(second.queryByRole('button', { name: 'Folders' })).toBeNull();
+      expect(second.getByRole('button', { name: 'Folders' })).toBeVisible();
     } finally {
       await app.unmount();
       jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
@@ -4593,43 +4594,49 @@ describe('mac windows over a connected Gmail mailbox', () => {
         });
       };
       await window.findByRole('button', { name: /Lunch on Friday/u });
-      // A server result no cached view lists offers Pin alone, which needs no Gmail access.
+      // A server result no cached view lists offers All Mail's actions and Pin.
       await fireEvent.changeText(
         window.getByLabelText('Search senders and subjects'),
         'Garden',
       );
       const result = 'Oliver Park. Garden plans. Attachment';
       const found = await window.findByRole('button', { name: result });
-      expect(menuSections(contextMenuOf(found))).toStrictEqual([['Pin']]);
-      expect(found).toHaveProp('accessibilityActions', [
-        { name: 'pin', label: 'Pin' },
+      expect(menuSections(contextMenuOf(found))).toStrictEqual([
+        ['Mark as Unread', 'Pin'],
+        ['Delete'],
       ]);
+      expect(found.props.accessibilityActions).toContainEqual({
+        name: 'pin',
+        label: 'Pin',
+      });
       await chooseFromMenu(contextMenuOf(found), 'Pin');
       const pinnedResult = await window.findByRole('button', {
         name: `${result}. Pinned`,
       });
       expect(menuSections(contextMenuOf(pinnedResult))).toStrictEqual([
-        ['Unpin'],
+        ['Mark as Unread', 'Unpin'],
+        ['Delete'],
       ]);
       await expect(pins.pins([alex])).resolves.toContainEqual(
         expect.objectContaining({ connection: alex, thread }),
       );
-      // Its reader offers Unpin, then Pin, while Gmail's actions wait for the message to be listed.
+      // Its reader offers Unpin, then Pin, beside All Mail's actions.
       await fireEvent.press(pinnedResult);
       await press('Unpin');
       await expect(
         window.findByRole('button', { name: result }),
       ).resolves.toBeVisible();
       expect(window.getByRole('button', { name: 'Pin' })).toBeVisible();
-      for (const name of ['Archive', 'Delete', 'Folders', 'Mark as Unread']) {
-        expect(window.queryByRole('button', { name })).toBeNull();
+      expect(window.queryByRole('button', { name: 'Archive' })).toBeNull();
+      for (const name of ['Delete', 'Folders', 'Mark as Unread']) {
+        expect(window.getByRole('button', { name })).toBeVisible();
       }
-      // The Command Palette pins it too, while its provider commands stay off.
+      // The Command Palette pins it too, beside its provider commands.
       await press('Open Command Palette');
       const palette = within(window.getByTestId('command-palette'));
       expect(
-        palette.getByRole('button', { name: /^Move to…/u }),
-      ).toBeDisabled();
+        palette.getByRole('button', { name: /^Mark as Unread/u }),
+      ).toBeEnabled();
       await act(async () => {
         await fireEvent.press(palette.getByRole('button', { name: 'Pin' }));
       });

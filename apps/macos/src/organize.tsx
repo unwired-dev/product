@@ -23,7 +23,6 @@ import {
   leavesView,
   paletteOnly,
   quickActions,
-  resultView,
   undoOf,
 } from '@private-email/mail-core/gmail-actions';
 import {
@@ -34,7 +33,7 @@ import {
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   listedMessage,
-  viewMessage,
+  readerMessage,
 } from '@private-email/mail-core/inbox-store';
 import { gmailViewName } from '@private-email/mail-core/mailboxes';
 import { radius, spacing } from '@private-email/mail-core/theme';
@@ -832,10 +831,11 @@ function GmailMessageActions({
     return null;
   }
   // A label or folder the provider removed falls back to the Inbox, as the list does.
-  const listedIn = gmailViewName(state, opened, provider);
-  const listed = viewMessage(state, id, listedIn);
   // A mail server result the view does not list offers the actions of the place it is in.
-  const message = listed ?? state.found?.find((item) => item.id === id);
+  const { message, view } = readerMessage(state, id, {
+    view: gmailViewName(state, opened, provider),
+    provider,
+  });
   // Other mail outside the view can only be zoomed.
   if (message === undefined) {
     return (
@@ -847,7 +847,6 @@ function GmailMessageActions({
       </Toolbar>
     );
   }
-  const view = listed === undefined ? resultView(message, provider) : listedIn;
   // Responses and Pin also work for saved mail without organizing permission.
   if (!canOrganize(message) || !state.organize) {
     return (

@@ -1570,7 +1570,7 @@ export function createGmailSearch<
   };
   // Each result as its Inbox now holds it, with the changes made to it here.
   const held = (found: OnlineSearch<M & Searchable>) => {
-    const current = new Map(
+    const holding = new Map(
       mailboxes.map(({ id, inbox }) => [
         id,
         new Map(
@@ -1579,7 +1579,7 @@ export function createGmailSearch<
       ]),
     );
     const results = found.results.flatMap((result) => {
-      const message = current.get(result.mailbox.id)?.get(result.message.id);
+      const message = holding.get(result.mailbox.id)?.get(result.message.id);
       if (message === undefined) {
         return [];
       }

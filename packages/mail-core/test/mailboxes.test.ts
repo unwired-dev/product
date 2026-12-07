@@ -2,7 +2,11 @@ import * as Effect from 'effect/Effect';
 
 import type { ImapInboxState } from '../src/imap-inbox.ts';
 import type { GmailInboxState } from '../src/inbox-store.ts';
-import type { Mailbox, NativeGmailMailboxes } from '../src/mailboxes.ts';
+import type {
+  Mailbox,
+  NativeGmailMailboxes,
+  OnlineSearch,
+} from '../src/mailboxes.ts';
 import type { MailboxConnection } from '../src/registration.ts';
 
 import { allMail, gmailAction, resultView } from '../src/gmail-actions.ts';
@@ -53,6 +57,26 @@ const onlineAnswer = <T>(answer: T | undefined): T => {
     throw new Error('Expected an online search answer');
   }
   return answer;
+};
+
+// A Gmail result of an online search answer, by its ID.
+const gmailResult = (
+  answer:
+    | Readonly<{
+        results: ReadonlyArray<
+          Readonly<{ message: OnlineSearch['results'][number]['message'] }>
+        >;
+      }>
+    | undefined,
+  id: string,
+) => {
+  const message = onlineAnswer(answer).results.find(
+    (result) => result.message.id === id,
+  )?.message;
+  if (message === undefined || !('threadId' in message)) {
+    throw new Error(`Expected Gmail result ${id}`);
+  }
+  return message;
 };
 
 const at = (day: number) => Date.UTC(2026, 8, day);
@@ -820,22 +844,19 @@ describe('mailbox connections and the unified Inbox', () => {
     const online = createGmailSearch(shown, 'invoice', everything);
     const stop = online.subscribe(() => undefined);
     await online.search();
-    const result = (id: string) =>
-      onlineAnswer(online.getSnapshot().found).results.find(
-        ({ message }) => message.id === id,
-      )?.message;
+    const result = (id: string) => gmailResult(online.getSnapshot().found, id);
     const archived = result(starred);
-    expect(archived && resultView(archived)).toBe(allMail);
+    expect(resultView(archived)).toBe(allMail);
 
     // The row shows the star at once, and keeps it once Gmail confirms it.
-    const starring = inbox.organize(archived!, gmailAction.star);
-    expect(result(starred)?.labels).toContain('STARRED');
+    const starring = inbox.organize(archived, gmailAction.star);
+    expect(result(starred).labels).toContain('STARRED');
     await starring;
     expect(gmail.alex.labelsOf(starred)).toContain('STARRED');
-    expect(result(starred)?.labels).toContain('STARRED');
+    expect(result(starred).labels).toContain('STARRED');
 
     // A result sent to Trash leaves the open search once Gmail confirms it; the other stays.
-    await inbox.organize(result(trashed)!, gmailAction.trash);
+    await inbox.organize(result(trashed), gmailAction.trash);
     expect(gmail.alex.labelsOf(trashed)).toContain('TRASH');
     expect(
       onlineAnswer(online.getSnapshot().found).results.map(

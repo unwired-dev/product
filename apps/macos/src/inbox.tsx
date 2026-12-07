@@ -1527,7 +1527,10 @@ export function Inbox({
     message: Message | GmailMessage | ImapMessage,
     result = false,
   ): readonly RowAction[] => {
-    const { state, inbox } = mailbox;
+    // A mail server result's mailbox as it is now, not as the search found it.
+    const { state, inbox } = result
+      ? (mailboxes.find(({ id }) => id === mailbox.id) ?? mailbox)
+      : mailbox;
     const listedIn = folderOf(mailbox.id, message.id);
     const leaving = (away: boolean) => {
       if (
