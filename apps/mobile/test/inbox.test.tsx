@@ -3502,6 +3502,66 @@ const listedMessage = (
   return message;
 };
 
+describe('scroll position', () => {
+  // A scroll event at offset y in a 2000 pt list showing 800 pt.
+  const at = (y: number) => ({
+    nativeEvent: {
+      contentOffset: { x: 0, y },
+      contentSize: { width: 390, height: 2000 },
+      layoutMeasurement: { width: 390, height: 800 },
+    },
+  });
+
+  it('lets new mail appear above once scrolling stops at the top, though no scroll event reported it (#3689)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    await renderConnected(gmail.native);
+    await screen.findByRole('button', { name: /Lunch on Friday/u });
+    const list = () => screen.getByLabelText('Inbox messages');
+    // Whether synchronization keeps the topmost visible row in place, rather than showing new mail
+    // above it.
+    const kept = () =>
+      (list().props as { maintainVisibleContentPosition?: object })
+        .maintainVisibleContentPosition !== undefined;
+
+    const states = [];
+    for (const [event, y] of [
+      ['scroll', 40],
+      ['momentumScrollEnd', 0],
+      ['scroll', 40],
+      ['scrollEndDrag', 0],
+      ['scroll', 40],
+      ['scrollToTop', 0],
+    ] as const) {
+      await fireEvent(list(), event, at(y));
+      states.push(kept());
+    }
+
+    expect(states).toStrictEqual([true, false, true, false, true, false]);
+  });
+
+  it('shows older mail once scrolling stops at the end, though no scroll event reported it (#3689)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    // Older mail below the cached messages is read from the stored history, a segment at a time.
+    const read = jest.fn(gmail.native.openMailboxSegment);
+    await renderConnected({ ...gmail.native, openMailboxSegment: read });
+    await screen.findByRole('button', { name: /Message 219/u });
+    const list = screen.getByLabelText('Inbox messages');
+
+    const before = read.mock.calls.length;
+    await fireEvent(list, 'momentumScrollEnd', at(1200));
+
+    await waitFor(() => {
+      expect(read.mock.calls.length).toBeGreaterThan(before);
+    });
+  });
+});
+
 // The palette's Archive for the open message, listed before Go To's Archive.
 const messageArchive = () =>
   openedPalette().getAllByRole('button', { name: 'Archive' })[0]!;
