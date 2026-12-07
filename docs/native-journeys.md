@@ -1634,8 +1634,12 @@ shows the passed-time message with **Set Reminder** dimmed ("Choose Date and
 Time, time has passed"), and Return sets the day after tomorrow, which the
 banner names ([#2979](https://github.com/unwired-dev/product/issues/2979)). On iPhone, with the
 keyboard up in **Subject**, **Remove Reminder** then takes the banner away and leaves the keyboard up
-([#3202](https://github.com/unwired-dev/product/issues/3202)). The journey fails later on iPhone
-([#2587](https://github.com/unwired-dev/product/issues/2587)).
+([#3202](https://github.com/unwired-dev/product/issues/3202)). After its relaunch the
+iPhone journey first finds the restored reader
+([#3406](https://github.com/unwired-dev/product/issues/3406)) and goes Back to the list. When a
+Draft's save fails, the composer scrolls back to its notice, whose **Try Again** saves and closes it
+([#3295](https://github.com/unwired-dev/product/issues/3295)). The iPhone journey passed in Light on
+7 December 2026.
 
 ## iPhone and iPad Gmail pause journey
 

@@ -1055,6 +1055,12 @@ final class InboxTests: XCTestCase {
     // Setup is confirmed, so relaunch opens the unified Inbox from the encrypted Microsoft cache.
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCTAssertTrue(app.staticTexts["All Inboxes"].firstMatch.waitForExistence(timeout: 20))
+    } else {
+      // #3406: iPhone restores the reader the scene showed over the list (#3407).
+      XCTAssertTrue(jordanHeader.waitForExistence(timeout: 20))
+      app.navigationBars.buttons.matching(
+        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+      ).firstMatch.tap()
     }
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
     jordan.tap()
@@ -1123,7 +1129,8 @@ final class InboxTests: XCTestCase {
     kept.lifetime = .keepAlways
     add(kept)
     post(".draft-saves-restore")
-    composer.buttons["Try Again"].tap()
+    // A system button: XCUITest finds it from the app, not from the composer's view (#3295).
+    app.buttons["Try Again"].tap()
     waitUntil { !composer.exists }
     XCTAssertTrue(reader.waitForExistence(timeout: 10))
     waitUntil { back.isHittable }
