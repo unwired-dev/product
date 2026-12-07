@@ -3,6 +3,7 @@ import type { GmailInboxState } from '../src/inbox-store.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
+import { queryWords } from '../src/mailbox-matching.ts';
 import { savedBodyMatches, searchMessages } from '../src/mailboxes.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
@@ -139,7 +140,7 @@ describe('searching saved bodies', () => {
         return read(...args);
       },
     );
-    const searching = inbox.searchBodies([lunch], ['cafe']);
+    const searching = inbox.searchBodies([lunch], queryWords('cafe'));
     await vi.waitFor(() => {
       expect(gmail.native.readMessageBodies).toHaveBeenCalledWith(
         expect.anything(),
@@ -148,9 +149,78 @@ describe('searching saved bodies', () => {
     });
     gmail.failOpen('locked');
     await inbox.load();
+    expect(inbox.getSnapshot().kind).toBe('locked');
     held.resolve(undefined);
 
     await expect(searching).resolves.toStrictEqual(new Set());
+  });
+
+  it('answers nothing for a search the Inbox locked and reopened under', async () => {
+    expect.hasAssertions();
+    const { gmail, inbox, lunch } = await savedGmail();
+    const list = gmail.native.listMessageBodies;
+    const held = Promise.withResolvers<undefined>();
+    vi.spyOn(gmail.native, 'listMessageBodies').mockImplementationOnce(
+      async (...args) => {
+        await held.promise;
+        return list(...args);
+      },
+    );
+    const searching = inbox.searchBodies([lunch], queryWords('cafe'));
+    gmail.failOpen('locked');
+    await inbox.load();
+    await inbox.load();
+    expect(inbox.getSnapshot().kind).toBe('ready');
+    held.resolve(undefined);
+
+    await expect(searching).resolves.toStrictEqual(new Set());
+  });
+
+  it('searches a body saved again by its new text, whatever an older read answers', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', {
+      subject: 'Lunch',
+      body: 'The CAFÉ sent a receipt.',
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const lunch = idOf(listed(inbox.folder('INBOX')), 'Lunch');
+    // An older body is read while the reader saves the message again.
+    const held = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'listMessageBodies').mockResolvedValueOnce({
+      stored: [lunch],
+      excluded: [],
+    });
+    vi.spyOn(imap.native, 'readMessageBodies').mockImplementationOnce(
+      async () => {
+        await held.promise;
+        return {
+          documents: [
+            JSON.stringify({ version: 2, id: lunch, text: 'Old notes' }),
+          ],
+        };
+      },
+    );
+    const searching = inbox.searchBodies([lunch], queryWords('notes'));
+    await vi.waitFor(() => {
+      expect(imap.native.readMessageBodies).toHaveBeenCalledWith(
+        expect.anything(),
+        [lunch],
+      );
+    });
+    const release = inbox.retainMessage(lunch);
+    await inbox.readMessage(lunch);
+    release();
+    held.resolve(undefined);
+    await searching;
+
+    await expect(
+      inbox.searchBodies([lunch], queryWords('cafe')),
+    ).resolves.toStrictEqual(new Set([lunch]));
+    await expect(
+      inbox.searchBodies([lunch], queryWords('notes')),
+    ).resolves.toStrictEqual(new Set());
   });
 
   it('finds IMAP messages by the words of their saved bodies, never a prefetch exclusion marker', async () => {

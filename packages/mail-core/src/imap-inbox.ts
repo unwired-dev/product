@@ -3108,23 +3108,20 @@ export function createImapInbox(
     words: readonly string[],
   ) => {
     const scope = opened;
+    const matching = bodyTexts.search();
     const saved = await savedBodies(ids);
     if (scope === undefined || saved === undefined || saved.size === 0) {
       return saved;
     }
     return runLogged(
-      bodyTexts
-        .matching(
-          (chunk) => call(() => native.readMessageBodies(scope, chunk)),
-          [...saved],
-          words,
-        )
-        .pipe(
-          Effect.map((matched) =>
-            current(scope) ? matched : new Set<string>(),
-          ),
-          unknownBodies('Saved IMAP bodies could not be searched:'),
-        ),
+      matching(
+        (chunk) => call(() => native.readMessageBodies(scope, chunk)),
+        [...saved],
+        words,
+      ).pipe(
+        Effect.map((matched) => (current(scope) ? matched : new Set<string>())),
+        unknownBodies('Saved IMAP bodies could not be searched:'),
+      ),
     );
   };
 

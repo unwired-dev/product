@@ -4090,11 +4090,12 @@ export function createInboxStore(
     function* (ids: readonly string[], words: readonly string[]) {
       const scope = opened;
       const reading = owner;
+      const matching = bodyTexts.search();
       const saved = yield* savedBodies(ids);
       if (scope === undefined || saved === undefined || saved.size === 0) {
         return saved;
       }
-      const matched = yield* bodyTexts.matching(
+      const matched = yield* matching(
         (chunk) =>
           Effect.tryPromise({
             try: () => native.readMessageBodies(scope, chunk),
