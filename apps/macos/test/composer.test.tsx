@@ -5091,6 +5091,7 @@ describe('composing Drafts', () => {
       name: 'New Message',
     });
     // Storage is slow, so the first Draft is still being created at the second press.
+    const create = jest.spyOn(drafts, 'create');
     storage.hold();
     await act(async () => {
       // Both presses land before React renders the disabled state, so the ref guard blocks the second.
@@ -5101,6 +5102,9 @@ describe('composing Drafts', () => {
       storage.release();
       await drafts.save();
     });
+    expect(create.mock.calls.map(([mailbox]) => mailbox.address)).toStrictEqual(
+      ['alex@example.invalid'],
+    );
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
   });
 

@@ -43,6 +43,9 @@ const gmailMailbox = async () => {
     openSpam: () => inbox.openView('SPAM'),
     reported: () => gmail.labelsOf(inboxMessage).includes('SPAM'),
     returned: () => gmail.labelsOf(spam).includes('INBOX'),
+    restoredToSpam: async () =>
+      gmail.labelsOf(spam).includes('SPAM') &&
+      !gmail.labelsOf(spam).includes('INBOX'),
   };
 };
 
@@ -63,6 +66,15 @@ const imapMailbox = async (roles: string[]) => {
     openSpam: () => inbox.openFolder('Junk'),
     reported: () => imap.server.changes.at(-1) === `move INBOX ${uid} Junk`,
     returned: () => imap.server.changes.at(-1) === `move Junk ${junk} INBOX`,
+    restoredToSpam: async () => {
+      await inbox.openFolder('Junk');
+      const listed = inbox.folder('Junk');
+      return (
+        /^move INBOX \d+ Junk$/u.test(imap.server.changes.at(-1) ?? '') &&
+        listed.kind === 'ready' &&
+        listed.messages.some(({ subject }) => subject === 'Seed catalogue')
+      );
+    },
   };
 };
 
@@ -203,6 +215,7 @@ describe('moving to Spam from the Mac reader', () => {
           returned: false,
         });
       });
+      await expect(second.restoredToSpam()).resolves.toBe(true);
       // An Undo says so in the pill too, and offers none of its own.
       await expect(
         within(screen.getByTestId('pill')).findByText(

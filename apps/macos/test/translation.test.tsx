@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
 import { MessageBody } from '../src/message-body.tsx';
-import { MessageTranslation, TranslationContext } from '../src/translation.tsx';
+import { TranslationContext } from '../src/translation.tsx';
 import { chooseMenuItem, dismissMenu, menuItems } from './native-menu.ts';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
@@ -317,29 +317,28 @@ describe('on-device translation in the reader', () => {
     }
   });
 
-  it('forgets a translation when the same message text belongs to another mailbox store', async () => {
+  it('forgets a pending translation when the same message ID switches to another mailbox store', async () => {
     expect.hasAssertions();
     const { native, asked, cancelled } = scriptedTranslation();
-    const translated = (source: object) => (
-      <TranslationContext value={native}>
-        <MessageTranslation
-          source={source}
-          id="message"
-          body="Hola"
-        />
-      </TranslationContext>
-    );
-    const app = await render(translated({}));
+    const { app, switchAccount } = await openReader(native);
     try {
-      await fireEvent.press(screen.getByLabelText('Translate this message'));
+      await translateInto('German');
       await screen.findByLabelText('Cancel translation');
-      await app.rerender(translated({}));
+      await switchAccount();
+      await expect(
+        screen.findByText('Please confirm the venue by Friday.'),
+      ).resolves.toBeOnTheScreen();
       expect(cancelled).toStrictEqual([asked[0]?.request]);
-      asked[0]?.answer.resolve({ source: 'es', text: 'Hello' });
+      asked[0]?.answer.resolve({
+        source: 'en',
+        text: 'Bitte den Ort bis Freitag bestätigen.',
+      });
       await expect(
         screen.findByLabelText('Translate this message'),
       ).resolves.toBeOnTheScreen();
-      expect(screen.queryByText('Hello')).toBeNull();
+      expect(
+        screen.queryByText('Bitte den Ort bis Freitag bestätigen.'),
+      ).toBeNull();
     } finally {
       await app.unmount();
     }

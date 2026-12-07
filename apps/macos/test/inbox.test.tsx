@@ -17,6 +17,8 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
 import { useState } from 'react';
 import {
   AccessibilityInfo,
@@ -40,6 +42,43 @@ const commandEvents = () => {
     .mockImplementation((name) =>
       name === 'UnwiredCommands' ? menu : get(name),
     );
+};
+
+// Holds the first listing of `label` (a non-search `messages` request) until released, and
+// signals once a search request (`q`) has also answered while that listing is still held.
+const holdFolderListing = (
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  label: string,
+) => {
+  const listingStarted = Deferred.makeUnsafe<undefined>();
+  const releaseListing = Deferred.makeUnsafe<undefined>();
+  const searchFinished = Deferred.makeUnsafe<undefined>();
+  let held = false;
+  const { gmailRequest } = gmail.native;
+  gmail.native.gmailRequest = async (path, query, owner) => {
+    const isSearch = query.some(([key]) => key === 'q');
+    const isLabelListing =
+      path === 'messages' &&
+      !isSearch &&
+      query.some(([key, value]) => key === 'labelIds' && value === label);
+    if (isLabelListing && !held) {
+      held = true;
+      Effect.runSync(Deferred.succeed(listingStarted, undefined));
+      await Effect.runPromise(Deferred.await(releaseListing));
+    }
+    const response = await gmailRequest(path, query, owner);
+    if (isSearch && held) {
+      Effect.runSync(Deferred.succeed(searchFinished, undefined));
+    }
+    return response;
+  };
+  return {
+    listingStarted: () => Effect.runPromise(Deferred.await(listingStarted)),
+    searchFinished: () => Effect.runPromise(Deferred.await(searchFinished)),
+    release: () => {
+      Effect.runSync(Deferred.succeed(releaseListing, undefined));
+    },
+  };
 };
 
 // A connected Gmail Inbox with one saved message.
@@ -148,6 +187,7 @@ describe('message list', () => {
       travel,
       true,
     );
+    const held = holdFolderListing(gmail, travel);
     const inbox = createInboxStore(gmail.native);
     const mailboxes = singleMailbox(inbox, 'work-mailbox');
     const show = (view: MailboxView) => (
@@ -170,17 +210,28 @@ describe('message list', () => {
         'zagreb',
       );
       await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
+      await held.listingStarted();
+      await held.searchFinished();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // While the folder's first listing is pending, the search must not announce No Results.
+      expect(screen.queryByText('No Results')).toBeNull();
+      expect(
+        AccessibilityInfo.announceForAccessibilityWithOptions,
+      ).not.toHaveBeenCalledWith('No Results', expect.anything());
+      held.release();
       // The saved row, not the mail servers' copy that the search may already list.
       await expect(
         screen.findByRole('button', {
           name: 'Unread. Maya Chen. Flight to Zagreb. Attachment',
         }),
       ).resolves.toBeVisible();
-      // The label lists nothing until its first page arrives, which is not an answer.
       expect(
         AccessibilityInfo.announceForAccessibilityWithOptions,
       ).not.toHaveBeenCalledWith('No Results', expect.anything());
     } finally {
+      held.release();
       await cleanup();
       inbox.forget();
     }
