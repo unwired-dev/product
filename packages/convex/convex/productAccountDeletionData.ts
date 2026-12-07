@@ -669,8 +669,9 @@ export const completeRecoveredRevocation = internalMutation({
   returns: v.null(),
 });
 
-// A document is at most 1 MiB, so a batch stops while the next row still fits.
-const deletionBytesReadReserve = 2 * 1024 * 1024;
+// A document is at most 1 MiB. Between checks a batch reads a route and a wakeup state,
+// and deleting the wakeup state reads it again, so the reserve covers three documents.
+const deletionBytesReadReserve = 3 * 1024 * 1024;
 
 async function deletionBatchFull(
   ctx: MutationCtx,

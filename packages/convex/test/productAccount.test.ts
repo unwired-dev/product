@@ -3521,7 +3521,7 @@ describe('gmail operational connection registration', () => {
     });
   });
 
-  it('deletes mail routes too large to read in one transaction across batches', async () => {
+  it('deletes mail routes and wakeup states too large to read in one transaction across batches', async () => {
     expect.assertions(1);
 
     // Enforce Convex's transaction limits, including 16 MiB read per transaction.
@@ -3531,20 +3531,33 @@ describe('gmail operational connection registration', () => {
       deviceIdentifier: 'device-001',
       platform: 'ios',
     });
-    // Together the routes exceed the read limit for one transaction.
-    for (let index = 0; index < 20; index += 1) {
-      await t.run(async (ctx) => {
-        const now = Date.now();
-        await ctx.db.insert('mailProviderConnections', {
-          connectedAt: now,
-          lastVerifiedAt: now,
-          microsoftSubscriptionId: 's'.repeat(900 * 1024),
+    // Together the routes and wakeup states exceed the read limit for one transaction,
+    // and the first large wakeup state is read near the end of the first batch.
+    const largeRoute = async (subscriptionId: string) =>
+      t.run(async (ctx) =>
+        ctx.db.insert('mailProviderConnections', {
+          connectedAt: Date.now(),
+          lastVerifiedAt: Date.now(),
+          microsoftSubscriptionId: subscriptionId,
           productAccountId: currentDevice.productAccountId,
           provider: 'microsoft-graph',
           trustedDeviceId: currentDevice.trustedDeviceId,
-          updatedAt: now,
-        });
-      });
+          updatedAt: Date.now(),
+        }),
+      );
+    for (let index = 0; index < 8; index += 1) {
+      await largeRoute('s'.repeat(870 * 1024));
+    }
+    for (let index = 0; index < 12; index += 1) {
+      const subscriptionId = 's'.repeat(950 * 1024);
+      const routeId = await largeRoute(subscriptionId);
+      await t.run(async (ctx) =>
+        ctx.db.insert('microsoftGraphWakeupStates', {
+          routeId,
+          scheduledAt: Date.now(),
+          subscriptionId,
+        }),
+      );
     }
     const requestId = await deletionDeletingData(
       asUser,
@@ -3560,8 +3573,11 @@ describe('gmail operational connection registration', () => {
     }
 
     await expect(
-      t.run(async (ctx) => ctx.db.query('mailProviderConnections').collect()),
-    ).resolves.toStrictEqual([]);
+      t.run(async (ctx) => ({
+        routes: await ctx.db.query('mailProviderConnections').collect(),
+        wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
+      })),
+    ).resolves.toStrictEqual({ routes: [], wakeups: [] });
   });
 
   it('deletes several Trusted Devices with their heartbeats in one batch', async () => {
