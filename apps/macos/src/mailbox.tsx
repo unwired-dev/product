@@ -1,5 +1,8 @@
 import type { Drafts } from '@private-email/mail-core/drafts';
-import type { ViewScope } from '@private-email/mail-core/mailboxes';
+import type {
+  MailboxMessage,
+  ViewScope,
+} from '@private-email/mail-core/mailboxes';
 import type { Outbox } from '@private-email/mail-core/outbox';
 import type { ReactNode } from 'react';
 
@@ -8,7 +11,9 @@ import {
   createGmailSearch,
   profileMailboxes,
   readingProfile,
+  savedBodyMatches,
   savedMessageBodies,
+  searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import {
@@ -343,6 +348,56 @@ export function useSavedBodies(
     answer.refresh === refresh
     ? answer.saved
     : undefined;
+}
+
+// The saved results of `query` among `entries`: those whose sender, address or subject matches at
+// once, then with those whose saved body holds every word once each connection's cache has
+// answered, which `bodiesSearched` waits for. Each answer belongs to the entries and query it was
+// asked for, so a slower reply for an earlier query, scope or set of mailboxes is never shown; any
+// body saved or pruned while the results are shown asks again.
+export function useSavedResults(
+  entries: ReadonlyArray<MailboxMessage<InboxMailbox>>,
+  query: string,
+) {
+  const { bodies } = use(MailboxesContext);
+  const matched = useMemo(
+    () => (query === '' ? undefined : searchMessages(entries, query)),
+    [entries, query],
+  );
+  const [answer, setAnswer] = useState<
+    Readonly<{
+      matched: typeof matched;
+      results: ReadonlyArray<MailboxMessage<InboxMailbox>>;
+    }>
+  >();
+  useEffect(() => {
+    if (matched === undefined) {
+      return;
+    }
+    let current = true;
+    let asked = 0;
+    const lookup = async () => {
+      asked += 1;
+      const question = asked;
+      const results = await savedBodyMatches(entries, matched, query);
+      if (current && question === asked) {
+        setAnswer({ matched, results });
+      }
+    };
+    void lookup();
+    const unsubscribe = bodies?.subscribe(() => {
+      void lookup();
+    });
+    return () => {
+      current = false;
+      unsubscribe?.();
+    };
+  }, [entries, matched, query, bodies]);
+  const answered = answer !== undefined && answer.matched === matched;
+  return {
+    results: answered ? answer.results : matched,
+    bodiesSearched: matched === undefined || answered,
+  };
 }
 
 // Each query/view owns a separate shared store. A changed view hides the previous store during

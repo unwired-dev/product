@@ -1,0 +1,153 @@
+import type { ImapFolderView } from '../src/imap-inbox.ts';
+import type { GmailInboxState } from '../src/inbox-store.ts';
+
+import { createImapInbox } from '../src/imap-inbox.ts';
+import { createInboxStore } from '../src/inbox-store.ts';
+import { savedBodyMatches, searchMessages } from '../src/mailboxes.ts';
+import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
+
+type Listed = Readonly<{ id: string; subject: string }>;
+
+const listed = (state: GmailInboxState | ImapFolderView): readonly Listed[] =>
+  state.kind === 'ready' ? state.messages : [];
+
+const idOf = (messages: readonly Listed[], subject: string) => {
+  const message = messages.find((entry) => entry.subject === subject);
+  if (message === undefined) {
+    throw new Error(`Expected a listed ${subject}`);
+  }
+  return message.id;
+};
+
+// The saved results of `query` among one connection's listed messages, as Search shows them.
+const search = async (
+  inbox: Parameters<typeof savedBodyMatches>[0][number]['mailbox']['inbox'],
+  messages: readonly Listed[],
+  query: string,
+) => {
+  const listing = messages.map((message) => ({
+    ...message,
+    sender: '',
+    address: '',
+  }));
+  const mailbox = {
+    id: 'connection',
+    profile: 'default',
+    state: { kind: 'ready', messages: listing },
+    inbox,
+  };
+  const entries = listing.map((message) => ({ mailbox, message }));
+  const found = await savedBodyMatches(
+    entries,
+    searchMessages(entries, query),
+    query,
+  );
+  return found.map(({ message }) => message.subject);
+};
+
+// A Gmail Inbox whose Lunch and Styled bodies are saved on this device, newest first: Lunch,
+// Receipt, Styled, Not saved.
+const savedGmail = async () => {
+  const gmail = createSyntheticGmail();
+  gmail.deliver({ subject: 'Not saved', content: { text: 'Café receipt' } });
+  const styled = gmail.deliver({
+    subject: 'Styled',
+    content: {
+      html: '<style>.receipt{}</style><p>Your Caf&eacute; <b>receipt</b></p>',
+    },
+  });
+  gmail.deliver({ subject: 'Receipt' });
+  const lunch = gmail.deliver({
+    subject: 'Lunch',
+    content: { text: 'The CAFÉ sent a receipt.' },
+  });
+  const inbox = createInboxStore(gmail.native);
+  onTestFinished(() => {
+    inbox.forget();
+  });
+  await inbox.load();
+  await inbox.readMessage(lunch);
+  await inbox.readMessage(styled);
+  return { gmail, inbox, lunch, messages: listed(inbox.getSnapshot()) };
+};
+
+describe('searching saved bodies', () => {
+  it('finds Gmail messages by the words of their saved bodies, in list order, until the Inbox closes', async () => {
+    expect.hasAssertions();
+    const { inbox, lunch, messages } = await savedGmail();
+
+    // A body that is not saved matches by its subject alone.
+    await expect(
+      search(inbox, messages, 'cafe receipt'),
+    ).resolves.toStrictEqual(['Lunch', 'Styled']);
+    await expect(search(inbox, messages, 'receipt')).resolves.toStrictEqual([
+      'Lunch',
+      'Receipt',
+      'Styled',
+    ]);
+    // Markup is not body text.
+    await expect(search(inbox, messages, 'style')).resolves.toStrictEqual([
+      'Styled',
+    ]);
+
+    // A closed Inbox answers nothing.
+    inbox.forget();
+    await expect(inbox.searchBodies([lunch], ['cafe'])).resolves.toStrictEqual(
+      new Set(),
+    );
+  });
+
+  it('keeps the metadata results when saved bodies cannot be read', async () => {
+    expect.hasAssertions();
+    const { gmail, inbox, messages } = await savedGmail();
+    vi.spyOn(gmail.native, 'readMessageBodies').mockRejectedValue(
+      new Error('locked'),
+    );
+    const logs = vi.spyOn(console, 'error').mockReturnValue(undefined);
+
+    await expect(search(inbox, messages, 'receipt')).resolves.toStrictEqual([
+      'Receipt',
+    ]);
+    expect(logs).toHaveBeenCalledWith(
+      expect.any(String),
+      'Saved bodies could not be searched:',
+      expect.anything(),
+    );
+  });
+
+  it('finds IMAP messages by the words of their saved bodies, never a prefetch exclusion marker', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Not saved', body: 'Café receipt' });
+    imap.deliver('INBOX', {
+      subject: 'Lunch',
+      body: 'The CAFÉ sent a receipt.',
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const messages = listed(inbox.folder('INBOX'));
+    const lunch = idOf(messages, 'Lunch');
+    const release = inbox.retainMessage(lunch);
+    await inbox.readMessage(lunch);
+    release();
+
+    await expect(
+      search(inbox, messages, 'cafe receipt'),
+    ).resolves.toStrictEqual(['Lunch']);
+
+    // Once its body is only an exclusion marker, it no longer matches.
+    vi.spyOn(imap.native, 'listMessageBodies').mockResolvedValue({
+      stored: [lunch],
+      excluded: [lunch],
+    });
+    await expect(
+      search(inbox, messages, 'cafe receipt'),
+    ).resolves.toStrictEqual([]);
+
+    inbox.forget();
+    await expect(inbox.searchBodies([lunch], ['cafe'])).resolves.toStrictEqual(
+      new Set(),
+    );
+  });
+});

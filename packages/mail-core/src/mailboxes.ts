@@ -202,6 +202,10 @@ export interface NativeGmailMailboxes {
     mailbox: Scope,
     ids: readonly string[],
   ) => Promise<unknown>;
+  readonly readMessageBodies: (
+    mailbox: Scope,
+    ids: readonly string[],
+  ) => Promise<unknown>;
   readonly retainMessageBodies: (
     mailbox: Scope & Readonly<{ revision: number }>,
     ids: readonly string[],
@@ -376,6 +380,8 @@ const bound = (
       native.commitMessageBody(scope(mailbox), id, admission),
     listMessageBodies: (mailbox, ids) =>
       native.listMessageBodies(scope(mailbox), ids),
+    readMessageBodies: (mailbox, ids) =>
+      native.readMessageBodies(scope(mailbox), ids),
     retainMessageBodies: (mailbox, ids, protectedIds) =>
       native.retainMessageBodies(
         { ...scope(mailbox), revision: mailbox.revision },
@@ -455,6 +461,7 @@ const boundImap = (
     openMessageBody: cache.openMessageBody,
     commitMessageBody: cache.commitMessageBody,
     listMessageBodies: cache.listMessageBodies,
+    readMessageBodies: cache.readMessageBodies,
     retainMessageBodies: cache.retainMessageBodies,
     saveAttachment: cache.saveAttachment,
     discardAttachment: cache.discardAttachment,
@@ -1303,6 +1310,21 @@ type BodyResult = Readonly<{
   message: Readonly<{ id: string }>;
 }>;
 
+const byMailbox = <R extends Readonly<{ mailbox: object }>>(
+  results: readonly R[],
+) => {
+  const groups = new Map<R['mailbox'], R[]>();
+  for (const result of results) {
+    const group = groups.get(result.mailbox);
+    if (group === undefined) {
+      groups.set(result.mailbox, [result]);
+    } else {
+      group.push(result);
+    }
+  }
+  return groups;
+};
+
 // Gmail message IDs are unique only within their mailbox.
 export const resultKey = ({
   mailbox,
@@ -1315,17 +1337,8 @@ export const resultKey = ({
 // Each connection answers from its own cache. Unknown answers remain absent, never unsaved. Each
 // store's `savedBodies` is its own host-facing run, so this only combines their answers.
 export async function savedMessageBodies(results: readonly BodyResult[]) {
-  const byMailbox = new Map<BodyResult['mailbox'], BodyResult[]>();
-  for (const result of results) {
-    const group = byMailbox.get(result.mailbox);
-    if (group === undefined) {
-      byMailbox.set(result.mailbox, [result]);
-    } else {
-      group.push(result);
-    }
-  }
   const answers = await Promise.all(
-    [...byMailbox].map(async ([{ inbox }, found]) => {
+    [...byMailbox(results)].map(async ([{ inbox }, found]) => {
       const ids = found.map(({ message }) => message.id);
       const saved =
         inbox.savedBodies === undefined
@@ -1340,6 +1353,46 @@ export async function savedMessageBodies(results: readonly BodyResult[]) {
     }),
   );
   return new Map(answers.flat());
+}
+
+// A listed message whose store can search its saved bodies. Preview stores have none to search.
+type BodySearch = Readonly<{
+  mailbox: Readonly<{
+    id: string;
+    inbox: Readonly<{
+      getSnapshot: () => Readonly<{ kind: string }>;
+      searchBodies?: (
+        ids: readonly string[],
+        words: readonly string[],
+      ) => Promise<ReadonlySet<string> | undefined>;
+    }>;
+  }>;
+  message: Readonly<{ id: string }>;
+}>;
+
+// The saved results of `query`: the `matched` entries, which `searchMessages` found by sender,
+// address or subject, and the other entries whose body saved on this device holds every word, in
+// the entries' order. Each connection reads only its own cache; one that cannot answer adds none.
+export async function savedBodyMatches<E extends BodySearch>(
+  entries: readonly E[],
+  matched: readonly E[],
+  query: string,
+): Promise<readonly E[]> {
+  const words = queryWords(query);
+  const metadata = new Set(matched);
+  const answers = await Promise.all(
+    [...byMailbox(entries.filter((entry) => !metadata.has(entry)))].map(
+      async ([{ inbox }, unmatched]) => {
+        const found = await inbox.searchBodies?.(
+          unmatched.map(({ message }) => message.id),
+          words,
+        );
+        return unmatched.filter(({ message }) => found?.has(message.id));
+      },
+    ),
+  );
+  const bodies = new Set(answers.flat());
+  return entries.filter((entry) => metadata.has(entry) || bodies.has(entry));
 }
 
 // One page of a provider's search: Gmail's, Microsoft Graph's, or an IMAP server's, which has no

@@ -143,6 +143,7 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
+import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedImapSent } from './sent-history.ts';
 import { savedImapThreads, threadMail } from './thread-mail.ts';
@@ -171,6 +172,7 @@ export interface NativeImapMailbox
       | 'openMessageBody'
       | 'commitMessageBody'
       | 'listMessageBodies'
+      | 'readMessageBodies'
       | 'retainMessageBodies'
       | 'saveAttachment'
       | 'discardAttachment'
@@ -1108,6 +1110,8 @@ export function createImapInbox(
   // Folder views per name, and the bodies opened in this process by message ID.
   const folderViews = new Map<string, ImapFolderView>();
   const bodies = new Map<string, ImapBodyState>();
+  // Saved bodies' searchable text, dropped with the Inbox.
+  const bodyTexts = savedBodyTexts(malformed);
   const documents = new Map<string, BodyDocument>();
   const readers = new Map<string, number>();
   const legacyReaders = new Map<string, number>();
@@ -2126,6 +2130,7 @@ export function createImapInbox(
       discardAttachments();
       remoteContent.releaseAll();
       bodies.clear();
+      bodyTexts.forget();
       documents.clear();
       viewBodies.clear();
       reservations.clear();
@@ -3088,6 +3093,41 @@ export function createImapInbox(
               ).pipe(Effect.as(undefined)),
         ),
       ),
+    );
+  };
+
+  // Which of these listed messages have a saved body containing every one of `words`, already
+  // folded, read from this device's cache alone, like `savedBodies`. A reply for an Inbox that
+  // closed or changed meanwhile names none, and a failed read leaves the answer unknown.
+  const searchBodies = async (
+    ids: readonly string[],
+    words: readonly string[],
+  ) => {
+    const scope = opened;
+    const saved = await savedBodies(ids);
+    if (scope === undefined || saved === undefined || saved.size === 0) {
+      return saved;
+    }
+    return runLogged(
+      bodyTexts
+        .matching(
+          (chunk) => call(() => native.readMessageBodies(scope, chunk)),
+          [...saved],
+          words,
+        )
+        .pipe(
+          Effect.map((matched) =>
+            current(scope) ? matched : new Set<string>(),
+          ),
+          Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
+            expected(kind) || closesAccess(kind)
+              ? Effect.void.pipe(Effect.as(undefined))
+              : Effect.logError(
+                  'Saved IMAP bodies could not be searched:',
+                  diagnostic,
+                ).pipe(Effect.as(undefined)),
+          ),
+        ),
     );
   };
 
@@ -4163,6 +4203,7 @@ export function createImapInbox(
         : undefined;
     },
     savedBodies,
+    searchBodies,
     // The latest saved Sent message to exactly this address, without asking the server; undefined
     // when no one folder is Sent, or the Inbox has no saved mail, or closed or changed meanwhile.
     latestSentTo: (address: string): Promise<LatestSent | undefined> =>
@@ -4308,6 +4349,7 @@ export function createImapInbox(
       document = undefined;
       folderViews.clear();
       bodies.clear();
+      bodyTexts.forget();
       documents.clear();
       readers.clear();
       legacyReaders.clear();
