@@ -52,7 +52,7 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       [
         'two',
         {
-          '.': { types: './src/index.ts', default: './src/index.ts' },
+          '.': { types: './src/types.ts', default: './src/index.ts' },
           './extra': { node: { import: './src/extra.ts' }, default: null },
         },
       ],
@@ -83,6 +83,11 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       "import '../src/index.ts';\nimport './fixture.ts';\nimport '@fixture/two';\n",
     );
     await write('packages/two/src/extra.ts', 'export const extra = 1;\n');
+    await write('packages/two/src/types.ts', 'export type Two = number;\n');
+    await write(
+      'packages/two/test/public.test.ts',
+      "import '../src/index.ts';\nimport type { Two } from '../src/types.ts';\n",
+    );
     await write(
       'scripts/public.ts',
       "import '@fixture/one';\nimport '@fixture/two';\nimport '@fixture/two/extra';\n",
