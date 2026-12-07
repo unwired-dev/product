@@ -207,7 +207,6 @@ export function BlockedSenderSettings({
   const page = (items: readonly Item[]) => (
     <SettingsList
       data={items}
-      keyExtractor={({ key }) => key}
       joined={(item) =>
         item.kind === 'controls' || (item.kind === 'row' && !item.first)
       }

@@ -179,15 +179,11 @@ const styles = StyleSheet.create({
   },
   listGap: { paddingTop: spacing.s },
   listContent: { paddingBottom: spacing.xl },
-  cell: { overflow: 'hidden', borderCurve: 'continuous' },
-  cellTop: {
-    borderTopLeftRadius: radius.card,
-    borderTopRightRadius: radius.card,
-  },
-  cellBottom: {
-    borderBottomLeftRadius: radius.card,
-    borderBottomRightRadius: radius.card,
-  },
+  // An end of a card is a whole card, uniformly rounded so AppKit keeps its continuous corners,
+  // that runs past the edge joining the next part, where its cell clips it.
+  cell: { overflow: 'hidden' },
+  cellTop: { marginBottom: -radius.card, paddingBottom: radius.card },
+  cellBottom: { marginTop: -radius.card, paddingTop: radius.card },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -754,14 +750,12 @@ export function SettingsGroup({
 
 // A destination's own list in SettingsWindow's place: the page's title and content, then its
 // items in the page's column with the page's gap above each one not `joined` to the one before.
-export function SettingsList<Item>({
+export function SettingsList<Item extends Readonly<{ key: string }>>({
   data,
-  keyExtractor,
   joined,
   renderItem,
 }: {
   readonly data: readonly Item[];
-  readonly keyExtractor: (item: Item) => string;
   readonly joined: (item: Item) => boolean;
   readonly renderItem: (item: Item) => ReactElement;
 }) {
@@ -769,7 +763,6 @@ export function SettingsList<Item>({
   return (
     <FlatList
       data={data}
-      keyExtractor={keyExtractor}
       ListHeaderComponent={use(SettingsListHeader)}
       renderItem={({ item, index }) => (
         <View
@@ -799,15 +792,17 @@ export function SettingsGroupCell({
 }) {
   const colors = usePalette();
   return (
-    <View
-      style={[
-        styles.cell,
-        edge === 'top' && styles.cellTop,
-        edge === 'bottom' && styles.cellBottom,
-        { backgroundColor: colors.fillQuiet },
-      ]}>
-      {/* One tree for every edge, so a row that stops being first keeps its state. */}
-      <View style={edge === 'top' && styles.cells}>{children}</View>
+    <View style={styles.cell}>
+      <View
+        style={[
+          edge !== undefined && styles.group,
+          edge === 'top' && styles.cellTop,
+          edge === 'bottom' && styles.cellBottom,
+          { backgroundColor: colors.fillQuiet },
+        ]}>
+        {/* One tree for every edge, so a row that stops being first keeps its state. */}
+        <View style={edge === 'top' && styles.cells}>{children}</View>
+      </View>
     </View>
   );
 }

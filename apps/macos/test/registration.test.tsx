@@ -54,6 +54,7 @@ import {
   DeviceEventEmitter,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TurboModuleRegistry,
   View,
@@ -383,6 +384,37 @@ const settings = async (destination: string) => {
   await act(async () => {
     await fireEvent.press(item);
   });
+};
+
+type Host = Parameters<typeof fireEvent>[0];
+
+// A list's cell, which reports its layout and focus to the list.
+const isCell = (node: Host) =>
+  typeof node.type === 'string' &&
+  node.props.onFocusCapture !== undefined &&
+  node.props.onLayout !== undefined;
+
+const cellsOf = (node: Host): Host[] =>
+  isCell(node)
+    ? [node]
+    : node.children.flatMap((child) =>
+        typeof child === 'string' ? [] : cellsOf(child),
+      );
+
+// Lays out the cells `list` has mounted 40 points tall in order, after the spacers that stand in
+// for the cells it has not, as AppKit would.
+const layOutCells = (list: Host) => {
+  let y = 0;
+  for (const child of cellsOf(list)[0]?.parent?.children ?? []) {
+    if (typeof child !== 'string' && isCell(child)) {
+      fireEvent(child, 'layout', {
+        nativeEvent: { layout: { x: 0, y, width: 600, height: 40 } },
+      });
+      y += 40;
+    } else if (typeof child !== 'string') {
+      y += Number(StyleSheet.flatten(child.props.style)?.height ?? 0);
+    }
+  }
 };
 
 // The scroll view `node` scrolls in.
@@ -2298,7 +2330,7 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
   });
 
-  it('mounts a long Blocked Senders list near its visible part and unblocks a row scrolled to', async () => {
+  it('mounts a long Blocked Senders list near its visible part and unblocks a selected row scrolled out of view', async () => {
     expect.hasAssertions();
     const { synthetic, setup } = await signedIn();
     await setup.addMailbox();
@@ -2369,42 +2401,45 @@ describe('product registration', () => {
       }),
     }).toStrictEqual({ mounted: true, oldest: null });
     const scroll = scrollViewOf(settingsWindow().getByText('Primary Profile'));
+    // 208 items 40 points tall: Primary Profile's name, header, 200 rows and −, then Travel's.
     const scrollTo = async (y: number) => {
       await act(() => {
         fireEvent(scroll, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 600 } },
         });
-        fireEvent(scroll, 'contentSizeChange', 600, 20_000);
+        fireEvent(scroll, 'contentSizeChange', 600, 8320);
+        layOutCells(scroll);
         fireEvent.scroll(scroll, {
           nativeEvent: {
             contentOffset: { x: 0, y },
-            contentSize: { width: 600, height: 20_000 },
+            contentSize: { width: 600, height: 8320 },
             layoutMeasurement: { width: 600, height: 600 },
           },
         });
       });
-    };
-    const oldest = async () => {
-      const [row] = await settingsWindow().findAllByRole('button', {
-        name: 'sender0@example.invalid',
+      await act(() => {
+        layOutCells(scroll);
       });
-      assert.ok(row !== undefined);
-      return row;
     };
-    await scrollTo(19_400);
-    await fireEvent.press(await oldest());
-    // Selected, scrolled out of view and back, the oldest block is still the one − unblocks.
-    await scrollTo(0);
+    const middle = () =>
+      settingsWindow().queryByRole('button', {
+        name: 'sender101@example.invalid',
+      });
+    // A row in the middle, selected, then scrolled out of view, is the one its card's − unblocks.
+    await scrollTo(4000);
+    await fireEvent.press(
+      await settingsWindow().findByRole('button', {
+        name: 'sender101@example.invalid',
+      }),
+    );
+    await scrollTo(7720);
     await waitFor(() => {
-      expect(
-        settingsWindow().queryByRole('button', {
+      expect({
+        middle: middle(),
+        oldest: settingsWindow().getAllByRole('button', {
           name: 'sender0@example.invalid',
-        }),
-      ).toBeNull();
-    });
-    await scrollTo(19_400);
-    await expect(oldest()).resolves.toHaveProp('accessibilityState', {
-      selected: true,
+        }).length,
+      }).toStrictEqual({ middle: null, oldest: 2 });
     });
     await act(async () => {
       // The first Mail Profile's − ends its addresses, above the other Profile's.
@@ -2414,13 +2449,6 @@ describe('product registration', () => {
       assert.ok(unblock !== undefined);
       await fireEvent.press(unblock);
     });
-    await waitFor(() => {
-      expect(
-        settingsWindow().getAllByRole('button', {
-          name: 'sender0@example.invalid',
-        }),
-      ).toHaveLength(1);
-    });
     await expect(
       Promise.all([
         blocked.blockedSenders(defaultProfile),
@@ -2428,10 +2456,13 @@ describe('product registration', () => {
       ]),
     ).resolves.toStrictEqual([
       expect.not.arrayContaining([
-        expect.objectContaining({ address: 'sender0@example.invalid' }),
+        expect.objectContaining({ address: 'sender101@example.invalid' }),
       ]),
       [expect.objectContaining({ address: 'sender0@example.invalid' })],
     ]);
+    await expect(blocked.blockedSenders(defaultProfile)).resolves.toHaveLength(
+      199,
+    );
   });
 
   it('lists the Profile’s Blocked Domains in Settings before its addresses, with their choices, and unblocks the selected one', async () => {
