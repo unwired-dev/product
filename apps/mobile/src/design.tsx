@@ -874,9 +874,12 @@ export function ToolbarButton({
   selected,
   destructive = false,
   accessibilityHint,
+  size = 20,
 }: {
   readonly label: string;
   readonly icon: string;
+  // The symbol's point size outside a scaled toolbar.
+  readonly size?: number;
   readonly onPress: (event: GestureResponderEvent) => void;
   readonly disabled?: boolean;
   // A control that reveals a panel reports whether the panel is open.
@@ -919,7 +922,7 @@ export function ToolbarButton({
       ]}>
       <SFSymbol
         name={icon}
-        size={scaled ? scaledToolbar.symbol : 20}
+        size={scaled ? scaledToolbar.symbol : size}
         color={destructive ? colors.statusDestructive : colors.textPrimary}
       />
     </Pressable>
