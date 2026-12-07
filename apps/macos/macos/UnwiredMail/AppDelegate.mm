@@ -767,6 +767,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   }
   [NSApp removeWindowsItem:window];
   [self.mailLinks removeObjectForKey:window.identifier];
+  // Windows still open at Quit keep these, so the windows macOS restores keep their Profile and place.
+  UnwiredRecordWindowProfile(window.identifier, nil);
+  [self.windowPlaces removeObjectForKey:window.identifier];
   if (window == self.settingsWindow.window) {
     NSNumber *closedRequestSerial = self.settingsRequestSerial;
     self.settingsWindow = nil;
