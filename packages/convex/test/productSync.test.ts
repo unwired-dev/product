@@ -901,6 +901,63 @@ describe('productSync encrypted payloads', () => {
     expect(pageResponse.page).toHaveLength(100);
   });
 
+  it('reads one server page for a non-finite page size', async () => {
+    expect.assertions(2);
+
+    const { asUser, connect } = await connectAppleDevice();
+
+    for (let index = 0; index < 105; index += 1) {
+      await putPayload(
+        asUser,
+        connect.trustedDeviceId,
+        `payload-${String(index).padStart(3, '0')}`,
+      );
+    }
+
+    const pages = await Promise.all(
+      [Number.NaN, Number.POSITIVE_INFINITY].map(async (numItems) =>
+        asUser.query(api.productSync.listEncryptedPayloadsForTrustedDevice, {
+          paginationOpts: { cursor: null, numItems },
+          trustedDeviceId: connect.trustedDeviceId,
+        }),
+      ),
+    );
+
+    expect(
+      pages.map((page) => requirePayloadPage(page).page.length),
+    ).toStrictEqual([100, 100]);
+    expect(pages.map((page) => requirePayloadPage(page).isDone)).toStrictEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('bounds encrypted payload listing by the caller’s row limit', async () => {
+    expect.assertions(2);
+
+    const { asUser, connect } = await connectAppleDevice();
+
+    for (let index = 0; index < 3; index += 1) {
+      await putPayload(asUser, connect.trustedDeviceId, `payload-${index}`);
+    }
+
+    const page = requirePayloadPage(
+      await asUser.query(
+        api.productSync.listEncryptedPayloadsForTrustedDevice,
+        {
+          paginationOpts: { ...firstPage, maximumRowsRead: 2 },
+          payloadIdentifierPrefix: 'payload-',
+          trustedDeviceId: connect.trustedDeviceId,
+        },
+      ),
+    );
+
+    expect(page.page.map((payload) => payload.payloadIdentifier)).toStrictEqual(
+      ['payload-0', 'payload-1'],
+    );
+    expect(page).toMatchObject({ isDone: false, pageStatus: 'SplitRequired' });
+  });
+
   it('keeps the unpaginated encrypted payload listing response', async () => {
     expect.assertions(2);
 
