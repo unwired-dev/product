@@ -557,6 +557,22 @@ const withLabels = (
     : {}),
 });
 
+// A message with one requested change applied.
+const relabeled = (
+  current: Readonly<{ message: GmailMessage; labels: readonly string[] }>,
+  action: GmailAction,
+) => {
+  const labels = relabel(current.labels, action);
+  return {
+    labels,
+    // Legacy pending work may also lack labels. Project it without claiming a known baseline
+    // for new actions or Undo until Gmail supplies the memberships.
+    message: canOrganize(current.message)
+      ? withLabels(current.message, labels)
+      : { ...current.message, unread: labels.includes('UNREAD') },
+  };
+};
+
 // Provider-confirmed messages with the requested changes applied in order. A message that left
 // the cache returns only for a change that puts it back into the view, which is the Inbox, or
 // a label, All Mail, Spam or Trash.
@@ -580,15 +596,7 @@ const organized = (
         ? { message, labels: before }
         : undefined);
     if (current !== undefined) {
-      const labels = relabel(current.labels, action);
-      byId.set(message.id, {
-        labels,
-        // Legacy pending work may also lack labels. Project it without claiming a known baseline
-        // for new actions or Undo until Gmail supplies the memberships.
-        message: canOrganize(current.message)
-          ? withLabels(current.message, labels)
-          : { ...current.message, unread: labels.includes('UNREAD') },
-      });
+      byId.set(message.id, relabeled(current, action));
     }
   }
   return Arr.sort(
@@ -4177,6 +4185,47 @@ export function createInboxStore(
     return owner === reading ? answered : undefined;
   });
 
+  // The saved `messages` as this store owns them, with the changes still waiting for the provider
+  // applied, so their actions apply: a message a view lists as saved is the listed one, and any
+  // other, such as one a stale view lists in another folder, is held for the reader, as search
+  // results are, and claimed. The windows hear only when that changes what is held.
+  const ownSaved = (messages: readonly GmailMessage[]) => {
+    if (state.kind !== 'ready') {
+      return messages;
+    }
+    const shownState = state;
+    const changes = [
+      ...(shown?.document?.pending ?? []),
+      ...queued.map((item) => item.pending),
+    ];
+    const owned = messages.map((saved) => {
+      const { message } = changes.reduce(
+        (current, { action, message: changed }) =>
+          changed.id === saved.id ? relabeled(current, action) : current,
+        { message: saved, labels: labelsOf(saved) },
+      );
+      return (
+        [listedMessage(shownState, message.id), found.get(message.id)].find(
+          (copy) => JSON.stringify(copy) === JSON.stringify(message),
+        ) ?? message
+      );
+    });
+    const unlisted = owned.filter(
+      (message) => listedMessage(shownState, message.id) !== message,
+    );
+    const newly = unlisted.filter(
+      (message) => found.get(message.id) !== message,
+    );
+    for (const message of newly) {
+      found.set(message.id, message);
+    }
+    claim(unlisted);
+    if (newly.length > 0) {
+      publish(render());
+    }
+    return owned;
+  };
+
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
   // is dropped.
@@ -4889,7 +4938,8 @@ export function createInboxStore(
         fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
       ),
     // Every saved message of these Threads, without asking the provider; undefined when the Inbox
-    // has no saved mail to read, or closed or changed meanwhile.
+    // has no saved mail to read, or closed or changed meanwhile. Each message is the store's own, so
+    // it opens and its actions apply.
     savedThreadMail: (
       threads: readonly string[],
     ): Promise<ThreadMail<GmailMessage> | undefined> =>
@@ -4898,6 +4948,12 @@ export function createInboxStore(
           (document) => savedThreads(document, new Set(threads)),
           threadMail,
           'Thread mail',
+        ).pipe(
+          Effect.map((answer) =>
+            answer?.kind === 'read'
+              ? { ...answer, messages: ownSaved(answer.messages) }
+              : answer,
+          ),
         ),
       ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.

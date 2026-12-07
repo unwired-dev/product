@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
 import {
@@ -100,6 +102,57 @@ describe('the saved Gmail mail of some Threads', () => {
     expect(gmail.requests).toHaveLength(requests);
     expect(answers).toStrictEqual([[lone, second, first], []]);
     expect(answers.flat()).not.toContain(other);
+  });
+
+  it('answers with messages its actions apply to, listed or only saved', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({
+      at: day(1),
+      thread: 'pinned',
+      unread: true,
+    });
+    gmail.archive(archived);
+    const listed = gmail.deliver({
+      at: day(2),
+      thread: 'pinned',
+      unread: true,
+    });
+    const inbox = await synchronized(createInbox(gmail.native));
+    const answer = await inbox.savedThreadMail(['pinned']);
+    assert.ok(answer?.kind === 'read');
+    for (const message of answer.messages) {
+      await inbox.organize(message, gmailAction.read);
+    }
+    expect(gmail.modifies.map(({ id, remove }) => [id, remove])).toStrictEqual([
+      [listed, ['UNREAD']],
+      [archived, ['UNREAD']],
+    ]);
+  });
+
+  it('answers with the changes still waiting for Gmail', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({
+      at: day(1),
+      thread: 'pinned',
+      unread: true,
+    });
+    gmail.archive(archived);
+    gmail.deliver({ at: day(2), thread: 'pinned', unread: true });
+    const inbox = await synchronized(createInbox(gmail.native));
+    const before = await inbox.savedThreadMail(['pinned']);
+    assert.ok(before?.kind === 'read');
+    for (const message of before.messages) {
+      gmail.failModify({ code: 'unavailable' });
+      await inbox.organize(message, gmailAction.read);
+    }
+    const answer = await inbox.savedThreadMail(['pinned']);
+    assert.ok(answer?.kind === 'read');
+    expect(answer.messages.map(({ unread }) => unread)).toStrictEqual([
+      false,
+      false,
+    ]);
   });
 
   it('leaves out a message Gmail removed, and reads what was saved offline', async () => {
@@ -287,6 +340,36 @@ describe('the saved Microsoft mail of some Threads', () => {
       moved,
       deleted,
     ]);
+  });
+
+  it("answers the folder its history recorded, not a stale view's", async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const moved = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+      recipients: { to: ['maya@example.invalid'] },
+    });
+    const archive = refusingOnce(
+      graph.native,
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    await inbox.openView('ARCHIVE');
+    graph.move(moved, 'sentitems');
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const answer = await inbox.savedThreadMail(['pinned']);
+      assert.ok(answer?.kind === 'read');
+      expect(answer.messages.map(({ labels }) => labels)).toStrictEqual([
+        ['SENT', 'UNREAD'],
+      ]);
+    });
+    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toStrictEqual([moved]);
   });
 
   it('counts no cached row whose recorded removal its folder history folded in', async () => {
@@ -531,6 +614,23 @@ describe('the saved IMAP mail of some Threads', () => {
     expect(imap.server.reads).toHaveLength(reads);
     expect(answers).toStrictEqual([[filedAway, inInbox], []]);
     expect(answers.flat()).not.toContain(other);
+  });
+
+  it('answers a downloaded message as the server settled it, not as its history saved it', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    const filed = `3.${imap.deliver('Archive', { subject: 'Filed', received: day(1) })}.Archive`;
+    const inbox = await downloaded(imap);
+    const before = await inbox.savedThreadMail([filed]);
+    assert.ok(before?.kind === 'read');
+    await inbox.organize(before.messages[0]!, { kind: 'read' });
+    const after = await inbox.savedThreadMail([filed]);
+    assert.ok(after?.kind === 'read');
+    expect([
+      after.messages[0]?.unread,
+      inbox.message(filed)?.unread,
+    ]).toStrictEqual([false, false]);
   });
 
   it('leaves out a Sent message found gone since it was downloaded, and the mail of Drafts', async () => {

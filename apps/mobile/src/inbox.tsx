@@ -39,6 +39,10 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
+  emptyDetail,
+  hasNoMail,
+  listLoading,
+  spansMailboxes,
   sectionShown,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
@@ -753,13 +757,6 @@ const listState = (
   };
 };
 
-const hasNoMail = ({
-  ready,
-  syncing,
-  count,
-}: Readonly<{ ready: boolean; syncing: boolean; count: number }>) =>
-  ready && !syncing && count === 0;
-
 // A signed-in window's Profile that owns no mailbox has no Inbox, only a way to manage Profiles.
 const unconnectedProfile = (
   t: Translate,
@@ -921,14 +918,15 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
   waiting: readonly W[];
   profile: string;
   scope: string | undefined;
-  unified: MailboxView['unified'];
+  // A Unified Mailbox or Pins, which spans every mailbox of the Profile.
+  unified: boolean;
 }>) {
   const sections = useReadSections(profile);
   const unreadable = usePreferencesUnreadable();
   const preferences = use(InboxPreferencesContext);
   // All Inboxes lists no connection until the preferences are read.
   const waits =
-    unified === undefined &&
+    !unified &&
     scope === undefined &&
     sections === undefined &&
     mailboxes.length + waiting.length > 0;
@@ -948,18 +946,16 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
       ),
     [inboxes, sections],
   );
-  const named =
-    unified === undefined
-      ? waiting.filter(
-          ({ id }) =>
-            id === scope ||
-            (sections !== undefined && sectionShown(sections, id)),
-        )
-      : waiting;
-  const searched =
-    unified === undefined
-      ? shown.filter((mailbox) => inboxes.includes(mailbox))
-      : shown;
+  const named = unified
+    ? waiting
+    : waiting.filter(
+        ({ id }) =>
+          id === scope ||
+          (sections !== undefined && sectionShown(sections, id)),
+      );
+  const searched = unified
+    ? shown
+    : shown.filter((mailbox) => inboxes.includes(mailbox));
   return {
     inboxes,
     unhidden,
@@ -970,7 +966,7 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
     // A pull while the preferences are unread, as All Inboxes or search widened from an Inbox waits
     // for them, reads them again, and refreshes the mailboxes they then show and the scoped one.
     reread: async () => {
-      if (unified !== undefined || sections !== undefined) {
+      if (unified || sections !== undefined) {
         return searched;
       }
       await preferences.load();
@@ -981,7 +977,7 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
       );
     },
     everyHidden:
-      unified === undefined &&
+      !unified &&
       sections !== undefined &&
       mailboxes.length + waiting.length > 0 &&
       inboxes.length === 0 &&
@@ -1113,6 +1109,7 @@ export function Inbox({
   // With more than one mailbox, every row and notice names its own.
   const several = (account === undefined ? mailboxes : connections).length > 1;
   const gmail = account !== undefined;
+  const spans = spansMailboxes(view);
   const {
     inboxes,
     unhidden,
@@ -1129,7 +1126,7 @@ export function Inbox({
     waiting: allWaiting,
     profile,
     scope,
-    unified: view.unified,
+    unified: spans,
   });
   const inboxListed = useMemo(
     () => inboxMessages(inboxes, scoped),
@@ -1227,6 +1224,7 @@ export function Inbox({
       scope,
       folder,
       view.unified,
+      view.pins,
       outboxView === undefined,
       searching,
       searched,
@@ -1281,13 +1279,18 @@ export function Inbox({
     () => ({ selected, saved, composing }),
     [selected, saved, composing],
   );
-  const { ready, syncing } = listState(searchedMailboxes, {
+  const { ready, syncing: checkingMail } = listState(searchedMailboxes, {
     everyHidden,
     reading,
   });
+  const syncing = listLoading(checkingMail, {
+    view,
+    unlisted,
+    failure,
+  });
   // A hidden connection's name stays out of All Inboxes, as its mail does.
   const scopeName = scopeOf(t, searchedMailboxes, {
-    unified: view.unified !== undefined,
+    unified: spans,
     several,
     everyHidden,
     gmail,
@@ -1303,7 +1306,7 @@ export function Inbox({
     waiting: chosenWaiting,
     downloading,
     now,
-    inbox: view.unified === undefined && folder === inboxFolder,
+    inbox: !spans && folder === inboxFolder,
     signIn: signIn !== undefined,
   });
   const title =
@@ -1512,7 +1515,7 @@ export function Inbox({
       detail={
         filtering.hidesAll
           ? t('filters.emptyDetail')
-          : t('inbox.emptyDetail', { scope: folderName ?? scopeName })
+          : emptyDetail(t, view, folderName ?? scopeName)
       }
     />
   );
@@ -1549,7 +1552,12 @@ export function Inbox({
         downloading={downloading}
         oldest={listed.at(-1)}
         now={now}
-        empty={hasNoMail({ ready, syncing, count: inboxRows.length })}
+        empty={hasNoMail({
+          ready,
+          syncing,
+          count: inboxRows.length,
+          failure,
+        })}
         syncing={syncing}>
         {empty}
       </InboxFooter>
@@ -1803,9 +1811,7 @@ export function Inbox({
                   }}>
                   <MessageRow
                     mailbox={
-                      several || view.unified !== undefined
-                        ? item.mailbox.address
-                        : undefined
+                      several || spans ? item.mailbox.address : undefined
                     }
                     message={item.message}
                     pinned={pinned(item.mailbox.id, item.message)}

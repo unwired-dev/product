@@ -425,17 +425,22 @@ describe('window Profiles', () => {
       selected: { mailbox: 'imap-1', id: 'Receipts:7:42', folder: 'Receipts' },
     };
     const sent = { profile: 'work', view: { unified: 'SENT' as const } };
+    const pins = { profile: 'work', view: { pins: true } };
     await places.save('account-1', 'first', folder);
     await places.save('account-1', 'second', sent);
     await places.save('account-1', 'first', folder);
     expect(stored.revision).toBe(2);
+    await places.save('account-1', 'third', pins);
+    await expect(places.read('account-1', 'third')).resolves.toStrictEqual(
+      pins,
+    );
     await expect(places.read('account-1', 'first')).resolves.toStrictEqual(
       folder,
     );
     await expect(places.read('account-1', 'second')).resolves.toStrictEqual(
       sent,
     );
-    await expect(places.read('account-1', 'third')).resolves.toBeUndefined();
+    await expect(places.read('account-1', 'fourth')).resolves.toBeUndefined();
   });
 
   it('keeps the places of the 32 windows that saved one last', async () => {

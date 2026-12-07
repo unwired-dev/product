@@ -308,6 +308,11 @@ const categoryName = (label: string) => {
     : undefined;
   return name !== undefined && categoryLabel(name) === label ? name : undefined;
 };
+// The folder a Microsoft message's labels name: the one that is neither Unread nor a category.
+export const labeledFolder = (labels: readonly string[]) =>
+  labels.find(
+    (label) => label !== 'UNREAD' && !label.startsWith(categoryPrefix),
+  );
 // A message's Outlook category names, in the order its labels list them.
 export const outlookCategoryNames = (labels: readonly string[]) =>
   labels.flatMap((label) => categoryName(label) ?? []);

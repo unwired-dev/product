@@ -294,6 +294,7 @@ export function mailboxSidebar<
     mailbox?: string | undefined;
     folder?: string | undefined;
     unified?: UnifiedRole | undefined;
+    pins?: boolean | undefined;
   }>;
 }>) {
   const chosen =
@@ -335,6 +336,7 @@ export function mailboxSidebar<
     // All Inboxes is selected exactly when the Inbox shows every mailbox.
     allSelected:
       view.unified === undefined &&
+      view.pins !== true &&
       !inboxChoice({
         mailboxes,
         connections: profileConnections,
@@ -456,27 +458,40 @@ export type UnifiedRole = (typeof unifiedRoles)[number];
 
 // The Favorites row listing every Inbox of the Profile. It is always shown.
 export const allInboxes = 'ALL_INBOXES';
-// A Favorites row: All Inboxes or a Unified Mailbox.
-export type Favorite = typeof allInboxes | UnifiedRole;
+// The Favorites row listing the pinned Threads of every mailbox of the Profile.
+export const pinsMailbox = 'PINS';
+// A Favorites row: All Inboxes, Pins or a Unified Mailbox.
+export type Favorite = typeof allInboxes | typeof pinsMailbox | UnifiedRole;
 // One row of a Profile's Favorites as its preference keeps them, in order. A row this build does not
 // know, which a newer build added, keeps its place.
 export const FavoriteEntriesSchema = Schema.Array(
   Schema.Struct({ row: Schema.String, shown: Schema.Boolean }),
 );
 export type FavoriteEntries = typeof FavoriteEntriesSchema.Type;
-const favorites: readonly Favorite[] = [allInboxes, ...unifiedRoles];
+const favorites: readonly Favorite[] = [
+  allInboxes,
+  pinsMailbox,
+  ...unifiedRoles,
+];
 const isFavorite = (row: string): row is Favorite =>
   favorites.some((favorite) => favorite === row);
 
-// `entries` without repeats, followed by each row this build knows and they lack, shown.
+// `entries` without repeats, with each row this build knows and they lack shown after the row it
+// follows by default, as Pins follows All Inboxes in rows stored before it, or else at the end.
 const completed = (entries: FavoriteEntries): FavoriteEntries => {
-  const kept = Arr.dedupeWith(entries, (left, right) => left.row === right.row);
-  return [
-    ...kept,
-    ...favorites
-      .filter((row) => !kept.some((entry) => entry.row === row))
-      .map((row) => ({ row, shown: true })),
-  ];
+  const rows = Arr.dedupeWith(entries, (left, right) => left.row === right.row);
+  favorites.forEach((row, index) => {
+    if (!rows.some((entry) => entry.row === row)) {
+      const after = rows.findIndex(
+        (entry) => entry.row === favorites[index - 1],
+      );
+      rows.splice(after === -1 ? rows.length : after + 1, 0, {
+        row,
+        shown: true,
+      });
+    }
+  });
+  return rows;
 };
 
 // The Favorites rows this build knows, in the Profile's order, with whether each is shown. All
@@ -643,6 +658,66 @@ export const unifiedRow = (t: Translate, role: UnifiedRole) => ({
   title: t(unifiedTitles[role]),
   icon: gmailViewSymbol(role),
 });
+
+// A Favorites row's symbol and name.
+export const favoriteRow = (t: Translate, row: Favorite) => {
+  if (row === allInboxes) {
+    return { title: t('inbox.allInboxes'), icon: 'tray.2' };
+  }
+  return row === pinsMailbox
+    ? { title: t('mailboxes.pins'), icon: 'pin' }
+    : unifiedRow(t, row);
+};
+
+// The view a Favorites row shows.
+export const favoriteView = (row: Favorite) => {
+  if (row === allInboxes) {
+    return {};
+  }
+  return row === pinsMailbox ? { pins: true } : { unified: row };
+};
+type ListedView = Readonly<{
+  unified?: UnifiedRole | undefined;
+  pins?: boolean | undefined;
+}>;
+// Whether `view` is the Unified Mailbox or Pins a Favorites row shows. All Inboxes' view is also
+// a single mailbox's, so its row tells its selection apart itself.
+export const showsFavorite = (view: ListedView, row: Favorite) =>
+  row === pinsMailbox ? view.pins === true : view.unified === row;
+
+// Whether `view` is a Unified Mailbox or Pins, which list mail of every mailbox of the Profile.
+export const spansMailboxes = (view: ListedView) =>
+  view.unified !== undefined || view.pins === true;
+
+// Whether a list shows as loading: while a mailbox checks for mail, and while Pins still reads its
+// Pins or a mailbox's saved mail.
+export const listLoading = (
+  checking: boolean,
+  {
+    view,
+    unlisted,
+    failure,
+  }: Readonly<{ view: ListedView; unlisted: boolean; failure: unknown }>,
+) => checking || (view.pins === true && unlisted && failure === undefined);
+
+// What fills an empty list: pinned Threads fill Pins, and new mail fills any other list.
+export const emptyDetail = (t: Translate, view: ListedView, scope: string) =>
+  view.pins === true
+    ? t('pins.emptyDetail')
+    : t('inbox.emptyDetail', { scope });
+
+// Whether a read list has no mail; a list that could not be read says so instead.
+export const hasNoMail = ({
+  ready,
+  syncing,
+  count,
+  failure,
+}: Readonly<{
+  ready: boolean;
+  syncing: boolean;
+  count: number;
+  failure: unknown;
+}>) => ready && !syncing && count === 0 && failure === undefined;
 
 // A row's label followed by its Outlook categories, when it has any.
 const categorized = (

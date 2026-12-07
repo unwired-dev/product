@@ -4,7 +4,10 @@ import type { BrowsableMailbox } from './mailbox-views.ts';
 import type { Pins } from './pins.ts';
 import type { ThreadMail } from './thread-mail.ts';
 
+import { allMail, labelsOf } from './gmail-actions.ts';
+import { inboxFolder } from './imap-model.ts';
 import { newestFirst } from './mailbox-views.ts';
+import { labeledFolder } from './microsoft-graph.ts';
 import { pinnedThread } from './pins.ts';
 
 type Mail = ThreadMail<GmailMessage | ImapMessage>;
@@ -20,6 +23,26 @@ interface Followed {
   again: boolean;
   answer: Mail | undefined;
 }
+
+// The folder or view a pinned message is listed in, whose actions it has: an IMAP message's folder,
+// a Microsoft message's folder, which its one label other than Unread or a category names; for Gmail, Spam, Trash or the Inbox by
+// its labels, and All Mail otherwise.
+const folderOf = (
+  mailbox: BrowsableMailbox,
+  message: GmailMessage | ImapMessage,
+) => {
+  if ('folder' in message) {
+    return message.folder;
+  }
+  const labels = labelsOf(message);
+  if (mailbox.provider === 'microsoft-graph') {
+    return labeledFolder(labels) ?? inboxFolder;
+  }
+  return (
+    ['SPAM', 'TRASH', inboxFolder].find((label) => labels.includes(label)) ??
+    allMail
+  );
+};
 
 // What `read` resolves, or `fallback` when it rejects.
 const settled = async <A>(read: () => Promise<A>, fallback: A) => {
@@ -149,7 +172,11 @@ export function createPinsMailbox<
           return answer?.kind === 'read'
             ? answer.messages
                 .filter((message) => threads.has(pinnedThread(message)))
-                .map((message) => ({ mailbox, message }))
+                .map((message) => ({
+                  mailbox,
+                  message,
+                  folder: folderOf(mailbox, message),
+                }))
             : [];
         }),
       ),
@@ -172,9 +199,11 @@ export function createPinsMailbox<
   };
 
   return {
-    listed: () => {
+    // The list, which has not listed mailboxes `current` gives that it does not follow yet, as a
+    // render before its `update` does.
+    listed: (current: readonly M[] | undefined = mailboxes) => {
       last ??= list();
-      return last;
+      return current === mailboxes ? last : { ...last, unlisted: true };
     },
     // Follows `next`, the window's mailboxes now. A mailbox whose store changed is read again.
     update: (next: readonly M[]) => {

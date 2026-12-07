@@ -430,13 +430,29 @@ describe('synchronized Inbox preferences', () => {
       phone: phone.store.favorites('work'),
       home: phone.store.favorites('home'),
     }).toStrictEqual({
-      initial: ['ALL_INBOXES', 'SENT', 'ARCHIVE', 'ALL_MAIL', 'SPAM', 'TRASH'],
+      initial: [
+        'ALL_INBOXES',
+        'PINS',
+        'SENT',
+        'ARCHIVE',
+        'ALL_MAIL',
+        'SPAM',
+        'TRASH',
+      ],
       stored: true,
-      relaunched: ['ALL_INBOXES', 'TRASH', 'SENT', 'ARCHIVE', 'ALL_MAIL'],
+      relaunched: [
+        'ALL_INBOXES',
+        'TRASH',
+        'PINS',
+        'SENT',
+        'ARCHIVE',
+        'ALL_MAIL',
+      ],
       phone: [
         { row: 'UNREAD', shown: false },
         { row: 'ALL_INBOXES', shown: true },
         { row: 'TRASH', shown: true },
+        { row: 'PINS', shown: true },
         { row: 'SENT', shown: true },
         { row: 'ARCHIVE', shown: true },
         { row: 'ALL_MAIL', shown: true },
@@ -818,6 +834,7 @@ describe('synchronized Inbox preferences', () => {
       favorites: [
         'ALL_INBOXES',
         'TRASH',
+        'PINS',
         'SENT',
         'ARCHIVE',
         'ALL_MAIL',
@@ -831,6 +848,7 @@ describe('synchronized Inbox preferences', () => {
         'ALL_INBOXES',
         'ARCHIVE',
         'TRASH',
+        'PINS',
         'SENT',
         'ALL_MAIL',
         'SPAM',
@@ -860,7 +878,7 @@ describe('synchronized Inbox preferences', () => {
     await mac.store.synchronize();
     vi.setSystemTime(november8 + 1000);
     await mac.store.changeFavorites('work', (entries) =>
-      moveFavorite(entries, 'SENT', 5),
+      moveFavorite(entries, 'SENT', 6),
     );
     await mac.store.synchronize();
     await phone.store.synchronize();
@@ -878,7 +896,15 @@ describe('synchronized Inbox preferences', () => {
       phone: favoriteRows(phone.store.favorites('work')).map(({ row }) => row),
     }).toStrictEqual({
       published: ['value,at'],
-      phone: ['ALL_INBOXES', 'TRASH', 'SPAM', 'ARCHIVE', 'ALL_MAIL', 'SENT'],
+      phone: [
+        'ALL_INBOXES',
+        'TRASH',
+        'SPAM',
+        'PINS',
+        'ARCHIVE',
+        'ALL_MAIL',
+        'SENT',
+      ],
     });
   });
 
@@ -912,7 +938,7 @@ describe('synchronized Inbox preferences', () => {
       },
     );
     await phone.store.changeFavorites('work', (entries) =>
-      moveFavorite(entries, 'SENT', 5),
+      moveFavorite(entries, 'SENT', 6),
     );
     await phone.store.synchronize();
     await mac.store.synchronize();
@@ -952,13 +978,19 @@ describe('synchronized Inbox preferences', () => {
       'ALL_INBOXES',
       'ARCHIVE',
       'TRASH',
+      'PINS',
       'SENT',
       'ALL_MAIL',
       'SPAM',
     ];
     expect({ raced, replaced: rows(phone) }).toStrictEqual({
       raced: [macOrder, macOrder],
-      replaced: older.map(({ row }) => row),
+      // An order stored before Pins gains it after All Inboxes.
+      replaced: [
+        'ALL_INBOXES',
+        'PINS',
+        ...older.slice(1).map(({ row }) => row),
+      ],
     });
   });
 

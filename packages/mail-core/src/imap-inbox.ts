@@ -2915,6 +2915,24 @@ export function createImapInbox(
       ].find((message) => message.id === id) ?? found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
+  // Holds saved messages the store does not hold yet for the reader, as search results are, and
+  // renders only when that changes what is held. Each answers as the store has it, so a change
+  // the server settled, which the saved history does not record, shows.
+  const holdSaved = (messages: readonly ImapMessage[]) => {
+    if (state.kind !== 'ready') {
+      return messages;
+    }
+    const held = messages.filter(
+      (message) => messageOf(message.id) === undefined,
+    );
+    for (const message of held) {
+      found.set(message.id, message);
+    }
+    if (held.length > 0) {
+      render();
+    }
+    return messages.map((message) => messageOf(message.id) ?? message);
+  };
   // A row still shown from an evicted folder reads its saved body offline too.
   const visibleRow = (id: string) => messageOf(id) !== undefined;
   // The mailbox an open reader of a readable message reads it from.
@@ -4217,7 +4235,8 @@ export function createImapInbox(
         ),
       ),
     // Every saved message of these Threads in every folder, without asking the server; undefined
-    // when the Inbox has no saved mail, or closed or changed meanwhile.
+    // when the Inbox has no saved mail, or closed or changed meanwhile. The messages no folder
+    // shows are held for the reader, as search results are, so each one opens.
     savedThreadMail: (
       threads: readonly string[],
     ): Promise<ThreadMail<ImapMessage> | undefined> =>
@@ -4226,6 +4245,12 @@ export function createImapInbox(
           (stored) => savedImapThreads(stored, new Set(threads)),
           threadMail,
           'Thread mail',
+        ).pipe(
+          Effect.map((answer) =>
+            answer?.kind === 'read'
+              ? { ...answer, messages: holdSaved(answer.messages) }
+              : answer,
+          ),
         ),
       ),
     readMessage,
