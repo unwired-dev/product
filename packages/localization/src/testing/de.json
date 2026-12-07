@@ -285,7 +285,6 @@
     "subtitleRegular_other": "{{count}} Nachrichten · {{scope}}",
     "label": "Absender und Betreffe durchsuchen",
     "empty": "Keine auf diesem Gerät gespeicherte E-Mail passt zu „{{query}}“.",
-    "online": "Auf Mail-Servern nach „{{query}}“ suchen",
     "onlineHeading": "Von Mail-Servern",
     "searching": "Mail-Server werden durchsucht",
     "searchingScope": "{{scope}} wird durchsucht …",
