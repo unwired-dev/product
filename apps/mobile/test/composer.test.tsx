@@ -3293,7 +3293,8 @@ describe('composing Drafts', () => {
     // A failed write is retried, so a refusal needs storage that stays locked.
     storage.setLocked(true);
     // The notice heads the content, so the content scrolls back to show it (#3295).
-    const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo');
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+    scrollTo.mockClear();
     await saveDraft();
     expect(
       screen.getByText(
@@ -3301,7 +3302,6 @@ describe('composing Drafts', () => {
       ),
     ).toBeOnTheScreen();
     expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
-    scrollTo.mockRestore();
     expect(
       isScrollable(
         screen.getByText(

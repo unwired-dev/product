@@ -6158,12 +6158,11 @@ function Editor({
   });
   // A failed save or discard offers Try Again in the notice that heads the content. On iPhone the
   // fields below the body can have scrolled it out of view, so it scrolls back into view (#3295).
-  const retrying = closing === 'blocked' || closing === 'discard-blocked';
   useEffect(() => {
-    if (retrying) {
+    if (closing === 'blocked' || closing === 'discard-blocked') {
       scrollRef.current?.scrollTo({ y: 0 });
     }
-  }, [retrying, scrollRef]);
+  }, [closing, scrollRef]);
 
   const sender = (
     <SendingMailbox
