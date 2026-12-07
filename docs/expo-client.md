@@ -90,8 +90,10 @@ import * as Layer from 'effect/Layer';
 
 All host and root Oxlint configurations enforce `effect-imports/namespace-imports` for
 `effect/*` and `@effect/*`. Named, default, side-effect and root `effect` barrel
-imports fail lint, including named type imports. Namespace type imports are
-allowed. The TypeScript Effect plugin also suggests namespace imports for the
+imports fail lint, including named type imports. Named and star re-exports fail
+the same way, as do any re-export or dynamic `import()` of the `effect` barrel.
+Namespace type imports, `export * as Module from 'effect/Module'` and dynamic
+imports of a subpath are allowed. The TypeScript Effect plugin also suggests namespace imports for the
 installed Effect packages; Oxlint is the enforcement layer. Run
 `pnpm test:tooling` from the root to check every configuration against accepted
 and rejected import forms and the [boundary rules](agents/effect.md#enforcement).
