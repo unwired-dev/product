@@ -1,4 +1,5 @@
 import { ok } from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
   Outbox,
@@ -4868,7 +4869,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await fireEvent(list, 'contentSizeChange', 460, 28 * names.length);
       // The list mounts further rows in batches 50 ms apart; let several run.
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await delay(300);
       });
       expect(
         palette.getAllByRole('button', { name: /^Project /u }),
