@@ -54,7 +54,8 @@ Clipboard does not carry it to other devices, and the system removes it after tw
 minutes; the line beneath says so, and VoiceOver hears it. **Save to Files** hands
 the system's export picker a plain-text file, **Unwired Mail Recovery Key.txt**,
 that holds a heading and the key and nothing else: no address and no date. The
-app deletes its temporary file when the picker closes, or at the next launch if the
+app stages it in a folder and file only this user can read (`0700` and `0600`), under
+a name with no slash or colon, and deletes that temporary file when the picker closes, or at the next launch if the
 app ended first, so the only copy is the one the person saved. A second press
 while the picker opens starts nothing. A saved file or a failed save is reported on the same line; a
 cancelled save says nothing. Neither action logs, reports or sends the key.

@@ -519,7 +519,7 @@ follows Print… in the same group and is offered exactly when Print… is. It r
 page to a PDF (`expo-print`) and opens the system Save to Files picker, the one that saves
 attachments, with the file named after the subject (a slash or colon becomes a hyphen, and a
 name longer than 255 bytes is shortened). The rendered PDF is deleted once its protected copy
-is staged, and that copy once the picker closes; launch clears any left by a terminated app.
+is staged, readable by this user only, and that copy once the picker closes; launch clears any left by a terminated app.
 When another message opens while the PDF renders, the PDF is deleted and no picker opens. A second Export as PDF… or Print… while
 either is open starts nothing, cancelling says nothing, and a PDF that cannot be made or
 saved is explained in an alert.
