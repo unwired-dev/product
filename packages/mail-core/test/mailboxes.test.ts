@@ -863,6 +863,15 @@ describe('mailbox connections and the unified Inbox', () => {
         ({ message }) => message.id,
       ),
     ).toStrictEqual([starred]);
+
+    // Undo returns it to All Mail, and the open search lists it again.
+    await inbox.undo();
+    expect(gmail.alex.labelsOf(trashed)).not.toContain('TRASH');
+    expect(
+      onlineAnswer(online.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      ),
+    ).toStrictEqual([starred, trashed]);
     stop();
   });
 

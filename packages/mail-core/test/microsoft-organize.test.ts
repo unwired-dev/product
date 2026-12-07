@@ -793,6 +793,24 @@ describe('organizing Microsoft mail through Graph', () => {
     ).toBeUndefined();
   });
 
+  it('lists a result read here while its search answer was on its way, as read', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({ subject: 'Quarterly review' });
+    const held = heldSearch(graph);
+    const inbox = createInboxStore(held.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const searching = inbox.searchGmail('quarterly');
+    await inbox.organize(message(inbox, id), gmailAction.read);
+    held.release();
+    await searching;
+    expect(
+      ready(inbox.getSnapshot()).found?.find((each) => each.id === id)?.unread,
+    ).toBe(false);
+  });
+
   it('drops a deleted result even when a later search answered before Graph confirmed the move', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

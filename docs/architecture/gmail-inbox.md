@@ -564,9 +564,15 @@ discarded.
 Result metadata stays in the connection's memory-only `found` map until forget, allowing
 the ordinary isolated reader to open mail outside every cached view. These bodies retain
 the existing presentation and image bounds and never enter the encrypted body cache
-unless the message is also listed in the Inbox or another cached view. Mail-server
-results use Inbox organizing context and offer organizing actions only for messages
-listed in that exact view. Search neither persists a body index nor calls Convex.
+unless the message is also listed in the Inbox or another cached view. A mail-server
+result offers the organizing actions of the place it is in (`resultView`: Inbox, Spam,
+Trash, otherwise All Mail), only while the open, verified mailbox and owner that found it
+hold it. Its changes use the ordinary pending queue; a settled change replaces its labels,
+and one that takes it out of that place removes it from the open search until a later
+change, such as Undo, returns it. A search answer read before a settlement shows the
+settled labels or leaves the result out, and an answer arriving while a change to a held
+result is pending keeps the place it was found in. Search neither persists a body index
+nor calls Convex.
 Controlled TypeScript pagination/failure journeys and native
 URLSession search-page responses remain separate from protected live-Gmail evidence.
 

@@ -1435,10 +1435,21 @@ export function createInboxStore(
   // never committed to the cache, and their bodies are read from Gmail without being saved.
   // ponytail: grows only with the result pages the person asks for; evict when that matters.
   const found = new Map<string, GmailMessage>();
-  // Online results a change made here settled, with the count of such settlements then, so an
-  // answer read before one cannot bring back the state it replaced.
-  const settledResults = new Map<string, number>();
+  // Messages a change made here settled while a search was asking, with the count of such
+  // settlements then and the confirmed labels, so an answer read before one shows what it settled.
+  const settledResults = new Map<
+    string,
+    Readonly<{
+      at: number;
+      labels: readonly string[] | undefined;
+      place: string;
+    }>
+  >();
   let resultSettlements = 0;
+  // Searches asking the provider now.
+  let asking = 0;
+  // Online results a change took out of the place they were found in, which Undo can return.
+  const leftResults = new Map<string, GmailMessage>();
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
   // and views whose read failed during this synchronization, which wait for the next one.
@@ -1851,6 +1862,7 @@ export function createInboxStore(
       // Another mailbox's results are never shown or organized as this one's.
       found.clear();
       settledResults.clear();
+      leftResults.clear();
     }
     shown = {
       scope: cache,
@@ -3298,6 +3310,7 @@ export function createInboxStore(
     attachments.discard();
     found.clear();
     settledResults.clear();
+    leftResults.clear();
     requestedViews.clear();
     failedViews.clear();
     activeViews.clear();
@@ -3569,27 +3582,48 @@ export function createInboxStore(
   const providerRequested = (labels: readonly string[], action: GmailAction) =>
     requestedLabels(labels, action) && providerReader.applied(labels, action);
 
-  // An online result follows its settled change: the confirmed labels replace its own, and one the
-  // change took out of the place it was found in, or that the provider no longer has, leaves. A
-  // search answered after the change began cannot undo it, even for a message it had not found.
+  // An online result follows its settled change: the confirmed labels replace its own, one the
+  // change took out of the place it was found in, or that the provider no longer has, leaves, and
+  // one a later change such as Undo puts back returns. A search answered after the change began
+  // cannot undo it, even for a message it had not found.
   const settledResult = (
     document: MailboxDocument,
     head: PendingAction,
     labels: readonly string[] | undefined,
   ) => {
+    const { id } = head.message;
     resultSettlements += 1;
-    settledResults.set(head.message.id, resultSettlements);
-    const result = found.get(head.message.id);
-    if (labels !== undefined && result !== undefined) {
-      found.set(result.id, withLabels(result, labels));
+    const result = found.get(id) ?? leftResults.get(id);
+    if (asking > 0) {
+      settledResults.set(id, {
+        at: resultSettlements,
+        labels,
+        place: resultView(result ?? head.message, provider),
+      });
     }
-    if (
-      result !== undefined &&
-      (labels === undefined || !inView(resultView(result, provider), labels))
-    ) {
-      found.delete(result.id);
+    if (result === undefined) {
+      return settleObserved(document, head, labels);
+    }
+    if (labels !== undefined && inView(resultView(result, provider), labels)) {
+      found.set(id, withLabels(result, labels));
+      leftResults.delete(id);
+    } else {
+      found.delete(id);
+      leftResults.set(id, result);
     }
     return settleObserved(document, head, labels);
+  };
+  // A search hit as a change settled after the search began left it: with the confirmed labels
+  // while it is still in the place it was in before that change, otherwise none.
+  const answeredResult = (message: GmailMessage, since: number) => {
+    const settled = settledResults.get(message.id);
+    if (settled === undefined || settled.at <= since) {
+      return message;
+    }
+    const { labels, place } = settled;
+    return labels !== undefined && inView(place, labels)
+      ? withLabels(message, labels)
+      : undefined;
   };
 
   // A refused change leaves the queue once Gmail's current labels for its message are read.
@@ -4263,7 +4297,16 @@ export function createInboxStore(
   ) {
     const mailbox = shown?.scope;
     const since = resultSettlements;
-    const page = yield* providerReader.search(scope, request, searchPageSize);
+    asking += 1;
+    const page = yield* providerReader
+      .search(scope, request, searchPageSize)
+      .pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            asking -= 1;
+          }),
+        ),
+      );
     const { messages } = page;
     if (!stillShows(mailbox, reading)) {
       return undefined;
@@ -4277,12 +4320,18 @@ export function createInboxStore(
       ].map(({ message }) => message.id),
     );
     for (const message of messages) {
+      const answered = answeredResult(message, since);
       if (
-        (settledResults.get(message.id) ?? 0) <= since &&
+        answered !== undefined &&
         !(found.has(message.id) && changing.has(message.id))
       ) {
-        found.set(message.id, message);
+        found.set(message.id, answered);
+        leftResults.delete(message.id);
       }
+    }
+    // Settlements only an asking search can use are forgotten once none asks.
+    if (asking === 0) {
+      settledResults.clear();
     }
     publish(render());
     const result: GmailSearchPage = {

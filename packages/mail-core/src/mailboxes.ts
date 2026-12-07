@@ -1568,6 +1568,9 @@ export function createGmailSearch<
       listener();
     }
   };
+  // The providers' answer, before its results are held to what each Inbox now holds, so a result
+  // that leaves and returns, as after Undo, is listed again.
+  let answered: OnlineSearch<M & Searchable> | undefined = undefined;
   // Each result as its Inbox now holds it, with the changes made to it here.
   const held = (found: OnlineSearch<M & Searchable>) => {
     const holding = new Map(
@@ -1590,9 +1593,17 @@ export function createGmailSearch<
       ? found
       : { ...found, results };
   };
+  // Lists the answer's results again only when the Inbox holds a different set of them.
   const prune = () => {
-    const found = state.found === undefined ? undefined : held(state.found);
-    if (found !== undefined && found !== state.found) {
+    const shown = state.found?.results;
+    const found = answered === undefined ? undefined : held(answered);
+    if (
+      found !== undefined &&
+      (found.results.length !== shown?.length ||
+        found.results.some(
+          ({ message }, index) => message !== shown[index]?.message,
+        ))
+    ) {
       publish({ ...state, found });
     }
   };
@@ -1611,12 +1622,14 @@ export function createGmailSearch<
     request += 1;
     const mine = request;
     asking = true;
-    publish({ searching: true, ...(previous && { found: previous }) });
+    answered = previous;
+    publish({ searching: true, ...(previous && { found: held(previous) }) });
     // A deletion confirmed while a page loads still drops its earlier result.
-    const found = held(await searchGmail(mailboxes, query, previous));
+    const next = await searchGmail(mailboxes, query, previous);
     if (mine === request) {
       asking = false;
-      publish({ searching: false, found });
+      answered = next;
+      publish({ searching: false, found: held(next) });
     }
   };
   const pauseThenAsk = () => {
@@ -1684,7 +1697,7 @@ export function createGmailSearch<
       }
     },
     search: () => run(),
-    more: () => (state.found === undefined ? undefined : run(state.found)),
+    more: () => (answered === undefined ? undefined : run(answered)),
     forget: () => {
       wait();
       request += 1;

@@ -214,7 +214,8 @@ Online search uses Graph's own-mailbox `/me/messages?$search`, quoted and escape
 with Schema-validated results and same-host own-message continuation URLs.
 Graph orders these matches by sent time and caps them at 1,000; the unified view
 orders returned messages by received time. Search results remain in memory and
-are not organizable in this slice, as for Gmail. No backend-readable index is added.
+offer the organizing actions of their folder, settling as Gmail results do (see
+[Gmail Inbox](gmail-inbox.md)). No backend-readable index is added.
 
 A Thread's messages are read on demand with `/me/messages?$filter=conversationId eq '…'`
 (quotes doubled) and the search's fields, at most 100 at once. Graph orders no such
