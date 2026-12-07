@@ -432,6 +432,56 @@ const intoInboxList =
         }
       : page;
 
+// A request's `$skiptoken`, as sent.
+const skiptokenOf = ({ href }: URL) => {
+  const token = /[$]skiptoken=(?<token>[^&]*)/u.exec(href)?.groups?.token;
+  return token === undefined ? [] : [token];
+};
+
+// URL's query parser as the Mac's bundled one behaves: a `$skiptoken` is cut at its second `=`.
+const truncatingSkiptokens = () => {
+  const { get } =
+    Object.getOwnPropertyDescriptor(URL.prototype, 'searchParams') ?? {};
+  return vi
+    .spyOn(URL.prototype, 'searchParams', 'get')
+    .mockImplementation(function (this: URL) {
+      const own: unknown = get?.call(this);
+      return skiptokenOf(this).length === 0 && own instanceof URLSearchParams
+        ? own
+        : new URLSearchParams(
+            this.search.replace(
+              /(?<kept>[$]skiptoken=[^=&]*)=[^&]*/u,
+              '$<kept>',
+            ),
+          );
+    });
+};
+
+// The folder list's second page continues by `$skiptoken`s holding `=`: state=100, state=200,
+// then state=100 again, percent-encoded.
+const skiptokens = (url: URL, page: FolderPage): FolderPage => {
+  const [token] = skiptokenOf(url);
+  if (
+    parentOf(url) !== undefined ||
+    (token === undefined && skipOf(url) !== 2)
+  ) {
+    return page;
+  }
+  const following = new Map([
+    ['', 'state=100'],
+    ['state=100', 'state=200'],
+    ['state=200', 'state%3D100'],
+  ]).get(token ?? '');
+  return {
+    value: token === undefined ? page.value : [],
+    ...(following === undefined
+      ? {}
+      : {
+          '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/mailFolders?$select=id,displayName,childFolderCount&$top=100&$skiptoken=${following}`,
+        }),
+  };
+};
+
 // The folder list's second page continues through the empty pages `cycle=1` and `cycle=2`; the
 // last continues back to `back`, the second page itself or the first empty page.
 const cyclingPage =
@@ -814,6 +864,21 @@ describe('microsoft historical metadata backfill', () => {
     await backfilled(relaunched);
     // Move to's first page, then the walk's.
     expect(firstPages(graph.requests.slice(before))).toHaveLength(2);
+  });
+
+  it('tells continuation tokens apart by their whole value', async () => {
+    expect.hasAssertions();
+    const parser = truncatingSkiptokens();
+    const graph = createGraph(2);
+    const inbox = createInbox(rewritingFolders(graph, skiptokens));
+    await inbox.load();
+    await walkEnded(graph);
+    parser.mockRestore();
+    await expect(inventoryOf(graph)).resolves.toMatchObject({ partial: true });
+    expect(graph.requests.flatMap(skiptokenOf)).toStrictEqual([
+      'state=100',
+      'state=200',
+    ]);
   });
 
   it('follows an empty folder list page that continues', async () => {
