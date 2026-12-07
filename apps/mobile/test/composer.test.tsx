@@ -8059,6 +8059,167 @@ describe('composing Drafts', () => {
     expect(writingTool('Rewrite the message body')).toBeUndefined();
   });
 
+  // Work mailbox alex and Personal mailbox other, unless a test moves them.
+  const senderProfiles = (alexProfile: string, otherProfile: string) => ({
+    ...connected(['alex@example.invalid', 'other@example.invalid']),
+    mailboxes: JSON.stringify([
+      {
+        id: alex,
+        address: 'alex@example.invalid',
+        state: 'connected',
+        profile: alexProfile,
+      },
+      {
+        id: other,
+        address: 'other@example.invalid',
+        state: 'connected',
+        profile: otherProfile,
+      },
+    ]),
+  });
+
+  const renderWithConsent = async (
+    registration: ReturnType<typeof account>,
+    profiles: readonly string[],
+  ) => {
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    const scripted = scriptedDraftAssistance();
+    const translation: NativeTranslation = {
+      translationLanguages: () => Promise.resolve([]),
+      translate: () => Promise.reject(new Error('unused')),
+      cancel: () => Promise.resolve(null),
+    };
+    const owner = 'synthetic-product-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () => Promise.resolve({ owner, profiles: [...profiles] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    await render(
+      <MailAssistanceContext value={enablement}>
+        <MailAssistanceGate
+          account={owner}
+          assistance={scripted.native}
+          translation={translation}>
+          <App
+            drafts={drafts}
+            registration={registration}
+            profile="work"
+          />
+        </MailAssistanceGate>
+      </MailAssistanceContext>,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body'),
+      'lets meet friday. thanks',
+    );
+    return { drafts, enablement, owner, ...scripted };
+  };
+
+  it.each([false, true])(
+    'applies the Profile of the sender shown after an unsaved From change and retires its request (isPad=%s)',
+    async (isPad) => {
+      expect.hasAssertions();
+      const platform = jest.replaceProperty(
+        jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
+        'ipad',
+        isPad,
+      );
+      try {
+        const registration = account(senderProfiles('work', 'work'));
+        const { drafts, enablement, owner, asked, cancelled } =
+          await renderWithConsent(registration, ['work', 'personal']);
+        // The From change stays in the editor; the stored Draft keeps sending from alex.
+        await changeFrom('alex@example.invalid', 'other@example.invalid');
+        expect(
+          draftsOf(drafts.getSnapshot()).map(({ connection }) => connection),
+        ).toStrictEqual([alex]);
+        await chooseWritingTool('Rewrite the message body');
+        await screen.findByLabelText('Cancel writing help');
+        // The shown sender moving to Personal retires the request made for Work, even though
+        // Personal permits assistance too, while the stored sender stays in Work.
+        await act(async () => {
+          registration.change(senderProfiles('work', 'personal'));
+        });
+        expect(cancelled).toStrictEqual([asked[0]?.request]);
+        expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
+        // Assistance now answers to Personal's consent, not the stored sender's Work.
+        await act(async () => {
+          await enablement.setEnabled(owner, 'work', false);
+        });
+        expect(writingTool('Rewrite the message body')).toBeDefined();
+        await act(async () => {
+          await enablement.setEnabled(owner, 'work', true);
+          await enablement.setEnabled(owner, 'personal', false);
+        });
+        expect(writingTool('Rewrite the message body')).toBeUndefined();
+      } finally {
+        platform.restore();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'follows the shown sender’s Profile, saved or not, after the Draft is removed elsewhere (isPad=%s)',
+    async (isPad) => {
+      expect.hasAssertions();
+      const platform = jest.replaceProperty(
+        jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
+        'ipad',
+        isPad,
+      );
+      try {
+        const registration = account(senderProfiles('work', 'work'));
+        const { drafts } = await renderWithConsent(registration, [
+          'default',
+          'personal',
+        ]);
+        const stored = draftsOf(drafts.getSnapshot());
+        expect(stored.map(({ connection }) => connection)).toStrictEqual([
+          alex,
+        ]);
+        // An unsaved sender change, then the stored Draft is removed elsewhere.
+        await changeFrom('alex@example.invalid', 'other@example.invalid');
+        await act(() =>
+          Promise.all(stored.map(({ id }) => drafts.discard(id))),
+        );
+        expect(screen.getByLabelText('Message body')).toBeDefined();
+        // Moving the stored sender's mailbox grants nothing to the Work sender shown.
+        await act(async () => {
+          registration.change(senderProfiles('personal', 'work'));
+        });
+        expect(writingTool('Rewrite the message body')).toBeUndefined();
+        // Moving the shown sender's mailbox applies its new Profile's consent.
+        await act(async () => {
+          registration.change(senderProfiles('work', 'personal'));
+        });
+        expect(writingTool('Rewrite the message body')).toBeDefined();
+        // Removing the shown sender's mailbox leaves no Profile, so not the Default one's consent.
+        await act(async () => {
+          registration.change({
+            ...connected(['alex@example.invalid']),
+            mailboxes: JSON.stringify([
+              {
+                id: alex,
+                address: 'alex@example.invalid',
+                state: 'connected',
+                profile: 'work',
+              },
+            ]),
+          });
+        });
+        expect(writingTool('Rewrite the message body')).toBeUndefined();
+      } finally {
+        platform.restore();
+      }
+    },
+  );
+
   it.each([
     { profiles: ['default'], offered: false },
     { profiles: ['default', 'personal'], offered: true },
