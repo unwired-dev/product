@@ -462,31 +462,57 @@ const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
 // Where a Thread read from its provider leaves messages out.
 const hiddenLabels = new Set(['SPAM', 'TRASH']);
 
-// Holds a provider's read of a Thread among the found messages. A Thread never spans another
-// Thread identity, whatever the provider answers, and leaves out Spam and Trash, as search does,
-// also for a message held from before. A complete read also drops a held message the provider no
-// longer has. Returns the messages it no longer holds.
+// A message held for the reader, with the observation of it that it shows.
+type Held = Readonly<{ message: GmailMessage; at: number }>;
+// What a message went through while a provider read was under way.
+type Observed = Readonly<{
+  at: number;
+  before: readonly string[] | undefined;
+  labels: readonly string[] | undefined;
+}>;
+
+// Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
+// never spans another Thread identity, whatever the provider answers, and it adds no Spam or Trash,
+// as search does; a message held from before follows to Spam or Trash, where `threadMessages`
+// leaves it out of the Thread and Undo finds it again. A complete read also drops a held message
+// the provider no longer has, unless observed after the read began. Returns the messages it no
+// longer holds.
 const holdThread = (
-  found: Map<string, GmailMessage>,
-  threadId: string,
-  { messages, complete }: ThreadRead,
+  found: Map<string, Held>,
+  {
+    threadId,
+    read: { messages, complete },
+    since,
+  }: Readonly<{
+    threadId: string;
+    read: ThreadRead;
+    since: number;
+  }>,
+  hold: (message: GmailMessage, since: number) => void,
 ) => {
   const answered = messages.filter((message) => message.threadId === threadId);
   const read = new Set(answered.map(({ id }) => id));
   const dropped = [...found.values()]
     .filter(
-      (held) => held.threadId === threadId && (complete || read.has(held.id)),
+      ({ message, at }) =>
+        complete &&
+        message.threadId === threadId &&
+        !read.has(message.id) &&
+        at < since,
     )
-    .map(({ id }) => id);
+    .map(({ message }) => message.id);
   for (const id of dropped) {
     found.delete(id);
   }
   for (const message of answered) {
-    if (!message.labels?.some((label) => hiddenLabels.has(label))) {
-      found.set(message.id, message);
+    if (
+      found.has(message.id) ||
+      !message.labels?.some((label) => hiddenLabels.has(label))
+    ) {
+      hold(message, since);
     }
   }
-  return dropped.filter((id) => !found.has(id));
+  return dropped;
 };
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
@@ -1434,18 +1460,73 @@ export function createInboxStore(
   // Online search results, by Gmail ID, held for the reader until the open Inbox closes. They are
   // never committed to the cache, and their bodies are read from Gmail without being saved.
   // ponytail: grows only with the result pages the person asks for; evict when that matters.
-  const found = new Map<string, GmailMessage>();
-  // When each held result was last observed, by the count of observations then: a search answer
-  // stands for the moment its request began, a change settled here for its settlement.
-  const foundAt = new Map<string, number>();
+  // Each is held with the observation it shows: a provider read takes one as its request begins, a
+  // change settled here or a deletion confirmed takes one as it lands.
+  const found = new Map<string, Held>();
   let observations = 0;
-  // Searches asking the provider now, and the changes settled meanwhile with their confirmed
-  // labels, so an answer whose request began before one shows the settled state.
+  // Provider reads of results under way, and what each of their messages went through meanwhile,
+  // oldest first: its labels before and after a settled change, or none after a confirmed
+  // deletion. A read that began before one holds the outcome and keeps the place it found.
   let asking = 0;
-  const settledResults = new Map<
-    string,
-    Readonly<{ at: number; labels: readonly string[] | undefined }>
-  >();
+  const settledResults = new Map<string, readonly Observed[]>();
+  // Records the labels a change settled here confirmed for a message, or none once the provider
+  // no longer has it, for its held result and for the reads under way.
+  const observe = (
+    id: string,
+    before: readonly string[] | undefined,
+    labels: readonly string[] | undefined,
+  ) => {
+    observations += 1;
+    const at = observations;
+    if (asking > 0) {
+      settledResults.set(id, [
+        ...(settledResults.get(id) ?? []),
+        { at, before, labels },
+      ]);
+    }
+    const held = found.get(id);
+    if (labels === undefined) {
+      found.delete(id);
+    } else if (held !== undefined) {
+      found.set(id, { message: withLabels(held.message, labels), at });
+    }
+  };
+  // Holds what a read whose request began at `since` answered, unless a newer observation stands:
+  // with the labels a change settled meanwhile confirmed, or not at all once the provider no
+  // longer has it.
+  const hold = (message: GmailMessage, since: number) => {
+    const latest = settledResults.get(message.id)?.at(-1);
+    if ((found.get(message.id)?.at ?? 0) > since) {
+      return;
+    }
+    if (latest === undefined || latest.at < since) {
+      found.set(message.id, { message, at: since });
+    } else if (latest.labels !== undefined) {
+      found.set(message.id, {
+        message: withLabels(message, latest.labels),
+        at: latest.at,
+      });
+    }
+  };
+  // Runs a provider read of results from the observation its request begins at. What their
+  // messages go through is kept only while a read is under way, however it ends.
+  const readResults = <A, E, R>(
+    read: (since: number) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      asking += 1;
+      observations += 1;
+      return read(observations);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          asking -= 1;
+          if (asking === 0) {
+            settledResults.clear();
+          }
+        }),
+      ),
+    );
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
   // and views whose read failed during this synchronization, which wait for the next one.
@@ -1511,7 +1592,7 @@ export function createInboxStore(
       return (deleted) => {
         if (!forgotten && owner === reading) {
           for (const id of deleted) {
-            found.delete(id);
+            observe(id, found.get(id)?.message.labels, undefined);
           }
         }
       };
@@ -1709,7 +1790,10 @@ export function createInboxStore(
       changes,
     );
     const listed = listedLabels(document);
-    const results = organizedResults([...found.values()], changes);
+    const results = organizedResults(
+      [...found.values()].map(({ message }) => message),
+      changes,
+    );
     claim([...messages, ...results]);
     return {
       kind: 'ready',
@@ -1858,7 +1942,6 @@ export function createInboxStore(
       // Another mailbox's results are never shown or organized as this one's.
       found.clear();
       settledResults.clear();
-      foundAt.clear();
     }
     shown = {
       scope: cache,
@@ -3306,7 +3389,6 @@ export function createInboxStore(
     attachments.discard();
     found.clear();
     settledResults.clear();
-    foundAt.clear();
     requestedViews.clear();
     failedViews.clear();
     activeViews.clear();
@@ -3586,35 +3668,8 @@ export function createInboxStore(
     head: PendingAction,
     labels: readonly string[] | undefined,
   ) => {
-    const { id } = head.message;
-    observations += 1;
-    if (asking > 0) {
-      settledResults.set(id, { at: observations, labels });
-    }
-    const result = found.get(id);
-    if (labels === undefined) {
-      found.delete(id);
-    } else if (result !== undefined) {
-      found.set(id, withLabels(result, labels));
-      foundAt.set(id, observations);
-    }
+    observe(head.message.id, head.message.labels, labels);
     return settleObserved(document, head, labels);
-  };
-  // Holds a search hit unless a newer observation of it stands. A change settled after its request
-  // began gives it the confirmed labels, or leaves it out once the provider no longer has it.
-  const holdAnswer = (message: GmailMessage, since: number) => {
-    const { id } = message;
-    if ((found.has(id) ? (foundAt.get(id) ?? 0) : 0) > since) {
-      return;
-    }
-    const change = settledResults.get(id);
-    if (change === undefined || change.at <= since) {
-      found.set(id, message);
-      foundAt.set(id, since);
-    } else if (change.labels !== undefined) {
-      found.set(id, withLabels(message, change.labels));
-      foundAt.set(id, change.at);
-    }
   };
 
   // A refused change leaves the queue once Gmail's current labels for its message are read.
@@ -4280,22 +4335,31 @@ export function createInboxStore(
     sameMailbox(shown.scope, mailbox);
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
-  // is dropped, and one cannot overwrite what a later answer or a change made here observed.
+  // is dropped, and one cannot overwrite what a later read or a change made here observed. Each
+  // result is answered in the place the search found it in: before the changes made here since its
+  // request began or still on their way.
   const answerPage = Effect.fnUntraced(function* (
     scope: MailboxScope,
-    reading: number,
     request: Readonly<{ query: string; pageToken?: string }>,
+    { reading, since }: Readonly<{ reading: number; since: number }>,
   ) {
     const mailbox = shown?.scope;
-    const since = observations;
     const page = yield* providerReader.search(scope, request, searchPageSize);
-    const { messages } = page;
     if (!stillShows(mailbox, reading)) {
       return undefined;
     }
-    for (const message of messages) {
-      holdAnswer(message, since);
-    }
+    const changes = [
+      ...(shown?.document?.pending ?? []),
+      ...queued.map((item) => item.pending),
+    ];
+    const messages = page.messages.map((message) => {
+      hold(message, since);
+      const before =
+        settledResults.get(message.id)?.find(({ at }) => at > since)?.before ??
+        changes.find((change) => change.message.id === message.id)?.message
+          .labels;
+      return before === undefined ? message : withLabels(message, before);
+    });
     publish(render());
     const result: GmailSearchPage = {
       kind: 'found',
@@ -4304,25 +4368,11 @@ export function createInboxStore(
     };
     return result;
   });
-  // Settlements only an asking search can use are forgotten once none asks, however it ends.
   const searchPage = (
     scope: MailboxScope,
     reading: number,
     request: Readonly<{ query: string; pageToken?: string }>,
-  ) =>
-    Effect.suspend(() => {
-      asking += 1;
-      return answerPage(scope, reading, request);
-    }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          asking -= 1;
-          if (asking === 0) {
-            settledResults.clear();
-          }
-        }),
-      ),
-    );
+  ) => readResults((since) => answerPage(scope, request, { reading, since }));
   // Reads one of this mailbox's settings from its provider, as a search does. Undefined when it
   // was not read, as when the provider offers none, or the Inbox closed or changed meanwhile.
   // Microsoft's 403 asks for MailboxSettings, not for mail again: the mail grant works, so the
@@ -4904,23 +4954,30 @@ export function createInboxStore(
         return Promise.resolve(undefined);
       }
       return runLogged(
-        foreground.withPermit(lookUp(scope, id)).pipe(
-          Effect.map((message) => {
-            if (!stillShows(mailbox, reading)) {
-              return undefined;
-            }
-            if (message !== undefined) {
-              found.set(message.id, message);
-              publish(render());
-            }
-            return message !== undefined;
-          }),
-          Effect.catchTags({
-            SyncFailure: (failure) =>
-              searchFailed(failure, reading).pipe(Effect.as(undefined)),
-            GmailInvalidPage: () => Effect.void,
-          }),
-        ),
+        foreground
+          .withPermit(
+            readResults((since) =>
+              lookUp(scope, id).pipe(
+                Effect.map((message) => {
+                  if (!stillShows(mailbox, reading)) {
+                    return undefined;
+                  }
+                  if (message !== undefined) {
+                    hold(message, since);
+                    publish(render());
+                  }
+                  return message !== undefined;
+                }),
+              ),
+            ),
+          )
+          .pipe(
+            Effect.catchTags({
+              SyncFailure: (failure) =>
+                searchFailed(failure, reading).pipe(Effect.as(undefined)),
+              GmailInvalidPage: () => Effect.void,
+            }),
+          ),
       );
     },
     // Holds the rest of a message's Thread from its provider for the reader, as search results are
@@ -4940,21 +4997,31 @@ export function createInboxStore(
       }
       return runLogged(
         foreground
-          .withPermit(providerReader.thread(scope, { id, threadId }))
+          .withPermit(
+            readResults((since) =>
+              providerReader.thread(scope, { id, threadId }).pipe(
+                Effect.map((read) => {
+                  if (Option.isNone(read) || !stillShows(mailbox, reading)) {
+                    return undefined;
+                  }
+                  // A message no longer held or listed releases its body and files, as settling
+                  // does.
+                  for (const dropped of holdThread(
+                    found,
+                    { threadId, read: read.value, since },
+                    hold,
+                  )) {
+                    if (!listed(dropped)) {
+                      releaseBody(dropped);
+                    }
+                  }
+                  publish(render());
+                  return read.value.complete ? 'complete' : 'incomplete';
+                }),
+              ),
+            ),
+          )
           .pipe(
-            Effect.map((read) => {
-              if (Option.isNone(read) || !stillShows(mailbox, reading)) {
-                return undefined;
-              }
-              // A message no longer held or listed releases its body and files, as settling does.
-              for (const dropped of holdThread(found, threadId, read.value)) {
-                if (!listed(dropped)) {
-                  releaseBody(dropped);
-                }
-              }
-              publish(render());
-              return read.value.complete ? 'complete' : 'incomplete';
-            }),
             Effect.catchTags({
               SyncFailure: (failure) =>
                 searchFailed(failure, reading).pipe(Effect.as(undefined)),

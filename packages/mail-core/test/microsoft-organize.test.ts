@@ -822,8 +822,8 @@ describe('organizing Microsoft mail through Graph', () => {
     });
     await inbox.load();
     const older = inbox.searchGmail('quarterly');
-    // Read here, then archived on another device, which a newer search finds.
-    await inbox.organize(message(inbox, id), gmailAction.read);
+    // Archived on another device, which a newer search, started with nothing observed meanwhile,
+    // finds.
     graph.move(id, 'archive');
     await inbox.searchGmail('quarterly');
     held.release();

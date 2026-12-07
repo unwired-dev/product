@@ -875,6 +875,50 @@ describe('mailbox connections and the unified Inbox', () => {
     stop();
   });
 
+  it('keeps a result sent to Trash out of a search that listed it before the move and read it after', async () => {
+    expect.hasAssertions();
+    const listed = Promise.withResolvers<undefined>();
+    const reading = Promise.withResolvers<undefined>();
+    let searching = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // Gmail lists the matches at once, and their labels are read only after `reading`.
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search waits.
+        if (searching && query.some(([name]) => name === 'q')) {
+          listed.resolve(undefined);
+          await reading.promise;
+        }
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    const ids = () =>
+      onlineAnswer(online.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      );
+    searching = true;
+    const answering = online.search();
+    await listed.promise;
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    await inbox.organize(message, gmailAction.trash);
+    reading.resolve(undefined);
+    await answering;
+    expect(ids()).toStrictEqual([]);
+
+    // Undo returns it to the Inbox, where the search found it.
+    await inbox.undo();
+    expect(ids()).toStrictEqual([id]);
+    stop();
+  });
+
   it('keeps a result archived from one search out of it when another search finds it in All Mail', async () => {
     expect.hasAssertions();
     const { gmail, mailboxes } = await twoMailboxes();

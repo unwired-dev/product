@@ -504,6 +504,59 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(ready(inbox.getSnapshot()).found?.[0]?.labels).toContain('TRASH');
   });
 
+  it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const deleted = gmail.deliver({ subject: 'Invoice deleted' });
+    gmail.archive(deleted);
+    const read = Promise.withResolvers<undefined>();
+    const held = Promise.withResolvers<undefined>();
+    const inbox = createInboxStore({
+      ...gmail.native,
+      gmailRequest: async (path, query, request) => {
+        const answer = await gmail.native.gmailRequest(path, query, request);
+        // The search reads the result, then answers only after `held`.
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the result's read waits.
+        if (path === `messages/${deleted}`) {
+          read.resolve(undefined);
+          await held.promise;
+        }
+        return answer;
+      },
+    });
+    await inbox.load();
+    const searching = inbox.searchGmail('Invoice');
+    await read.promise;
+
+    // Gmail's history confirms the deletion before the search answers.
+    gmail.remove(deleted);
+    await inbox.load();
+    held.resolve(undefined);
+    await searching;
+    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+  });
+
+  it('holds a result sent to Trash through a read of its Thread, so Undo returns it', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({ subject: 'Invoice archived' });
+    gmail.archive(id);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.searchGmail('Invoice');
+    const held = () =>
+      ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
+    const result = held();
+    assert.ok(result);
+    await inbox.organize(result, gmailAction.trash);
+    await inbox.findThread(id);
+    expect(held()?.labels).toContain('TRASH');
+
+    await inbox.undo();
+    expect(gmail.labelsOf(id)).not.toContain('TRASH');
+    expect(held()?.labels).not.toContain('TRASH');
+  });
+
   it('keeps cached mail through authentication and retry states, and hides it when storage fails', async () => {
     expect.hasAssertions();
     const logged: unknown[] = [];

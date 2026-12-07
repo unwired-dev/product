@@ -568,10 +568,13 @@ unless the message is also listed in the Inbox or another cached view. A mail-se
 result offers the organizing actions of the place it is in (`resultView`: Inbox, Spam,
 Trash, otherwise All Mail), only while the open, verified mailbox and owner that found it
 hold it. Its changes use the ordinary pending queue, and the connection keeps each held
-result's newest observation: an answer stands for the moment its request began, a settled
-change for its settlement, so an older answer never overwrites a newer one or a change made
-here. Each open search lists a result only while it is in the place that search found it,
-so a change that moves it away removes it until a later change, such as Undo, returns it.
+result's newest observation: every search, lookup or Thread read takes its own stamp as its
+request begins, and a settled change or a deletion history confirms takes one as it lands, so
+an older answer never overwrites a newer one, a change made here or a confirmed deletion. Each
+open search lists a result only while it is in the place that search found it, before the
+changes made here since its request began, so a change that moves it away removes it until a
+later change, such as Undo, returns it. A Thread read keeps a held result that went to Spam or
+Trash, out of the Thread, so Undo still finds it.
 Search neither persists a body index nor calls Convex.
 Controlled TypeScript pagination/failure journeys and native
 URLSession search-page responses remain separate from protected live-Gmail evidence.

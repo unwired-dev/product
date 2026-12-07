@@ -701,8 +701,8 @@ a refusal of it is announced, and both leave the latest notice and its **Undo** 
 Each opening marks the message once, even when two windows show it, so **Mark as Unread**
 stands while it stays open. A Thread reader marks only the message it opened. A read that
 rolls back because only the saved Inbox opens is asked again once Gmail access verifies.
-An online search result outside every cached view offers no organizing actions, so opening
-it leaves it unread. Prefetch, body downloads and notifications leave read state alone.
+An online search result outside every cached view offers the actions of the place it is in, so
+opening it follows the same setting. Prefetch, body downloads and notifications leave read state alone.
 
 Settings › Reading › **Mark as Read** offers one pop-up per Mail Profile, the Primary Profile
 first, because Settings has no Profile of its own. **Immediately**, the default, marks a message as
