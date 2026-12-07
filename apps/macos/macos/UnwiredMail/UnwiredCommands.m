@@ -687,9 +687,14 @@ RCT_EXPORT_METHOD(exportMessagePDF:(NSString *)identifier html:(NSString *)html 
   }];
 }
 
-// Where the body shows a character, for a menu opened under it; null once it is gone.
+// Where the body shows a character, for a menu opened under it; null once it is gone. An index that
+// is NaN, negative or beyond NSUInteger is refused, since casting it is undefined behavior.
 RCT_EXPORT_METHOD(composerCharacterFrame:(NSString *)identifier index:(double)index resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 {
+  if (!(index >= 0 && index < (double)NSUIntegerMax)) {
+    reject(@"invalid-index", nil, nil);
+    return;
+  }
   resolve(UnwiredComposerCharacterFrame(identifier, (NSUInteger)index) ?: (id)kCFNull);
 }
 

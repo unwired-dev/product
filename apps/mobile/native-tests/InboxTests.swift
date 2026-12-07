@@ -3724,7 +3724,6 @@ final class InboxTests: XCTestCase {
   // #1928: an IMAP server that marks no Spam or Trash folder leaves its connection out of All Mail
   // until the person chooses both, from the All Mail notice or Settings › Email Accounts. The
   // runner's appearance names each capture for comparison with the Light and Dark frames.
-  // swiftlint:disable:next function_body_length
   private func imapFoldersJourney(_ app: XCUIApplication) throws {
     let phone = UIDevice.current.userInterfaceIdiom == .phone
     let address = "pat@example.invalid"
@@ -4694,7 +4693,6 @@ final class InboxTests: XCTestCase {
         "elementType": issue.element?.elementType.rawValue ?? -1,
         "label": issue.element?.label ?? "", "knownGap": gap ?? "",
       ]
-      // swiftlint:disable:next force_try
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil

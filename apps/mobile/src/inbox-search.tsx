@@ -60,6 +60,17 @@ const fieldLift = 10;
  * Close, so editing the query never shows the Inbox in its place. It searches
  * the shown mailbox or folder, or every Inbox of the Profile when a narrower
  * view widens it.
+ *
+ * @param {RefObject} field The toolbar's search field.
+ * @param {object} options What Search reads.
+ * @param {InboxMailbox[]} options.mailboxes The Profile's mailboxes.
+ * @param {InboxMailbox[]} options.shown The mailboxes the Inbox shows.
+ * @param {object[]} options.listed The shown mailbox's or folder's messages.
+ * @param {string} options.profile The Profile's id.
+ * @param {ViewScope} options.scoped The shown view's scope.
+ * @param {boolean} options.several Whether the Profile has several connections.
+ * @param {string | undefined} options.folder The shown IMAP folder, if any.
+ * @returns {object} The query, its results and the field's actions.
  */
 export function useInboxSearch(
   field: RefObject<TextInputInstance | null>,
