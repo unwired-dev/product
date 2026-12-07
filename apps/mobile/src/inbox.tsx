@@ -1555,6 +1555,15 @@ export function Inbox({
       </InboxFooter>
     ),
   });
+  // Where scrolling stopped, which the throttled scroll events may have left unreported: it
+  // decides the kept row, and within the list's own 2 pt end threshold it shows older mail.
+  const settled = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    keepFrom(event);
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentSize.height - layoutMeasurement.height - contentOffset.y <= 2) {
+      onEndReached?.();
+    }
+  };
   return (
     // The surface fills the safe area's margins too, behind the status bar and home indicator.
     <View
@@ -1599,9 +1608,9 @@ export function Inbox({
             // a fling or a status bar tap reports it again (#3689).
             scrollEventThrottle={50}
             onScroll={keepFrom}
-            onScrollEndDrag={keepFrom}
-            onMomentumScrollEnd={keepFrom}
-            onScrollToTop={keepFrom}
+            onScrollEndDrag={settled}
+            onMomentumScrollEnd={settled}
+            onScrollToTop={settled}
             contentContainerStyle={[
               styles.list,
               {

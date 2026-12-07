@@ -4329,6 +4329,33 @@ describe('organizing motion', () => {
     expect(states).toStrictEqual([true, false, true, false, true, false]);
   });
 
+  it('shows older mail once scrolling stops at the end, though no scroll event reported it (#3689)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    // Older mail below the cached messages is read from the stored history, a segment at a time.
+    const read = jest.fn(gmail.native.openMailboxSegment);
+    await renderConnected({ ...gmail.native, openMailboxSegment: read });
+    await screen.findByRole('button', { name: /Message 219/u });
+    const list = screen.getByLabelText('Inbox messages');
+    const at = (y: number) => ({
+      nativeEvent: {
+        contentOffset: { x: 0, y },
+        contentSize: { width: 390, height: 2000 },
+        layoutMeasurement: { width: 390, height: 800 },
+      },
+    });
+
+    const before = read.mock.calls.length;
+    await fireEvent(list, 'momentumScrollEnd', at(1200));
+
+    await waitFor(() => {
+      expect(read.mock.calls.length).toBeGreaterThan(before);
+    });
+  });
+
   it('removes a leaving row at once under Reduce Motion', async () => {
     expect.hasAssertions();
     const reduced = jest
