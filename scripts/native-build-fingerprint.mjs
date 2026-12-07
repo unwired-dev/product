@@ -117,16 +117,15 @@ const sharedEnv = [
   'DISABLE_CODEGEN',
   'PRODUCTION',
   'ENTERPRISE_REPOSITORY',
-  'REACT_NATIVE_PATH',
-  'REACT_NATIVE_NODE_MODULES_DIR',
   'APP_PATH',
   'PROJECT_ROOT',
-  'HERMES_OVERRIDE_HERMESC_PATH',
   'INSTALL_YOGA_FROM_LOCATION',
   'INSTALL_YOGA_WITHOUT_PATH_OPTION',
 ];
 addEnv(sharedEnv);
 addEnvPrefix('RCT_');
+addEnvPrefix('HERMES_');
+addEnvPrefix('REACT_NATIVE_');
 
 if (host === 'mobile') {
   // Include Expo's effective dotenv/mode controls, CocoaPods/podspec switches,

@@ -399,6 +399,24 @@ test('fingerprint distinguishes unset vs empty env vars and refuses stamping mid
     assert.equal(unsetFp.status, 0, unsetFp.stderr);
     assert.equal(emptyFp.status, 0, emptyFp.stderr);
     assert.notEqual(unsetFp.stdout.trim(), emptyFp.stdout.trim());
+
+    // Hermes source overrides affect podspecs on both iOS and macOS (S5).
+    for (const [key, value] of [
+      ['HERMES_ENGINE_TARBALL_PATH', '/tmp/hermes.tgz'],
+      ['HERMES_COMMIT', 'abc123'],
+      ['REACT_NATIVE_OVERRIDE_HERMES_DIR', '/tmp/hermes-src'],
+    ]) {
+      const toggled = spawnSync(process.execPath, [fpScript, host, 'Release'], {
+        encoding: 'utf8',
+        env: { ...baseEnv, [key]: value },
+      });
+      assert.equal(toggled.status, 0, toggled.stderr);
+      assert.notEqual(
+        toggled.stdout.trim(),
+        unsetFp.stdout.trim(),
+        `expected ${key} to change ${host} fingerprint`,
+      );
+    }
   }
 
   // Podspec switches for react-native-screens, Reanimated, and Worklets affect
@@ -531,6 +549,7 @@ test('with-native-build-lock serializes standalone generators and allows re-entr
     [lockWrapper, '/bin/zsh', lockWrapper, 'print', '-r', '--', 'nested-ok'],
     {
       encoding: 'utf8',
+      timeout: 5000,
       env: {
         __ETC_ZSHENV_SOURCED: '1',
         PATH: inheritedEnv.PATH,

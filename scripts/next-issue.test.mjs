@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import * as Predicate from 'effect/Predicate';
@@ -43,8 +51,22 @@ if (args[0] === 'repo') {
   }
 }
 else if (args[0] === 'pr' && args[1] === 'list') {
-  if (store.prDelayMs) setTimeout(() => out(store.prs ?? []), store.prDelayMs);
-  else out(store.prs ?? []);
+  if (store.prWaitFile) {
+    const deadline = Date.now() + 5000;
+    const poll = () => {
+      if (fs.existsSync(store.prWaitFile) || Date.now() >= deadline) {
+        process.stdout.write(JSON.stringify(store.prs ?? []) + '\n', () => {
+          if (store.prDoneFile) fs.writeFileSync(store.prDoneFile, '1');
+          process.exit(0);
+        });
+      } else {
+        setTimeout(poll, 5);
+      }
+    };
+    poll();
+  } else {
+    out(store.prs ?? []);
+  }
 }
 else if (args[0] !== 'api' || args.includes('--method') || args.includes('-X')) process.exit(1);
 else if (resource === 'orgs/owner/issue-fields') {
@@ -403,17 +425,67 @@ test('preserves base exit codes and stderr for missing --limit and gh failures',
   assert.equal(largeGhFail.stdout, '');
   assert.equal(largeGhFail.stderr.length, largeStderr.length);
   assert.equal(largeGhFail.stderr, largeStderr);
+});
 
-  // Concurrent schema failure during a large piped stderr drain must not preempt
-  // exitWithStderr or truncate the in-flight stderr buffer (S4).
-  const concurrentFail = run(t, {
-    issues: [],
-    fieldsError: { code: 17, stderr: largeStderr },
-    prs: { message: 'not a list' },
-    prDelayMs: 5,
+test('concurrent schema failure during backpressured stderr drain does not truncate stderr or override exit code', async (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'next-issue-drain-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const fakeGhPath = path.join(directory, 'gh');
+  const storePath = path.join(directory, 'store.json');
+  const logPath = path.join(directory, 'calls.jsonl');
+  const prWaitFile = path.join(directory, 'release-pr');
+  const prDoneFile = path.join(directory, 'pr-done');
+  const largeStderr = 'x'.repeat(1024 * 1024);
+
+  writeFileSync(fakeGhPath, fakeGh, { mode: 0o755 });
+  writeFileSync(
+    storePath,
+    JSON.stringify({
+      fields,
+      issues: [],
+      fieldsError: { code: 17, stderr: largeStderr },
+      prs: { message: 'not a list' },
+      prWaitFile,
+      prDoneFile,
+    }),
+  );
+  writeFileSync(logPath, '');
+
+  const child = spawn(process.execPath, [script], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      PATH: `${directory}:${process.env.PATH ?? ''}`,
+      FAKE_GH_STORE: storePath,
+      FAKE_GH_LOG: logPath,
+    },
   });
-  assert.equal(concurrentFail.status, 17);
-  assert.equal(concurrentFail.stdout, '');
-  assert.equal(concurrentFail.stderr.length, largeStderr.length);
-  assert.equal(concurrentFail.stderr, largeStderr);
+  let stdout = '';
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk.toString('utf8');
+  });
+
+  // Pause stderr consumption until the primary gh failure fills the pipe, then
+  // release the malformed PR response while stderr is still backpressured (S4/S16).
+  await once(child.stderr, 'readable');
+  writeFileSync(prWaitFile, 'go');
+  const deadline = Date.now() + 5000;
+  while (!existsSync(prDoneFile) && Date.now() < deadline) {
+    await delay(5);
+  }
+  assert.equal(existsSync(prDoneFile), true, 'expected gh pr list to finish');
+  // Give next-issue time to decode the malformed PR response while stderr is paused.
+  await delay(50);
+
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString('utf8');
+  });
+  child.stderr.resume();
+
+  const [status] = await once(child, 'close');
+  assert.equal(status, 17);
+  assert.equal(stdout, '');
+  assert.equal(stderr.length, largeStderr.length);
+  assert.equal(stderr, largeStderr);
 });
