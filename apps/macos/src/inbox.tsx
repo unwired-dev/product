@@ -636,6 +636,7 @@ function statusOf(
     : t('inbox.statusUpdated', { status, updated });
 }
 
+// fallow-ignore-start code-duplication -- iPhone and iPad list mail server answers by the same rule in their own inbox.tsx: the apps share no UI package.
 type OnlineSections<T> = Readonly<{
   found?:
     | Readonly<{
@@ -661,6 +662,7 @@ const searchSections = <T,>(
     ? [{ key: 'gmail', data: found.results }]
     : []),
 ];
+// fallow-ignore-end code-duplication
 
 // The Outbox view lists the Outbox alone. Otherwise Drafts come before received mail, and a search
 // lists matching messages alone.
