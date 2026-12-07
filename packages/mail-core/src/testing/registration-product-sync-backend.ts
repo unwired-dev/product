@@ -425,8 +425,10 @@ export function createSyntheticSyncHandlers(
       const end = start + page.length;
       return success({
         page,
-        isDone: end >= records.length,
-        continueCursor: String(end),
+        ...(sync.listEnd?.(end) ?? {
+          isDone: end >= records.length,
+          continueCursor: String(end),
+        }),
       });
     },
     // fallow-ignore-next-line complexity -- Mirrors Convex's compare-and-set and epoch refusals.

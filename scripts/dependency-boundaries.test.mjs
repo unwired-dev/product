@@ -46,10 +46,20 @@ test('package boundaries reject deep imports across source scopes and TypeScript
     await write('.dependency-cruiser-known-violations.json', '[]');
     await mkdir(path.join(directory, 'apps/mobile'), { recursive: true });
     await mkdir(path.join(directory, 'apps/macos'), { recursive: true });
-    for (const name of ['one', 'two']) {
+    // Package two names its entry points through nested export conditions.
+    for (const [name, exports] of [
+      ['one', { '.': './src/index.ts' }],
+      [
+        'two',
+        {
+          '.': { types: './src/types.ts', default: './src/index.ts' },
+          './extra': { node: { import: './src/extra.ts' }, default: null },
+        },
+      ],
+    ]) {
       await write(
         `packages/${name}/package.json`,
-        `{"name":"@fixture/${name}","exports":{".":"./src/index.ts"}}`,
+        JSON.stringify({ name: `@fixture/${name}`, exports }),
       );
       await mkdir(path.join(directory, 'node_modules/@fixture'), {
         recursive: true,
@@ -72,7 +82,16 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       'packages/one/test/public.test.ts',
       "import '../src/index.ts';\nimport './fixture.ts';\nimport '@fixture/two';\n",
     );
-    await write('scripts/public.ts', "import '@fixture/one';\n");
+    await write('packages/two/src/extra.ts', 'export const extra = 1;\n');
+    await write('packages/two/src/types.ts', 'export type Two = number;\n');
+    await write(
+      'packages/two/test/public.test.ts',
+      "import '../src/index.ts';\nimport type { Two } from '../src/types.ts';\n",
+    );
+    await write(
+      'scripts/public.ts',
+      "import '@fixture/one';\nimport '@fixture/two';\nimport '@fixture/two/extra';\n",
+    );
     assert.equal(cruise().status, 0);
     for (const [file, body, rule] of [
       [
@@ -88,6 +107,11 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       [
         'packages/two/src/other.ts',
         "import '../../one/src/private.ts';\n",
+        'entrypoint-boundary-across-packages',
+      ],
+      [
+        'packages/one/src/other.ts',
+        "import '../../two/src/private.ts';\n",
         'entrypoint-boundary-across-packages',
       ],
       [

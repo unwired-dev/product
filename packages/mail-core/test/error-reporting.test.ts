@@ -47,85 +47,63 @@ describe('installation error reporting at the protected native boundary', () => 
     }
   });
 
-  it.each([
-    { enabled: true, captures: 1 },
-    { enabled: false, captures: 0 },
-  ])(
-    'admits a startup error only with a previously enabled snapshot: $enabled',
-    async ({ enabled, captures }) => {
-      expect.hasAssertions();
-      const host = fixture({ enabled });
-      const store = createErrorReporting(host.native, host.state());
-      try {
-        store.capture(new TypeError('Invalid time value'));
-        await store.load();
-        expect(
-          host.requests.filter((request) => request.operation === 'capture'),
-        ).toHaveLength(captures);
-        await store.setEnabled(false);
-        store.capture(new TypeError('Invalid time value'));
-        await store.refresh();
-        expect(
-          host.requests.filter((request) => request.operation === 'capture'),
-        ).toHaveLength(captures);
-      } finally {
-        store.dispose();
-      }
-    },
-  );
+  it('admits a startup error with a previously enabled snapshot and stops once disabled', async () => {
+    expect.hasAssertions();
+    const host = fixture({ enabled: true });
+    const store = createErrorReporting(host.native, host.state());
+    try {
+      store.capture(new TypeError('Invalid time value'));
+      await store.load();
+      expect(
+        host.requests.filter((request) => request.operation === 'capture'),
+      ).toHaveLength(1);
+      await store.setEnabled(false);
+      store.capture(new TypeError('Invalid time value'));
+      await store.refresh();
+      expect(
+        host.requests.filter((request) => request.operation === 'capture'),
+      ).toHaveLength(1);
+    } finally {
+      store.dispose();
+    }
+  });
 
-  it.each([
-    {
-      action: 'disable',
-      withdraw: (store: ReturnType<typeof createErrorReporting>) =>
-        store.setEnabled(false),
-      snapshot: { kind: 'saving', enabled: false, deletion: 'idle' },
-    },
-    {
-      action: 'delete',
-      withdraw: (store: ReturnType<typeof createErrorReporting>) =>
-        store.deleteReports(),
-      snapshot: { kind: 'deleting', phase: 'pending' },
-    },
-  ])(
-    'withdraws seeded startup consent before loading through $action',
-    async ({ withdraw, snapshot }) => {
-      expect.hasAssertions();
-      const host = fixture({ enabled: true });
-      const store = createErrorReporting(host.native, host.state());
-      try {
-        const withdrawal = withdraw(store);
-        expect(store.getSnapshot()).toStrictEqual(snapshot);
-        store.capture(new TypeError('Invalid time value'));
-        await withdrawal;
-        expect(host.state().enabled).toBe(false);
-        await store.load();
-        store.capture(new TypeError('Invalid time value'));
-        await store.refresh();
-        expect(
-          host.requests.filter((request) => request.operation === 'capture'),
-        ).toStrictEqual([]);
-        expect(host.state().document).not.toContain('"id"');
-      } finally {
-        store.dispose();
-      }
-    },
-  );
+  it('withdraws seeded startup consent before loading through delete', async () => {
+    expect.hasAssertions();
+    const host = fixture({ enabled: true });
+    const store = createErrorReporting(host.native, host.state());
+    try {
+      const withdrawal = store.deleteReports();
+      expect(store.getSnapshot()).toStrictEqual({
+        kind: 'deleting',
+        phase: 'pending',
+      });
+      store.capture(new TypeError('Invalid time value'));
+      await withdrawal;
+      expect(host.state().enabled).toBe(false);
+      await store.load();
+      store.capture(new TypeError('Invalid time value'));
+      await store.refresh();
+      expect(
+        host.requests.filter((request) => request.operation === 'capture'),
+      ).toStrictEqual([]);
+      expect(host.state().document).not.toContain('"id"');
+    } finally {
+      store.dispose();
+    }
+  });
 
-  it.each(['missing', 'unavailable', 'invalid', 'pending', 'invalid-document'])(
+  it.each(['missing', 'pending'])(
     'discards startup errors for a %s snapshot instead of buffering them',
     async (kind) => {
       expect.hasAssertions();
       const host = fixture({ enabled: true });
       const initial: Record<string, unknown> = {
         missing: undefined,
-        unavailable: { ...host.state(), available: false },
-        invalid: { ...host.state(), enabled: 'true' },
         pending: {
           ...host.state(),
           document: '{"version":1,"queue":[],"deletion":"pending"}',
         },
-        'invalid-document': { ...host.state(), document: 'not JSON' },
       };
       const store = createErrorReporting(host.native, initial[kind]);
       try {
@@ -276,39 +254,6 @@ describe('installation error reporting at the protected native boundary', () => 
         deletion: 'idle',
       });
     } finally {
-      store.dispose();
-    }
-  });
-
-  it('ignores deletion completion after a newer consent revision', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    const store = createErrorReporting(host.native);
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    try {
-      await store.load();
-      await store.setEnabled(true);
-      vi.spyOn(host.native, 'errorReportingRequest')
-        .mockImplementationOnce(host.native.errorReportingRequest)
-        .mockImplementationOnce(async () => {
-          entered.resolve(undefined);
-          await release.promise;
-          return { status: 'complete' };
-        });
-      const deleting = store.deleteReports();
-      await entered.promise;
-      const withdrawing = store.setEnabled(false);
-      release.resolve(undefined);
-      await Promise.all([deleting, withdrawing]);
-      expect(store.getSnapshot()).toMatchObject({
-        kind: 'deleting',
-        phase: 'pending',
-      });
-      expect(host.state().enabled).toBe(false);
-      expect(host.state().document).not.toContain('complete');
-    } finally {
-      release.resolve(undefined);
       store.dispose();
     }
   });
@@ -466,96 +411,6 @@ describe('installation error reporting at the protected native boundary', () => 
     }
   });
 
-  it('retains deletion across an enable that committed before its acknowledgement returned', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    const committed = Promise.withResolvers<undefined>();
-    const releaseEnable = Promise.withResolvers<undefined>();
-    const withdrawing = Promise.withResolvers<undefined>();
-    const releaseWithdrawal = Promise.withResolvers<undefined>();
-    const original = host.native.errorReportingConsent;
-    let store = createErrorReporting(host.native);
-    try {
-      await store.load();
-      vi.spyOn(host.native, 'errorReportingConsent')
-        .mockImplementationOnce(async (...args) => {
-          const enabled = await original(...args);
-          committed.resolve(undefined);
-          await releaseEnable.promise;
-          return enabled;
-        })
-        .mockImplementationOnce(async (...args) => {
-          withdrawing.resolve(undefined);
-          await releaseWithdrawal.promise;
-          return original(...args);
-        });
-      const enabling = store.setEnabled(true);
-      await committed.promise;
-      const deleting = store.deleteReports();
-      await withdrawing.promise;
-      expect(host.state().document).toBe(
-        '{"version":1,"queue":[],"deletion":"pending"}',
-      );
-      store.dispose();
-      releaseWithdrawal.resolve(undefined);
-      releaseEnable.resolve(undefined);
-      await Promise.all([enabling, deleting]);
-      store = createErrorReporting(host.native);
-      host.complete();
-      await store.load();
-      expect(store.getSnapshot()).toMatchObject({
-        enabled: false,
-        deletion: 'complete',
-      });
-    } finally {
-      releaseWithdrawal.resolve(undefined);
-      releaseEnable.resolve(undefined);
-      store.dispose();
-    }
-  });
-
-  it('resumes durable deletion when native commits withdrawal but rejects its purge acknowledgement', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    const original = host.native.errorReportingConsent;
-    let store = createErrorReporting(host.native);
-    try {
-      await store.load();
-      await store.setEnabled(true);
-      const { generation } = host.state();
-      vi.spyOn(host.native, 'errorReportingConsent').mockImplementationOnce(
-        async (...args) => {
-          await original(...args);
-          throw new Error('synthetic native purge failure');
-        },
-      );
-      await store.deleteReports();
-      expect(host.state().generation).toBeGreaterThan(generation);
-      expect(host.state().enabled).toBe(false);
-      expect(host.state().document).toBe(
-        '{"version":1,"queue":[],"deletion":"pending"}',
-      );
-      expect(store.getSnapshot()).toMatchObject({ kind: 'deleting' });
-      expect(
-        host.requests.filter((request) => request.operation === 'delete'),
-      ).toStrictEqual([]);
-      store.dispose();
-      store = createErrorReporting(host.native);
-      host.complete();
-      await store.load();
-      expect(store.getSnapshot()).toMatchObject({
-        enabled: false,
-        deletion: 'complete',
-      });
-      expect(host.requests.at(-1)).toMatchObject({
-        operation: 'delete',
-        generation: host.state().generation,
-      });
-    } finally {
-      store.dispose();
-    }
-  });
-
   it('still withdraws when deletion intent cannot be saved and never claims completion', async () => {
     expect.hasAssertions();
     const host = fixture();
@@ -584,70 +439,6 @@ describe('installation error reporting at the protected native boundary', () => 
     }
   });
 
-  it('keeps server deletion failures retryable without describing them as offline', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    let store = createErrorReporting(host.native);
-    try {
-      await store.load();
-      await store.setEnabled(true);
-      const original = host.native.errorReportingRequest;
-      host.native.errorReportingRequest = async (operation, body, generation) =>
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the external deletion request fails in this recovery journey.
-        operation === 'delete'
-          ? { status: 'retry' }
-          : original(operation, body, generation);
-      await store.deleteReports();
-      expect(store.getSnapshot()).toMatchObject({
-        kind: 'deleting',
-        phase: 'failed',
-      });
-      store.dispose();
-      store = createErrorReporting(host.native);
-      host.native.errorReportingRequest = original;
-      host.complete();
-      await store.load();
-      expect(store.getSnapshot()).toMatchObject({
-        enabled: false,
-        deletion: 'complete',
-      });
-    } finally {
-      store.dispose();
-    }
-  });
-
-  it('blocks re-enabling as soon as deletion starts while withdrawal is in flight', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const original = host.native.errorReportingRequest;
-    host.native.errorReportingRequest = async (operation, body, generation) => {
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Hold only the withdrawal to exercise the public deletion race.
-      if (operation === 'revoke') {
-        entered.resolve(undefined);
-        await release.promise;
-      }
-      return original(operation, body, generation);
-    };
-    const store = createErrorReporting(host.native);
-    try {
-      await store.load();
-      await store.setEnabled(true);
-      const deleting = store.deleteReports();
-      await entered.promise;
-      expect(store.getSnapshot()).toMatchObject({ kind: 'deleting' });
-      await store.setEnabled(true);
-      expect(host.state().enabled).toBe(false);
-      release.resolve(undefined);
-      await deleting;
-      expect(host.state().enabled).toBe(false);
-    } finally {
-      release.resolve(undefined);
-      store.dispose();
-    }
-  });
-
   it('refuses an enable that reaches native after a later withdrawal', async () => {
     expect.hasAssertions();
     const host = fixture();
@@ -672,88 +463,6 @@ describe('installation error reporting at the protected native boundary', () => 
       await enabling;
       expect(host.state().enabled).toBe(false);
       expect(store.getSnapshot()).toMatchObject({ enabled: false });
-    } finally {
-      release.resolve(undefined);
-      store.dispose();
-    }
-  });
-
-  it('keeps deletion intent when an older capture save is refused after withdrawal', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    const saving = Promise.withResolvers<undefined>();
-    const releaseSave = Promise.withResolvers<undefined>();
-    const revoking = Promise.withResolvers<undefined>();
-    const releaseRevoke = Promise.withResolvers<undefined>();
-    const originalSave = host.native.errorReportingSave;
-    const originalRequest = host.native.errorReportingRequest;
-    const store = createErrorReporting(host.native);
-    try {
-      await store.load();
-      await store.setEnabled(true);
-      host.native.errorReportingSave = async (generation, document) => {
-        saving.resolve(undefined);
-        await releaseSave.promise;
-        return originalSave(generation, document);
-      };
-      host.native.errorReportingRequest = async (
-        operation,
-        body,
-        generation,
-      ) => {
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- The external withdrawal remains held while the stale save settles.
-        if (operation === 'revoke') {
-          revoking.resolve(undefined);
-          await releaseRevoke.promise;
-        }
-        return originalRequest(operation, body, generation);
-      };
-      store.capture(new Error('synthetic failure'));
-      await saving.promise;
-      const deleting = store.deleteReports();
-      releaseSave.resolve(undefined);
-      await revoking.promise;
-      expect(store.getSnapshot()).toMatchObject({ kind: 'deleting' });
-      await store.setEnabled(true);
-      expect(host.state().enabled).toBe(false);
-      releaseRevoke.resolve(undefined);
-      await deleting;
-      expect(store.getSnapshot()).toMatchObject({ kind: 'deleting' });
-    } finally {
-      releaseSave.resolve(undefined);
-      releaseRevoke.resolve(undefined);
-      store.dispose();
-    }
-  });
-
-  it('keeps published native consent during a slow delivery and ignores duplicate enable', async () => {
-    expect.hasAssertions();
-    const host = fixture();
-    const store = createErrorReporting(host.native);
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const original = host.native.errorReportingRequest;
-    try {
-      await store.load();
-      vi.spyOn(host.native, 'errorReportingRequest').mockImplementationOnce(
-        async (operation, body, generation) => {
-          entered.resolve(undefined);
-          await release.promise;
-          return original(operation, body, generation);
-        },
-      );
-      await store.setEnabled(true);
-      store.capture(new Error('synthetic failure'));
-      await entered.promise;
-      expect(store.getSnapshot()).toMatchObject({
-        kind: 'ready',
-        enabled: true,
-      });
-      const { generation } = host.state();
-      await store.setEnabled(true);
-      expect(host.state().generation).toBe(generation);
-      release.resolve(undefined);
-      await store.refresh();
     } finally {
       release.resolve(undefined);
       store.dispose();

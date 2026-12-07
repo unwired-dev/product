@@ -22,6 +22,7 @@ import {
 } from '@private-email/mail-core/theme';
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
+  FlatList,
   ScrollView,
   StyleSheet,
   Text,
@@ -156,6 +157,12 @@ const styles = StyleSheet.create({
 
 // Each level of nesting indents a folder by one icon column.
 const indent = 28;
+
+// A picker mounts the folder rows near its visible part only, as an account can have hundreds of
+// folders and each row hosts a system button: the first 20 fill an iPhone sheet of 44pt rows or
+// the iPad popover's 360pt, and scrolling mounts those within two screens of the visible ones.
+const listWindow = { initialNumToRender: 20, windowSize: 5 } as const;
+const rowKey = ({ id }: Row) => id;
 
 // A folder Move to… lists: tray for the Inbox, archivebox for the archive, folder otherwise.
 export type Destination = Readonly<{
@@ -603,72 +610,84 @@ export function MoveSheet({
                       />
                     </SheetButton>
                   </View>
-                  <ScrollView
+                  <FlatList
+                    {...listWindow}
+                    data={shown}
+                    keyExtractor={rowKey}
                     keyboardShouldPersistTaps={
                       landscapeKeyboard ? 'always' : 'handled'
                     }
-                    style={styles.sheetList}>
-                    <View
-                      style={[
-                        styles.message,
-                        { borderColor: colors.separator },
-                      ]}>
-                      <Monogram name={message.sender} />
-                      <View style={styles.messageText}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.sender,
-                            { color: colors.textPrimary },
-                          ]}>
-                          {message.sender}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.subject,
-                            { color: colors.textSecondary },
-                          ]}>
-                          {message.subject}
-                        </Text>
+                    style={styles.sheetList}
+                    ListHeaderComponent={
+                      <View
+                        style={[
+                          styles.message,
+                          { borderColor: colors.separator },
+                        ]}>
+                        <Monogram name={message.sender} />
+                        <View style={styles.messageText}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.sender,
+                              { color: colors.textPrimary },
+                            ]}>
+                            {message.sender}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.subject,
+                              { color: colors.textSecondary },
+                            ]}>
+                            {message.subject}
+                          </Text>
+                        </View>
                       </View>
-                    </View>
-                    {shown.length === 0
-                      ? note(
-                          needle === '' && empty !== undefined
-                            ? empty
-                            : t('gmailActions.noMatchingFolders'),
-                        )
-                      : shown.map((row, index) => (
-                          <View key={row.id}>
-                            {index === 0 ? null : (
-                              <View
-                                style={[
-                                  styles.separator,
-                                  {
-                                    marginLeft:
-                                      styles.separator.marginLeft +
-                                      indent * row.depth,
-                                    backgroundColor: colors.separator,
-                                  },
-                                ]}
-                              />
-                            )}
-                            <DestinationRow
-                              row={row}
-                              onChoose={choose}
-                            />
-                          </View>
-                        ))}
-                    {empty !== undefined && shown.length > 0 && nothingToChoose
-                      ? note(empty)
-                      : null}
-                    {limited === undefined
-                      ? null
-                      : note(
-                          t('gmailActions.foldersLimited', { count: limited }),
+                    }
+                    ListEmptyComponent={note(
+                      needle === '' && empty !== undefined
+                        ? empty
+                        : t('gmailActions.noMatchingFolders'),
+                    )}
+                    renderItem={({ item: row, index }) => (
+                      <View>
+                        {index === 0 ? null : (
+                          <View
+                            style={[
+                              styles.separator,
+                              {
+                                marginLeft:
+                                  styles.separator.marginLeft +
+                                  indent * row.depth,
+                                backgroundColor: colors.separator,
+                              },
+                            ]}
+                          />
                         )}
-                  </ScrollView>
+                        <DestinationRow
+                          row={row}
+                          onChoose={choose}
+                        />
+                      </View>
+                    )}
+                    ListFooterComponent={
+                      <>
+                        {empty !== undefined &&
+                        shown.length > 0 &&
+                        nothingToChoose
+                          ? note(empty)
+                          : null}
+                        {limited === undefined
+                          ? null
+                          : note(
+                              t('gmailActions.foldersLimited', {
+                                count: limited,
+                              }),
+                            )}
+                      </>
+                    }
+                  />
                   <View
                     style={[
                       styles.search,
@@ -783,35 +802,40 @@ export function MovePanel({
         style={[styles.panelCaption, { color: colors.textSecondary }]}>
         {mailbox === undefined ? provider : `${provider} · ${mailbox.address}`}
       </Text>
-      <ScrollView
+      <FlatList
+        {...listWindow}
+        data={shown}
+        keyExtractor={rowKey}
         keyboardShouldPersistTaps="handled"
-        style={styles.panelList}>
-        {shown.length === 0
-          ? note(
-              needle === '' && empty !== undefined
-                ? empty
-                : t('gmailActions.noMatchingFolders'),
-            )
-          : shown.map((row) => (
-              <DestinationRow
-                key={row.id}
-                row={row}
-                dense
-                onChoose={(id) => {
-                  if (open) {
-                    onClose();
-                    onMove(id);
-                  }
-                }}
-              />
-            ))}
-        {empty !== undefined && shown.length > 0 && nothingToChoose
-          ? note(empty)
-          : null}
-        {limited === undefined
-          ? null
-          : note(t('gmailActions.foldersLimited', { count: limited }))}
-      </ScrollView>
+        style={styles.panelList}
+        ListEmptyComponent={note(
+          needle === '' && empty !== undefined
+            ? empty
+            : t('gmailActions.noMatchingFolders'),
+        )}
+        renderItem={({ item: row }) => (
+          <DestinationRow
+            row={row}
+            dense
+            onChoose={(id) => {
+              if (open) {
+                onClose();
+                onMove(id);
+              }
+            }}
+          />
+        )}
+        ListFooterComponent={
+          <>
+            {empty !== undefined && shown.length > 0 && nothingToChoose
+              ? note(empty)
+              : null}
+            {limited === undefined
+              ? null
+              : note(t('gmailActions.foldersLimited', { count: limited }))}
+          </>
+        }
+      />
     </View>
   );
 }

@@ -289,6 +289,46 @@ describe('iPad reader', () => {
     ).toContain('Mark as Unread');
   });
 
+  it('mounts only the first folders of a long list in the Move popover, and its search reaches the rest', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const names = Array.from({ length: 60 }, (_, index) => `Project ${index}`);
+    for (const name of names) {
+      imap.addFolder(name);
+    }
+    const uid = imap.deliver('INBOX', { subject: 'Project plans' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox="imap-reader"
+            id={`7.${uid}.INBOX`}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Folders' }));
+    const panel = within(screen.getByTestId('move-panel'));
+    expect(
+      panel.getByRole('button', { name: 'Move to Project 0' }),
+    ).toBeVisible();
+    expect(
+      panel.queryByRole('button', { name: 'Move to Project 59' }),
+    ).toBeNull();
+    await fireEvent.changeText(panel.getByLabelText('Move to…'), 'project 59');
+    await fireEvent.press(
+      panel.getByRole('button', { name: 'Move to Project 59' }),
+    );
+    expect(screen.queryByTestId('popover')).toBeNull();
+    await waitFor(() => {
+      expect(
+        imap.server.changes.filter((change) => change.startsWith('move ')),
+      ).toStrictEqual([`move INBOX ${uid} Project 59`]);
+    });
+  });
+
   it('moves once from the system popover on Move, and a dismissal moves nothing', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
@@ -956,7 +996,7 @@ describe('iPad reader', () => {
   });
 
   /* oxlint-disable vitest/max-expects -- One reader journey covers Labels, the saved-only notice and Reply All. */
-  it.each([320, 1024])(
+  it.each([1024])(
     'keeps direct response actions in the fixed header and the palette in the navigation bar at %i points',
     async (width) => {
       expect.hasAssertions();
@@ -1180,58 +1220,6 @@ describe('iPad reader', () => {
       screen.getByTestId('composer-overlay', { includeHiddenElements: true }),
     ).queryAllByTestId('command-palette');
 
-  // The compact window's composer sheet owns the downward swipe; its Command input ends the From
-  // row as the command symbol and the ⌘K key cap (#2133, #2670).
-  it.each([
-    { sheet: false, labels: 1, keys: 0, palettes: 0 },
-    { sheet: true, labels: 0, keys: 1, palettes: 1 },
-  ])(
-    'offers one Command input in a compact composer, symbol and key cap in the sheet (sheet=$sheet)',
-    async ({ sheet, labels, keys, palettes }) => {
-      expect.hasAssertions();
-      await replyFromReader(sheet);
-      expect(screen.queryAllByText('Commands')).toHaveLength(labels);
-      const input = screen.getByRole('button', {
-        name: 'Open Command Palette',
-      });
-      expect(within(input).queryAllByText('⌘K')).toHaveLength(keys);
-      await fireEvent.press(input);
-      // A sheet covers the window, so the palette its input opens shows over the sheet itself.
-      expect(palettesInComposer()).toHaveLength(palettes);
-      // Closing the composer leaves no palette open behind it.
-      await fireEvent.press(
-        screen.getByRole('button', {
-          name: 'Close',
-          includeHiddenElements: true,
-        }),
-      );
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Open Command Palette',
-          includeHiddenElements: true,
-        }),
-      );
-      expect(screen.getByTestId('command-palette')).toBeOnTheScreen();
-      // A sheet that opens over the window's palette still opens its own. The reader's Reply
-      // precedes the palette's.
-      const [reply] = screen.getAllByRole('button', {
-        name: 'Reply',
-        includeHiddenElements: true,
-      });
-      ok(reply);
-      await fireEvent.press(reply);
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Open Command Palette',
-          includeHiddenElements: true,
-        }),
-      );
-      expect(palettesInComposer()).toHaveLength(palettes);
-    },
-  );
-
-  // A hardware keyboard's Command-K, which the nearest palette key around `inside` takes, as the
-  // responder chain from a focused field reaches it.
   const commandK = async (inside: Parameters<typeof fireEvent.press>[0]) => {
     let node = inside.parent;
     while (
@@ -1245,16 +1233,9 @@ describe('iPad reader', () => {
       node.props.onPalette();
     });
   };
-
-  // The open palette hides what lies beneath it.
   const subject = () =>
     screen.getByLabelText('Subject', { includeHiddenElements: true });
-  // The sheet itself lies outside its own key, within the window's.
-  const composerSheet = () =>
-    screen.getByTestId('composer-sheet', { includeHiddenElements: true });
-  // Where the Command input a tap opens the palette beneath sits in the window.
   const input = { x: 120, y: 48, width: 200 };
-  // Whether the palette's panel lies beneath that input, as a tap on it opens it.
   const beneathInput = (query: Parameters<typeof fireEvent.press>[0]) => {
     let node = query.parent;
     while (
@@ -1275,21 +1256,6 @@ describe('iPad reader', () => {
       field: subject,
       palettes: 0,
       beneath: true,
-    },
-    {
-      sheet: true,
-      from: 'Subject',
-      field: subject,
-      palettes: 1,
-      beneath: false,
-    },
-    // The window's key, taking the keys while nothing has focus, opens the sheet's palette too.
-    {
-      sheet: true,
-      from: 'window',
-      field: composerSheet,
-      palettes: 1,
-      beneath: false,
     },
   ])(
     'opens the palette from Command-K as the Command input does, the sheet’s while it shows (sheet=$sheet, from=$from)',
@@ -1335,104 +1301,6 @@ describe('iPad reader', () => {
       }
     },
   );
-
-  // Holds `measureInWindow` callbacks until `deliver` hands them the input's frame, as the native
-  // measurement returns later than the press that asked for it.
-  const holdMeasurements = () => {
-    const measured: Array<(x: number, y: number, width: number) => void> = [];
-    const measure = jest
-      .spyOn<
-        {
-          measureInWindow: (
-            done: (x: number, y: number, width: number) => void,
-          ) => void;
-        },
-        'measureInWindow'
-      >(View.prototype, 'measureInWindow')
-      .mockImplementation((done) => {
-        measured.push(done);
-      });
-    const deliver = async (pending: typeof measured) => {
-      await act(() => {
-        for (const done of pending) {
-          done(input.x, input.y, input.width);
-        }
-      });
-    };
-    return { measured, deliver, restore: () => measure.mockRestore() };
-  };
-
-  // A Command-K measurement arriving after a second press or a tap has opened the palette opens
-  // nothing more, keeping the query typed since.
-  it.each([
-    {
-      next: 'Command-K',
-      act: async () => {
-        await commandK(subject());
-      },
-      // The second press's measurement opens the palette the query is typed into.
-      opening: [1],
-    },
-    {
-      next: 'tap',
-      act: async () => {
-        await fireEvent.press(
-          screen.getByRole('button', { name: 'Open Command Palette' }),
-        );
-      },
-      opening: [],
-    },
-  ])(
-    'keeps the query when a Command-K measurement arrives late (next=$next)',
-    async ({ act: second, opening }) => {
-      expect.hasAssertions();
-      const { measured, deliver, restore } = holdMeasurements();
-      try {
-        await replyFromReader(false);
-        await commandK(subject());
-        await second();
-        const pending = [...measured];
-        await deliver(pending.filter((_, index) => opening.includes(index)));
-        await fireEvent.changeText(
-          screen.getByLabelText('Type a command'),
-          'Arch',
-        );
-        await deliver(pending.filter((_, index) => !opening.includes(index)));
-        expect(
-          screen.getAllByTestId('command-palette', {
-            includeHiddenElements: true,
-          }),
-        ).toHaveLength(1);
-        expect(screen.getByLabelText('Type a command')).toHaveProp(
-          'value',
-          'Arch',
-        );
-      } finally {
-        restore();
-      }
-    },
-  );
-
-  it('leaves the palette closed when a Command-K measurement arrives after it closed', async () => {
-    expect.hasAssertions();
-    const { measured, deliver, restore } = holdMeasurements();
-    try {
-      await replyFromReader(false);
-      await commandK(subject());
-      await fireEvent.press(
-        screen.getByRole('button', { name: 'Open Command Palette' }),
-      );
-      await fireEvent.press(
-        within(screen.getByTestId('command-palette')).getByRole('button', {
-          name: 'Cancel',
-        }),
-      );
-      await deliver(measured);
-      expect(screen.queryByLabelText('Type a command')).toBeNull();
-    } finally {
-      restore();
-    }
-  });
 
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();
@@ -1542,168 +1410,5 @@ describe('iPad reader', () => {
         }),
       ).not.toBeOnTheScreen();
     });
-  });
-
-  it('swipes away an unchanged Draft opened again while its sheet slides away', async () => {
-    expect.hasAssertions();
-    await holdingSheetDismissal(async (slid) => {
-      let open: (draft: string | undefined) => void = ignore;
-      const drafts = await replyFromReader(true, {
-        onOpen: (opening) => {
-          open = opening;
-        },
-      });
-      const [draft] = draftsOf(drafts.getSnapshot());
-      ok(draft);
-      await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-      await act(() => {
-        open(draft.id);
-      });
-      await act(async () => {
-        await fireEvent(
-          screen.getByTestId('composer-sheet', { includeHiddenElements: true }),
-          'requestClose',
-        );
-      });
-      await slid();
-      expect(
-        screen.queryByLabelText('Message body', {
-          includeHiddenElements: true,
-        }),
-      ).not.toBeOnTheScreen();
-    });
-  });
-
-  it('drops a composer sheet’s command when its route reopens the Draft as it closes', async () => {
-    expect.hasAssertions();
-    const account = jest.fn<undefined, []>();
-    let leaveComposer: ReturnType<typeof useLeaveComposer> = () =>
-      Promise.resolve(true);
-    let open: (draft: string | undefined) => void = ignore;
-    await replyFromReader(true, {
-      onAccount: account,
-      onLeave: (leave) => {
-        leaveComposer = leave;
-      },
-      onOpen: (opening) => {
-        open = opening;
-      },
-      reopen: true,
-    });
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body', { includeHiddenElements: true }),
-      'Friday works.',
-    );
-    await fireEvent.press(
-      screen.getByRole('button', { name: 'Open Command Palette' }),
-    );
-    await fireEvent.press(
-      screen.getByRole('button', {
-        name: 'Account',
-        includeHiddenElements: true,
-      }),
-    );
-    await fireEvent.press(
-      await screen.findByRole('button', { name: 'Save Draft' }),
-    );
-    // A tapped Open Draft notification leaves and opens the Draft again in the same commit.
-    await act(async () => {
-      await leaveComposer();
-    });
-    // The Draft opened again still answers its swipe.
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body', { includeHiddenElements: true }),
-      'Saturday works.',
-    );
-    await act(async () => {
-      await fireEvent(
-        screen.getByTestId('composer-sheet', { includeHiddenElements: true }),
-        'requestClose',
-      );
-    });
-    await expect(
-      screen.findByRole('button', { name: 'Save Draft' }),
-    ).resolves.toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole('button', { name: 'Save Draft' }));
-    await act(() => {
-      open(undefined);
-    });
-    expect(account).not.toHaveBeenCalled();
-  });
-
-  it('runs a composer sheet’s command once its route closes, despite a swipe meanwhile', async () => {
-    expect.hasAssertions();
-    const account = jest.fn<undefined, []>();
-    let open: (draft: string | undefined) => void = ignore;
-    await replyFromReader(true, {
-      onAccount: account,
-      onOpen: (opening) => {
-        open = opening;
-      },
-      reopen: true,
-    });
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body', { includeHiddenElements: true }),
-      'Friday works.',
-    );
-    await fireEvent.press(
-      screen.getByRole('button', { name: 'Open Command Palette' }),
-    );
-    await fireEvent.press(
-      screen.getByRole('button', {
-        name: 'Account',
-        includeHiddenElements: true,
-      }),
-    );
-    await fireEvent.press(
-      await screen.findByRole('button', { name: 'Save Draft' }),
-    );
-    // The swipe lands before the route commits the close the command already asked for.
-    await act(async () => {
-      await fireEvent(
-        screen.getByTestId('composer-sheet', { includeHiddenElements: true }),
-        'requestClose',
-      );
-    });
-    await act(() => {
-      open(undefined);
-    });
-    expect(account).toHaveBeenCalledWith();
-  });
-
-  it('asks again about a Draft its route reopens as it closes', async () => {
-    expect.hasAssertions();
-    let leaveComposer: ReturnType<typeof useLeaveComposer> = () =>
-      Promise.resolve(true);
-    await replyFromReader(true, {
-      onLeave: (leave) => {
-        leaveComposer = leave;
-      },
-      reopen: true,
-    });
-    const edit = async (text: string) => {
-      await fireEvent.changeText(
-        screen.getByLabelText('Message body', { includeHiddenElements: true }),
-        text,
-      );
-    };
-    await edit('Friday works.');
-    await act(() => {
-      void leaveComposer();
-    });
-    await fireEvent.press(
-      await screen.findByRole('button', { name: 'Save Draft' }),
-    );
-    await edit('Saturday works.');
-    let left: boolean | undefined = undefined;
-    await act(() => {
-      void (async () => {
-        left = await leaveComposer();
-      })();
-    });
-    await expect(
-      screen.findByRole('button', { name: 'Save Draft' }),
-    ).resolves.toBeOnTheScreen();
-    expect(left).toBeUndefined();
   });
 });

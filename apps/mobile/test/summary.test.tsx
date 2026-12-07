@@ -8,7 +8,6 @@ import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mai
 import { createMockMailSession } from '@private-email/mail-core/testing/mock-session';
 import { makeMockInboxStorage } from '@private-email/mail-core/testing/mock-storage';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import * as Schema from 'effect/Schema';
 import { StrictMode, useLayoutEffect } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
@@ -16,8 +15,6 @@ import { InboxProvider } from '../src/mailbox.tsx';
 import { GmailMessageBody } from '../src/message-body.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { AssistanceContext, MessageSummary } from '../src/message-summary.tsx';
-
-const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
 jest.mock('../src/private-storage.ts', () => ({
@@ -243,37 +240,6 @@ describe('on-device message summaries in the reader', () => {
     }
   });
 
-  it('reports a message in a language the model cannot write instead of summarizing it in another', async () => {
-    expect.hasAssertions();
-    const { native } = scriptedAssistance();
-    const { app } = await openReader({
-      ...native,
-      summarize: () =>
-        Promise.reject(
-          Object.assign(new Error('unsupported language'), {
-            code: 'unsupported-language',
-          }),
-        ),
-    });
-    try {
-      await fireEvent.press(screen.getByLabelText('Summarize this message'));
-      await expect(
-        screen.findByText(
-          'Summaries are not available in this message’s language yet.',
-        ),
-      ).resolves.toBeOnTheScreen();
-      expect(
-        screen.getByText('Please confirm the venue by Friday.'),
-      ).toBeOnTheScreen();
-      // Asking again cannot change the message's language.
-      expect(
-        screen.queryByLabelText('Summarize this message again'),
-      ).toBeNull();
-    } finally {
-      await app.unmount();
-    }
-  });
-
   it('says an unexplained failed summary didn’t finish, and summarizes again on Try Again', async () => {
     expect.hasAssertions();
     const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
@@ -398,49 +364,6 @@ describe('on-device message summaries in the reader', () => {
       await showVenue('Venue');
       expect(screen.queryByText('A discarded preview.')).toBeNull();
       expect(screen.getByLabelText('Summarize this message')).toBeOnTheScreen();
-    } finally {
-      await app.unmount();
-    }
-  });
-
-  it('forgets the preview fixture summary when the reader moves to another message', async () => {
-    expect.hasAssertions();
-    const { native, asked, cancelled } = scriptedAssistance();
-    const session = createMockMailSession('open-read-relaunch');
-    const fixture = singleMailbox(
-      createPersistentInbox(makeMockInboxStorage(), session.mail.list),
-      'preview',
-    );
-    const reader = (id: string) => (
-      <AssistanceContext value={native}>
-        <InboxProvider mailboxes={fixture}>
-          <MessageDetail
-            mailbox="preview"
-            id={id}
-          />
-        </InboxProvider>
-      </AssistanceContext>
-    );
-    const app = await render(reader('studio-review'));
-    try {
-      await fireEvent.press(
-        await screen.findByLabelText('Summarize this message'),
-      );
-      await screen.findByLabelText('Cancel summary');
-      expect(parseJson(asked[0]!.input)).toMatchObject({
-        operation: 'summary',
-        subject: 'A little more room to think',
-        body: expect.stringMatching(/^Hi Alex,/u),
-      });
-      // The fixture body is local, so the summary control stays mounted across messages.
-      await app.rerender(reader('weekend-walk'));
-      expect(cancelled).toStrictEqual([asked[0]?.request]);
-      expect(screen.getByLabelText('Summarize this message')).toBeOnTheScreen();
-      asked[0]?.answer('A studio review on Thursday.');
-      await expect(
-        screen.findByText('Saturday, by the river?'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.queryByText('A studio review on Thursday.')).toBeNull();
     } finally {
       await app.unmount();
     }

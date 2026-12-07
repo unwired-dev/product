@@ -124,10 +124,20 @@ export const maybeEncryptedProductSyncPayloadValidator = v.union(
   v.null(),
 );
 
+// Convex's paginationResultValidator shape, written with convex/values so the clients that
+// import this module do not bundle convex/server.
 export const encryptedProductSyncPayloadPageValidator = v.object({
   continueCursor: v.string(),
   isDone: v.boolean(),
   page: v.array(encryptedProductSyncPayloadValidator),
+  pageStatus: v.optional(
+    v.union(
+      v.literal('SplitRecommended'),
+      v.literal('SplitRequired'),
+      v.null(),
+    ),
+  ),
+  splitCursor: v.optional(v.union(v.string(), v.null())),
 });
 
 export type EncryptedProductSyncPayloadPage = Infer<

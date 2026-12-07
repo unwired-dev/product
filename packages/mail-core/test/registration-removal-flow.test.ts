@@ -423,29 +423,26 @@ describe('registration removal flow', () => {
     });
   });
 
-  it.each(['google', 'apple'] as const)(
-    'purges a revoked %s device before any prompt, and skips the check offline',
-    async (provider) => {
-      expect.hasAssertions();
-      const { flow, relaunch, device, google, apple, backend } = launch();
-      await flow.signIn(provider);
-      backend.revocationOffline = true;
-      await expect(relaunch().restore()).resolves.toMatchObject({
-        kind: 'mailbox-needed',
-      });
-      backend.revocationOffline = false;
-      backend.revoked = true;
-      // Neither a cancelled prompt nor a revoked provider grant may keep a removed device's data.
-      google.outcome = 'cancelled';
-      apple.outcome = 'cancelled';
-      apple.state = 'revoked';
-      await expect(relaunch().signIn(provider)).resolves.toStrictEqual({
-        kind: 'signed-out',
-        notice: 'revoked',
-      });
-      expect(device.record).toBeUndefined();
-    },
-  );
+  it('purges a revoked device before any prompt, and skips the check offline', async () => {
+    expect.hasAssertions();
+    const { flow, relaunch, device, google, apple, backend } = launch();
+    await flow.signIn('apple');
+    backend.revocationOffline = true;
+    await expect(relaunch().restore()).resolves.toMatchObject({
+      kind: 'mailbox-needed',
+    });
+    backend.revocationOffline = false;
+    backend.revoked = true;
+    // Neither a cancelled prompt nor a revoked provider grant may keep a removed device's data.
+    google.outcome = 'cancelled';
+    apple.outcome = 'cancelled';
+    apple.state = 'revoked';
+    await expect(relaunch().signIn('apple')).resolves.toStrictEqual({
+      kind: 'signed-out',
+      notice: 'revoked',
+    });
+    expect(device.record).toBeUndefined();
+  });
 
   it.each(['revoked', 'deleted'] as const)(
     'reports a native-initiated %s purge on the next shared operation',

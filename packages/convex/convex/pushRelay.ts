@@ -90,6 +90,8 @@ const gmailPushVerificationBatchSize = 10;
 const gmailActiveRouteInspectionLimit = 100;
 const gmailConnectionLimitPerTrustedDevice = 20;
 const gmailLegacyRouteFallbackLimit = 100;
+// One push wakes at most this many routes, and reads no more of a digest's.
+const gmailRecipientLimit = 100;
 const gmailLegacySignalMigrationLimit = 100;
 const microsoftGraphConnectionLimitPerTrustedDevice = 20;
 const microsoftGraphWakeupClaimLeaseMs = 5 * 60 * 1000;
@@ -372,14 +374,16 @@ async function gmailRecipients(
   routingDigest: string,
   emailAddress?: string,
 ): Promise<ApnsRecipient[]> {
-  const connections = ctx.db
+  const connections = await ctx.db
     .query('mailProviderConnections')
     .withIndex('by_gmailRoutingDigest_and_pushVerifiedAt', (q) =>
       q.eq('gmailRoutingDigest', routingDigest).gt('pushVerifiedAt', undefined),
-    );
+    )
+    .order('desc')
+    .take(gmailRecipientLimit);
   const recipients: ApnsRecipient[] = [];
 
-  for await (const connection of connections) {
+  for (const connection of connections) {
     const recipient = (await productAccountDeletionIsFenced(
       ctx,
       connection.productAccountId,
@@ -394,12 +398,9 @@ async function gmailRecipients(
     if (recipient !== null) {
       recipients.push(recipient);
     }
-    if (recipients.length === 100) {
-      break;
-    }
   }
 
-  if (emailAddress !== undefined && recipients.length < 100) {
+  if (emailAddress !== undefined && recipients.length < gmailRecipientLimit) {
     const legacyConnections = ctx.db
       .query('mailProviderConnections')
       .withIndex('by_provider_email_gmailDigest_pushVerifiedAt', (q) =>
@@ -424,7 +425,7 @@ async function gmailRecipients(
       if (recipient !== null) {
         recipients.push(recipient);
       }
-      if (recipients.length >= 100) {
+      if (recipients.length >= gmailRecipientLimit) {
         break;
       }
     }
@@ -889,8 +890,13 @@ async function verifyPendingGmailConnections(
 ): Promise<ApnsRecipient[]> {
   const page = await ctx.db
     .query('mailProviderConnections')
-    .withIndex('by_gmailRoutingDigest_and_pushVerifiedAt', (q) =>
-      q.eq('gmailRoutingDigest', request.routingDigest),
+    .withIndex('by_gmailRoutingDigest_and_pushVerificationRequestedAt', (q) =>
+      q
+        .eq('gmailRoutingDigest', request.routingDigest)
+        .gte(
+          'pushVerificationRequestedAt',
+          request.now - gmailPushVerificationSignalLifetimeMs,
+        ),
     )
     .order('desc')
     .paginate({

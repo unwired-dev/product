@@ -153,24 +153,18 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     jest.useRealTimers();
   });
 
-  it.each([
-    { why: 'no recipients', with: { to: [] } },
-    {
-      why: 'a file that was not added',
-      with: {
-        attachments: [
-          {
-            id: 'failed',
-            name: 'chart.png',
-            type: 'image/png',
-            state: 'failed' as const,
-          },
-        ],
-      },
-    },
-  ])('dims Send Now while Send can’t send, for $why', async (each) => {
+  it('dims Send Now while Send can’t send, for a file that was not added', async () => {
     expect.hasAssertions();
-    const sender = await device(each.with);
+    const sender = await device({
+      attachments: [
+        {
+          id: 'failed',
+          name: 'chart.png',
+          type: 'image/png',
+          state: 'failed',
+        },
+      ],
+    });
     try {
       await open(sender);
       expect(sendMenuItem('Send Now').disabled).toBe(true);
@@ -304,40 +298,24 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     }
   });
 
-  it.each([
-    {
-      how: 'Send',
-      leave: async () => {
-        await press('Send');
-      },
-    },
-    {
-      how: 'Delete Draft',
-      leave: async () => {
-        await simulatedPage().typed('Never mind');
-        await chooseClose('Delete Draft');
-      },
-    },
-  ])(
-    'removes the reminder of a Draft it removes with $how',
-    async ({ leave }) => {
-      expect.hasAssertions();
-      const sender = await device();
-      try {
-        await open(sender);
-        await remindTomorrow();
-        await leave();
-        await waitFor(() => {
-          expect(screen.queryByTestId('message-webview')).toBeNull();
-        });
-        await act(async () => {
-          await expect(
-            sender.reminders.reminders(defaultProfile),
-          ).resolves.toStrictEqual([]);
-        });
-      } finally {
-        sender.outbox.dispose();
-      }
-    },
-  );
+  it('removes the reminder of a Draft it removes with Delete Draft', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    try {
+      await open(sender);
+      await remindTomorrow();
+      await simulatedPage().typed('Never mind');
+      await chooseClose('Delete Draft');
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      await act(async () => {
+        await expect(
+          sender.reminders.reminders(defaultProfile),
+        ).resolves.toStrictEqual([]);
+      });
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
 });

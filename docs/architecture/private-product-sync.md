@@ -84,7 +84,8 @@ before any descriptor write.
 TypeScript names initialization, descriptor listing and conditional writes through
 `RegistrationStore.call`, requesting the process's verified Product Sign-In session
 and device proof. It follows every 100-record page until `isDone`, passing each
-`continueCursor`, and Schema-decodes every reply. Native opens and seals descriptors
+`continueCursor`, and Schema-decodes every reply. A reply that repeats a cursor, or
+a listing past 1,000 pages, fails as `unavailable` instead of reading on. Native opens and seals descriptors
 under their account and record bindings, returning null for unopenable records.
 A key item that cannot be read becomes the `productSync: unreadable` projection;
 registration and Gmail remain usable.
