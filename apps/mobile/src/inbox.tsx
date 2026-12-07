@@ -12,7 +12,11 @@ import type {
   ReactElement,
   ReactNode,
 } from 'react';
-import type { TextInputInstance } from 'react-native';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  TextInputInstance,
+} from 'react-native';
 
 import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import { buttonStyle, controlSize, tint } from '@expo/ui/swift-ui/modifiers';
@@ -1307,6 +1311,11 @@ export function Inbox({
     t(ipad && scope === undefined ? 'inbox.unifiedTitle' : 'inbox.title');
   // Set while the list is scrolled from its top, so synchronization keeps the reading position.
   const [keepPosition, setKeepPosition] = useState<typeof keepTopRow>();
+  const keepFrom = ({
+    nativeEvent,
+  }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setKeepPosition(nativeEvent.contentOffset.y > 0 ? keepTopRow : undefined);
+  };
   // Pulling down synchronizes the shown mailboxes' listed view after registration verifies, as Try
   // Again does. The control ignores further pulls until it settles, so they start no duplicate work.
   const [refreshing, setRefreshing] = useState(false);
@@ -1585,11 +1594,14 @@ export function Inbox({
             onScrollBeginDrag={() => {
               motion.interrupt();
             }}
-            onScroll={({ nativeEvent }) => {
-              setKeepPosition(
-                nativeEvent.contentOffset.y > 0 ? keepTopRow : undefined,
-              );
-            }}
+            // Scroll events come at most every 50 ms, the list's own cell-update batching period,
+            // not every frame. A throttle can drop where scrolling stopped, so the end of a drag,
+            // a fling or a status bar tap reports it again (#3689).
+            scrollEventThrottle={50}
+            onScroll={keepFrom}
+            onScrollEndDrag={keepFrom}
+            onMomentumScrollEnd={keepFrom}
+            onScrollToTop={keepFrom}
             contentContainerStyle={[
               styles.list,
               {
