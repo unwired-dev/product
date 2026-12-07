@@ -11,6 +11,7 @@ import { ImapMessageBody } from '../src/imap-message-body.tsx';
 import {
   GmailMessageBody,
   LinkConfirmationProvider,
+  openLink,
   QuotedHistoryContext,
 } from '../src/message-body.tsx';
 
@@ -363,3 +364,34 @@ describe.each(['gmail', 'imap'] as const)(
     );
   },
 );
+
+// #3628: the system receives web, mail and telephone addresses only, whatever reaches the sink.
+describe('opening a link', () => {
+  it('hands the system web, mail and telephone addresses and nothing else', async () => {
+    expect.hasAssertions();
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    try {
+      for (const href of [
+        'https://garden.invalid/plan',
+        'http://garden.invalid/',
+        'mailto:ana@example.invalid',
+        'tel:+420123456789',
+        'javascript:alert(1)',
+        'file:///etc/hosts',
+        'shareddocuments:///Downloads/notes.txt',
+        'data:text/html,hello',
+        'x-apple.systempreferences:com.apple.preference.security',
+      ]) {
+        await openLink(href);
+      }
+      expect(open.mock.calls).toStrictEqual([
+        ['https://garden.invalid/plan'],
+        ['http://garden.invalid/'],
+        ['mailto:ana@example.invalid'],
+        ['tel:+420123456789'],
+      ]);
+    } finally {
+      open.mockRestore();
+    }
+  });
+});

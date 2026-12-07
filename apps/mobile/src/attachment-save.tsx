@@ -10,7 +10,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Linking,
+  Platform,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import type { SaveOutcome } from './message-body.tsx';
 
@@ -18,10 +24,21 @@ import { Action } from './action.tsx';
 import { Notice, Toast } from './design.tsx';
 import { WindowBarContext } from './inbox-bar.tsx';
 import { useLocalization } from './localization.ts';
-import { openLink } from './message-body.tsx';
 import { usePalette } from './theme.ts';
 
 const compact = Platform.OS === 'ios' && !Platform.isPad;
+
+// Show opens a saved copy in Files and nothing else: the reader's link opening refuses this scheme.
+async function showSavedCopy(show: string) {
+  if (!show.startsWith('shareddocuments://')) {
+    return;
+  }
+  try {
+    await Linking.openURL(show);
+  } catch {
+    // A refused system handoff leaves the toast usable.
+  }
+}
 
 const styles = StyleSheet.create({
   toast: {
@@ -155,7 +172,7 @@ export function SaveOutcomeToast({
         action={t('attachment.show')}
         accessibilityLabel={t('attachment.showLabel', copy)}
         onAction={() => {
-          void openLink(copy.show);
+          void showSavedCopy(copy.show);
         }}
       />
     );
