@@ -3,7 +3,15 @@
 // ratio and tight diff bounding box, and samples exact sRGB hex values from the
 // original un-interpolated captures.
 // Usage: node scripts/design-judge-diff.mjs --frame <png> --app <png> --out <dir> [--threshold 0.1] [--scale-frame <n>] [--scale-app <n>] [--sample x,y]... [--sample-pt x,y]... [--json]
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { argv, exit, stderr, stdout } from 'node:process';
 import { parseArgs } from 'node:util';
@@ -302,15 +310,24 @@ const samples = [
 ];
 
 const outDir = path.resolve(values.out);
-mkdirSync(outDir, { recursive: true });
+try {
+  if (!lstatSync(outDir).isDirectory()) {
+    stderr.write(
+      `design-judge-diff: output path must be a real directory: ${outDir}\n`,
+    );
+    exit(1);
+  }
+} catch (error) {
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+    mkdirSync(outDir, { recursive: true });
+  } else {
+    throw error;
+  }
+}
 const sideBySidePath = path.join(outDir, 'side-by-side.png');
 const overlayPath = path.join(outDir, 'overlay.png');
 const diffPath = path.join(outDir, 'diff.png');
 const reportPath = path.join(outDir, 'report.json');
-
-writeFileSync(sideBySidePath, PNG.sync.write(sideBySide));
-writeFileSync(overlayPath, PNG.sync.write(overlayPng));
-writeFileSync(diffPath, PNG.sync.write(diffPng));
 
 const totalPixels = width * height;
 const diffRatio = totalPixels > 0 ? diffPixels / totalPixels : 0;
@@ -352,7 +369,24 @@ const report = {
     report: reportPath,
   },
 };
-writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+
+const stageDir = mkdtempSync(path.join(outDir, '.design-judge-stage-'));
+try {
+  const outputs = [
+    ['side-by-side.png', PNG.sync.write(sideBySide)],
+    ['overlay.png', PNG.sync.write(overlayPng)],
+    ['diff.png', PNG.sync.write(diffPng)],
+    ['report.json', `${JSON.stringify(report, null, 2)}\n`],
+  ];
+  for (const [name, contents] of outputs) {
+    writeFileSync(path.join(stageDir, name), contents);
+  }
+  for (const [name] of outputs) {
+    renameSync(path.join(stageDir, name), path.join(outDir, name));
+  }
+} finally {
+  rmSync(stageDir, { recursive: true, force: true });
+}
 
 if (values.json) {
   stdout.write(`${JSON.stringify(report, null, 2)}\n`);

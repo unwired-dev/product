@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -256,4 +258,70 @@ test('removes temporary export directory when xcrun export fails', (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /xcrun export failed: xcrun boom/u);
   assert.deepEqual(readdirSync(tmp), []);
+});
+
+test('keeps writes inside output directory and never follows destination symlinks', (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-dest-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const attachmentsDir = path.join(directory, 'exported');
+  const outDir = path.join(directory, 'out');
+  mkdirSync(attachmentsDir);
+  mkdirSync(outDir);
+  writeFileSync(
+    path.join(attachmentsDir, 'uuid-1.png'),
+    makePng(2, 2, [255, 0, 0, 255]),
+  );
+  writeFileSync(
+    path.join(attachmentsDir, 'manifest.json'),
+    JSON.stringify([
+      {
+        attachments: [
+          {
+            exportedFileName: 'uuid-1.png',
+            suggestedHumanReadableName:
+              'Shot_0_11111111-2222-3333-4444-555555555555.png',
+          },
+        ],
+      },
+    ]),
+  );
+
+  const outsideShot = path.join(directory, 'outside-shot.txt');
+  const outsideSummary = path.join(directory, 'outside-summary.txt');
+  writeFileSync(outsideShot, 'keep-shot');
+  writeFileSync(outsideSummary, 'keep-summary');
+  symlinkSync(outsideShot, path.join(outDir, '01-Shot.png'));
+  symlinkSync(outsideSummary, path.join(outDir, 'summary.json'));
+
+  const result = spawnSync(
+    process.execPath,
+    [script, '--attachments', attachmentsDir, '--out', outDir, '--no-srgb'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(outsideShot, 'utf8'), 'keep-shot');
+  assert.equal(readFileSync(outsideSummary, 'utf8'), 'keep-summary');
+  assert.equal(
+    lstatSync(path.join(outDir, '01-Shot.png')).isSymbolicLink(),
+    false,
+  );
+  assert.equal(
+    lstatSync(path.join(outDir, 'summary.json')).isSymbolicLink(),
+    false,
+  );
+  assert.equal(
+    readdirSync(outDir).some((name) => name.startsWith('.xcresult-stage-')),
+    false,
+  );
+
+  // A symlink output directory itself is rejected.
+  const linkedOut = path.join(directory, 'linked-out');
+  symlinkSync(outDir, linkedOut);
+  const linkedResult = spawnSync(
+    process.execPath,
+    [script, '--attachments', attachmentsDir, '--out', linkedOut, '--no-srgb'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(linkedResult.status, 1);
+  assert.match(linkedResult.stderr, /real directory/u);
 });

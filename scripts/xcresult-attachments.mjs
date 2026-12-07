@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -213,51 +214,99 @@ function exportXcresult(xcresultPath, tempExportDir) {
   }
 }
 
-function copyValidatedEntries(validated, outDir) {
-  mkdirSync(outDir, { recursive: true });
-  const usedNames = new Map();
-  const records = [];
+function ensureRealOutputDir(outDir) {
+  try {
+    const stats = lstatSync(outDir);
+    if (!stats.isDirectory()) {
+      return `output path must be a real directory: ${outDir}`;
+    }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      mkdirSync(outDir, { recursive: true });
+      return null;
+    }
+    throw error;
+  }
+  return null;
+}
 
-  for (const { entry, sourcePath } of validated) {
-    const human = entry.suggestedHumanReadableName;
-    const { logicalName, ext, fileName } = buildExportName({
-      human,
-      exportedFileName: entry.exportedFileName,
-      index: records.length + 1,
-      usedNames,
-    });
-    const destPath = path.join(outDir, fileName);
-    copyFileSync(sourcePath, destPath);
+function stageAttachment(sourcePath, stagedPath, ext) {
+  copyFileSync(sourcePath, stagedPath);
+  let srgbConverted = false;
+  let width = null;
+  let height = null;
+  if (ext === '.png') {
+    if (convertSrgb) {
+      execFileSync(SIPS_BIN, ['--matchTo', SRGB_PROFILE, stagedPath], {
+        stdio: 'pipe',
+      });
+      srgbConverted = true;
+    }
+    ({ width, height } = PNG.sync.read(readFileSync(stagedPath)));
+  }
+  return {
+    srgbConverted,
+    width,
+    height,
+    bytes: statSync(stagedPath).size,
+  };
+}
 
-    let srgbConverted = false;
-    let width = null;
-    let height = null;
-    if (ext === '.png') {
-      if (convertSrgb) {
-        execFileSync(SIPS_BIN, ['--matchTo', SRGB_PROFILE, destPath], {
-          stdio: 'pipe',
-        });
-        srgbConverted = true;
-      }
-      ({ width, height } = PNG.sync.read(readFileSync(destPath)));
+function writeValidatedOutputs(validated, outDir, sourceLabel) {
+  const stageDir = mkdtempSync(path.join(outDir, '.xcresult-stage-'));
+  try {
+    const usedNames = new Map();
+    const stagedFiles = [];
+    const records = [];
+
+    for (const { entry, sourcePath } of validated) {
+      const human = entry.suggestedHumanReadableName;
+      const { logicalName, ext, fileName } = buildExportName({
+        human,
+        exportedFileName: entry.exportedFileName,
+        index: records.length + 1,
+        usedNames,
+      });
+      const stagedPath = path.join(stageDir, fileName);
+      const destPath = path.join(outDir, fileName);
+      const metadata = stageAttachment(sourcePath, stagedPath, ext);
+      stagedFiles.push({ stagedPath, destPath });
+
+      records.push({
+        index: records.length + 1,
+        name: logicalName,
+        suggestedHumanReadableName: human,
+        exportedFileName: entry.exportedFileName,
+        fileName,
+        path: destPath,
+        ext,
+        ...metadata,
+      });
     }
 
-    records.push({
-      index: records.length + 1,
-      name: logicalName,
-      suggestedHumanReadableName: human,
-      exportedFileName: entry.exportedFileName,
-      fileName,
-      path: destPath,
-      ext,
-      width,
-      height,
-      srgbConverted,
-      bytes: statSync(destPath).size,
+    const summary = {
+      source: sourceLabel,
+      outDir,
+      count: records.length,
+      attachments: records,
+    };
+    const stagedSummaryPath = path.join(stageDir, 'summary.json');
+    writeFileSync(stagedSummaryPath, `${JSON.stringify(summary, null, 2)}\n`);
+    stagedFiles.push({
+      stagedPath: stagedSummaryPath,
+      destPath: path.join(outDir, 'summary.json'),
     });
-  }
 
-  return records;
+    // POSIX rename atomically replaces any existing symlink at destPath without
+    // following it, keeping every write strictly inside outDir.
+    for (const { stagedPath, destPath } of stagedFiles) {
+      renameSync(stagedPath, destPath);
+    }
+
+    return summary;
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
+  }
 }
 
 function run() {
@@ -312,16 +361,15 @@ function run() {
     }
 
     const outDir = path.resolve(values.out);
-    const records = copyValidatedEntries(validated, outDir);
-    const summary = {
-      source: values.xcresult ?? values.attachments,
+    const outDirError = ensureRealOutputDir(outDir);
+    if (outDirError) {
+      stderr.write(`xcresult-attachments: ${outDirError}\n`);
+      return 1;
+    }
+    const summary = writeValidatedOutputs(
+      validated,
       outDir,
-      count: records.length,
-      attachments: records,
-    };
-    writeFileSync(
-      path.join(outDir, 'summary.json'),
-      `${JSON.stringify(summary, null, 2)}\n`,
+      values.xcresult ?? values.attachments,
     );
     writeSummaryOutput(summary);
     return 0;

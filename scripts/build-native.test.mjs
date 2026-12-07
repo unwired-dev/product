@@ -367,6 +367,75 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
     ).length,
     1,
   );
+
+  // CocoaPods config switches such as RCT_USE_PREBUILT_RNCORE invalidate the iOS fingerprint (S5).
+  const podSwitchChanged = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: '',
+    UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod-2'),
+    __EXPO_CONFIG_MODE: 'production',
+    RCT_USE_PREBUILT_RNCORE: '0',
+  });
+  assert.equal(podSwitchChanged.status, 0, podSwitchChanged.stderr);
+  assert.equal(
+    podSwitchChanged.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+});
+
+test('fingerprint distinguishes unset vs empty env vars and refuses stamping mid-build input mutations', (t) => {
+  const fpScript = path.join(root, 'scripts/native-build-fingerprint.mjs');
+  for (const host of ['mobile', 'macos']) {
+    const baseEnv = { PATH: inheritedEnv.PATH };
+    const unsetFp = spawnSync(process.execPath, [fpScript, host, 'Release'], {
+      encoding: 'utf8',
+      env: baseEnv,
+    });
+    const emptyFp = spawnSync(process.execPath, [fpScript, host, 'Release'], {
+      encoding: 'utf8',
+      env: { ...baseEnv, UNWIRED_BUILD_NUMBER: '' },
+    });
+    assert.equal(unsetFp.status, 0, unsetFp.stderr);
+    assert.equal(emptyFp.status, 0, emptyFp.stderr);
+    assert.notEqual(unsetFp.stdout.trim(), emptyFp.stdout.trim());
+  }
+
+  for (const host of ['mobile', 'macos']) {
+    const fixture = createFixture(t, { host });
+    const nativeDir = host === 'mobile' ? 'ios' : 'macos';
+    const inputPath = path.join(
+      fixture.checkout,
+      host === 'mobile'
+        ? 'apps/mobile/app.config.ts'
+        : 'apps/macos/scripts/create-project.rb',
+    );
+    const markerFile = path.join(fixture.directory, 'mutated');
+    // Inject a pod stub that mutates the generation input mid-build on the first run.
+    const mutateCmd = host === 'mobile' ? 'pod' : 'pnpm';
+    const original = readFileSync(path.join(fixture.bin, mutateCmd), 'utf8');
+    writeFileSync(
+      path.join(fixture.bin, mutateCmd),
+      `${original}
+if (((command === 'pod' && args[0] === 'install') || (command === 'pnpm' && args[0] === 'native:pods')) && !fs.existsSync(${JSON.stringify(markerFile)})) {
+  fs.writeFileSync(${JSON.stringify(markerFile)}, '1');
+  fs.writeFileSync(${JSON.stringify(inputPath)}, '// v2 mid-build\\n');
+}
+`,
+      { mode: 0o755 },
+    );
+    const first = fixture.run('Release');
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /leaving workspace unstamped/u);
+    const second = fixture.run('Release');
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(
+      second.commands.filter((line) => line.startsWith('pnpm native:generate'))
+        .length,
+      1,
+      `expected ${host} (${nativeDir}) to regenerate after mid-build input mutation`,
+    );
+  }
 });
 
 test('native build lock serializes concurrent builds and reports the holder pid', async (t) => {

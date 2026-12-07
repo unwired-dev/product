@@ -39,16 +39,22 @@ trap 'exit 143' TERM
 # so iOS Keychain items never leak across appearances.
 raw_appearances=${UNWIRED_APPEARANCE:-dark}
 [[ "$raw_appearances" == both ]] && raw_appearances="light,dark"
-appearances=(${(s:,:)raw_appearances})
+appearances=("${(@s:,:)raw_appearances}")
 if (( $#appearances == 0 )); then
   print -u2 "Invalid UNWIRED_APPEARANCE: $raw_appearances"
   exit 2
 fi
+typeset -A seen_appearances=()
 for appearance in "${appearances[@]}"; do
   if [[ "$appearance" != light && "$appearance" != dark ]]; then
     print -u2 "Invalid UNWIRED_APPEARANCE entry: $appearance (expected light, dark, or light,dark)"
     exit 2
   fi
+  if (( ${+seen_appearances[$appearance]} )); then
+    print -u2 "Duplicate UNWIRED_APPEARANCE entry: $appearance"
+    exit 2
+  fi
+  seen_appearances[$appearance]=1
 done
 export UNWIRED_APPEARANCE=$appearances[1]
 # UNWIRED_JOURNEY=testGermanStrings runs that journey instead of the scenario's.

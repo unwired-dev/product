@@ -35,10 +35,12 @@ const [resource, query] = (args.slice(1).find((arg) => !arg.startsWith('-')) ?? 
 const blocked = resource.match(/^repos\/owner\/repo\/issues\/(\d+)\/dependencies\/blocked_by$/);
 if (args[0] === 'repo') {
   if (store.repoError) {
-    process.stderr.write(store.repoError.stderr);
-    process.exit(store.repoError.code);
+    process.stderr.write(store.repoError.stderr, () => {
+      process.exit(store.repoError.code);
+    });
+  } else {
+    out({ nameWithOwner: 'owner/repo' });
   }
-  out({ nameWithOwner: 'owner/repo' });
 }
 else if (args[0] === 'pr' && args[1] === 'list') out(store.prs ?? []);
 else if (args[0] !== 'api' || args.includes('--method') || args.includes('-X')) process.exit(1);
@@ -380,4 +382,14 @@ test('preserves base exit codes and stderr for missing --limit and gh failures',
   assert.equal(silentGhFail.status, 4);
   assert.equal(silentGhFail.stdout, '');
   assert.equal(silentGhFail.stderr, '');
+
+  const largeStderr = 'x'.repeat(1024 * 1024);
+  const largeGhFail = run(t, {
+    issues: [],
+    repoError: { code: 17, stderr: largeStderr },
+  });
+  assert.equal(largeGhFail.status, 17);
+  assert.equal(largeGhFail.stdout, '');
+  assert.equal(largeGhFail.stderr.length, largeStderr.length);
+  assert.equal(largeGhFail.stderr, largeStderr);
 });

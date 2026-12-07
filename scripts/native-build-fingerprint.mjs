@@ -1,6 +1,6 @@
 // Computes a deterministic SHA-256 fingerprint of every input that affects Xcode
 // project generation and CocoaPods installation for the mobile or macOS host.
-// Usage: node scripts/native-build-fingerprint.mjs <mobile|macos> <configuration>
+// Usage: node scripts/native-build-fingerprint.mjs <mobile|macos> <configuration> [--with-lockfile]
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -8,17 +8,31 @@ import { argv, env, exit, stderr, stdout } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const [host, configuration = 'Release'] = argv.slice(2);
+const positional = [];
+let withLockfile = false;
+for (const arg of argv.slice(2)) {
+  if (arg === '--with-lockfile') {
+    withLockfile = true;
+  } else if (arg.startsWith('-')) {
+    stderr.write(
+      `Unknown option: ${arg}\nUsage: node scripts/native-build-fingerprint.mjs <mobile|macos> <configuration> [--with-lockfile]\n`,
+    );
+    exit(2);
+  } else {
+    positional.push(arg);
+  }
+}
+const [host, configuration = 'Release'] = positional;
 
-if (host !== 'mobile' && host !== 'macos') {
+if ((host !== 'mobile' && host !== 'macos') || positional.length > 2) {
   stderr.write(
-    'Usage: node scripts/native-build-fingerprint.mjs <mobile|macos> <configuration>\n',
+    'Usage: node scripts/native-build-fingerprint.mjs <mobile|macos> <configuration> [--with-lockfile]\n',
   );
   exit(2);
 }
 
 const hash = createHash('sha256');
-hash.update(`v2\0host=${host}\0config=${configuration}\0`);
+hash.update(`v3\0host=${host}\0config=${configuration}\0`);
 
 function addFile(relativePath, includeContent = true) {
   const absolute = path.join(root, relativePath);
@@ -56,8 +70,19 @@ function addDirectory(relativeDir, { includeContent, skipNames = new Set() }) {
 
 function addEnv(names) {
   for (const name of names) {
-    hash.update(`env:${name}=${env[name] ?? ''}\0`);
+    if (Object.hasOwn(env, name)) {
+      hash.update(`env:set:${name}=${env[name]}\0`);
+    } else {
+      hash.update(`env:unset:${name}\0`);
+    }
   }
+}
+
+function addEnvPrefix(prefix) {
+  const keys = Object.keys(env)
+    .filter((key) => key.startsWith(prefix))
+    .toSorted();
+  addEnv(keys);
 }
 
 const sharedFiles = [
@@ -84,24 +109,37 @@ const sharedEnv = [
   'UNWIRED_ERROR_REPORTING_QUALIFICATION',
   'UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED',
   'UNWIRED_ERROR_REPORTING_CHANNEL',
+  // React Native & CocoaPods configuration switches read by react_native_pods.rb.
+  'USE_FRAMEWORKS',
+  'USE_HERMES',
+  'USE_THIRD_PARTY_JSC',
+  'USE_CCACHE',
+  'DISABLE_CODEGEN',
+  'PRODUCTION',
+  'ENTERPRISE_REPOSITORY',
+  'REACT_NATIVE_PATH',
+  'APP_PATH',
+  'PROJECT_ROOT',
 ];
 addEnv(sharedEnv);
+addEnvPrefix('RCT_');
 
 if (host === 'mobile') {
-  // Include Expo's effective dotenv/mode controls and EXPO_PUBLIC_* variables,
-  // excluding build-runner control variables such as UNWIRED_FORCE_REGENERATE or
-  // UNWIRED_IOS_ARTIFACT_ROOT that do not change the generated workspace.
+  // Include Expo's effective dotenv/mode controls, CocoaPods switches, and
+  // EXPO_PUBLIC_* variables, excluding build-runner control variables such as
+  // UNWIRED_FORCE_REGENERATE or UNWIRED_IOS_ARTIFACT_ROOT.
   addEnv([
     'NODE_ENV',
     'APP_VARIANT',
     'EXPO_NO_DOTENV',
     '__EXPO_CONFIG_MODE',
     'EAS_BUILD',
+    'EXPO_USE_COMMUNITY_AUTOLINKING',
+    'EXPO_USE_SOURCE',
+    'EX_DEV_CLIENT_NETWORK_INSPECTOR',
+    'RNS_GAMMA_ENABLED',
   ]);
-  const expoPublicKeys = Object.keys(env)
-    .filter((key) => key.startsWith('EXPO_PUBLIC_'))
-    .toSorted();
-  addEnv(expoPublicKeys);
+  addEnvPrefix('EXPO_PUBLIC_');
   for (const file of [
     'apps/mobile/app.config.ts',
     'apps/mobile/package.json',
@@ -136,7 +174,6 @@ if (host === 'mobile') {
     'apps/macos/scripts/create-project.rb',
     'apps/macos/scripts/cocoapods-paths.rb',
     'apps/macos/macos/Podfile',
-    'apps/macos/macos/Podfile.lock',
     'apps/macos/macos/UnwiredMail/Info.plist',
     'apps/macos/macos/UnwiredMail/UnwiredMail.entitlements',
     'apps/macos/macos/UnwiredMail/UnwiredMail.adhoc.entitlements',
@@ -152,4 +189,18 @@ if (host === 'mobile') {
   });
 }
 
-stdout.write(`${hash.digest('hex')}\n`);
+const inputsDigest = hash.digest('hex');
+if (withLockfile) {
+  const lockfilePath = path.join(
+    root,
+    host === 'mobile'
+      ? 'apps/mobile/ios/Podfile.lock'
+      : 'apps/macos/macos/Podfile.lock',
+  );
+  const lockfileDigest = existsSync(lockfilePath)
+    ? createHash('sha256').update(readFileSync(lockfilePath)).digest('hex')
+    : 'missing';
+  stdout.write(`${inputsDigest} ${lockfileDigest}\n`);
+} else {
+  stdout.write(`${inputsDigest}\n`);
+}

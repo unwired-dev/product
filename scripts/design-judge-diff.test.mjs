@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  lstatSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -263,4 +265,42 @@ test('rejects incompatible point viewports and samples original un-interpolated 
   assert.ok(['#000000', '#FFFFFF'].includes(report.samples[0].appHex));
   assert.deepEqual(report.samples[0].frameCoord, { x: 5, y: 5 });
   assert.deepEqual(report.samples[0].appCoord, { x: 8, y: 8 });
+
+  // Destination symlinks inside outDir are replaced atomically without touching external targets.
+  const outsideDiff = path.join(directory, 'outside-diff.txt');
+  const outsideReport = path.join(directory, 'outside-report.txt');
+  writeFileSync(outsideDiff, 'keep-diff');
+  writeFileSync(outsideReport, 'keep-report');
+  rmSync(path.join(outDir, 'diff.png'), { force: true });
+  rmSync(path.join(outDir, 'report.json'), { force: true });
+  symlinkSync(outsideDiff, path.join(outDir, 'diff.png'));
+  symlinkSync(outsideReport, path.join(outDir, 'report.json'));
+  const rerun = spawnSync(
+    process.execPath,
+    [
+      script,
+      '--frame',
+      framePath,
+      '--app',
+      bwAppPath,
+      '--out',
+      outDir,
+      '--scale-frame',
+      '2',
+      '--scale-app',
+      '3',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.equal(readFileSync(outsideDiff, 'utf8'), 'keep-diff');
+  assert.equal(readFileSync(outsideReport, 'utf8'), 'keep-report');
+  assert.equal(
+    lstatSync(path.join(outDir, 'diff.png')).isSymbolicLink(),
+    false,
+  );
+  assert.equal(
+    lstatSync(path.join(outDir, 'report.json')).isSymbolicLink(),
+    false,
+  );
 });

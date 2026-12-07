@@ -15,7 +15,10 @@ export PATH="$(ruby -e 'print Gem.bindir'):$PATH"
 source "$repo_root/scripts/native-build-lock.zsh"
 acquire_native_build_lock
 
-fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration")
+fp_before=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration" --with-lockfile)
+inputs_before=${fp_before%% *}
+lock_before=${fp_before#* }
+expected_stamp="${inputs_before}:${lock_before}"
 # Keep the fingerprint inside the generated workspace so switching artifact
 # directories can never reuse a workspace generated for another scenario.
 stamp_file="ios/UnwiredMail.xcworkspace/.unwired-build-fingerprint"
@@ -26,7 +29,7 @@ if [[ "${UNWIRED_FORCE_REGENERATE:-0}" != "1" \
   && -f "ios/Podfile.lock" \
   && -f "ios/Pods/Manifest.lock" \
   && -f "$stamp_file" \
-  && "$(<"$stamp_file")" == "$fingerprint" ]] && cmp -s "ios/Podfile.lock" "ios/Pods/Manifest.lock"; then
+  && "$(<"$stamp_file")" == "$expected_stamp" ]] && cmp -s "ios/Podfile.lock" "ios/Pods/Manifest.lock"; then
   reuse_project=1
 fi
 
@@ -42,9 +45,15 @@ else
     (builtin cd -q ios && pod install) && { pods_installed=1; break; }
   done
   (( pods_installed )) || { print -u2 'CocoaPods installation failed'; exit 1; }
-  if [[ -d "ios/UnwiredMail.xcodeproj" && -d "ios/UnwiredMail.xcworkspace" && -f "ios/Podfile.lock" && -f "ios/Pods/Manifest.lock" ]] && cmp -s "ios/Podfile.lock" "ios/Pods/Manifest.lock"; then
-    fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration")
-    print -r -- "$fingerprint" > "$stamp_file"
+  if [[ -d "ios/UnwiredMail.xcodeproj" && -d "ios/UnwiredMail.xcworkspace" && -f "ios/Podfile.lock" && -f "ios/Pods/Manifest.lock" ]]; then
+    fp_after=$(node "$repo_root/scripts/native-build-fingerprint.mjs" mobile "$configuration" --with-lockfile)
+    inputs_after=${fp_after%% *}
+    lock_after=${fp_after#* }
+    if [[ "$inputs_after" == "$inputs_before" ]] && cmp -s "ios/Podfile.lock" "ios/Pods/Manifest.lock"; then
+      print -r -- "${inputs_before}:${lock_after}" > "$stamp_file"
+    elif [[ "$inputs_after" != "$inputs_before" ]]; then
+      print "Generation inputs changed during native iOS build; leaving workspace unstamped"
+    fi
   fi
 fi
 

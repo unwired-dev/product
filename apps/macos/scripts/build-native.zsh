@@ -15,7 +15,10 @@ export PATH="$(ruby -e 'print Gem.bindir'):$PATH"
 source "$repo_root/scripts/native-build-lock.zsh"
 acquire_native_build_lock
 
-fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration")
+fp_before=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration" --with-lockfile)
+inputs_before=${fp_before%% *}
+lock_before=${fp_before#* }
+expected_stamp="${inputs_before}:${lock_before}"
 # Keep the fingerprint inside the generated workspace so a stale artifact stamp
 # can never authorize reuse of a different generated workspace.
 stamp_file="macos/UnwiredMail.xcworkspace/.unwired-build-fingerprint"
@@ -26,7 +29,7 @@ if [[ "${UNWIRED_FORCE_REGENERATE:-0}" != "1" \
   && -f "macos/Podfile.lock" \
   && -f "macos/Pods/Manifest.lock" \
   && -f "$stamp_file" \
-  && "$(<"$stamp_file")" == "$fingerprint" ]] && cmp -s "macos/Podfile.lock" "macos/Pods/Manifest.lock"; then
+  && "$(<"$stamp_file")" == "$expected_stamp" ]] && cmp -s "macos/Podfile.lock" "macos/Pods/Manifest.lock"; then
   reuse_project=1
 fi
 
@@ -42,9 +45,15 @@ else
     pnpm native:pods && { pods_installed=1; break; }
   done
   (( pods_installed )) || { print -u2 'CocoaPods installation failed'; exit 1; }
-  if [[ -d "macos/UnwiredMail.xcodeproj" && -d "macos/UnwiredMail.xcworkspace" && -f "macos/Podfile.lock" && -f "macos/Pods/Manifest.lock" ]] && cmp -s "macos/Podfile.lock" "macos/Pods/Manifest.lock"; then
-    fingerprint=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration")
-    print -r -- "$fingerprint" > "$stamp_file"
+  if [[ -d "macos/UnwiredMail.xcodeproj" && -d "macos/UnwiredMail.xcworkspace" && -f "macos/Podfile.lock" && -f "macos/Pods/Manifest.lock" ]]; then
+    fp_after=$(node "$repo_root/scripts/native-build-fingerprint.mjs" macos "$configuration" --with-lockfile)
+    inputs_after=${fp_after%% *}
+    lock_after=${fp_after#* }
+    if [[ "$inputs_after" == "$inputs_before" ]] && cmp -s "macos/Podfile.lock" "macos/Pods/Manifest.lock"; then
+      print -r -- "${inputs_before}:${lock_after}" > "$stamp_file"
+    elif [[ "$inputs_after" != "$inputs_before" ]]; then
+      print "Generation inputs changed during native Mac build; leaving workspace unstamped"
+    fi
   fi
 fi
 # The Swift package graph Private Inbox resolved, so the host builds exactly those revisions.

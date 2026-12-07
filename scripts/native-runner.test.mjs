@@ -336,6 +336,14 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   assert.notEqual(b2Light, b2Dark);
   assert.notEqual(b1Dark, b2Dark);
 
+  // Duplicate or empty UNWIRED_APPEARANCE entries fail before booting a simulator (S14).
+  for (const invalidAppearance of ['light,light', 'light,', ',dark']) {
+    writeFileSync(eventsLog, '');
+    const invalid = runOnce(invalidAppearance);
+    assert.equal(invalid.status, 2);
+    assert.equal(readFileSync(eventsLog, 'utf8').trim(), '');
+  }
+
   // An uninstall failure between appearances must fail the run, never silently continue.
   writeFileSync(eventsLog, '');
   const uninstallFail = runOnce('light,dark', { FAIL_UNINSTALL: '1' });
