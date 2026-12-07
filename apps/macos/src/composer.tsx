@@ -2490,6 +2490,7 @@ export function CapturedAssistance({
   onApply,
   onClose,
   onPending,
+  onRunning,
 }: {
   readonly captured: CapturedDraftText & {
     readonly target?: TranslationLanguage | undefined;
@@ -2499,6 +2500,7 @@ export function CapturedAssistance({
   readonly onApply: (text: string) => void;
   readonly onClose: () => void;
   readonly onPending?: ((pending: boolean) => void) | undefined;
+  readonly onRunning?: ((running: boolean) => void) | undefined;
 }) {
   if (captured.purpose === 'translate') {
     return translation === undefined || captured.target === undefined ? null : (
@@ -2522,6 +2524,7 @@ export function CapturedAssistance({
       onApply={onApply}
       onClose={onClose}
       onPending={onPending}
+      onRunning={onRunning}
     />
   );
 }
@@ -4238,6 +4241,8 @@ function Editor({
   const captureNow = useRef<typeof captured>(undefined);
   // The capture whose request is running or whose result waits to be used.
   const pendingNow = useRef<number>(undefined);
+  // Whether the captured Writing tools request is running, so Escape in the body cancels it.
+  const [assisting, setAssisting] = useState(false);
   // The text tool whose result a body edit dropped, until Rewrite Again or Close.
   const [dropped, setDropped] = useState<TextTool>();
   const assistanceEnabled = useMailAssistanceLifetime(
@@ -5018,11 +5023,20 @@ function Editor({
     slashMenu.choosing,
     holdsListItems(textOf(draft.body), selection),
   );
-  const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
+  const menuKeys = [...recipientMenu.keys, ...slashMenu.keys];
+  // With no menu open, Escape cancels a running Writing tools request as its Cancel does.
+  const cancels = assisting && menuKeys.length === 0;
+  const cancelling = (event: KeyEvent['nativeEvent']) =>
+    cancels && event.key === 'Escape' && plainEvent(event);
+  const keys = bodyKeys(cancels ? closingKeys : menuKeys, tabsIndent);
   const toSignatureKeys = toSignature(keys, draft);
   const keyDown = ({ nativeEvent }: KeyEvent) => {
     deletion.current = undefined;
     if (pausedNow.current) {
+      return;
+    }
+    if (cancelling(nativeEvent)) {
+      closeCaptured();
       return;
     }
     recipientMenu.keyDown(nativeEvent, chooseRecipient);
@@ -5661,6 +5675,7 @@ function Editor({
               onPending={(pending) => {
                 pendingNow.current = pending ? captured.id : undefined;
               }}
+              onRunning={setAssisting}
             />
           </View>
         )}

@@ -39,9 +39,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.cardMac,
     borderCurve: 'continuous',
   },
-  // Progress, a refusal or a failure keeps its quiet fill's rim.
+  // A refusal or a failure keeps its quiet fill's rim.
   quietPanel: { borderWidth: StyleSheet.hairlineWidth },
   checks: { gap: spacing.s },
+  progress: { flexDirection: 'row', alignItems: 'center', gap: spacing.s },
   row: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -76,11 +77,28 @@ type Purpose = DraftAssistanceInput['purpose'];
 
 const idle: DraftAssistanceState = { kind: 'idle' };
 
+// The tools whose marker reads Rewrite, and whose progress says Rewriting.
+const rewrites = new Set<Purpose>([
+  'rewrite',
+  'expand',
+  'shorten',
+  'friendly',
+  'neutral',
+]);
+
 const finished = (state: DraftAssistanceState) =>
   state.kind !== 'idle' && state.kind !== 'generating';
 
-// A clarification shows no result to keep; a prompted draft has no original text to keep.
-const closeVerb = (purpose: Purpose, state: DraftAssistanceState) => {
+// A running request is cancelled; a clarification shows no result to keep; a prompted draft has no
+// original text to keep.
+const closeVerb = (
+  purpose: Purpose,
+  state: DraftAssistanceState,
+  running: boolean,
+) => {
+  if (running) {
+    return 'cancel';
+  }
   if (purpose === 'generate') {
     return 'discard';
   }
@@ -308,17 +326,15 @@ function Checks({ check }: { readonly check: DetailCheck }) {
   );
 }
 
-// Progress with Cancel, the finished result, or why there is none.
+// Progress, the finished result, or why there is none.
 function Status({
   purpose,
   state,
   check,
-  onCancel,
 }: {
   readonly purpose: Purpose;
   readonly state: DraftAssistanceState;
   readonly check: DetailCheck | undefined;
-  readonly onCancel: () => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -338,23 +354,6 @@ function Status({
       : failure,
     state.kind === 'ready',
   );
-  if (!finished(state)) {
-    return (
-      <View style={styles.row}>
-        <ActivityIndicator accessibilityLabel={t('assistance.progress')} />
-        <Text
-          selectable
-          style={[styles.secondary, { color: colors.textSecondary }]}>
-          {t('assistance.generating')}
-        </Text>
-        <Action
-          label={t('common.cancel')}
-          accessibilityLabel={t('assistance.cancelLabel')}
-          onPress={onCancel}
-        />
-      </View>
-    );
-  }
   const marker = (
     <OnDeviceMarker
       compact
@@ -365,6 +364,27 @@ function Status({
       })}
     />
   );
+  // The running card of the W4a frames: the result's surface and marker over a 16pt indicator.
+  if (!finished(state)) {
+    return (
+      <>
+        {marker}
+        <View style={styles.progress}>
+          <ActivityIndicator
+            size={16}
+            accessibilityLabel={t('assistance.progress')}
+          />
+          <Text
+            selectable
+            style={[styles.secondary, { color: colors.textSecondary }]}>
+            {rewrites.has(purpose)
+              ? t('assistance.rewriting', { context: 'mac' })
+              : t('assistance.generating')}
+          </Text>
+        </View>
+      </>
+    );
+  }
   // The model asked for clarification: the card says so on the result's surface, without text.
   if (state.kind === 'clarification') {
     return (
@@ -428,6 +448,7 @@ export function DraftAssistance({
   onApply,
   onClose,
   onPending,
+  onRunning,
 }: {
   readonly native: NativeAssistance;
   readonly original: CapturedDraftText;
@@ -439,6 +460,7 @@ export function DraftAssistance({
   readonly onClose: () => void;
   // Whether its request is running or its result waits to be used, rather than why there is none.
   readonly onPending?: ((pending: boolean) => void) | undefined;
+  readonly onRunning?: ((running: boolean) => void) | undefined;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -449,14 +471,16 @@ export function DraftAssistance({
       // Discarding publishes idle, which is not pending.
       const { kind } = input === undefined ? idle : store.getSnapshot(input);
       onPending?.(kind === 'generating' || kind === 'ready');
+      onRunning?.(kind === 'generating');
     };
     const unsubscribe = store.subscribe(report);
     report();
     return () => {
       unsubscribe();
       onPending?.(false);
+      onRunning?.(false);
     };
-  }, [input, onPending, store]);
+  }, [input, onPending, onRunning, store]);
   const check =
     state.kind === 'ready' && isTextTool(purpose)
       ? checkDetails(original, state.text)
@@ -470,11 +494,12 @@ export function DraftAssistance({
     action = 'replaceWithChanges';
   }
   const clarification = state.kind === 'clarification';
-  const close = closeVerb(purpose, state);
-  // A checked result and a clarification offer push buttons, as their frames do: the accent tint
-  // marks Keep Original when details differ and the rewrite when none do. Neither answers Return,
-  // which stays with the Draft body (#1900).
-  const push = check !== undefined || clarification;
+  const running = input !== undefined && !finished(state);
+  const close = closeVerb(purpose, state, running);
+  // A running request, a checked result and a clarification offer push buttons, as their frames
+  // do: the accent tint marks Keep Original when details differ and the rewrite when none do.
+  // Neither answers Return, which stays with the Draft body (#1900); Escape presses Cancel.
+  const push = check !== undefined || clarification || running;
   const control = ({
     main = false,
     ...props
@@ -487,6 +512,7 @@ export function DraftAssistance({
     push ? (
       <Button
         fill={main ? 'accent' : 'quiet'}
+        isCancel={running}
         {...props}
       />
     ) : (
@@ -532,7 +558,7 @@ export function DraftAssistance({
       accessibilityLabel={t(`assistance.${purpose}Region`)}
       style={[
         styles.panel,
-        state.kind === 'ready' || clarification
+        state.kind === 'ready' || clarification || running
           ? { backgroundColor: colors.onDeviceSurface }
           : [
               styles.quietPanel,
@@ -552,11 +578,6 @@ export function DraftAssistance({
           purpose={purpose}
           state={state}
           check={check}
-          onCancel={() => {
-            act((request) => {
-              request.cancel();
-            });
-          }}
         />
       )}
       <View style={push ? styles.buttons : styles.row}>
