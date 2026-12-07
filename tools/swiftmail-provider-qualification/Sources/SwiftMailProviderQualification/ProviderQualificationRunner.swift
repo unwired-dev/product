@@ -2,7 +2,6 @@ import Foundation
 import SwiftMail
 
 // This single-use live qualification contract intentionally mirrors ADR 0027 linearly.
-// swiftlint:disable file_length type_body_length
 
 public actor ProviderQualificationRunner {
   private let configuration: QualificationConfiguration
@@ -20,7 +19,6 @@ public actor ProviderQualificationRunner {
     runID = UUID().uuidString.lowercased()
   }
 
-  // swiftlint:disable:next function_body_length
   public func execute() async -> QualificationReport {
     let endpoint = configuration.imapEndpoint
     let imap = IMAPServer(
@@ -288,7 +286,6 @@ public actor ProviderQualificationRunner {
     )
   }
 
-  // swiftlint:disable:next function_body_length
   private func qualifyBodySearchFlagsAndSpam(
     on imap: IMAPServer,
     roles: QualificationRoles
@@ -351,7 +348,6 @@ public actor ProviderQualificationRunner {
     try await verifySpamRoundTrip(on: imap, uid: targetUID, roles: roles)
   }
 
-  // swiftlint:disable:next function_body_length
   private func qualifyIDLE(on imap: IMAPServer) async throws {
     var idleConfiguration = IMAPIdleConfiguration.default
     idleConfiguration.renewalInterval = 2
@@ -419,7 +415,6 @@ public actor ProviderQualificationRunner {
     )
   }
 
-  // swiftlint:disable:next function_body_length
   private func qualifySMTPAndSentAppend(
     on imap: IMAPServer,
     roles: QualificationRoles

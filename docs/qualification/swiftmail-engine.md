@@ -80,7 +80,9 @@ xcodebuild -resolvePackageDependencies \
 ```
 
 Run Apple formatting, linting, and tests through the repository commands. When mise is not
-activated in the shell, prefix the lint command with `mise exec --`:
+activated in the shell, prefix the lint command with `mise exec --`. These commands are
+historical: #1371 removed the prototype and `scripts/check-apple-lint.zsh`, and #3641 removed
+SwiftLint.
 
 ```sh
 zsh scripts/check-apple-lint.zsh
