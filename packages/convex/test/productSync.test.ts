@@ -13,7 +13,7 @@ import { convexTest } from 'convex-test';
 
 import type { Id } from '../convex/_generated/dataModel.js';
 
-import payloadChangedError from '../../contracts/fixtures/productSync.payloadChanged.error.json' with { type: 'json' };
+import payloadChangedError from '@private-email/contracts/fixtures/productSync.payloadChanged.error.json' with { type: 'json' };
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
 import {

@@ -9,7 +9,8 @@
     "./productAccount": "./src/productAccount.ts",
     "./productSync": "./src/productSync.ts",
     "./pushRelay": "./src/pushRelay.ts",
-    "./errorReportingSchema": "./src/errorReportingSchema.ts"
+    "./errorReportingSchema": "./src/errorReportingSchema.ts",
+    "./fixtures/productSync.payloadChanged.error.json": "./fixtures/productSync.payloadChanged.error.json"
   },
   "scripts": {
     "check-types": "tsc --noEmit",

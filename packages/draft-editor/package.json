@@ -6,7 +6,8 @@
   "exports": {
     "./conversion": "./src/conversion.ts",
     "./messages": "./src/messages.ts",
-    "./page": "./src/page.ts"
+    "./page": "./src/page.ts",
+    "./build": "./build.cjs"
   },
   "scripts": {
     "check-types": "tsc --noEmit",

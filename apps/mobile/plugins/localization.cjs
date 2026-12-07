@@ -11,7 +11,7 @@ module.exports = function localization(config) {
   const localizedConfig = withInfoPlist(config, (result) => {
     result.modResults.CFBundleDevelopmentRegion = 'en';
     result.modResults.CFBundleLocalizations =
-      require('../../../packages/localization/catalogs.bundle/languages.json').map(
+      require('@private-email/localization/languages.json').map(
         ({ code }) => code,
       );
     return result;

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import * as Schema from 'effect/Schema';
 
-import { createMessageDateFormat } from '../../../packages/localization/src/message-date-format.ts';
+import { createMessageDateFormat } from '@private-email/localization';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const parseJson = Schema.decodeUnknownSync(Schema.UnknownFromJsonString);
