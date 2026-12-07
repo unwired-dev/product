@@ -4284,12 +4284,16 @@ describe('gmail push relay', () => {
     );
 
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          {
+            clientStateDigest,
+            subscriptionId: 'graph-preconfirmation-subscription',
+          },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-preconfirmation-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: true });
+    ).resolves.toStrictEqual({ accepted: 1 });
     const staged = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
@@ -4318,6 +4322,93 @@ describe('gmail push relay', () => {
     ).resolves.toMatchObject({
       apnsToken: apnsToken('graph-preconfirmation-token'),
       routeId: route.routeId,
+    });
+  });
+
+  it("enqueues one request's Microsoft Graph notifications together, refusing a foreign client state and an oversized batch", async () => {
+    expect.assertions(2);
+    // Scheduled deliveries stay queued, so the schedule can be read.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-batch-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-batch-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const digest = (state: string) =>
+      createHash('sha256').update(state).digest('hex');
+    const clientStateDigest = digest('graph-batch-state');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-batch',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 60_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-batch-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const active = {
+      clientStateDigest,
+      subscriptionId: 'graph-batch-subscription',
+    };
+
+    await expect(
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: Array.from({ length: 101 }, () => active),
+        routeId: route.routeId,
+      }),
+    ).rejects.toThrow('Too many Microsoft Graph notifications');
+    const accepted = await t.mutation(
+      internal.pushRelay.enqueueMicrosoftGraphWakeups,
+      {
+        notifications: [
+          active,
+          { ...active, clientStateDigest: digest('another-route-state') },
+          { ...active, subscriptionId: 'graph-batch-other-subscription' },
+          active,
+        ],
+        routeId: route.routeId,
+      },
+    );
+    const wakeups = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').collect(),
+    );
+    const jobs = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+
+    expect({
+      accepted,
+      deliveries: jobs
+        .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
+        .map(({ args }) => args[0]),
+      wakeups: wakeups.map(({ routeId, subscriptionId }) => ({
+        routeId,
+        subscriptionId,
+      })),
+    }).toStrictEqual({
+      accepted: { accepted: 2 },
+      deliveries: [
+        { routeId: route.routeId, scheduledAt: wakeups[0]!.scheduledAt },
+      ],
+      wakeups: [
+        { routeId: route.routeId, subscriptionId: 'graph-batch-subscription' },
+      ],
     });
   });
 
@@ -4358,10 +4449,11 @@ describe('gmail push relay', () => {
       subscriptionId: 'graph-lease-subscription',
       trustedDeviceId: device.trustedDeviceId,
     });
-    await t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-      clientStateDigest,
+    await t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+      notifications: [
+        { clientStateDigest, subscriptionId: 'graph-lease-subscription' },
+      ],
       routeId: route.routeId,
-      subscriptionId: 'graph-lease-subscription',
     });
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
@@ -4447,10 +4539,11 @@ describe('gmail push relay', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     const notify = () =>
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          { clientStateDigest, subscriptionId: 'graph-overtaken-subscription' },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-overtaken-subscription',
       });
     await notify();
     const wakeup = await t.run((ctx) =>
@@ -4511,14 +4604,15 @@ describe('gmail push relay', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     const pending = await t.mutation(
-      internal.pushRelay.enqueueMicrosoftGraphWakeup,
+      internal.pushRelay.enqueueMicrosoftGraphWakeups,
       {
-        clientStateDigest,
+        notifications: [
+          { clientStateDigest, subscriptionId: 'graph-deleting-subscription' },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-deleting-subscription',
       },
     );
-    expect(pending).toStrictEqual({ accepted: true });
+    expect(pending).toStrictEqual({ accepted: 1 });
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
@@ -4535,12 +4629,13 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          { clientStateDigest, subscriptionId: 'graph-deleting-subscription' },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-deleting-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: false });
+    ).resolves.toStrictEqual({ accepted: 0 });
     await expect(
       t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
         routeId: route.routeId,
@@ -4585,12 +4680,16 @@ describe('gmail push relay', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          {
+            clientStateDigest,
+            subscriptionId: 'graph-tombstoned-subscription',
+          },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-tombstoned-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: true });
+    ).resolves.toStrictEqual({ accepted: 1 });
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
@@ -4609,12 +4708,16 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          {
+            clientStateDigest,
+            subscriptionId: 'graph-tombstoned-subscription',
+          },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-tombstoned-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: false });
+    ).resolves.toStrictEqual({ accepted: 0 });
     await expect(
       t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
         routeId: route.routeId,

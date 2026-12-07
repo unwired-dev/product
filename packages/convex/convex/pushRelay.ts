@@ -2682,14 +2682,31 @@ async function enqueueMicrosoftGraphWakeupForRoute(
   return { accepted: true };
 }
 
-export const enqueueMicrosoftGraphWakeup = internalMutation({
+export const maxMicrosoftGraphNotificationsPerRequest = 100;
+
+// One webhook request's notifications for its route, in one transaction.
+export const enqueueMicrosoftGraphWakeups = internalMutation({
   args: {
-    clientStateDigest: v.string(),
+    notifications: v.array(
+      v.object({ clientStateDigest: v.string(), subscriptionId: v.string() }),
+    ),
     routeId: v.string(),
-    subscriptionId: v.string(),
   },
-  handler: enqueueMicrosoftGraphWakeupForRoute,
-  returns: v.object({ accepted: v.boolean() }),
+  handler: async (ctx, { notifications, routeId }) => {
+    if (notifications.length > maxMicrosoftGraphNotificationsPerRequest) {
+      throw new Error('Too many Microsoft Graph notifications');
+    }
+    let accepted = 0;
+    for (const notification of notifications) {
+      const result = await enqueueMicrosoftGraphWakeupForRoute(ctx, {
+        ...notification,
+        routeId,
+      });
+      accepted += result.accepted ? 1 : 0;
+    }
+    return { accepted };
+  },
+  returns: v.object({ accepted: v.number() }),
 });
 
 type MicrosoftGraphWakeupScheduleArgs = Readonly<{
