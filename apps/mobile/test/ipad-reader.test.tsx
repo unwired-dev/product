@@ -289,6 +289,46 @@ describe('iPad reader', () => {
     ).toContain('Mark as Unread');
   });
 
+  it('mounts only the first folders of a long list in the Move popover, and its search reaches the rest', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const names = Array.from({ length: 60 }, (_, index) => `Project ${index}`);
+    for (const name of names) {
+      imap.addFolder(name);
+    }
+    const uid = imap.deliver('INBOX', { subject: 'Project plans' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox="imap-reader"
+            id={`7.${uid}.INBOX`}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Folders' }));
+    const panel = within(screen.getByTestId('move-panel'));
+    expect(
+      panel.getByRole('button', { name: 'Move to Project 0' }),
+    ).toBeVisible();
+    expect(
+      panel.queryByRole('button', { name: 'Move to Project 59' }),
+    ).toBeNull();
+    await fireEvent.changeText(panel.getByLabelText('Move to…'), 'project 59');
+    await fireEvent.press(
+      panel.getByRole('button', { name: 'Move to Project 59' }),
+    );
+    expect(screen.queryByTestId('popover')).toBeNull();
+    await waitFor(() => {
+      expect(
+        imap.server.changes.filter((change) => change.startsWith('move ')),
+      ).toStrictEqual([`move INBOX ${uid} Project 59`]);
+    });
+  });
+
   it('moves once from the system popover on Move, and a dismissal moves nothing', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
