@@ -103,13 +103,13 @@ describe('claiming a Draft for delivery', () => {
     await expect(claim(phone, 'Lunch with Sam')).rejects.toThrow(
       'Invalid delivery claim',
     );
-    // A device of another account cannot claim for this one, even with its own credential.
-    await expect(
-      claim({ ...otherAccount, productAccountId: phone.productAccountId }),
-    ).rejects.toThrow('Trusted device required');
     const reconnect = {
       data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
     };
+    // A device of another account cannot claim for this one, even with its own credential.
+    await expect(
+      claim({ ...otherAccount, productAccountId: phone.productAccountId }),
+    ).rejects.toMatchObject(reconnect);
     // Another device's credential proves nothing for this one.
     await expect(
       claim({ ...phone, trustedDeviceCredential: mac.trustedDeviceCredential }),

@@ -66,13 +66,15 @@ async function requireDeviceCredential(
     ? await trustedDeviceCredentialDigest(trustedDeviceCredential)
     : undefined;
   const trustedDevice = await ctx.db.get('trustedDevices', trustedDeviceId);
-  if (digest === undefined || trustedDevice?.credentialDigest !== digest) {
+  if (
+    digest === undefined ||
+    trustedDevice?.credentialDigest !== digest ||
+    trustedDevice.productAccountId !==
+      (productAccountId ?? trustedDevice.productAccountId)
+  ) {
     return refuseUnproven(ctx, { productAccountId, trustedDeviceId }, digest);
   }
-  const accountId = productAccountId ?? trustedDevice.productAccountId;
-  if (trustedDevice.productAccountId !== accountId) {
-    throw new Error('Trusted device required');
-  }
+  const accountId = trustedDevice.productAccountId;
   const account = await ctx.db.get('productAccounts', accountId);
   if (account === null) {
     throw productAccountDeletedError();
