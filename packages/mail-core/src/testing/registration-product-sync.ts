@@ -7,6 +7,7 @@ import type {
   MailboxChange,
 } from '../registration-vault.ts';
 import type { MailProvider } from '../registration.ts';
+import type { createSyntheticDevice } from './registration-device.ts';
 import type {
   Connection,
   Identity,
@@ -16,7 +17,6 @@ import type {
   Stored,
   SyncVault,
 } from './registration-vault-state.ts';
-import type { createSyntheticDevice } from './registration-vault.ts';
 
 import { Envelope as ConvexReply } from '../registration-native.ts';
 import { EncryptedPayload } from '../registration-replies.ts';

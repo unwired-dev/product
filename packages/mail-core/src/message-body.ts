@@ -12,10 +12,13 @@ import * as Predicate from 'effect/Predicate';
 import * as Result from 'effect/Result';
 import * as Schema from 'effect/Schema';
 
+import type { BodyDocument } from './body-document.ts';
 import type { InlineImage } from './html-sanitizer.ts';
 
 import { inlineImageLimits, inspectImage } from './inline-images.ts';
 
+export type { BodyDocument } from './body-document.ts';
+export { decodeBodyDocument, encodeBodyDocument } from './body-document.ts';
 export type { BodyLink, InlineImage } from './html-sanitizer.ts';
 export { labelImagePlaceholders } from './html-sanitizer.ts';
 export type { BodySpan, ReadableBody } from './readable-text.ts';
@@ -158,77 +161,9 @@ export const decodeAttachment = Schema.decodeUnknownEffect(
   ),
 );
 
-const InlineImageSchema = Schema.Struct({
-  contentId: Schema.String,
-  mimeType: Schema.Literals([
-    'image/png',
-    'image/jpeg',
-    'image/gif',
-    'image/webp',
-  ]),
-  data: Schema.String.check(Schema.isPattern(/^[\d+/A-Za-z]*={0,2}$/u)),
-  width: Schema.Int,
-  height: Schema.Int,
-});
-
-// The decoded body kept in the Bounded Encrypted Body Cache. It names its message, so a cached
-// entry is never shown for another one. `html` is the original decoded alternative; sanitizing
-// changes only its presentation. `images` records MIME Inline Image resolution for an explicit
-// open; without it, an online open resolves the HTML's references first. An `excluded` entry
-// records that prefetch found no single readable part, and holds no body.
-const BodyDocumentSchema = Schema.Struct({
-  version: Schema.Literal(2),
-  id: Schema.String,
-  text: Schema.optionalKey(Schema.String),
-  html: Schema.optionalKey(Schema.String),
-  images: Schema.optionalKey(
-    Schema.Struct({
-      admitted: Schema.Array(InlineImageSchema),
-      refused: Schema.Array(Schema.String),
-    }),
-  ),
-  excluded: Schema.optionalKey(Schema.Literal(true)),
-  // Received attachment metadata, without bytes; absent in bodies cached before it was kept.
-  attachments: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        locator: Schema.String.check(Schema.isPattern(/^\d+(?:\.\d+)*$/u)),
-        name: Schema.String,
-        mimeType: Schema.String,
-        size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      }),
-    ),
-  ),
-  // The decoded iCalendar text of a meeting invitation, for showing and responding to it.
-  calendar: Schema.optionalKey(Schema.String),
-  // The message's own addressing and threading headers, for Reply, Reply All and Forward, and its
-  // list headers, for Unsubscribe; absent in bodies cached before they were kept.
-  headers: Schema.optionalKey(
-    Schema.Struct({
-      from: Schema.optionalKey(Schema.String),
-      replyTo: Schema.optionalKey(Schema.String),
-      to: Schema.optionalKey(Schema.String),
-      cc: Schema.optionalKey(Schema.String),
-      date: Schema.optionalKey(Schema.String),
-      messageId: Schema.optionalKey(Schema.String),
-      inReplyTo: Schema.optionalKey(Schema.String),
-      references: Schema.optionalKey(Schema.String),
-      listId: Schema.optionalKey(Schema.String),
-      listUnsubscribe: Schema.optionalKey(Schema.String),
-      listUnsubscribePost: Schema.optionalKey(Schema.String),
-    }),
-  ),
-});
-export type BodyDocument = typeof BodyDocumentSchema.Type;
-export const decodeBodyDocument = Schema.decodeUnknownOption(
-  Schema.fromJsonString(BodyDocumentSchema),
-);
 // The native cache's reply; an unreadable document reads as none and is fetched again.
 export const decodeCachedBody = Schema.decodeUnknownEffect(
   Schema.Struct({ document: Schema.NullOr(Schema.String) }),
-);
-export const encodeBodyDocument = Schema.encodeEffect(
-  Schema.fromJsonString(BodyDocumentSchema),
 );
 
 export const header = (part: GmailPart, name: string) =>
