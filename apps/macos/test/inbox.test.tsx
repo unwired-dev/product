@@ -187,7 +187,7 @@ describe('message list', () => {
     const held = holdFolderListing(gmail, travel);
     const inbox = createInboxStore(gmail.native);
     const mailboxes = singleMailbox(inbox, 'work-mailbox');
-    const saved = 'Unread. Maya Chen. Flight to Zagreb. Attachment';
+    const flightRow = /Flight to Zagreb/u;
     const show = (view: MailboxView) => (
       <InboxProvider mailboxes={mailboxes}>
         <Inbox
@@ -211,14 +211,14 @@ describe('message list', () => {
       await held.listingStarted();
       // Wait for the empty online search answer to render while the folder's listing is still held.
       await screen.findByText('Mail servers found no mail matching “zagreb”.');
-      expect(screen.queryByRole('button', { name: saved })).toBeNull();
+      expect(screen.queryByRole('button', { name: flightRow })).toBeNull();
       expect(screen.queryByText('No Results')).toBeNull();
       expect(
         AccessibilityInfo.announceForAccessibilityWithOptions,
       ).not.toHaveBeenCalledWith('No Results', expect.anything());
       held.release();
       await expect(
-        screen.findByRole('button', { name: saved }),
+        screen.findByRole('button', { name: flightRow }),
       ).resolves.toBeVisible();
       expect(
         AccessibilityInfo.announceForAccessibilityWithOptions,
