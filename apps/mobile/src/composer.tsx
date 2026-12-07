@@ -231,6 +231,7 @@ import { useLocalization } from './localization.ts';
 import {
   MailAssistanceProfileContext,
   useMailAssistanceLifetime,
+  useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { useAllMailboxes, useMailboxList } from './mailbox-state.ts';
 import {
@@ -5291,6 +5292,7 @@ function Editor({
   const lockedUnless = (available: boolean) => sending || !available;
   // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const outbox = useOutbox();
+  useReportDraftSender(history.present.connection);
   const draftReminder = useDraftReminder(
     history.present.id,
     history.present.connection,

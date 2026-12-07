@@ -134,8 +134,10 @@ import {
 } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
+  DraftSenderContext,
   MailAssistanceProfileContext,
   useMailAssistanceLifetime,
+  useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
 import { useMailboxList } from './mailbox-state.ts';
@@ -590,6 +592,7 @@ function EvaluationEditor({
   }, [saved]);
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this.
   const [draft, setDraft] = useState(opening);
+  useReportDraftSender(draft.connection);
   const draftReminder = useDraftReminder(draft.id, draft.connection);
   // Follows the Draft a Send, Delete Draft or an empty Close removes, to remove its reminder too.
   const reminderCleanup = () =>
@@ -1959,35 +1962,32 @@ type ComposerProps = Readonly<{
   onExpand?: (() => void) | undefined;
 }>;
 
+// fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this gate.
 // `registration-draft-editor` builds open Drafts in the Tiptap evaluation editor; every other
 // build keeps the current composer.
 export function DraftComposer(props: ComposerProps) {
   const draft = draftOf(useDrafts(), props.id);
   const mailboxes = use(AccountContext)?.mailboxes ?? [];
-  // An editor outlives its Draft's removal elsewhere, so it keeps the sender it opened with.
-  const [owner, setOwner] = useState({
-    id: props.id,
-    connection: draft?.connection,
-  });
-  if (
-    draft !== undefined &&
-    (owner.id !== props.id || owner.connection !== draft.connection)
-  ) {
-    setOwner({ id: props.id, connection: draft.connection });
-  }
-  const connection =
-    owner.id === props.id ? owner.connection : draft?.connection;
+  // The sender the open editor shows, which outlives the Draft's removal elsewhere.
+  const [shown, setShown] = useState<string>();
+  const sender = mailboxes.find(
+    ({ id }) => id === (shown ?? draft?.connection),
+  );
   // Assistance for a Draft follows the consent of the Mail Profile that owns its sender.
   return (
-    <ProfileMailAssistanceGate profile={profileOf(connection, mailboxes)}>
-      {editorPage === undefined ? (
-        <Composer {...props} />
-      ) : (
-        <EvaluationComposer
-          page={editorPage}
-          {...props}
-        />
-      )}
+    <ProfileMailAssistanceGate
+      profile={sender && profileOf(sender.id, mailboxes)}>
+      <DraftSenderContext value={setShown}>
+        {editorPage === undefined ? (
+          <Composer {...props} />
+        ) : (
+          <EvaluationComposer
+            page={editorPage}
+            {...props}
+          />
+        )}
+      </DraftSenderContext>
     </ProfileMailAssistanceGate>
   );
 }
+// fallow-ignore-end code-duplication
