@@ -1,25 +1,39 @@
 const equality = new Set(['===', '!==', '==', '!=']);
 
-function isTypeofObject(left, right) {
-  return (
-    left.type === 'UnaryExpression' &&
-    left.operator === 'typeof' &&
-    right.type === 'Literal' &&
-    right.value === 'object'
-  );
+function isTypeof(node) {
+  return node.type === 'UnaryExpression' && node.operator === 'typeof';
+}
+
+function isObjectLiteral(node) {
+  return node?.type === 'Literal' && node.value === 'object';
 }
 
 function memberName(member) {
   return member.computed ? member.property.value : member.property.name;
 }
 
-// Matches JSON.parse and JSON['parse'], whatever whitespace or comments separate them.
-function isJsonParse(callee) {
+// Matches JSON and globalThis.JSON, whatever whitespace or comments separate them.
+function isJson(node) {
   return (
-    callee.type === 'MemberExpression' &&
-    callee.object.type === 'Identifier' &&
-    callee.object.name === 'JSON' &&
-    memberName(callee) === 'parse'
+    (node?.type === 'Identifier' && node.name === 'JSON') ||
+    (node?.type === 'MemberExpression' &&
+      node.object.type === 'Identifier' &&
+      node.object.name === 'globalThis' &&
+      memberName(node) === 'JSON')
+  );
+}
+
+// Matches `{ parse }` or `{ parse: alias }` destructured from JSON.
+function destructuresParse(pattern, source) {
+  return (
+    pattern.type === 'ObjectPattern' &&
+    isJson(source) &&
+    pattern.properties.some(
+      (property) =>
+        property.type === 'Property' &&
+        (property.computed ? property.key.value : property.key.name) ===
+          'parse',
+    )
   );
 }
 
@@ -40,10 +54,18 @@ export default {
           BinaryExpression(node) {
             if (
               equality.has(node.operator) &&
-              (isTypeofObject(node.left, node.right) ||
-                isTypeofObject(node.right, node.left))
+              ((isTypeof(node.left) && isObjectLiteral(node.right)) ||
+                (isTypeof(node.right) && isObjectLiteral(node.left)))
             ) {
               context.report({ node, messageId: 'guard' });
+            }
+          },
+          SwitchStatement(node) {
+            if (!isTypeof(node.discriminant)) return;
+            for (const switchCase of node.cases) {
+              if (isObjectLiteral(switchCase.test)) {
+                context.report({ node: switchCase, messageId: 'guard' });
+              }
             }
           },
         };
@@ -60,8 +82,19 @@ export default {
       },
       create(context) {
         return {
-          CallExpression(node) {
-            if (isJsonParse(node.callee)) {
+          // Calls, aliases and callbacks all reference JSON.parse.
+          MemberExpression(node) {
+            if (isJson(node.object) && memberName(node) === 'parse') {
+              context.report({ node, messageId: 'parse' });
+            }
+          },
+          VariableDeclarator(node) {
+            if (destructuresParse(node.id, node.init)) {
+              context.report({ node, messageId: 'parse' });
+            }
+          },
+          AssignmentExpression(node) {
+            if (destructuresParse(node.left, node.right)) {
               context.report({ node, messageId: 'parse' });
             }
           },
