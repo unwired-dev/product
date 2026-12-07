@@ -4265,6 +4265,75 @@ describe('gmail push relay', () => {
     });
   });
 
+  it('counts a failed Microsoft Graph attempt that a newer notification overtook', async () => {
+    expect.assertions(1);
+    // Scheduled deliveries stay queued, so only the calls below run.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-overtaken-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-overtaken-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const clientStateDigest = createHash('sha256')
+      .update('graph-overtaken-state')
+      .digest('hex');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-overtaken',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 120_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-overtaken-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const notify = () =>
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
+        clientStateDigest,
+        routeId: route.routeId,
+        subscriptionId: 'graph-overtaken-subscription',
+      });
+    await notify();
+    const wakeup = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').unique(),
+    );
+    const schedule = {
+      routeId: route.routeId,
+      scheduledAt: wakeup!.scheduledAt,
+    };
+    await t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, schedule);
+
+    // A newer notification restarts the count while the claimed delivery is still failing.
+    vi.setSystemTime(wakeup!.scheduledAt + 1000);
+    await notify();
+    await t.mutation(internal.pushRelay.completeMicrosoftGraphWakeup, {
+      ...schedule,
+      delivered: false,
+    });
+
+    await expect(
+      t.run((ctx) => ctx.db.query('microsoftGraphWakeupStates').unique()),
+    ).resolves.toMatchObject({
+      attemptCount: 1,
+      scheduledAt: wakeup!.scheduledAt + 60_000,
+    });
+  });
+
   it('rejects Microsoft Graph wakeups after Apple revocation succeeds', async () => {
     expect.assertions(4);
 
