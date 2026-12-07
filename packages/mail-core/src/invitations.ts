@@ -424,23 +424,31 @@ const weeklyStarts = (dtstart: Line | undefined, start: InvitationTime) => {
   )
     .slice(1, 7)
     .map(Number);
-  const timeZone = DateTime.zoneMakeNamed(
-    (dtstart && zoneOf(dtstart)) ?? 'UTC',
-  ).pipe(Option.getOrUndefined);
+  const zoneName = (dtstart && zoneOf(dtstart)) ?? 'UTC';
+  const timeZone = DateTime.zoneMakeNamed(zoneName).pipe(Option.getOrUndefined);
   if (dtstart === undefined || start.allDay || timeZone === undefined) {
     return undefined;
   }
+  const cache = new Map<number, number | undefined>();
   const at = (week: number) => {
+    if (cache.has(week)) {
+      return cache.get(week);
+    }
     const naive = Date.UTC(y, mo - 1, d + 7 * week, h, mi, se);
+    if (zoneName === 'UTC') {
+      cache.set(week, naive);
+      return naive;
+    }
     const meeting = DateTime.makeZoned(naive, {
       timeZone,
       adjustForTimeZone: true,
     }).pipe(Option.getOrUndefined);
-    if (meeting === undefined) {
-      return undefined;
-    }
-    const declared = DateTime.toDate(meeting).getTime() === naive;
-    return declared ? DateTime.toEpochMillis(meeting) : undefined;
+    const resolved =
+      meeting !== undefined && DateTime.toDate(meeting).getTime() === naive
+        ? DateTime.toEpochMillis(meeting)
+        : undefined;
+    cache.set(week, resolved);
+    return resolved;
   };
   return {
     weekday: new Date(Date.UTC(y, mo - 1, d)).getUTCDay(),

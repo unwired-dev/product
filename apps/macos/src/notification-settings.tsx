@@ -22,7 +22,7 @@ import { textStyles, usePalette } from './theme.ts';
 
 type NotificationSettingsStore = Omit<typeof notifications, 'arrived'>;
 
-export const NotificationsContext =
+const NotificationsContext =
   createContext<NotificationSettingsStore>(notifications);
 
 type DeviceSettings = ReturnType<NotificationSettingsStore['getSnapshot']>;

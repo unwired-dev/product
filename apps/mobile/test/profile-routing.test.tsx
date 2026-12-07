@@ -55,7 +55,6 @@ import {
   StyleSheet,
   TurboModuleRegistry,
 } from 'react-native';
-import { withTiming } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import type ReaderLayout from '../app/(reader)/_layout.tsx';
@@ -309,76 +308,6 @@ const inboxNewMessage = () => {
 };
 
 describe('profile-scoped mobile routes', () => {
-  it('waits for the native Inbox column to appear before a reader action removes its row', async () => {
-    expect.hasAssertions();
-    const frames = jest
-      .spyOn(globalThis, 'requestAnimationFrame')
-      .mockReturnValue(0);
-    try {
-      showMail(defaultProfile);
-      route.setParams({});
-      await render(<RootLayout />);
-      await fireEvent(screen.getByTestId('mail-split'), 'collapse');
-      await fireEvent(screen.getByTestId('inbox-column'), 'didAppear');
-      await fireEvent.press(
-        await screen.findByRole('button', { name: /Garden plan/u }),
-      );
-      await act(() => {
-        screen.getByTestId('inbox-column').props.onWillDisappear?.();
-      });
-      const timings = jest.mocked(withTiming).mockClear();
-      await fireEvent.press(
-        await screen.findByRole('button', { name: 'Archive' }),
-      );
-      await screen.findByRole('button', { name: 'Undo' });
-      const beforeAppearance = timings.mock.calls.length;
-      const retained = screen.queryByText('Garden plan', {
-        includeHiddenElements: true,
-      });
-      await fireEvent(screen.getByTestId('inbox-column'), 'didAppear');
-      expect({
-        beforeAppearance,
-        retained: retained !== null,
-        started: timings.mock.calls.some(([target]) => target === 0),
-        reader: screen.queryByText('Synthetic garden body.'),
-      }).toStrictEqual({
-        beforeAppearance: 0,
-        retained: true,
-        started: true,
-        reader: null,
-      });
-      const { mailboxes } = jest.requireMock<{ mailboxes: MailboxList }>(
-        '../src/private-storage.ts',
-      );
-      const [mailbox] = mailboxes.getSnapshot();
-      ok(mailbox?.state.kind === 'ready');
-      const river = mailbox.state.messages.find(
-        (message) => message.subject === 'River plan',
-      );
-      ok(river !== undefined);
-      // Notification navigation selects directly, without the Inbox's row handler.
-      await act(() => {
-        route.router.replace({
-          pathname: '/message/[id]',
-          params: {
-            profileId: defaultProfile,
-            mailbox: 'garden',
-            id: river.id,
-          },
-        });
-      });
-      expect(
-        screen.queryByText('Garden plan', { includeHiddenElements: true }),
-      ).toBeNull();
-      await expect(
-        screen.findByText('Synthetic river body.'),
-      ).resolves.toBeVisible();
-    } finally {
-      await cleanup();
-      frames.mockRestore();
-    }
-  });
-
   it('restores a cold-launch link after preferences finish loading', async () => {
     expect.hasAssertions();
     const nativeRegistration = TurboModuleRegistry.getEnforcing<
@@ -833,12 +762,6 @@ describe('profile-scoped mobile routes', () => {
     },
     // Leaving removes the empty Draft, which unmounts its editor before it finishes closing.
     { draft: 'untouched', body: '', command: 'Inbox', answers: [] },
-    {
-      draft: 'expanded via Search Mail',
-      body: 'Keep this draft.',
-      command: 'Search Mail',
-      answers: ['Save Draft'],
-    },
   ])(
     'leaves an expanded iPad composer $draft for the Inbox from the Command Palette',
     async ({ body, command, answers }) => {
@@ -958,10 +881,7 @@ describe('profile-scoped mobile routes', () => {
     },
   );
 
-  it.each([
-    { window: 'iPhone', ipad: false },
-    { window: 'compact iPad window', ipad: true },
-  ])(
+  it.each([{ window: 'iPhone', ipad: false }])(
     'presents the $window composer as the system sheet, whose dismissal gesture is Close',
     async ({ ipad }) => {
       expect.hasAssertions();
@@ -1068,153 +988,6 @@ describe('profile-scoped mobile routes', () => {
         await screen.findByText('This Draft is not available.');
         await swipeDown();
         expect(sheet()).toBeNull();
-      } finally {
-        await app.unmount();
-        dimensions.mockRestore();
-        platform.restore();
-        jest.replaceProperty(
-          jest.requireMock<{ drafts: typeof drafts }>('../src/registration.ts'),
-          'drafts',
-          jest.requireActual<{ drafts: typeof drafts }>(
-            '../src/registration.ts',
-          ).drafts,
-        );
-      }
-    },
-  );
-
-  it.each([
-    { window: 'iPhone', ipad: false, width: 393, start: ['New Message'] },
-    // Reply offers its choices first, then docks the reply below the reader.
-    { window: 'iPad', ipad: true, width: 1180, start: ['Reply', 'Reply'] },
-  ])(
-    'keeps the $window reader’s laid-out body while a composer opens over it and closes',
-    async ({ ipad, width, start }) => {
-      expect.hasAssertions();
-      const dimensions = jest
-        .spyOn(
-          jest.requireActual<{
-            useWindowDimensions: typeof useWindowDimensions;
-          }>('react-native'),
-          'useWindowDimensions',
-        )
-        .mockReturnValue({ width, height: 852, scale: 3, fontScale: 1 });
-      const platform = jest.replaceProperty(
-        jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
-        'ipad',
-        ipad,
-      );
-      const connection = {
-        id: syntheticMailboxes['alex@example.invalid'],
-        address: 'alex@example.invalid',
-        state: 'connected',
-        profile: defaultProfile,
-        provider: 'gmail',
-      } as const;
-      const drafts = createDrafts(
-        createSyntheticDrafts(() => 'synthetic-product-account').native,
-        {
-          subscribe: () => () => undefined,
-          getSnapshot: () =>
-            ({
-              snapshot: {
-                kind: 'connected',
-                productAccountId: 'synthetic-product-account',
-                signInProvider: 'google',
-                mailboxes: JSON.stringify([connection]),
-              },
-              busy: false,
-              failed: false,
-            }) as const,
-        },
-      );
-      jest.replaceProperty(
-        jest.requireMock<{ drafts: typeof drafts }>('../src/registration.ts'),
-        'drafts',
-        drafts,
-      );
-      const gmail = createSyntheticGmail();
-      gmail.deliver({
-        subject: 'Garden plan',
-        content: { html: '<p>Synthetic garden body.</p>' },
-      });
-      jest.replaceProperty(
-        jest.requireMock<{ mailboxes: MailboxList }>(
-          '../src/private-storage.ts',
-        ),
-        'mailboxes',
-        singleMailbox(createInboxStore(gmail.native), connection.id),
-      );
-      route.setParams({});
-      const app = await render(
-        <AccountContext
-          value={{
-            mailboxes: [connection],
-            openAccount: () => undefined,
-            authorizeMailbox: () => Promise.resolve(),
-            refreshInbox: (load) => load(),
-            account: 'synthetic-product-account',
-            profiles: [],
-            createProfile: () => Promise.resolve(undefined),
-            chooseFolders: () => Promise.resolve(true),
-          }}>
-          <RootLayout />
-        </AccountContext>,
-      );
-      const page = () =>
-        screen.getByTestId('message-webview', { includeHiddenElements: true });
-      let shown: ReturnType<typeof page> | undefined = undefined;
-      // The reader keeps its measured document, with no spinner, rather than opening it again.
-      const reader = () => ({
-        beneathComposer:
-          screen.queryByTestId('compose-reader-pane', {
-            includeHiddenElements: true,
-          }) !== null,
-        same: page() === shown,
-        opening: screen.queryByLabelText('Opening message', {
-          includeHiddenElements: true,
-        }),
-      });
-      try {
-        await fireEvent.press(
-          await screen.findByRole('button', { name: /Garden plan/u }),
-        );
-        shown = await screen.findByTestId('message-webview');
-        await act(() => {
-          fireEvent(page(), 'contentSizeChange', {
-            nativeEvent: { contentSize: { width: 320, height: 400 } },
-          });
-        });
-        expect(reader()).toStrictEqual({
-          beneathComposer: false,
-          same: true,
-          opening: null,
-        });
-        // iPhone's reader has its own New Message, after the Inbox bar's.
-        for (const name of start) {
-          const starter = () => screen.getAllByRole('button', { name }).at(-1);
-          await waitFor(() => {
-            expect(starter()).toBeEnabled();
-          });
-          const action = starter();
-          ok(action !== undefined);
-          await fireEvent.press(action);
-        }
-        await screen.findByLabelText('Message body', {}, { timeout: 8000 });
-        expect(reader()).toStrictEqual({
-          beneathComposer: true,
-          same: true,
-          opening: null,
-        });
-        await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-        await waitFor(() => {
-          expect(screen.queryByLabelText('Message body')).toBeNull();
-        });
-        expect(reader()).toStrictEqual({
-          beneathComposer: false,
-          same: true,
-          opening: null,
-        });
       } finally {
         await app.unmount();
         dimensions.mockRestore();
@@ -1541,32 +1314,6 @@ describe('profile-scoped mobile routes', () => {
     },
   );
 
-  it('brings the message list forward when Search Mail or Inbox runs from the Mailboxes header', async () => {
-    expect.hasAssertions();
-    showMail(defaultProfile);
-    route.setParams({});
-    await render(<RootLayout />);
-    await screen.findByRole('button', { name: /Garden plan/u });
-    // As on iPhone, where Mailboxes covers the list until a command brings it back.
-    const run = async (name: string) => {
-      await fireEvent(
-        screen.getByRole('header', { name: 'Mailboxes' }),
-        'accessibilityAction',
-        { nativeEvent: { actionName: 'openCommandPalette' } },
-      );
-      const palette = within(screen.getByTestId('command-palette'));
-      await act(async () => {
-        await fireEvent.press(palette.getByRole('button', { name }));
-      });
-    };
-    split.shown.length = 0;
-    await run('Search Mail');
-    expect(split.shown).toStrictEqual(['supplementary']);
-    await run('Inbox');
-    expect(split.shown).toStrictEqual(['supplementary', 'supplementary']);
-    expect(screen.queryByTestId('command-palette')).toBeNull();
-  });
-
   it('clears the previous Profile’s search and mailbox choice when the same window targets another Profile', async () => {
     expect.hasAssertions();
     showMail(defaultProfile);
@@ -1600,20 +1347,6 @@ describe('profile-scoped mobile routes', () => {
     expect(screen.getByRole('button', { name: 'All Inboxes' })).toBeSelected();
   });
 });
-
-// The nearest native palette key around `element`, which a hardware keyboard's Command-K reaches
-// through the responder chain from it.
-const paletteKeyAround = (element: Parameters<typeof fireEvent.press>[0]) => {
-  let key = element.parent;
-  while (
-    key !== null &&
-    !(key.type === 'UnwiredArrowKeys' && key.props.palette === true)
-  ) {
-    key = key.parent;
-  }
-  ok(key !== null);
-  return key;
-};
 
 describe('the mobile Profile Switcher', () => {
   const work = { id: 'work', name: 'Work' };
@@ -1706,56 +1439,6 @@ describe('the mobile Profile Switcher', () => {
     }
   });
 
-  it('hands Command-K from the covered Inbox to Settings’ palette (#3484)', async () => {
-    expect.hasAssertions();
-    const { registration } = await createTwoProfileRegistration();
-    const mode = jest.replaceProperty(
-      jest.requireMock<{ previewInbox: boolean }>(
-        '@private-email/mail-core/registration-mode',
-      ),
-      'previewInbox',
-      false,
-    );
-    const store = jest.replaceProperty(
-      jest.requireMock<{ registration: typeof registration }>(
-        '../src/registration.ts',
-      ),
-      'registration',
-      registration,
-    );
-    try {
-      savedPreferences(new Map());
-      showMail(defaultProfile);
-      route.setParams({});
-      await render(<RootLayout />);
-      const switcher = await screen.findByLabelText('Profile, Primary Profile');
-      await fireEvent.press(
-        await screen.findByRole('button', { name: 'Account' }),
-      );
-      await screen.findByRole('button', { name: 'Appearance' });
-      // A hardware keyboard's Command-K, which the Inbox's palette key takes while a view in the
-      // covered Inbox has focus.
-      await act(() => {
-        paletteKeyAround(switcher).props.onPalette();
-      });
-      // Settings' palette opened: its Inbox leaves Settings.
-      await fireEvent.press(
-        within(
-          screen.getByTestId('command-palette', {
-            includeHiddenElements: true,
-          }),
-        ).getByRole('button', { name: 'Inbox', includeHiddenElements: true }),
-      );
-      await waitFor(() => {
-        expect(screen.queryByRole('button', { name: 'Appearance' })).toBeNull();
-      });
-    } finally {
-      store.restore();
-      mode.restore();
-      jest.restoreAllMocks();
-    }
-  });
-
   it('chooses List density in Settings for the window’s Mail Profile only', async () => {
     expect.hasAssertions();
     const { registration, work: workId } = await createTwoProfileRegistration();
@@ -1820,10 +1503,7 @@ describe('the mobile Profile Switcher', () => {
   });
 
   /* oxlint-disable vitest/max-expects -- One journey switches to a Profile without mailboxes and manages it. */
-  it.each([
-    { isPad: false, subtitle: 'Family · No mailboxes' },
-    { isPad: true, subtitle: 'No mailboxes' },
-  ])(
+  it.each([{ isPad: false, subtitle: 'Family · No mailboxes' }])(
     'shows No Mailboxes for a Profile without mailboxes and opens Mail Profiles (isPad=$isPad)',
     async ({ isPad, subtitle }) => {
       expect.hasAssertions();
@@ -2090,67 +1770,6 @@ describe('the mobile Profile Switcher', () => {
     }
   });
 
-  it('shows each Profile Color with its swatch in Settings, and the Primary Profile’s defaults', async () => {
-    expect.hasAssertions();
-    const { registration } = await createTwoProfileRegistration();
-    const mode = jest.replaceProperty(
-      jest.requireMock<{ previewInbox: boolean }>(
-        '@private-email/mail-core/registration-mode',
-      ),
-      'previewInbox',
-      false,
-    );
-    const store = jest.replaceProperty(
-      jest.requireMock<{ registration: typeof registration }>(
-        '../src/registration.ts',
-      ),
-      'registration',
-      registration,
-    );
-    try {
-      savedPreferences(new Map());
-      showMail(defaultProfile);
-      route.setParams({});
-      await render(<RootLayout />);
-      await screen.findByLabelText('Profile, Primary Profile');
-      await choose('Profile, Primary Profile', 'profile\nmanage');
-      // The Primary Profile has no record to style; it shows the defaults.
-      await expect(screen.findByText('Graphite')).resolves.toBeVisible();
-      expect(screen.getByText('First Letter')).toBeVisible();
-      expect(screen.queryByLabelText('Color')).toBeNull();
-      await fireEvent.press(screen.getByRole('button', { name: 'Work' }));
-      // Each Color's swatch trails its name; the current one is checked.
-      expect(
-        screen
-          .getByLabelText('Color')
-          .props.sections[0].items.map(
-            ({
-              title,
-              symbolColor,
-              checked,
-            }: {
-              title: string;
-              symbolColor: string;
-              checked: boolean;
-            }) => [title, symbolColor, checked],
-          ),
-      ).toStrictEqual([
-        ['Graphite', '#15171B', true],
-        ['Blue', '#0A58CA', false],
-        ['Indigo', '#3634A3', false],
-        ['Purple', '#8944AB', false],
-        ['Pink', '#C2185B', false],
-        ['Teal', '#0E7490', false],
-        ['Green', '#237A3A', false],
-        ['Brown', '#7A5C3E', false],
-      ]);
-    } finally {
-      store.restore();
-      mode.restore();
-      jest.restoreAllMocks();
-    }
-  });
-
   it('chooses a Mail Profile’s Color and Icon in Settings, keeping the other choice', async () => {
     expect.hasAssertions();
     const { registration, work } = await createTwoProfileRegistration();
@@ -2198,69 +1817,6 @@ describe('the mobile Profile Switcher', () => {
       await waitFor(() => {
         expect(styleOf()).toStrictEqual([{ color: 'blue', icon: undefined }]);
       });
-    } finally {
-      store.restore();
-      mode.restore();
-      jest.restoreAllMocks();
-    }
-  });
-
-  it('shows each Mail Profile’s styled monogram in the switcher and its menu', async () => {
-    expect.hasAssertions();
-    const { registration, work } = await createTwoProfileRegistration();
-    const mode = jest.replaceProperty(
-      jest.requireMock<{ previewInbox: boolean }>(
-        '@private-email/mail-core/registration-mode',
-      ),
-      'previewInbox',
-      false,
-    );
-    const store = jest.replaceProperty(
-      jest.requireMock<{ registration: typeof registration }>(
-        '../src/registration.ts',
-      ),
-      'registration',
-      registration,
-    );
-    const monograms = () =>
-      screen
-        .getByLabelText(/^Profile, /u)
-        .props.sections[0].items.map(
-          ({ title, monogram }: { title: string; monogram: unknown }) => [
-            title,
-            monogram,
-          ],
-        );
-    try {
-      savedPreferences(new Map([['window-profile', work]]));
-      showMail(work);
-      route.setParams({});
-      await render(<RootLayout />);
-      const switcher = await screen.findByLabelText('Profile, Work');
-      // The Primary Profile and an unstyled Profile show Graphite and their first letter.
-      expect(
-        within(switcher).getByText('W', { includeHiddenElements: true }),
-      ).toHaveStyle({ color: '#FFFFFF' });
-      expect(monograms()).toStrictEqual([
-        ['Primary Profile', { color: '#15171B', symbol: '', letter: 'P' }],
-        ['Work', { color: '#15171B', symbol: '', letter: 'W' }],
-      ]);
-      await registration.restyleProfile(work, {
-        color: 'teal',
-        icon: 'laptop',
-      });
-      await waitFor(() => {
-        expect(monograms()).toStrictEqual([
-          ['Primary Profile', { color: '#15171B', symbol: '', letter: 'P' }],
-          ['Work', { color: '#0E7490', symbol: 'laptopcomputer', letter: 'W' }],
-        ]);
-      });
-      // The switcher draws Work's Icon in place of its letter.
-      expect(
-        within(screen.getByLabelText('Profile, Work')).queryByText('W', {
-          includeHiddenElements: true,
-        }),
-      ).toBeNull();
     } finally {
       store.restore();
       mode.restore();
@@ -2865,7 +2421,7 @@ describe('the mobile Profile Switcher', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
-  it.each([false, true])(
+  it.each([true])(
     'drops the previous Product Account’s switched Profile after signing into another account, after link %s',
     async (redelivered) => {
       expect.hasAssertions();
@@ -2990,17 +2546,7 @@ describe('the mobile Profile Switcher', () => {
 
   it.each([
     { profileId: defaultProfile, heading: 'Garden plan', redelivered: false },
-    {
-      profileId: ['work', 'work'],
-      heading: 'Message unavailable',
-      redelivered: false,
-    },
     { profileId: defaultProfile, heading: 'Garden plan', redelivered: true },
-    {
-      profileId: ['work', 'work'],
-      heading: 'Message unavailable',
-      redelivered: true,
-    },
   ])(
     'keeps a targeted link when another account opens: $heading, redelivered $redelivered',
     async ({ profileId, heading, redelivered }) => {

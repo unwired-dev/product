@@ -144,13 +144,27 @@ const envelopeRead = <A extends Readonly<{ uid: number }>>(
   request: Parameters<NativeImapMailbox['imapEnvelopes']>[1],
 ) => {
   if ('uids' in request) {
-    return listed.filter(({ uid }) => request.uids.includes(uid));
+    const wanted = new Set(request.uids);
+    return listed.filter(({ uid }) => wanted.has(uid));
   }
   if ('from' in request) {
+    if (listed.length === 0) {
+      return [];
+    }
+    // `listed` is ascending by UID; binary search for the first UID >= `request.from`.
     // `UID n:*` always names the newest message, even one below n.
-    return listed.filter(
-      ({ uid }, index) => uid >= request.from || index === listed.length - 1,
-    );
+    let low = 0;
+    let high = listed.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if ((listed[mid]?.uid ?? 0) < request.from) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    const start = Math.min(low, listed.length - 1);
+    return listed.slice(start);
   }
   return listed.slice(
     Math.max(0, request.total - request.newest),
@@ -442,11 +456,8 @@ export function createSyntheticImap({
       if (current === undefined) {
         throw new Error('Envelopes read before EXAMINE');
       }
-      const read = envelopeRead(
-        // Sequence numbers follow ascending UIDs.
-        Arr.reverse(Arr.sort(current.messages, newestUid)),
-        request,
-      );
+      // `current.messages` is already maintained in ascending UID order.
+      const read = envelopeRead(current.messages, request);
       return (
         inSession(request.session) ??
         Promise.resolve({ messages: read.map(envelope) })
@@ -657,6 +668,8 @@ export function createSyntheticImap({
       tiers.set(id, admission.tier);
       return Promise.resolve({ admitted: true });
     },
+    readMessageBodies: (_mailbox, ids) =>
+      Promise.resolve({ documents: ids.map((id) => bodies.get(id) ?? null) }),
     listMessageBodies: (_mailbox, ids) =>
       Promise.resolve({
         stored: ids.filter((id) => bodies.has(id)),

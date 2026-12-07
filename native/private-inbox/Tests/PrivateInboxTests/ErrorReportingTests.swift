@@ -114,6 +114,13 @@ private final class ReportingHTTPProtocol: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
+private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchecked Sendable {
+  let (invalidated, invalidate) = AsyncStream<Void>.makeStream()
+  func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+    invalidate.yield()
+  }
+}
+
 @Suite(.serialized) @MainActor struct ErrorReportingTests {
   let date = Date(timeIntervalSince1970: 1_800_000_000)
   let metadata = ReportingMetadata(
@@ -773,5 +780,16 @@ private final class ReportingHTTPProtocol: URLProtocol, @unchecked Sendable {
       Issue.record("Cancelled capture must not return a successful response")
     }
     #expect(store.read()["enabled"] as? Bool == false)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func releasedStoreInvalidatesItsSession() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let invalidation = ReportingInvalidation()
+    let session = URLSession(configuration: .ephemeral, delegate: invalidation, delegateQueue: nil)
+    _ = store(
+      ReportingMemory(), directory: directory, collector: ReportingTestCollector(), session: session)
+    var invalidated = invalidation.invalidated.makeAsyncIterator()
+    #expect(await invalidated.next() != nil)
   }
 }

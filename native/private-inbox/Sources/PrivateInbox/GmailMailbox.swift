@@ -565,6 +565,22 @@ extension RegistrationStore {
     return ["document": body ?? NSNull()]
   }
 
+  // Saved bodies for search, in `ids` order: read only, so searching neither changes which bodies
+  // eviction keeps nor discards an unreadable one.
+  func readMessageBodies(connection: String, address: String, generation: String, ids: [String])
+    async throws -> [String: Any]
+  {
+    let bodies = try await bodyWork(
+      connection: connection, address: address, generation: generation, verified: false
+    ) { store, subject in
+      try ids.map {
+        try store.openMessageBody(
+          connection: connection, address: address, subject: subject, id: $0, readOnly: true)
+      }
+    }
+    return ["documents": bodies.map { $0 ?? NSNull() as Any }]
+  }
+
   func commitMessageBody(
     connection: String, address: String, generation: String, id: String,
     admission: [String: Any]

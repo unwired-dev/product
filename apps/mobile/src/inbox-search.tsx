@@ -1,5 +1,8 @@
 import type { Translate } from '@private-email/localization';
-import type { ViewScope } from '@private-email/mail-core/mailboxes';
+import type {
+  searchMessages,
+  ViewScope,
+} from '@private-email/mail-core/mailboxes';
 import type { ComponentProps, ReactNode, RefObject } from 'react';
 import type { TextInputInstance } from 'react-native';
 
@@ -12,7 +15,6 @@ import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   inboxMessages,
   inboxUnlisted,
-  searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { spacing } from '@private-email/mail-core/theme';
 import { use, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -48,7 +50,7 @@ import { InboxFilterButton } from './inbox-filters.tsx';
 import { SearchScope } from './inbox-heading.tsx';
 import { ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
-import { useGmailSearch } from './mailbox.tsx';
+import { useGmailSearch, useSavedResults } from './mailbox.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -119,10 +121,7 @@ export function useInboxSearch(
     [searchesAll, mailboxes, everyInbox, listed],
   );
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
-  const results = useMemo(
-    () => (searched === '' ? undefined : searchMessages(searchable, searched)),
-    [searchable, searched],
-  );
+  const { results, bodiesSearched } = useSavedResults(searchable, searched);
   const online = useGmailSearch(
     searchesAll ? mailboxes : shown,
     searched,
@@ -138,6 +137,8 @@ export function useInboxSearch(
     searching: opened || query !== '',
     searched,
     results,
+    // Saved mail matches nothing, its bodies included.
+    noSavedResults: bodiesSearched && results?.length === 0,
     online,
     widens,
     all,
@@ -560,7 +561,7 @@ function OnlineResults({
 // with the Profile Locked recipe's icon tile and the saved-search line; iPad, as the Mac, names the
 // scope and the query.
 export function SearchFooter({
-  search: { online: search, searched: query, results, searchesAll },
+  search: { online: search, searched: query, noSavedResults, searchesAll },
   mailboxes,
   shown,
   ready,
@@ -583,7 +584,7 @@ export function SearchFooter({
   // Search widened to every Inbox has answered once each of them has listed.
   const answered =
     ready &&
-    results?.length === 0 &&
+    noSavedResults &&
     !(searchesAll
       ? mailboxes === undefined ||
         mailboxes.some(({ state }) => inboxUnlisted(state))

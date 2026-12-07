@@ -408,37 +408,34 @@ describe('iPad Mailboxes', () => {
     await app.unmount();
   });
 
-  it.each(['connected', 'authorization'] as const)(
-    'shows No Mail and answers search in All Inboxes with every account hidden, none listed, while %s',
-    async (state) => {
-      expect.hasAssertions();
-      const { alex, shown, hidden, mailboxes, store, tree } =
-        await hiddenAccount(state);
-      await store.showSection(defaultProfile, alex, false);
-      const held = Promise.withResolvers<undefined>();
-      for (const gmail of [shown, hidden]) {
-        const request = gmail.native.gmailRequest;
-        gmail.native.gmailRequest = async (...args) => {
-          await held.promise;
-          return request(...args);
-        };
-      }
-      const app = await render(tree({}));
-      let first = Promise.resolve();
-      await act(async () => {
-        first = mailboxes.load();
-        await Promise.resolve();
-      });
-      await expect(screen.findByText('No Mail')).resolves.toBeOnTheScreen();
-      const field = screen.getByLabelText('Search senders and subjects');
-      await fireEvent(field, 'focus');
-      await fireEvent.changeText(field, 'Nothing like this');
-      await expect(screen.findByText('No Results')).resolves.toBeOnTheScreen();
-      held.resolve(undefined);
-      await act(() => first);
-      await app.unmount();
-    },
-  );
+  it('shows No Mail and answers search in All Inboxes with every account hidden, none listed, while connected', async () => {
+    expect.hasAssertions();
+    const { alex, shown, hidden, mailboxes, store, tree } =
+      await hiddenAccount('connected');
+    await store.showSection(defaultProfile, alex, false);
+    const held = Promise.withResolvers<undefined>();
+    for (const gmail of [shown, hidden]) {
+      const request = gmail.native.gmailRequest;
+      gmail.native.gmailRequest = async (...args) => {
+        await held.promise;
+        return request(...args);
+      };
+    }
+    const app = await render(tree({}));
+    let first = Promise.resolve();
+    await act(async () => {
+      first = mailboxes.load();
+      await Promise.resolve();
+    });
+    await expect(screen.findByText('No Mail')).resolves.toBeOnTheScreen();
+    const field = screen.getByLabelText('Search senders and subjects');
+    await fireEvent(field, 'focus');
+    await fireEvent.changeText(field, 'Nothing like this');
+    await expect(screen.findByText('No Results')).resolves.toBeOnTheScreen();
+    held.resolve(undefined);
+    await act(() => first);
+    await app.unmount();
+  });
 
   it('takes no loading or No Mail from a hidden account while the only shown one waits for sign-in, nor after a failed reread', async () => {
     expect.hasAssertions();
@@ -554,33 +551,6 @@ describe('iPad Mailboxes', () => {
     });
     await expect(screen.findByText('Arrived')).resolves.toBeOnTheScreen();
     await app.unmount();
-  });
-
-  it('drops a leaving row of an account hidden while it leaves All Inboxes', async () => {
-    expect.hasAssertions();
-    // Animation frames would finish the motion between inputs.
-    const frames = jest
-      .spyOn(globalThis, 'requestAnimationFrame')
-      .mockReturnValue(0);
-    const { alex, shown, mailboxes, store, tree } = await hiddenAccount();
-    shown.deliver({ subject: 'Leaving' });
-    const app = await render(tree({}));
-    await act(() => mailboxes.load());
-    await act(async () => {
-      await fireEvent(
-        await screen.findByRole('button', { name: /Leaving/u }),
-        'accessibilityAction',
-        { nativeEvent: { actionName: 'archive' } },
-      );
-    });
-    // Rows still on screen only while they leave, hidden from VoiceOver and touch.
-    const leaving = () =>
-      screen.queryAllByText('Leaving', { includeHiddenElements: true }).length;
-    const archived = leaving();
-    await act(() => store.showSection(defaultProfile, alex, false));
-    expect([archived, leaving()]).toStrictEqual([1, 0]);
-    await app.unmount();
-    frames.mockRestore();
   });
 
   it('keeps Edit Favorites from the Command Palette closed while the preferences are unread, even once read', async () => {

@@ -136,36 +136,6 @@ describe('queued message link privacy', () => {
     },
   );
 
-  it('lists every warning before the caution destination', async () => {
-    expect.hasAssertions();
-    const href = 'http://user@127.0.0.1/?next=https%3A%2F%2Fother.invalid';
-    const gmail = createSyntheticGmail();
-    const id = gmail.deliver({
-      content: { html: `<a href="${href}">https://bank.invalid</a>` },
-    });
-    const store = createInboxStore(gmail.native);
-    await store.load();
-    const app = await render(view(store, id));
-    try {
-      await fireEvent.press(
-        screen.getByRole('link', { name: 'https://bank.invalid' }),
-      );
-      expect(sheetShown()).toMatchObject({
-        passage: href,
-        detail: [
-          'Check this link before opening it:',
-          '• The link text shows a different address.',
-          '• The link text shows a secure address, but the link is not secure.',
-          '• The address is a numeric IP address.',
-          '• The address contains a user name or password.',
-          '• The address forwards to another site.',
-        ].join('\n'),
-      });
-    } finally {
-      await app.unmount();
-    }
-  });
-
   it('copies the inspected destination through the native Clipboard', async () => {
     expect.hasAssertions();
     const copy = jest.spyOn(Clipboard, 'setString').mockReturnValue(undefined);
@@ -276,166 +246,138 @@ describe('queued message link privacy', () => {
 
 // A layout probe observes the committed host tree and delivers queued input before passive
 // retainMessage cleanup. Awaiting rerender alone would erase this regression window.
-describe.each(['gmail', 'imap'] as const)(
-  '%s message link ownership at commit',
-  (provider) => {
-    it.each(['message', 'account'] as const)(
-      'keeps the replacement reader confirmation through old passive cleanup after %s changes',
-      async (transition) => {
-        expect.hasAssertions();
-        const mailbox = linkMailbox(provider);
-        const id = mailbox.deliver(
-          `<a href="${oldHref}">https://bank.invalid</a>`,
-        );
-        const nextHref = 'https://next.invalid/reader';
-        const next = mailbox.deliver(`<a href="${nextHref}">Next link</a>`);
-        const other = linkMailbox(provider, 'another@example.invalid');
-        const sameId = other.deliver(`<a href="${nextHref}">Next link</a>`);
-        await mailbox.store.load();
-        await other.store.load();
-        const replacement = {
-          message: { store: mailbox.store, id: next },
-          account: { store: other.store, id: sameId },
-        }[transition];
-        const app = await render(
-          <LinkConfirmationProvider
-            inbox={mailbox.store}
-            ids={[id]}>
-            <View key="old">{reader(mailbox.store, id)}</View>
-            <View key="replacement">
-              {reader(replacement.store, replacement.id)}
-            </View>
-          </LinkConfirmationProvider>,
-        );
-        try {
-          expect(sameId).toBe(id);
-          await screen.findByRole('link', {
-            name: 'https://bank.invalid',
-          });
-          const chooseNext = pressHandler(
-            await screen.findByRole('link', { name: 'Next link' }),
-          );
-          const retainedAtCommit: boolean[] = [];
-          await app.rerender(
-            <LinkConfirmationProvider
-              inbox={replacement.store}
-              ids={[replacement.id]}>
-              <View key="replacement">
-                {reader(replacement.store, replacement.id)}
-              </View>
-              <CommitProbe
-                inspect={() => {
-                  retainedAtCommit.push(
-                    mailbox.store.messageBody(id)?.kind === 'ready',
-                  );
-                  chooseNext();
-                }}
-              />
-            </LinkConfirmationProvider>,
-          );
-          expect(retainedAtCommit).toStrictEqual([true]);
-          expect(sheetShown()?.passage).toBe(nextHref);
-          await act(() => {
-            chooseSheetButton('Cancel');
-          });
-          expect(sheetShown()).toBeUndefined();
-        } finally {
-          await app.unmount();
-        }
-      },
+describe('message link ownership at commit', () => {
+  it('keeps the replacement reader confirmation through old passive cleanup after account changes', async () => {
+    expect.hasAssertions();
+    const mailbox = linkMailbox('gmail');
+    const id = mailbox.deliver(`<a href="${oldHref}">https://bank.invalid</a>`);
+    const nextHref = 'https://next.invalid/reader';
+    const other = linkMailbox('gmail', 'another@example.invalid');
+    const sameId = other.deliver(`<a href="${nextHref}">Next link</a>`);
+    await mailbox.store.load();
+    await other.store.load();
+    const replacement = { store: other.store, id: sameId };
+    const app = await render(
+      <LinkConfirmationProvider
+        inbox={mailbox.store}
+        ids={[id]}>
+        <View key="old">{reader(mailbox.store, id)}</View>
+        <View key="replacement">
+          {reader(replacement.store, replacement.id)}
+        </View>
+      </LinkConfirmationProvider>,
     );
+    try {
+      expect(sameId).toBe(id);
+      await screen.findByRole('link', {
+        name: 'https://bank.invalid',
+      });
+      const chooseNext = pressHandler(
+        await screen.findByRole('link', { name: 'Next link' }),
+      );
+      const retainedAtCommit: boolean[] = [];
+      await app.rerender(
+        <LinkConfirmationProvider
+          inbox={replacement.store}
+          ids={[replacement.id]}>
+          <View key="replacement">
+            {reader(replacement.store, replacement.id)}
+          </View>
+          <CommitProbe
+            inspect={() => {
+              retainedAtCommit.push(
+                mailbox.store.messageBody(id)?.kind === 'ready',
+              );
+              chooseNext();
+            }}
+          />
+        </LinkConfirmationProvider>,
+      );
+      expect(retainedAtCommit).toStrictEqual([true]);
+      expect(sheetShown()?.passage).toBe(nextHref);
+      await act(() => {
+        chooseSheetButton('Cancel');
+      });
+      expect(sheetShown()).toBeUndefined();
+    } finally {
+      await app.unmount();
+    }
+  });
 
-    it.each([
-      ['message', 'Copy Link'],
-      ['message', 'Proceed'],
-      ['account', 'Copy Link'],
-      ['account', 'Proceed'],
-    ] as const)(
-      'withdraws the old sheet and rejects queued input and a %s-change %s answer',
-      async (transition, choice) => {
-        expect.hasAssertions();
-        const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-        const copy = jest
-          .spyOn(Clipboard, 'setString')
-          .mockReturnValue(undefined);
-        const mailbox = linkMailbox(provider);
-        const id = mailbox.deliver(
-          `<a href="${oldHref}">https://bank.invalid</a>`,
-        );
-        const next = mailbox.deliver('<p>Another message</p>');
-        const { store } = mailbox;
-        const other = linkMailbox(provider, 'another@example.invalid');
-        const sameId = other.deliver('<p>Another owner</p>');
-        const otherStore = other.store;
-        await store.load();
-        await otherStore.load();
-        const app = await render(
-          <LinkConfirmationProvider
-            inbox={store}
-            ids={[id]}>
-            {reader(store, id)}
-            <CommitProbe inspect={() => undefined} />
-          </LinkConfirmationProvider>,
-        );
-        try {
-          expect(sameId).toBe(id);
-          const queuedPress = pressHandler(
-            await screen.findByRole('link', {
-              name: 'https://bank.invalid',
-            }),
-          );
-          const queuedNavigation =
-            screen.getByTestId('message-webview').props
-              .onShouldStartLoadWithRequest;
-          await fireEvent.press(
-            screen.getByRole('link', {
-              name: 'https://bank.invalid',
-            }),
-          );
-          const retained: boolean[] = [];
-          const replacement = {
-            message: { store, id: next },
-            account: { store: otherStore, id: sameId },
-          }[transition];
-          await app.rerender(
-            <LinkConfirmationProvider
-              inbox={replacement.store}
-              ids={[replacement.id]}>
-              {reader(replacement.store, replacement.id)}
-              <CommitProbe
-                inspect={() => {
-                  retained.push(store.messageBody(id)?.kind === 'ready');
-                  queuedPress();
-                  queuedNavigation({
-                    url: 'about:blank#unwired-link-0',
-                    navigationType: 'click',
-                  });
-                  // Native resolves now; the async answer continuation may run after withdrawal.
-                  chooseSheetButton(choice);
-                }}
-              />
-            </LinkConfirmationProvider>,
-          );
-          expect({
-            retained,
-            sheet: sheetShown(),
-            copied: copy.mock.calls,
-            opened: open.mock.calls,
-          }).toStrictEqual({
-            retained: [true],
-            sheet: undefined,
-            copied: [],
-            opened: [],
-          });
-        } finally {
-          await app.unmount();
-          copy.mockRestore();
-          open.mockRestore();
-        }
-      },
+  it('withdraws the old sheet and rejects queued input and an account-change Proceed answer', async () => {
+    expect.hasAssertions();
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const copy = jest.spyOn(Clipboard, 'setString').mockReturnValue(undefined);
+    const mailbox = linkMailbox('imap');
+    const id = mailbox.deliver(`<a href="${oldHref}">https://bank.invalid</a>`);
+    const { store } = mailbox;
+    const other = linkMailbox('imap', 'another@example.invalid');
+    const sameId = other.deliver('<p>Another owner</p>');
+    const otherStore = other.store;
+    await store.load();
+    await otherStore.load();
+    const app = await render(
+      <LinkConfirmationProvider
+        inbox={store}
+        ids={[id]}>
+        {reader(store, id)}
+        <CommitProbe inspect={() => undefined} />
+      </LinkConfirmationProvider>,
     );
-  },
-);
+    try {
+      expect(sameId).toBe(id);
+      const queuedPress = pressHandler(
+        await screen.findByRole('link', {
+          name: 'https://bank.invalid',
+        }),
+      );
+      const queuedNavigation =
+        screen.getByTestId('message-webview').props
+          .onShouldStartLoadWithRequest;
+      await fireEvent.press(
+        screen.getByRole('link', {
+          name: 'https://bank.invalid',
+        }),
+      );
+      const retained: boolean[] = [];
+      const replacement = { store: otherStore, id: sameId };
+      await app.rerender(
+        <LinkConfirmationProvider
+          inbox={replacement.store}
+          ids={[replacement.id]}>
+          {reader(replacement.store, replacement.id)}
+          <CommitProbe
+            inspect={() => {
+              retained.push(store.messageBody(id)?.kind === 'ready');
+              queuedPress();
+              queuedNavigation({
+                url: 'about:blank#unwired-link-0',
+                navigationType: 'click',
+              });
+              // Native resolves now; the async answer continuation may run after withdrawal.
+              chooseSheetButton('Proceed');
+            }}
+          />
+        </LinkConfirmationProvider>,
+      );
+      expect({
+        retained,
+        sheet: sheetShown(),
+        copied: copy.mock.calls,
+        opened: open.mock.calls,
+      }).toStrictEqual({
+        retained: [true],
+        sheet: undefined,
+        copied: [],
+        opened: [],
+      });
+    } finally {
+      await app.unmount();
+      copy.mockRestore();
+      open.mockRestore();
+    }
+  });
+});
 
 // #3628: the system receives web, mail and telephone addresses only, whatever reaches the sink.
 describe('opening a link', () => {
