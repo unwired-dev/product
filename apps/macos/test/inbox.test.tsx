@@ -135,6 +135,97 @@ describe('message list', () => {
     }
   });
 
+  it('lists saved mail whose saved body holds the query, saying No Results only once the bodies answer', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const lunch = gmail.deliver({
+      subject: 'Lunch',
+      content: { text: 'We met at the Café.' },
+    });
+    const later = gmail.deliver({
+      subject: 'Saved later',
+      content: { text: 'Café in Lisbon' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.readMessage(lunch);
+    // Says when a body is saved, as every connection's shared cache does.
+    const saved = new Set<() => void>();
+    const bodies = {
+      getSnapshot: () => saved.size,
+      subscribe: (listener: () => void) => {
+        saved.add(listener);
+        return () => {
+          saved.delete(listener);
+        };
+      },
+    };
+    const read = gmail.native.readMessageBodies;
+    let release: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- The cache answers only once the mail servers have.
+    let held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest
+      .spyOn(gmail.native, 'readMessageBodies')
+      .mockImplementation(async (...args) => {
+        await held;
+        return read(...args);
+      });
+    try {
+      await render(
+        <InboxProvider
+          mailboxes={{ ...singleMailbox(inbox, 'work-mailbox'), bodies }}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Lunch');
+      // The synthetic mail servers ignore accents, so only the saved body matches.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe',
+      );
+      await expect(
+        screen.findByText('Mail servers found no mail matching “cafe”.'),
+      ).resolves.toBeVisible();
+      expect(screen.queryByText('No Results')).toBeNull();
+      await act(async () => {
+        release();
+      });
+      // Found only once its saved body answers.
+      await screen.findByText('Lunch');
+
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe lisbon',
+      );
+      await expect(screen.findByText('No Results')).resolves.toBeVisible();
+
+      // A body saved meanwhile is searched before No Results shows again.
+      // oxlint-disable-next-line promise/avoid-new -- The cache answers only once released.
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await act(async () => {
+        await inbox.readMessage(later);
+        for (const listener of saved) {
+          listener();
+        }
+      });
+      expect(screen.queryByText('No Results')).toBeNull();
+      await act(async () => {
+        release();
+      });
+      await expect(screen.findByText('Saved later')).resolves.toBeVisible();
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('finishes a leaving row when its owner selects another message directly', async () => {
     expect.hasAssertions();
     const frames = jest

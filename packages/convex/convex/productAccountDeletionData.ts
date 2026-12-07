@@ -7,6 +7,7 @@ import type { MutationCtx } from './_generated/server.js';
 
 import { internal } from './_generated/api.js';
 import { internalMutation } from './_generated/server.js';
+import { failureDiagnostic } from './effectRuntime.js';
 import {
   accountTokenIdentifier,
   productAccountForSignIn,
@@ -668,50 +669,51 @@ export const completeRecoveredRevocation = internalMutation({
   returns: v.null(),
 });
 
-async function deleteGmailRouteWork(
-  ctx: MutationCtx,
-  productAccountId: Id<'productAccounts'>,
-): Promise<boolean> {
-  const route = await ctx.db
-    .query('mailProviderConnections')
-    .withIndex('by_productAccountId_and_provider_and_emailAddress', (q) =>
-      q.eq('productAccountId', productAccountId).eq('provider', 'gmail'),
-    )
-    .first();
-  if (route === null) {
-    return false;
-  }
-  await ctx.db.delete('mailProviderConnections', route._id);
-  return true;
-}
+// A document is at most 1 MiB. Between checks a batch reads a route and a wakeup state,
+// and deleting the wakeup state reads it again, so the reserve covers three documents.
+const deletionBytesReadReserve = 3 * 1024 * 1024;
 
-async function deleteMicrosoftGraphRouteWork(
+async function deletionBatchFull(
   ctx: MutationCtx,
-  productAccountId: Id<'productAccounts'>,
+  deleted: number,
 ): Promise<boolean> {
-  const route = await ctx.db
-    .query('mailProviderConnections')
-    .withIndex('by_productAccountId_and_provider_and_emailAddress', (q) =>
-      q
-        .eq('productAccountId', productAccountId)
-        .eq('provider', 'microsoft-graph'),
-    )
-    .first();
-  if (route === null) {
-    return false;
-  }
-  const wakeups = await ctx.db
-    .query('microsoftGraphWakeupStates')
-    .withIndex('by_routeId', (q) => q.eq('routeId', route._id))
-    .take(deletionBatchSize);
-  if (wakeups.length > 0) {
-    for (const wakeup of wakeups) {
-      await ctx.db.delete('microsoftGraphWakeupStates', wakeup._id);
-    }
+  if (deleted >= deletionBatchSize) {
     return true;
   }
-  await ctx.db.delete('mailProviderConnections', route._id);
-  return true;
+  const { bytesRead } = await ctx.meta.getTransactionMetrics();
+  return bytesRead.remaining <= deletionBytesReadReserve;
+}
+
+// Routes vary in size, so one batch removes mail routes and their wakeup states until
+// it holds deletionBatchSize rows or nears the transaction's read limit.
+async function deleteMailRoutes(
+  ctx: MutationCtx,
+  productAccountId: Id<'productAccounts'>,
+): Promise<boolean> {
+  let deleted = 0;
+  const routes = ctx.db
+    .query('mailProviderConnections')
+    .withIndex('by_productAccountId_and_provider_and_emailAddress', (q) =>
+      q.eq('productAccountId', productAccountId),
+    );
+  for await (const route of routes) {
+    const wakeups = ctx.db
+      .query('microsoftGraphWakeupStates')
+      .withIndex('by_routeId', (q) => q.eq('routeId', route._id));
+    for await (const wakeup of wakeups) {
+      await ctx.db.delete('microsoftGraphWakeupStates', wakeup._id);
+      deleted += 1;
+      if (await deletionBatchFull(ctx, deleted)) {
+        return true;
+      }
+    }
+    await ctx.db.delete('mailProviderConnections', route._id);
+    deleted += 1;
+    if (await deletionBatchFull(ctx, deleted)) {
+      return true;
+    }
+  }
+  return deleted > 0;
 }
 
 async function tombstoneSignIn(
@@ -773,10 +775,7 @@ async function deleteNextBatchData(
   if (request.phase !== 'deleting-data') {
     throw new Error('Apple authorization revocation required');
   }
-  if (await deleteGmailRouteWork(ctx, request.productAccountId)) {
-    return false;
-  }
-  if (await deleteMicrosoftGraphRouteWork(ctx, request.productAccountId)) {
+  if (await deleteMailRoutes(ctx, request.productAccountId)) {
     return false;
   }
   if (await deleteSignInLinks(ctx, request.productAccountId)) {
@@ -852,6 +851,8 @@ async function deleteNextBatchData(
     )
     .take(deletionBatchSize);
   if (devices.length > 0) {
+    // Heartbeats share the batch, so a device with many of them cannot overrun it.
+    let budget = deletionBatchSize;
     for (const device of devices) {
       const { _id: deviceId } = device;
       const heartbeats = await ctx.db
@@ -859,12 +860,13 @@ async function deleteNextBatchData(
         .withIndex('by_trustedDeviceId', (q) =>
           q.eq('trustedDeviceId', deviceId),
         )
-        .take(deletionBatchSize);
-      if (heartbeats.length > 0) {
-        for (const heartbeat of heartbeats) {
-          await ctx.db.delete('devicePushRouteHeartbeats', heartbeat._id);
-        }
-        return false;
+        .take(budget);
+      for (const heartbeat of heartbeats) {
+        await ctx.db.delete('devicePushRouteHeartbeats', heartbeat._id);
+      }
+      budget -= heartbeats.length;
+      if (budget === 0) {
+        break;
       }
       await ctx.db.delete('trustedDevices', deviceId);
     }
@@ -970,9 +972,12 @@ export const continueProductAccountDeletion = internalMutation({
         internal.productAccountDeletionData.continueProductAccountDeletion,
         { requestId: args.requestId },
       );
-    } catch {
+    } catch (error) {
       const attempt = (args.attempt ?? 0) + 1;
-      console.error('Product Account deletion batch failed', { attempt });
+      console.error('Product Account deletion batch failed', {
+        attempt,
+        cause: failureDiagnostic(error),
+      });
       await ctx.scheduler.runAfter(
         Math.min(
           deletionContinuationRetryMilliseconds * 2 ** (attempt - 1),

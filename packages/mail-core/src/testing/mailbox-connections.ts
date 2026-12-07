@@ -144,6 +144,11 @@ export function syntheticConnections(
         mailbox,
         ids,
       ) ?? missing(),
+    readMessageBodies: (mailbox, ids) =>
+      (server(mailbox.connection) ?? of(mailbox.connection))?.readMessageBodies(
+        mailbox,
+        ids,
+      ) ?? missing(),
     retainMessageBodies: (mailbox, ids, protectedIds) =>
       (
         server(mailbox.connection) ?? of(mailbox.connection)

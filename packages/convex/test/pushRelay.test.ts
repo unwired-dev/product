@@ -4165,6 +4165,163 @@ describe('gmail push relay', () => {
     });
   });
 
+  it('ends a Microsoft Graph wakeup whose claimed deliveries never complete', async () => {
+    expect.assertions(1);
+    // Scheduled deliveries stay queued, so only the claims below run.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-lease-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-lease-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const clientStateDigest = createHash('sha256')
+      .update('graph-lease-state')
+      .digest('hex');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-lease',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 60_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-lease-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    await t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
+      clientStateDigest,
+      routeId: route.routeId,
+      subscriptionId: 'graph-lease-subscription',
+    });
+    const wakeup = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').unique(),
+    );
+    // Each claim's delivery is lost before it completes, so only its lease claims it again.
+    const claims = [];
+    const states = [];
+    for (let index = 0; index < 6; index += 1) {
+      claims.push(
+        await t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
+          routeId: route.routeId,
+          scheduledAt: wakeup!.scheduledAt,
+        }),
+      );
+      states.push(
+        await t.run((ctx) =>
+          ctx.db.query('microsoftGraphWakeupStates').unique(),
+        ),
+      );
+    }
+    const jobs = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+
+    expect({
+      claims,
+      deliveries: jobs
+        .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
+        .map(({ args }) => args[0]),
+      states,
+    }).toMatchObject({
+      claims: [
+        ...Array.from({ length: 5 }, () => ({ routeId: route.routeId })),
+        null,
+      ],
+      // The enqueued delivery and one lease per claimed attempt; the ended wakeup adds none.
+      deliveries: Array.from({ length: 6 }, () => ({
+        routeId: route.routeId,
+        scheduledAt: wakeup!.scheduledAt,
+      })),
+      states: [
+        ...[1, 2, 3, 4, 5].map((attemptCount) => ({ attemptCount })),
+        null,
+      ],
+    });
+  });
+
+  it('counts a failed Microsoft Graph attempt that a newer notification overtook', async () => {
+    expect.assertions(1);
+    // Scheduled deliveries stay queued, so only the calls below run.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-overtaken-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-overtaken-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const clientStateDigest = createHash('sha256')
+      .update('graph-overtaken-state')
+      .digest('hex');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-overtaken',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 120_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-overtaken-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const notify = () =>
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
+        clientStateDigest,
+        routeId: route.routeId,
+        subscriptionId: 'graph-overtaken-subscription',
+      });
+    await notify();
+    const wakeup = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').unique(),
+    );
+    const schedule = {
+      routeId: route.routeId,
+      scheduledAt: wakeup!.scheduledAt,
+    };
+    await t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, schedule);
+
+    // A newer notification restarts the count while the claimed delivery is still failing.
+    vi.setSystemTime(wakeup!.scheduledAt + 1000);
+    await notify();
+    await t.mutation(internal.pushRelay.completeMicrosoftGraphWakeup, {
+      ...schedule,
+      delivered: false,
+    });
+
+    await expect(
+      t.run((ctx) => ctx.db.query('microsoftGraphWakeupStates').unique()),
+    ).resolves.toMatchObject({
+      attemptCount: 1,
+      scheduledAt: wakeup!.scheduledAt + 60_000,
+    });
+  });
+
   it('rejects Microsoft Graph wakeups after Apple revocation succeeds', async () => {
     expect.assertions(4);
 

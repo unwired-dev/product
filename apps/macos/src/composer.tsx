@@ -211,6 +211,7 @@ import {
   useDrafts,
   useDraftStore,
   useLeaveComposer,
+  useLeaveGuard,
   useMailTemplates,
   useOutbox,
   useProfile,
@@ -4915,25 +4916,24 @@ function Editor({
     offersReturn.current = false;
     return allowed;
   });
-  useLayoutEffect(() =>
-    navigation.register(async () => {
-      if (await close()) {
-        return true;
-      }
-      // Only an open question can still answer; a refused Close leaves at once.
-      if (
-        !asked.current ||
-        lifetime.current.finishing > 0 ||
-        !lifetime.current.mounted
-      ) {
-        return false;
-      }
-      // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Don’t Save or dismissal.
-      return new Promise<boolean>((resolve) => {
-        leaving.current = resolve;
-      });
-    }),
-  );
+  useLeaveGuard(async () => {
+    // fallow-ignore-next-line code-duplication -- iPhone and iPad's composer leaves the same way: the apps share no UI package.
+    if (await close()) {
+      return true;
+    }
+    // Only an open question can still answer; a refused Close leaves at once.
+    if (
+      !asked.current ||
+      lifetime.current.finishing > 0 ||
+      !lifetime.current.mounted
+    ) {
+      return false;
+    }
+    // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Don’t Save or dismissal.
+    return new Promise<boolean>((resolve) => {
+      leaving.current = resolve;
+    });
+  });
   useEffect(() => {
     if (open !== 'save' && lifetime.current.finishing === 0) {
       answerLeave(false);

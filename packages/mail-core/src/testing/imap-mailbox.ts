@@ -668,6 +668,8 @@ export function createSyntheticImap({
       tiers.set(id, admission.tier);
       return Promise.resolve({ admitted: true });
     },
+    readMessageBodies: (_mailbox, ids) =>
+      Promise.resolve({ documents: ids.map((id) => bodies.get(id) ?? null) }),
     listMessageBodies: (_mailbox, ids) =>
       Promise.resolve({
         stored: ids.filter((id) => bodies.has(id)),

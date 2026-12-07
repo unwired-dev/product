@@ -418,6 +418,25 @@ function pendingDeletionRequestId(result: {
   return result.requestId;
 }
 
+// A deletion request past revocation, so its data batches can run.
+async function deletionDeletingData(
+  asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,
+  trustedDeviceId: Id<'trustedDevices'>,
+): Promise<Id<'productAccountDeletionRequests'>> {
+  const requestId = pendingDeletionRequestId(
+    await asUser.mutation(internal.productAccountDeletionData.prepareDeletion, {
+      attemptId: 'deletion-attempt-001',
+      authorizationCode: 'recent-apple-authorization-code',
+      trustedDeviceId,
+    }),
+  );
+  await asUser.mutation(
+    internal.productAccountDeletionData.markRevocationComplete,
+    { attemptId: 'deletion-attempt-001', requestId },
+  );
+  return requestId;
+}
+
 function requiredTrustedDeviceCredential(response: {
   trustedDeviceCredential?: string;
 }): string {
@@ -3417,6 +3436,266 @@ describe('gmail operational connection registration', () => {
         requestId,
       }),
     ).resolves.toStrictEqual({ complete: false });
+  });
+
+  it('deletes an account with many mail routes within one deletion request', async () => {
+    expect.assertions(1);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(googleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const route = {
+        connectedAt: now,
+        lastVerifiedAt: now,
+        productAccountId: currentDevice.productAccountId,
+        trustedDeviceId: currentDevice.trustedDeviceId,
+        updatedAt: now,
+      };
+      for (let index = 0; index < 30; index += 1) {
+        await ctx.db.insert('mailProviderConnections', {
+          ...route,
+          provider: 'gmail',
+        });
+      }
+      for (let index = 0; index < 3; index += 1) {
+        const routeId = await ctx.db.insert('mailProviderConnections', {
+          ...route,
+          provider: 'microsoft-graph',
+        });
+        for (let wakeup = 0; wakeup < 2; wakeup += 1) {
+          await ctx.db.insert('microsoftGraphWakeupStates', {
+            routeId,
+            scheduledAt: now,
+          });
+        }
+      }
+    });
+    const deleted = await deleteRecentlyAuthenticated(asUser, {
+      trustedDeviceCredential: requiredTrustedDeviceCredential(currentDevice),
+      trustedDeviceId: currentDevice.trustedDeviceId,
+    });
+
+    await expect(
+      Promise.all([
+        deleted.json(),
+        t.run(async (ctx) => ({
+          routes: await ctx.db.query('mailProviderConnections').collect(),
+          wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
+        })),
+      ]),
+    ).resolves.toStrictEqual([{ deleted: true }, { routes: [], wakeups: [] }]);
+  });
+
+  it('keeps a route whose wakeup states exceed one batch for the next batch', async () => {
+    expect.assertions(2);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const routeId = await ctx.db.insert('mailProviderConnections', {
+        connectedAt: now,
+        lastVerifiedAt: now,
+        productAccountId: currentDevice.productAccountId,
+        provider: 'microsoft-graph',
+        trustedDeviceId: currentDevice.trustedDeviceId,
+        updatedAt: now,
+      });
+      for (let wakeup = 0; wakeup < 60; wakeup += 1) {
+        await ctx.db.insert('microsoftGraphWakeupStates', {
+          routeId,
+          scheduledAt: now,
+        });
+      }
+    });
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+    const remaining = async () =>
+      t.run(async (ctx) => {
+        const routes = await ctx.db.query('mailProviderConnections').collect();
+        const wakeups = await ctx.db
+          .query('microsoftGraphWakeupStates')
+          .collect();
+        return { routes: routes.length, wakeups: wakeups.length };
+      });
+
+    await asUser.mutation(internal.productAccountDeletionData.deleteNextBatch, {
+      requestId,
+    });
+    await expect(remaining()).resolves.toStrictEqual({
+      routes: 1,
+      wakeups: 10,
+    });
+    await asUser.mutation(internal.productAccountDeletionData.deleteNextBatch, {
+      requestId,
+    });
+    await expect(remaining()).resolves.toStrictEqual({
+      routes: 0,
+      wakeups: 0,
+    });
+  });
+
+  it('deletes mail routes and wakeup states too large to read in one transaction across batches', async () => {
+    expect.assertions(1);
+
+    // Enforce Convex's transaction limits, including 16 MiB read per transaction.
+    const t = convexTest({ modules, schema, transactionLimits: true });
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    // Together the routes and wakeup states exceed the read limit for one transaction,
+    // and the first large wakeup state is read near the end of the first batch.
+    const largeRoute = async (subscriptionId: string) =>
+      t.run(async (ctx) =>
+        ctx.db.insert('mailProviderConnections', {
+          connectedAt: Date.now(),
+          lastVerifiedAt: Date.now(),
+          microsoftSubscriptionId: subscriptionId,
+          productAccountId: currentDevice.productAccountId,
+          provider: 'microsoft-graph',
+          trustedDeviceId: currentDevice.trustedDeviceId,
+          updatedAt: Date.now(),
+        }),
+      );
+    for (let index = 0; index < 8; index += 1) {
+      await largeRoute('s'.repeat(870 * 1024));
+    }
+    for (let index = 0; index < 12; index += 1) {
+      const subscriptionId = 's'.repeat(950 * 1024);
+      const routeId = await largeRoute(subscriptionId);
+      await t.run(async (ctx) =>
+        ctx.db.insert('microsoftGraphWakeupStates', {
+          routeId,
+          scheduledAt: Date.now(),
+          subscriptionId,
+        }),
+      );
+    }
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+
+    let complete = false;
+    while (!complete) {
+      ({ complete } = await asUser.mutation(
+        internal.productAccountDeletionData.deleteNextBatch,
+        { requestId },
+      ));
+    }
+
+    await expect(
+      t.run(async (ctx) => ({
+        routes: await ctx.db.query('mailProviderConnections').collect(),
+        wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
+      })),
+    ).resolves.toStrictEqual({ routes: [], wakeups: [] });
+  });
+
+  it('deletes several Trusted Devices with their heartbeats in one batch', async () => {
+    expect.assertions(2);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    const devices = [
+      currentDevice,
+      await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-002',
+        platform: 'macos',
+      }),
+      await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-003',
+        platform: 'ios',
+      }),
+    ];
+    await t.run(async (ctx) => {
+      for (const device of devices) {
+        for (let heartbeat = 0; heartbeat < 2; heartbeat += 1) {
+          await ctx.db.insert('devicePushRouteHeartbeats', {
+            refreshedAt: Date.now(),
+            trustedDeviceId: device.trustedDeviceId,
+          });
+        }
+      }
+    });
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+    const deviceCounts: number[] = [];
+    let complete = false;
+    while (!complete) {
+      const remainingDevices = await t.run(async (ctx) =>
+        ctx.db.query('trustedDevices').collect(),
+      );
+      deviceCounts.push(remainingDevices.length);
+      ({ complete } = await asUser.mutation(
+        internal.productAccountDeletionData.deleteNextBatch,
+        { requestId },
+      ));
+    }
+
+    expect(new Set(deviceCounts)).toStrictEqual(new Set([3, 0]));
+    await expect(
+      t.run(async (ctx) => ctx.db.query('devicePushRouteHeartbeats').collect()),
+    ).resolves.toStrictEqual([]);
+  });
+
+  it('logs an allow-listed diagnostic when a background deletion batch fails', async () => {
+    expect.assertions(1);
+    vi.useFakeTimers();
+    // Convex records console.error output at error level, which alerts depend on.
+    const errors = vi.spyOn(console, 'error').mockReturnValue();
+    try {
+      const t = convexTest(schema, modules);
+      const asUser = t.withIdentity(appleIdentity);
+      const currentDevice = await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-001',
+        platform: 'ios',
+      });
+      // Before revocation completes, a data batch refuses to run.
+      const requestId = pendingDeletionRequestId(
+        await asUser.mutation(
+          internal.productAccountDeletionData.prepareDeletion,
+          {
+            attemptId: 'deletion-attempt-001',
+            authorizationCode: 'recent-apple-authorization-code',
+            trustedDeviceId: currentDevice.trustedDeviceId,
+          },
+        ),
+      );
+
+      await t.mutation(
+        internal.productAccountDeletionData.continueProductAccountDeletion,
+        { requestId },
+      );
+
+      expect(errors).toHaveBeenCalledWith(
+        'Product Account deletion batch failed',
+        { attempt: 1, cause: 'Error' },
+      );
+    } finally {
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('authenticates every retry of an existing deletion request', async () => {

@@ -216,6 +216,25 @@ describe('unsubscribe offers', () => {
     }
   });
 
+  it('keeps every = after the first in a mailto subject and body', () => {
+    expect.hasAssertions();
+
+    expect(
+      offerOf({
+        listId: 'Club <club.example>',
+        listUnsubscribe:
+          '<mailto:leave@club.example?subject=a=b&body=token=dGVzdA==>',
+      }),
+    ).toStrictEqual({
+      kind: 'mailto',
+      list: 'Club',
+      identity: 'club.example',
+      address: 'leave@club.example',
+      subject: 'a=b',
+      body: 'token=dGVzdA==',
+    });
+  });
+
   it('identifies the list only by its List-Id identifier', () => {
     expect.hasAssertions();
     const listUnsubscribe = '<mailto:leave@club.example>';
