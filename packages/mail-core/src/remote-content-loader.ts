@@ -361,8 +361,10 @@ export function createRemoteContentLoader(
       if (shown.has(url)) {
         return true;
       }
-      retained.delete(`${id}\n${url}`);
-      remote.admitted -= 1;
+      // A failed rich view may already have released it.
+      if (retained.delete(`${id}\n${url}`)) {
+        remote.admitted -= 1;
+      }
       remote.images.set(url, { kind: 'deferred' });
       return false;
     });

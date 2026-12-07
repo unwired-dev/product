@@ -170,6 +170,84 @@ describe('remote content after rich rendering fails', () => {
     }
   });
 
+  it('keeps counting retained images when a rich view fails during a remote batch', async () => {
+    expect.hasAssertions();
+    const shared = createBodyLoads();
+    const gmail = createSyntheticGmail();
+    // Two copies of this image cannot share the presentation budget with the inline images.
+    const large = 'https://images.example/large.png';
+    const small = 'https://images.example/small.png';
+    const extra = 'https://images.example/extra.png';
+    gmail.serveRemote(large, { data: png(4096, 4096) });
+    for (const url of [small, extra]) {
+      gmail.serveRemote(url, { data: png(2, 2) });
+    }
+    // Nineteen inline images leave the message room for one remote image.
+    const images = Array.from({ length: 19 }, (_, index) => ({
+      contentId: `inline-${index}`,
+      mimeType: 'image/png',
+      bytes: [...Buffer.from(png(1, 1), 'base64')],
+    }));
+    const id = gmail.deliver({
+      content: {
+        html: `${images.map(({ contentId }) => `<img src="cid:${contentId}">`).join('')}<img src="${large}"><img src="${small}"><img src="${extra}">`,
+        images,
+      },
+    });
+    const inbox = createInboxStore(gmail.native, { shared });
+    await inbox.load();
+    const seed = await open(inbox, id);
+    try {
+      await inbox.loadRemoteImages(id, [large], {
+        network: true,
+        reader: seed.reader,
+      });
+    } finally {
+      seed.release();
+    }
+    expect(gmail.remoteCached(id, large)).toBe(true);
+    const failed = await open(inbox, id);
+    const healthy = await open(inbox, id);
+    const other = await open(inbox, id);
+    gmail.pauseRemote();
+    // The cache hit joins the healthy reader's batch, which waits on the small fetch.
+    const restoring = inbox.loadRemoteImages(id, [large], {
+      network: false,
+      reader: failed.reader,
+    });
+    const loading = inbox.loadRemoteImages(id, [small], {
+      network: true,
+      reader: healthy.reader,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect([...shared.remoteImages.values()][0]?.size).toBe(1);
+      });
+      await waitForFetches(gmail.remoteInFlight, 1);
+      inbox.discardRichMessage(
+        id,
+        readyBody(inbox.messageBody(id, failed.reader)).presentation,
+        failed.reader,
+      );
+      gmail.resumeRemote();
+      await Promise.all([restoring, loading]);
+      expect(healthy.shown().remote.pending).toStrictEqual([large, extra]);
+      // The small image still holds the one remote place the inline images leave.
+      await inbox.loadRemoteImages(id, [small, extra], {
+        network: true,
+        reader: healthy.reader,
+      });
+      expect(gmail.remoteFetches).toContain(extra);
+      expect(healthy.shown().remote.pending).toStrictEqual([large, extra]);
+    } finally {
+      gmail.resumeRemote();
+      failed.release();
+      healthy.release();
+      other.release();
+      await Promise.all([restoring, loading]);
+    }
+  });
+
   const viewReader = Symbol('reader');
 
   it.each([
