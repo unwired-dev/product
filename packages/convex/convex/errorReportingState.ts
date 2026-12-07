@@ -7,6 +7,7 @@ import type { MutationCtx, QueryCtx } from './_generated/server.js';
 
 import { internal } from './_generated/api.js';
 import { internalMutation, internalQuery } from './_generated/server.js';
+import { reportingStateValidator } from './errorReportingModel.js';
 
 const proof = {
   installationId: v.string(),
@@ -215,6 +216,11 @@ function authenticated(
 
 export const control = internalMutation({
   args: { ...proof, operation },
+  returns: v.object({
+    status: v.number(),
+    state: reportingStateValidator,
+    leaseId: v.optional(v.id('errorReportingDeliveries')),
+  }),
   handler: async (ctx, args): Promise<ControlResult> => {
     const record =
       (await installation(ctx, args.installationId)) ??
@@ -231,16 +237,19 @@ export const control = internalMutation({
 
 export const releaseDelivery = internalMutation({
   args: { leaseId: v.id('errorReportingDeliveries') },
+  returns: v.null(),
   handler: async (ctx, args) => {
     // Gone when it expired and a later capture or deletion poll cleared it.
     if ((await ctx.db.get('errorReportingDeliveries', args.leaseId)) !== null) {
       await ctx.db.delete('errorReportingDeliveries', args.leaseId);
     }
+    return null;
   },
 });
 
 export const deletionState = internalQuery({
   args: { installationId: v.string(), now: v.number() },
+  returns: v.object({ state: reportingStateValidator, active: v.boolean() }),
   handler: async (ctx, args) => {
     const record = await ctx.db
       .query('errorReportingInstallations')
@@ -280,10 +289,11 @@ export const advanceDeletion = internalMutation({
     personUuid: v.optional(v.string()),
     complete: v.optional(v.boolean()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const record = await installation(ctx, args.installationId);
     if (record === null) {
-      return;
+      return null;
     }
     const state = deletionTransitions[record.state.kind]?.(args);
     if (state !== undefined) {
@@ -298,6 +308,7 @@ export const advanceDeletion = internalMutation({
         { installationId: args.installationId, verifying: true },
       );
     }
+    return null;
   },
 });
 
@@ -325,6 +336,7 @@ export const rescheduleDeletion = internalMutation({
     attempt: v.optional(v.number()),
     verifying: v.optional(v.boolean()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const record = await installation(ctx, args.installationId);
     await liveDelivery(ctx, args.installationId);
@@ -341,6 +353,7 @@ export const rescheduleDeletion = internalMutation({
         },
       );
     }
+    return null;
   },
 });
 
