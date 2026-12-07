@@ -969,6 +969,16 @@ function connectedMessage(store: ReturnType<typeof createInboxStore>) {
   return state.messages[0];
 }
 
+// Gmail that never answers a mail server search, so a test of saved results is not raced by the
+// search that starts once typing pauses.
+const savedOnly = (native: NativeGmailMailbox): NativeGmailMailbox => ({
+  ...native,
+  gmailRequest: async (path, query, mailbox) =>
+    query.some(([name]) => name === 'q')
+      ? Promise.withResolvers<never>().promise
+      : native.gmailRequest(path, query, mailbox),
+});
+
 async function renderConnected(
   native: NativeGmailMailbox,
   provider: 'gmail' | 'microsoft-graph' = 'gmail',
@@ -1440,7 +1450,7 @@ describe('connected Gmail Inbox', () => {
         gmail.deliver({ subject: 'Lisbon first' });
         gmail.deliver({ subject: 'Lisbon second' });
         gmail.deliver({ subject: 'Lisbon third' });
-        await renderConnected(gmail.native);
+        await renderConnected(savedOnly(gmail.native));
         await screen.findByRole('button', { name: /Lisbon third/u });
         const field = screen.getByLabelText('Search senders and subjects');
         await fireEvent(field, 'focus');
@@ -1527,12 +1537,6 @@ describe('connected Gmail Inbox', () => {
         const field = screen.getByLabelText('Search senders and subjects');
         await fireEvent(field, 'focus');
         await fireEvent.changeText(field, 'Studio archive');
-        await screen.findByRole('header', { name: 'No Results' });
-        await fireEvent.press(
-          screen.getByRole('button', {
-            name: 'Search Mail Servers for “Studio archive”',
-          }),
-        );
         await expect(
           screen.findByRole('header', { name: /Top Results\. 1 result/u }),
         ).resolves.toBeVisible();
@@ -1562,11 +1566,6 @@ describe('connected Gmail Inbox', () => {
     await fireEvent.changeText(field, 'Saved');
     // Gmail answers the search with Not Found, a failure the app can't name.
     gmail.fail({ status: 404 });
-    await fireEvent.press(
-      await screen.findByRole('button', {
-        name: 'Search Mail Servers for “Saved”',
-      }),
-    );
     await expect(
       screen.findByText(
         'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',
@@ -1600,18 +1599,15 @@ describe('connected Gmail Inbox', () => {
     expect(announced()).toHaveLength(before + 1);
     // Gmail's failure is no answer, so No Results gives way to it.
     gmail.fail({ status: 404 });
-    await fireEvent.press(
-      screen.getByRole('button', {
-        name: 'Search Mail Servers for “Lisbon ferry”',
-      }),
-    );
+    await fireEvent.changeText(field, 'Lisbon ferries');
     await screen.findByRole('button', { name: 'Try Again' });
     expect(screen.queryByRole('header', { name: 'No Results' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
     await expect(
-      screen.findByText('Mail servers found no mail matching “Lisbon ferry”.'),
+      screen.findByRole('header', { name: 'No Results' }),
     ).resolves.toBeVisible();
-    expect(screen.getByRole('header', { name: 'No Results' })).toBeVisible();
+    // No Results alone says that the mail servers found nothing, as the frames draw it.
+    expect(screen.queryByText(/^Mail servers found no mail/u)).toBeNull();
   });
 
   it('shows Searching and an empty mail server answer without the From mail servers heading', async () => {
@@ -1633,11 +1629,6 @@ describe('connected Gmail Inbox', () => {
       await held;
       return request(...args);
     };
-    await fireEvent.press(
-      screen.getByRole('button', {
-        name: 'Search Mail Servers for “Lisbon ferry”',
-      }),
-    );
     // Searching, then No Results, stand directly beneath the search, as the iPad frames place them.
     expect(screen.getByText('Searching alex@example.invalid…')).toBeVisible();
     expect(
@@ -1681,12 +1672,11 @@ describe('connected Gmail Inbox', () => {
       answers.push(answer);
       return answer;
     };
-    await fireEvent.press(
-      await screen.findByRole('button', {
-        name: 'Search Mail Servers for “Studio archive”',
-      }),
-    );
     expect(screen.getByText('Searching alex@example.invalid…')).toBeVisible();
+    // Once typing pauses, the search for the first query is held while the next one is typed.
+    await waitFor(() => {
+      expect(answers).not.toHaveLength(0);
+    });
     await fireEvent.changeText(field, 'Studio budget');
     await act(async () => {
       release();
@@ -1695,24 +1685,13 @@ describe('connected Gmail Inbox', () => {
         await answer;
       }
     });
-    // The late answer belongs to the replaced query, so the current one still offers its own search.
+    // The late answer belongs to the replaced query; the current one gets its own.
     await expect(
-      screen.findByRole('button', {
-        name: 'Search Mail Servers for “Studio budget”',
-      }),
+      screen.findByRole('button', { name: /\. Studio budget/u }),
     ).resolves.toBeVisible();
     expect(
       screen.queryByRole('button', { name: /\. Studio archive/u }),
     ).toBeNull();
-    expect(screen.queryByText('Top Results')).toBeNull();
-    await fireEvent.press(
-      screen.getByRole('button', {
-        name: 'Search Mail Servers for “Studio budget”',
-      }),
-    );
-    await expect(
-      screen.findByRole('button', { name: /\. Studio budget/u }),
-    ).resolves.toBeVisible();
   });
 
   /* oxlint-disable vitest/max-expects -- One journey proves the synchronized list and its recovery states. */
@@ -2541,16 +2520,18 @@ describe('connected Gmail Inbox', () => {
         name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
       }),
     ).toHaveProp('accessibilityActions', [{ name: 'pin', label: 'Pin' }]);
-    // Local search still reports no match while the cached Inbox is synchronizing.
+    // Search answers from saved mail while the cached Inbox is synchronizing; its mail server
+    // search, held with the listing, claims no matches meanwhile.
     await fireEvent.changeText(
       screen.getByLabelText('Search senders and subjects'),
       'No saved match',
     );
+    expect(screen.getByText(/^Searching .+…$/u)).toBeVisible();
     expect(
-      screen.getByText(
+      screen.queryByText(
         'No mail saved on this device matches “No saved match”.',
       ),
-    ).toBeVisible();
+    ).toBeNull();
     await fireEvent.changeText(
       screen.getByLabelText('Search senders and subjects'),
       '',
@@ -3023,9 +3004,6 @@ describe('connected Gmail Inbox', () => {
     await fireEvent(field, 'focus');
     await fireEvent.changeText(field, 'Lunch');
     await fireEvent.press(
-      screen.getByRole('button', { name: 'Search Mail Servers for “Lunch”' }),
-    );
-    await fireEvent.press(
       await screen.findByRole('button', { name: /Lunch on Friday/u }),
     );
     expect(screen.getByRole('button', { name: 'Archive' })).toBeVisible();
@@ -3047,9 +3025,6 @@ describe('connected Gmail Inbox', () => {
     // A cached label-only message found online still has no Inbox organizing actions; More
     // offers only Pin and Message Zoom…, which need no Gmail access.
     await fireEvent.changeText(field, 'Flight');
-    await fireEvent.press(
-      screen.getByRole('button', { name: 'Search Mail Servers for “Flight”' }),
-    );
     await fireEvent.press(
       await screen.findByRole('button', { name: /Flight to Zagreb/u }),
     );

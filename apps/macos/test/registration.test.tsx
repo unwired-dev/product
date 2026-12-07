@@ -1680,14 +1680,13 @@ describe('product registration', () => {
       ),
     ).toHaveLength(1);
 
-    // The server searches the Inbox and the other folders when asked.
+    // The server searches the Inbox and the other folders once typing pauses.
     await act(async () => {
       await fireEvent.changeText(
         await screen.findByLabelText('Search senders and subjects'),
         'invoice',
       );
     });
-    await press('Search Mail Servers for “invoice”');
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeVisible();
@@ -3530,9 +3529,12 @@ describe('product registration', () => {
         );
       });
     };
+    // Saved rows only: the mail servers' answers, listed once typing pauses, name no saved state.
     const rows = () =>
       screen
-        .queryAllByRole('button', { name: /^Unread/u })
+        .queryAllByRole('button', {
+          name: /^Unread.*\. (?:Saved on this device|Downloads from the mail server when opened)$/u,
+        })
         .map((row) => row.props.accessibilityLabel);
     await press('Continue');
     await press('Sign in with Google');
@@ -3571,7 +3573,12 @@ describe('product registration', () => {
     await waitFor(() => {
       expect(gmail.other.bodyCommits).toHaveLength(1);
     });
-    const requests = gmail.alex.requests.length + gmail.other.requests.length;
+    // Only the mail server search asks Gmail, once typing pauses.
+    const others = () =>
+      [...gmail.alex.requests, ...gmail.other.requests].filter(
+        ({ query }) => !query.has('q'),
+      ).length;
+    const requests = others();
 
     // Every word matches a sender name, address or subject, ignoring case and accents, across
     // both mailboxes newest first; each result says whether its body is on this device.
@@ -3596,17 +3603,20 @@ describe('product registration', () => {
       ),
     ).toBeVisible();
     expect(screen.getByText('No results · All Mailboxes')).toBeVisible();
-    // VoiceOver hears the outcome once, not again for each query that keeps it.
+    // VoiceOver hears the outcome once for each query the mail servers answered, not while one is typed.
     await search('nothing like this either');
+    expect(screen.queryByText('No Results')).toBeNull();
+    await expect(screen.findByText('No Results')).resolves.toBeVisible();
     expect(
       jest
         .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
         .mock.calls.filter(([words]) => words === 'No Results'),
-    ).toStrictEqual([['No Results', { queue: true }]]);
-    // Searching asks Gmail nothing.
-    expect(gmail.alex.requests.length + gmail.other.requests.length).toBe(
-      requests,
-    );
+    ).toStrictEqual([
+      ['No Results', { queue: true }],
+      ['No Results', { queue: true }],
+    ]);
+    // Searching saved mail asks Gmail nothing else.
+    expect(others()).toBe(requests);
 
     // A slower answer for an earlier query never replaces the current one.
     // oxlint-disable-next-line promise/avoid-new -- Hold one lookup, released by the journey.
@@ -3720,7 +3730,7 @@ describe('product registration', () => {
   /* oxlint-enable vitest/max-expects */
 
   /* oxlint-disable vitest/max-expects -- One journey proves asking, reading, failures and stale answers. */
-  it('searches Gmail online when asked, opens a result, keeps saved results through an outage, and drops a stale answer', async () => {
+  it('searches Gmail online once typing pauses, opens a result, keeps saved results through an outage, and drops a stale answer', async () => {
     expect.hasAssertions();
     const synthetic = await createRegistrationScenario('registration-success');
     const store = createRegistration(synthetic.vault);
@@ -3824,15 +3834,8 @@ describe('product registration', () => {
     await press('Add Another Gmail Mailbox');
     await closeSettings();
 
-    // Saved results come first; Gmail is searched only when asked, across both mailboxes.
+    // Saved results come first; Gmail is searched once typing pauses, across both mailboxes.
     await search('studio');
-    await waitFor(() => {
-      expect(rows()).toHaveLength(1);
-    });
-    expect(
-      gmail.alex.requests.filter(({ query }) => query.has('q')),
-    ).toStrictEqual([]);
-    await press('Search Mail Servers for “studio”');
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeVisible();
@@ -3845,9 +3848,8 @@ describe('product registration', () => {
     });
     expect(rows()[0]).toMatch(/^Unread\. Maya Chen\. Studio review\./u);
 
-    // Changing to one mailbox and back discards the online answer even with the same query.
+    // Changing to one mailbox and back asks the mail servers again even with the same query.
     await press('Inbox. In alex@example.invalid');
-    await press('Search Mail Servers for “studio”');
     await waitFor(() => {
       expect(rows()).toHaveLength(3);
     });
@@ -3855,13 +3857,6 @@ describe('product registration', () => {
       rows().filter((row) => row.includes('other@example.invalid')),
     ).toHaveLength(0);
     await press('All Inboxes');
-    await expect(
-      screen.findByRole('button', { name: 'Search Mail Servers for “studio”' }),
-    ).resolves.toBeVisible();
-    expect(
-      screen.queryByRole('header', { name: 'From mail servers' }),
-    ).toBeNull();
-    await press('Search Mail Servers for “studio”');
     await waitFor(() => {
       expect(rows()).toHaveLength(4);
     });
@@ -3901,17 +3896,10 @@ describe('product registration', () => {
     ]);
     expect(gmail.other.savedFiles.size).toBe(0);
 
-    // A new query drops the earlier answer until Gmail is asked again. One mailbox's outage
-    // leaves the other's results and every saved result.
-    await search('maya');
-    await expect(
-      screen.findByRole('button', { name: 'Search Mail Servers for “maya”' }),
-    ).resolves.toBeVisible();
-    expect(
-      screen.queryByRole('header', { name: 'From mail servers' }),
-    ).toBeNull();
+    // A new query drops the earlier answer and asks Gmail again. One mailbox's outage leaves the
+    // other's results and every saved result.
     gmail.other.fail({ code: 'unavailable' });
-    await press('Search Mail Servers for “maya”');
+    await search('maya');
     await expect(
       screen.findByText(
         'other@example.invalid: The mail server could not be reached. Mail saved on this device is still shown.',
@@ -3938,38 +3926,27 @@ describe('product registration', () => {
     });
     const stale = holding;
     await search('archive');
-    await press('Search Mail Servers for “archive”');
     await expect(
       screen.findByLabelText('Searching mail servers'),
     ).resolves.toBeVisible();
     // Skeleton rows hold the answer's place while the subtitle names what is searched.
     expect(screen.getByText('Searching All Mailboxes…')).toBeVisible();
+    // Once typing pauses, Alex's search for the query is held while the next query is typed.
+    await waitFor(() => {
+      expect(holding).toBeUndefined();
+    });
     await search('plans');
     await act(async () => {
       release();
       await stale;
     });
-    await expect(
-      screen.findByRole('button', { name: 'Search Mail Servers for “plans”' }),
-    ).resolves.toBeVisible();
-    expect(
-      screen.queryByRole('header', { name: 'From mail servers' }),
-    ).toBeNull();
-    // Returning to the old query must not revive its completed, stale request.
-    await search('archive');
-    await expect(
-      screen.findByRole('button', {
-        name: 'Search Mail Servers for “archive”',
-      }),
-    ).resolves.toBeVisible();
-    expect(
-      screen.queryByRole('header', { name: 'From mail servers' }),
-    ).toBeNull();
-    await search('plans');
-    // Only the saved result remains.
-    expect(rows()).toStrictEqual([
-      'Unread. Oliver Park. Plans. In other@example.invalid. Downloads from the mail server when opened',
-    ]);
+    // Only the current query's saved result and mail server result are listed.
+    await waitFor(() => {
+      expect(rows()).toStrictEqual([
+        'Unread. Oliver Park. Plans. In other@example.invalid. Downloads from the mail server when opened',
+        'Unread. Oliver Park. Plans. In other@example.invalid',
+      ]);
+    });
     await press(
       'Unread. Oliver Park. Plans. In other@example.invalid. Downloads from the mail server when opened',
     );

@@ -218,12 +218,12 @@ describe('message list', () => {
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
-      expect(
-        screen.queryByRole('button', { name: /Flight to Zagreb/u }),
-      ).toBeNull();
+      // The saved row, not the mail servers' copy that the search may already list.
+      const saved = 'Unread. Maya Chen. Flight to Zagreb. Attachment';
+      expect(screen.queryByRole('button', { name: saved })).toBeNull();
       await app.rerender(show({ unified: 'SENT' }));
       await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
+        screen.findByRole('button', { name: saved }),
       ).resolves.toBeVisible();
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
@@ -322,10 +322,9 @@ describe('message list', () => {
       ).toBeVisible();
       // A mail server search that fails gives no answer, so No Results makes way for the failure.
       gmail.fail({ status: 404 });
-      await fireEvent.press(
-        screen.getByRole('button', {
-          name: 'Search Mail Servers for “no such trip”',
-        }),
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'no such flight',
       );
       await expect(
         screen.findByRole('button', { name: 'Try Again' }),
@@ -369,8 +368,11 @@ describe('message list', () => {
         'zagreb',
       );
       await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
+      // The saved row, not the mail servers' copy that the search may already list.
       await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
+        screen.findByRole('button', {
+          name: 'Unread. Maya Chen. Flight to Zagreb. Attachment',
+        }),
       ).resolves.toBeVisible();
       // The label lists nothing until its first page arrives, which is not an answer.
       expect(
@@ -495,11 +497,6 @@ describe('message list', () => {
       await fireEvent.changeText(
         await screen.findByLabelText('Search senders and subjects'),
         'Saved',
-      );
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Search Mail Servers for “Saved”',
-        }),
       );
       await screen.findByRole('button', { name: /\. Saved in archive/u });
       // Next Message goes on from the server copy clicked, not from its saved copy above.
@@ -830,11 +827,6 @@ describe('message list', () => {
       );
       // Gmail answers the search with Not Found, a failure the app can't name.
       gmail.fail({ status: 404 });
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Search Mail Servers for “Saved”',
-        }),
-      );
       await expect(
         screen.findByText(
           'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',

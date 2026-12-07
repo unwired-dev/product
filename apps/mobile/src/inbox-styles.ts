@@ -259,6 +259,5 @@ export const styles = StyleSheet.create({
     paddingVertical: spacing.s,
   },
   searchAction: { minHeight: 44, justifyContent: 'center' },
-  centered: { alignItems: 'center' },
   mailbox: { ...textStyles.footnote },
 });

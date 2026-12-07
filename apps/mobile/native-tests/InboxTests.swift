@@ -1165,7 +1165,7 @@ final class InboxTests: XCTestCase {
     moveMailbox("casey@example.invalid", from: "Primary Profile", to: "Work", primary, app)
     XCTAssertTrue(rowan.waitForExistence(timeout: 20))
     XCTAssertTrue(jordan.waitForNonExistence(timeout: 10))
-    searchProfile(finding: rowan, not: jordan, app)
+    searchProfile(finding: rowan, not: jordan, gmail: true, app)
     switchProfile(to: "Work", from: primary, app)
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
     XCTAssertFalse(rowan.exists)
@@ -1338,7 +1338,8 @@ final class InboxTests: XCTestCase {
   // Search across the window's Profile finds its own message and not the other Profile's, whose
   // subjects both match the query.
   private func searchProfile(
-    finding own: XCUIElement, not other: XCUIElement, _ app: XCUIApplication
+    finding own: XCUIElement, not other: XCUIElement, gmail: Bool = false,
+    _ app: XCUIApplication
   ) {
     let search = app.searchFields.firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -1350,27 +1351,11 @@ final class InboxTests: XCTestCase {
         .firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(own.waitForExistence(timeout: 10))
     XCTAssertFalse(other.exists)
-    // #3169: Search Mail Servers is a system button; a short drag of the list from it starts
-    // nothing. The drag passes the list's pan threshold but ends inside the button's 44 pt target,
-    // so it is released on the button whether or not the list moved.
-    let servers = app.buttons["Search Mail Servers for “plan”"]
-    XCTAssertTrue(servers.waitForExistence(timeout: 10))
-    XCTAssertTrue(servers.isHittable)
-    let start = servers.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    start.press(
-      forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)),
-      withVelocity: .slow, thenHoldForDuration: 0.5)
-    XCTAssertFalse(
-      servers.waitForNonExistence(timeout: 3), "A drag from Search Mail Servers started the search")
-    if !app.keyboards.firstMatch.exists {
-      search.tap()
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    // #3432: once typing pauses the mail servers are asked unprompted; Gmail's first answer has
+    // another page.
+    if gmail {
+      XCTAssertTrue(app.buttons["More from Mail Servers"].waitForExistence(timeout: 15))
     }
-    // #2549: while the field has focus, one tap on Search Mail Servers starts the server search.
-    XCTAssertTrue(servers.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.keyboards.firstMatch.exists)
-    servers.tap()
-    XCTAssertTrue(servers.waitForNonExistence(timeout: 10))
     closeSearch(app).tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
   }
@@ -4887,8 +4872,9 @@ final class InboxTests: XCTestCase {
       }
       XCTAssertTrue(jordan.waitForExistence(timeout: 30))
     }
-    // #2784: Search's No Results and Searching, as #2090's frames draw them, clear of the field
-    // and the keyboard. The Mock Mail Session holds the mail server search, so Searching stays.
+    // #2784: Search's Searching and No Results, as #2090's frames draw them, clear of the field
+    // and the keyboard. The Mock Mail Session holds the mail server search, asked once typing
+    // pauses, for 30 seconds, then finds nothing.
     // iPad's frames draw Search after editing ends, with the keyboard hidden and the field at the
     // bottom; above the keyboard the field covers No Results (#3516), which this does not check.
     func search() {
@@ -4917,17 +4903,8 @@ final class InboxTests: XCTestCase {
           XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
         }
       }
-      let servers = app.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
-      let detail = text(
-        pad
-          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
-          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
-      assertLaidOut([noResults, detail, servers, field])
-      [noResults, detail, servers, field].forEach(clearOfKeyboard)
       // In landscape, an app screenshot draws the portrait buffer; the screen's is upright.
       let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
-      attachScreen("Search No Results", of: screen, to: self)
-      servers.tap()
       // Searching is one progress element that reads its text.
       let searching = header(
         "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
@@ -4936,6 +4913,14 @@ final class InboxTests: XCTestCase {
       assertLaidOut([searching, field])
       clearOfKeyboard(searching)
       attachScreen("Search Searching", of: screen, to: self)
+      XCTAssertTrue(noResults.waitForExistence(timeout: 45))
+      let detail = text(
+        pad
+          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
+          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
+      assertLaidOut([noResults, detail, field])
+      [noResults, detail, field].forEach(clearOfKeyboard)
+      attachScreen("Search No Results", of: screen, to: self)
     }
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.

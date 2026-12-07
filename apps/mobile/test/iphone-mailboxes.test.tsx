@@ -601,11 +601,6 @@ describe('iPhone Mailboxes', () => {
     const field = app.getByLabelText('Search senders and subjects');
     await fireEvent(field, 'focus');
     await fireEvent.changeText(field, 'Second');
-    await fireEvent.press(
-      await app.findByRole('button', {
-        name: 'Search Mail Servers for “Second”',
-      }),
-    );
     await app.findByRole('button', { name: /Second look/u });
     expect(
       app.queryAllByRole('button', { name: /Second(?! look)/u }),
