@@ -464,10 +464,16 @@ const hiddenLabels = new Set(['SPAM', 'TRASH']);
 
 // A message held for the reader, with the observation of it that it shows.
 type Held = Readonly<{ message: GmailMessage; at: number }>;
-// What a message went through while a provider read was under way: the labels a settled change
-// confirmed, or none once the provider no longer had it; or, when a change was made to it here,
-// the labels its provider last confirmed.
+// A change settled, or a deletion confirmed, while a provider read was under way: the labels its
+// provider confirmed, or none once it no longer had the message.
 type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
+// A change made here while a provider read was under way, with the message's labels before it: as
+// its provider last confirmed them, and as shown with the changes not yet settled.
+type Made = Readonly<{
+  at: number;
+  confirmed: readonly string[] | undefined;
+  asShown: readonly string[] | undefined;
+}>;
 
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
 // never spans another Thread identity, whatever the provider answers, and it adds no Spam or Trash,
@@ -1467,23 +1473,21 @@ export function createInboxStore(
   // one holds, and changes made here, before which a search answers the place it found.
   let asking = 0;
   const settledResults = new Map<string, readonly Observed[]>();
-  const madeResults = new Map<string, readonly Observed[]>();
-  const logged = (
-    log: Map<string, readonly Observed[]>,
-    id: string,
-    labels: readonly string[] | undefined,
-  ) => {
+  const madeResults = new Map<string, readonly Made[]>();
+  const stamp = () => {
     observations += 1;
-    const at = observations;
+    return observations;
+  };
+  const logged = <T>(log: Map<string, readonly T[]>, id: string, entry: T) => {
     if (asking > 0) {
-      log.set(id, [...(log.get(id) ?? []), { at, labels }]);
+      log.set(id, [...(log.get(id) ?? []), entry]);
     }
-    return at;
   };
   // Records the labels a change settled here confirmed for a message, or none once the provider
   // no longer has it, for its held result and for the reads under way.
   const observe = (id: string, labels: readonly string[] | undefined) => {
-    const at = logged(settledResults, id, labels);
+    const at = stamp();
+    logged(settledResults, id, { at, labels });
     const held = found.get(id);
     if (labels === undefined) {
       found.delete(id);
@@ -1515,8 +1519,7 @@ export function createInboxStore(
   ) =>
     Effect.suspend(() => {
       asking += 1;
-      observations += 1;
-      return read(observations);
+      return read(stamp());
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -4336,6 +4339,24 @@ export function createInboxStore(
     mailbox !== undefined &&
     shown !== undefined &&
     sameMailbox(shown.scope, mailbox);
+  // A search answer for a message changed here after its request began. Changes reach the
+  // provider one at a time, in order: an answer in the place the message had before the change, as
+  // last confirmed or as shown, was read before it; any other was read after the provider applied
+  // it and every change before, so the search found the message where it was shown.
+  const foundBefore = (
+    message: GmailMessage,
+    { confirmed, asShown }: Made,
+  ): GmailMessage => {
+    const place = resultView(message, provider);
+    return asShown === undefined ||
+      [confirmed, asShown].some(
+        (labels) =>
+          labels !== undefined &&
+          resultView(withLabels(message, labels), provider) === place,
+      )
+      ? message
+      : withLabels(message, asShown);
+  };
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
   // is dropped, and one cannot overwrite what a later read or a change made here observed. Each
@@ -4353,10 +4374,8 @@ export function createInboxStore(
     }
     const messages = page.messages.map((message) => {
       hold(message, since);
-      const before = madeResults
-        .get(message.id)
-        ?.find(({ at }) => at > since)?.labels;
-      return before === undefined ? message : withLabels(message, before);
+      const made = madeResults.get(message.id)?.find(({ at }) => at > since);
+      return made === undefined ? message : foundBefore(message, made);
     });
     publish(render());
     const result: GmailSearchPage = {
@@ -4517,7 +4536,11 @@ export function createInboxStore(
       const earliest = unsettled.find(
         (change) => change.message.id === message.id,
       );
-      logged(madeResults, message.id, (earliest?.message ?? message).labels);
+      logged(madeResults, message.id, {
+        at: stamp(),
+        confirmed: (earliest?.message ?? message).labels,
+        asShown: message.labels,
+      });
     }
     queued.push(...requests);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
