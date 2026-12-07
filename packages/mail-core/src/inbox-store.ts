@@ -464,12 +464,10 @@ const hiddenLabels = new Set(['SPAM', 'TRASH']);
 
 // A message held for the reader, with the observation of it that it shows.
 type Held = Readonly<{ message: GmailMessage; at: number }>;
-// What a message went through while a provider read was under way.
-type Observed = Readonly<{
-  at: number;
-  before: readonly string[] | undefined;
-  labels: readonly string[] | undefined;
-}>;
+// What a message went through while a provider read was under way: the labels a settled change
+// confirmed, or none once the provider no longer had it; or the labels it had when a change was
+// made to it here.
+type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
 
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
 // never spans another Thread identity, whatever the provider answers, and it adds no Spam or Trash,
@@ -1465,25 +1463,27 @@ export function createInboxStore(
   const found = new Map<string, Held>();
   let observations = 0;
   // Provider reads of results under way, and what each of their messages went through meanwhile,
-  // oldest first: its labels before and after a settled change, or none after a confirmed
-  // deletion. A read that began before one holds the outcome and keeps the place it found.
+  // oldest first: changes settled or deletions confirmed, whose outcome a read that began before
+  // one holds, and changes made here, before which a search answers the place it found.
   let asking = 0;
   const settledResults = new Map<string, readonly Observed[]>();
-  // Records the labels a change settled here confirmed for a message, or none once the provider
-  // no longer has it, for its held result and for the reads under way.
-  const observe = (
+  const madeResults = new Map<string, readonly Observed[]>();
+  const logged = (
+    log: Map<string, readonly Observed[]>,
     id: string,
-    before: readonly string[] | undefined,
     labels: readonly string[] | undefined,
   ) => {
     observations += 1;
     const at = observations;
     if (asking > 0) {
-      settledResults.set(id, [
-        ...(settledResults.get(id) ?? []),
-        { at, before, labels },
-      ]);
+      log.set(id, [...(log.get(id) ?? []), { at, labels }]);
     }
+    return at;
+  };
+  // Records the labels a change settled here confirmed for a message, or none once the provider
+  // no longer has it, for its held result and for the reads under way.
+  const observe = (id: string, labels: readonly string[] | undefined) => {
+    const at = logged(settledResults, id, labels);
     const held = found.get(id);
     if (labels === undefined) {
       found.delete(id);
@@ -1523,6 +1523,7 @@ export function createInboxStore(
           asking -= 1;
           if (asking === 0) {
             settledResults.clear();
+            madeResults.clear();
           }
         }),
       ),
@@ -1592,7 +1593,7 @@ export function createInboxStore(
       return (deleted) => {
         if (!forgotten && owner === reading) {
           for (const id of deleted) {
-            observe(id, found.get(id)?.message.labels, undefined);
+            observe(id, undefined);
           }
         }
       };
@@ -1942,6 +1943,7 @@ export function createInboxStore(
       // Another mailbox's results are never shown or organized as this one's.
       found.clear();
       settledResults.clear();
+      madeResults.clear();
     }
     shown = {
       scope: cache,
@@ -3389,6 +3391,7 @@ export function createInboxStore(
     attachments.discard();
     found.clear();
     settledResults.clear();
+    madeResults.clear();
     requestedViews.clear();
     failedViews.clear();
     activeViews.clear();
@@ -3668,7 +3671,7 @@ export function createInboxStore(
     head: PendingAction,
     labels: readonly string[] | undefined,
   ) => {
-    observe(head.message.id, head.message.labels, labels);
+    observe(head.message.id, labels);
     return settleObserved(document, head, labels);
   };
 
@@ -4337,7 +4340,7 @@ export function createInboxStore(
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
   // is dropped, and one cannot overwrite what a later read or a change made here observed. Each
   // result is answered in the place the search found it in: before the changes made here since its
-  // request began or still on their way.
+  // request began.
   const answerPage = Effect.fnUntraced(function* (
     scope: MailboxScope,
     request: Readonly<{ query: string; pageToken?: string }>,
@@ -4348,16 +4351,11 @@ export function createInboxStore(
     if (!stillShows(mailbox, reading)) {
       return undefined;
     }
-    const changes = [
-      ...(shown?.document?.pending ?? []),
-      ...queued.map((item) => item.pending),
-    ];
     const messages = page.messages.map((message) => {
       hold(message, since);
-      const before =
-        settledResults.get(message.id)?.find(({ at }) => at > since)?.before ??
-        changes.find((change) => change.message.id === message.id)?.message
-          .labels;
+      const before = madeResults
+        .get(message.id)
+        ?.find(({ at }) => at > since)?.labels;
       return before === undefined ? message : withLabels(message, before);
     });
     publish(render());
@@ -4510,6 +4508,9 @@ export function createInboxStore(
       ...(label === undefined ? {} : { label }),
     }));
     queued.push(...requests);
+    for (const { message } of changes) {
+      logged(madeResults, message.id, message.labels);
+    }
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
       notice = {

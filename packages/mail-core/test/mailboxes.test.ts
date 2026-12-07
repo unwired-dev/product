@@ -919,6 +919,76 @@ describe('mailbox connections and the unified Inbox', () => {
     stop();
   });
 
+  it('lists a result archived before its search began in All Mail, whether Gmail confirms the move before or after the answer', async () => {
+    expect.hasAssertions();
+    const applied = Promise.withResolvers<undefined>();
+    const confirmed = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<undefined>();
+    let holding = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      // Gmail applies the move at once and confirms it only after `confirmed`.
+      gmailModify: async (change, scope) => {
+        const answer = await base.gmailModify(change, scope);
+        applied.resolve(undefined);
+        await confirmed.promise;
+        return answer;
+      },
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search's read waits.
+        if (holding && path.startsWith('messages/')) {
+          read.resolve(undefined);
+          await answered.promise;
+        }
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    const archiving = inbox.organize(message, gmailAction.archive);
+    await applied.promise;
+    const listed = (
+      search: Readonly<{
+        getSnapshot: () => Readonly<{
+          found?: Readonly<{
+            results: ReadonlyArray<Readonly<{ message: { id: string } }>>;
+          }>;
+        }>;
+      }>,
+    ) =>
+      onlineAnswer(search.getSnapshot().found).results.map(
+        (result) => result.message.id,
+      );
+
+    // The first search answers while the move waits for Gmail.
+    const first = createGmailSearch(shown, 'invoice', everything);
+    const stop = first.subscribe(() => undefined);
+    await first.search();
+    expect(listed(first)).toStrictEqual([id]);
+
+    // Gmail confirms the move after the second search began and before it answers.
+    const second = createGmailSearch(shown, 'invoice', everything);
+    const stopSecond = second.subscribe(() => undefined);
+    holding = true;
+    const searching = second.search();
+    await read.promise;
+    holding = false;
+    confirmed.resolve(undefined);
+    await archiving;
+    answered.resolve(undefined);
+    await searching;
+    expect(listed(second)).toStrictEqual([id]);
+    expect(listed(first)).toStrictEqual([id]);
+    stopSecond();
+    stop();
+  });
+
   it('keeps a result archived from one search out of it when another search finds it in All Mail', async () => {
     expect.hasAssertions();
     const { gmail, mailboxes } = await twoMailboxes();
