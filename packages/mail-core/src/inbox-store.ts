@@ -3570,23 +3570,24 @@ export function createInboxStore(
     requestedLabels(labels, action) && providerReader.applied(labels, action);
 
   // An online result follows its settled change: the confirmed labels replace its own, and one the
-  // change took out of the view it was found in, or that the provider no longer has, leaves.
+  // change took out of the place it was in when changed, or that the provider no longer has,
+  // leaves. A search answered after the change began cannot undo it, even for a message the
+  // search had not yet found.
   const settledResult = (
     document: MailboxDocument,
     head: PendingAction,
     labels: readonly string[] | undefined,
   ) => {
+    resultSettlements += 1;
+    settledResults.set(head.message.id, resultSettlements);
     const result = found.get(head.message.id);
-    if (result !== undefined) {
-      resultSettlements += 1;
-      settledResults.set(result.id, resultSettlements);
-    }
     if (labels !== undefined && result !== undefined) {
       found.set(result.id, withLabels(result, labels));
     }
     if (
       result !== undefined &&
-      (labels === undefined || !inView(resultView(result, provider), labels))
+      (labels === undefined ||
+        !inView(resultView(head.message, provider), labels))
     ) {
       found.delete(result.id);
     }

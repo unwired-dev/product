@@ -3955,6 +3955,10 @@ describe('product registration', () => {
         'Unread. Oliver Park. Plans. In other@example.invalid',
       ]);
     });
+    // The stale answer's Studio archive is not listed, read or unread.
+    expect(
+      screen.queryByRole('button', { name: /Studio archive/u }),
+    ).toBeNull();
     await press(
       'Unread. Oliver Park. Plans. In other@example.invalid. Downloads from the mail server when opened',
     );

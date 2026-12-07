@@ -60,6 +60,44 @@ const categoryLabels = (names: readonly string[]) =>
 const microsoftInbox = (graph: Graph) =>
   createInboxStore(graph.native, { provider: 'microsoft-graph' });
 
+// Graph as `graph` answers it, except that a search's answer, read at once, arrives only after
+// `release`.
+const heldSearch = (graph: Graph) => {
+  const held = Promise.withResolvers<undefined>();
+  const native: Graph['native'] = {
+    ...graph.native,
+    graphRequest: async (url, owner) => {
+      const answer = graph.native.graphRequest(url, owner);
+      await (new URL(url).searchParams.has('$search')
+        ? held.promise
+        : undefined);
+      return answer;
+    },
+  };
+  return { native, release: () => held.resolve(undefined) };
+};
+
+// Graph as `graph` answers it, except that a change, applied at once, is confirmed only after
+// `release`; `applied` settles once Graph has it.
+const heldChange = (graph: Graph) => {
+  const held = Promise.withResolvers<undefined>();
+  const applied = Promise.withResolvers<undefined>();
+  const native: Graph['native'] = {
+    ...graph.native,
+    graphModify: async (request) => {
+      const answer = await graph.native.graphModify(request);
+      applied.resolve(undefined);
+      await held.promise;
+      return answer;
+    },
+  };
+  return {
+    native,
+    applied: applied.promise,
+    release: () => held.resolve(undefined),
+  };
+};
+
 const opened = async (graph: Graph) => {
   const inbox = microsoftInbox(graph);
   await inbox.load();
@@ -735,6 +773,49 @@ describe('organizing Microsoft mail through Graph', () => {
       gmailAction.trash,
     );
     expect(held()).toBeUndefined();
+  });
+
+  it('keeps out a result whose older search answer arrives after a change here deleted it', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const id = graph.deliver({ subject: 'Quarterly review' });
+    const held = heldSearch(graph);
+    const inbox = createInboxStore(held.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const searching = inbox.searchGmail('quarterly');
+    await inbox.organize(message(inbox, id), gmailAction.trash);
+    held.release();
+    await searching;
+    expect(
+      ready(inbox.getSnapshot()).found?.find((each) => each.id === id),
+    ).toBeUndefined();
+  });
+
+  it('drops a deleted result even when a later search answered before Graph confirmed the move', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const archived = graph.deliver({ subject: 'Quarterly review' });
+    const inbox = await opened(graph);
+    await inbox.organize(message(inbox, archived), gmailAction.archive);
+    const change = heldChange(graph);
+    const searching = createInboxStore(change.native, {
+      provider: 'microsoft-graph',
+    });
+    await searching.load();
+    const [found] = results(await searching.searchGmail('quarterly')).messages;
+    const trashing = searching.organize(
+      required(found, 'the archived result'),
+      gmailAction.trash,
+    );
+    await change.applied;
+    await searching.searchGmail('quarterly');
+    change.release();
+    await trashing;
+    expect(
+      ready(searching.getSnapshot()).found?.find(({ id }) => id === archived),
+    ).toBeUndefined();
   });
 
   it('sends each change only to the connection that showed the message', async () => {
