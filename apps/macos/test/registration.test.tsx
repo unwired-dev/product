@@ -21,6 +21,7 @@ import {
   createRegistration,
   defaultProfile,
   mailboxesOf,
+  profilesOf,
 } from '@private-email/mail-core/registration';
 import { createRemoteContentSettings } from '@private-email/mail-core/remote-content';
 import {
@@ -383,6 +384,14 @@ const settings = async (destination: string) => {
     await fireEvent.press(item);
   });
 };
+
+// The scroll view `node` scrolls in.
+const scrollViewOf = (
+  node: Parameters<typeof fireEvent.scroll>[0],
+): Parameters<typeof fireEvent.scroll>[0] =>
+  node.props.onScroll === undefined && node.parent !== null
+    ? scrollViewOf(node.parent)
+    : node;
 
 describe('product registration', () => {
   it('opens a New Message window on the Inbox while setup waits, and closes it on sign-out', async () => {
@@ -2287,6 +2296,142 @@ describe('product registration', () => {
         'No Blocked Senders. Block one from the sender’s name in a message.',
       ),
     ).resolves.toBeVisible();
+  });
+
+  it('mounts a long Blocked Senders list near its visible part and unblocks a row scrolled to', async () => {
+    expect.hasAssertions();
+    const { synthetic, setup } = await signedIn();
+    await setup.addMailbox();
+    const store = createRegistration(synthetic.vault);
+    await store.restoreOnce();
+    await store.createProfile('Travel');
+    const [travel] = profilesOf(store.getSnapshot().snapshot);
+    assert.ok(travel !== undefined);
+    const saved = { revision: 0, document: null as string | null };
+    const blocked = createBlockedSenders(
+      {
+        openBlockedSenders: () =>
+          Promise.resolve({
+            owner: ownerOf(store.getSnapshot().snapshot),
+            ...saved,
+          }),
+        commitBlockedSenders: (owner, revision, document) => {
+          Object.assign(saved, { revision: revision + 1, document });
+          return Promise.resolve({ owner, revision: saved.revision });
+        },
+      },
+      store,
+    );
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    for (let at = 0; at < 200; at += 1) {
+      clock.mockReturnValue(now + at);
+      await blocked.block(defaultProfile, `sender${at}@example.invalid`);
+    }
+    clock.mockRestore();
+    // The oldest address is blocked in another Mail Profile too, listed after the first.
+    await blocked.block(travel.id, 'sender0@example.invalid');
+    const mailboxes = gmailMailboxes(store, {
+      [alex]: { native: createSyntheticGmail({ messages: 1 }).native },
+    });
+    await render(
+      <BlockedSendersContext value={blocked}>
+        <MacWindows store={store}>
+          <CommandPaletteProvider windowId="account">
+            <RegistrationGate
+              store={started(store)}
+              preview={false}>
+              <InboxProvider mailboxes={mailboxes}>
+                <Shell
+                  onSelect={() => undefined}
+                  selected={undefined}
+                />
+              </InboxProvider>
+            </RegistrationGate>
+          </CommandPaletteProvider>
+        </MacWindows>
+      </BlockedSendersContext>,
+    );
+    await openAccount();
+    await settings('Blocked Senders');
+    await expect(
+      settingsWindow().findByRole('button', {
+        name: 'sender199@example.invalid',
+      }),
+    ).resolves.toBeVisible();
+    // Only the rows near the top are mounted; the oldest block waits below.
+    expect({
+      mounted:
+        settingsWindow().getAllByRole('button', { name: /^sender\d+@/u })
+          .length < 200,
+      oldest: settingsWindow().queryByRole('button', {
+        name: 'sender0@example.invalid',
+      }),
+    }).toStrictEqual({ mounted: true, oldest: null });
+    const scroll = scrollViewOf(settingsWindow().getByText('Primary Profile'));
+    const scrollTo = async (y: number) => {
+      await act(() => {
+        fireEvent(scroll, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 600 } },
+        });
+        fireEvent(scroll, 'contentSizeChange', 600, 20_000);
+        fireEvent.scroll(scroll, {
+          nativeEvent: {
+            contentOffset: { x: 0, y },
+            contentSize: { width: 600, height: 20_000 },
+            layoutMeasurement: { width: 600, height: 600 },
+          },
+        });
+      });
+    };
+    const oldest = async () => {
+      const [row] = await settingsWindow().findAllByRole('button', {
+        name: 'sender0@example.invalid',
+      });
+      assert.ok(row !== undefined);
+      return row;
+    };
+    await scrollTo(19_400);
+    await fireEvent.press(await oldest());
+    // Selected, scrolled out of view and back, the oldest block is still the one − unblocks.
+    await scrollTo(0);
+    await waitFor(() => {
+      expect(
+        settingsWindow().queryByRole('button', {
+          name: 'sender0@example.invalid',
+        }),
+      ).toBeNull();
+    });
+    await scrollTo(19_400);
+    await expect(oldest()).resolves.toHaveProp('accessibilityState', {
+      selected: true,
+    });
+    await act(async () => {
+      // The first Mail Profile's − ends its addresses, above the other Profile's.
+      const [unblock] = settingsWindow().getAllByRole('button', {
+        name: 'Unblock',
+      });
+      assert.ok(unblock !== undefined);
+      await fireEvent.press(unblock);
+    });
+    await waitFor(() => {
+      expect(
+        settingsWindow().getAllByRole('button', {
+          name: 'sender0@example.invalid',
+        }),
+      ).toHaveLength(1);
+    });
+    await expect(
+      Promise.all([
+        blocked.blockedSenders(defaultProfile),
+        blocked.blockedSenders(travel.id),
+      ]),
+    ).resolves.toStrictEqual([
+      expect.not.arrayContaining([
+        expect.objectContaining({ address: 'sender0@example.invalid' }),
+      ]),
+      [expect.objectContaining({ address: 'sender0@example.invalid' })],
+    ]);
   });
 
   it('lists the Profile’s Blocked Domains in Settings before its addresses, with their choices, and unblocks the selected one', async () => {
