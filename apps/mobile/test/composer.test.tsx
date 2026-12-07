@@ -8081,6 +8081,7 @@ describe('composing Drafts', () => {
   const renderWithConsent = async (
     registration: ReturnType<typeof account>,
     profiles: readonly string[],
+    isPad: boolean,
   ) => {
     const drafts = createDrafts(
       createSyntheticDrafts(() => 'synthetic-product-account').native,
@@ -8105,11 +8106,18 @@ describe('composing Drafts', () => {
           account={owner}
           assistance={scripted.native}
           translation={translation}>
-          <App
-            drafts={drafts}
-            registration={registration}
-            profile="work"
-          />
+          <ComposerLayoutContext
+            value={{
+              size: isPad ? 'regular' : 'compact',
+              avoidKeyboard: true,
+              top: 0,
+            }}>
+            <App
+              drafts={drafts}
+              registration={registration}
+              profile="work"
+            />
+          </ComposerLayoutContext>
         </MailAssistanceGate>
       </MailAssistanceContext>,
     );
@@ -8133,7 +8141,7 @@ describe('composing Drafts', () => {
       try {
         const registration = account(senderProfiles('work', 'work'));
         const { drafts, enablement, owner, asked, cancelled } =
-          await renderWithConsent(registration, ['work', 'personal']);
+          await renderWithConsent(registration, ['work', 'personal'], isPad);
         // The From change stays in the editor; the stored Draft keeps sending from alex.
         await changeFrom('alex@example.invalid', 'other@example.invalid');
         expect(
@@ -8175,10 +8183,11 @@ describe('composing Drafts', () => {
       );
       try {
         const registration = account(senderProfiles('work', 'work'));
-        const { drafts } = await renderWithConsent(registration, [
-          'default',
-          'personal',
-        ]);
+        const { drafts } = await renderWithConsent(
+          registration,
+          ['default', 'personal'],
+          isPad,
+        );
         const stored = draftsOf(drafts.getSnapshot());
         expect(stored.map(({ connection }) => connection)).toStrictEqual([
           alex,
@@ -8219,6 +8228,96 @@ describe('composing Drafts', () => {
       }
     },
   );
+
+  it('keeps assistance on the shown sender’s Profile after following a conflicting copy', async () => {
+    expect.hasAssertions();
+    const registration = account(senderProfiles('work', 'work'));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const id = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(id);
+    const { native } = scriptedDraftAssistance();
+    const translation: NativeTranslation = {
+      translationLanguages: () => Promise.resolve([]),
+      translate: () => Promise.reject(new Error('unused')),
+      cancel: () => Promise.resolve(null),
+    };
+    const owner = 'synthetic-product-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () => Promise.resolve({ owner, profiles: ['personal'] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    const editor = (name: string) => (
+      <View testID={name}>
+        <App
+          drafts={drafts}
+          registration={registration}
+          profile="work"
+          initialDraft={id}
+        />
+      </View>
+    );
+    await render(
+      <MailAssistanceContext value={enablement}>
+        <MailAssistanceGate
+          account={owner}
+          assistance={native}
+          translation={translation}>
+          {editor('first')}
+          {editor('second')}
+        </MailAssistanceGate>
+      </MailAssistanceContext>,
+    );
+    const first = within(screen.getByTestId('first'));
+    const second = within(screen.getByTestId('second'));
+    const inWindow = async (
+      window: ReturnType<typeof within>,
+      name: string,
+    ) => {
+      await act(async () => {
+        await fireEvent.press(window.getByRole('button', { name }));
+      });
+    };
+    await fireEvent.changeText(first.getByLabelText('Subject'), 'First window');
+    await inWindow(first, 'Close');
+    await inWindow(first, 'Save Draft');
+    await fireEvent.changeText(
+      second.getByLabelText('Message body'),
+      'lets meet friday. thanks',
+    );
+    // Save Draft in the stale window keeps its version as a conflicting copy, which the editor
+    // follows while storage refuses the copy's save.
+    storage.setLocked(true);
+    await inWindow(second, 'Close');
+    await inWindow(second, 'Save Draft');
+    storage.setLocked(false);
+    expect(
+      second.getByRole('button', { name: /^Conflicting Draft\./u }),
+    ).toHaveProp('accessibilityState', { selected: true });
+    expect(draftsOf(drafts.getSnapshot())).toHaveLength(2);
+    // An unsaved From change on the copy, then the shown sender moves to Personal while every
+    // stored version still sends from Work's alex.
+    await choose(
+      'Send from alex@example.invalid',
+      'Send from other@example.invalid',
+      second,
+    );
+    const senders = draftsOf(drafts.getSnapshot()).map(
+      ({ connection }) => connection,
+    );
+    expect(senders).toStrictEqual([alex, alex]);
+    expect(writingTool('Rewrite the message body')).toBeUndefined();
+    await act(async () => {
+      registration.change(senderProfiles('work', 'personal'));
+    });
+    expect(writingTool('Rewrite the message body')).toBeDefined();
+  });
 
   it.each([
     { profiles: ['default'], offered: false },
