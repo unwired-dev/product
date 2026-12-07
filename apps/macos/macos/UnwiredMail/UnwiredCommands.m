@@ -714,8 +714,11 @@ RCT_EXPORT_METHOD(showInFinder:(NSString *)url)
 
 RCT_EXPORT_METHOD(setWindowProfile:(NSString *)identifier profile:(NSString *)profile)
 {
+  NSWindow *window = windowNamed(identifier);
+  // A report still queued when its window closed would keep the Profile closing forgot.
+  if (window.contentViewController == nil) return;
   windowProfiles()[identifier] = profile;
-  [windowNamed(identifier) invalidateRestorableState];
+  [window invalidateRestorableState];
 }
 
 // Show Sidebar / Hide Sidebar: AppKit animates the Inbox window's sidebar, unless Reduce Motion is on.
