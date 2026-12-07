@@ -159,7 +159,14 @@ toolbar's integrated search field, [#1534](https://github.com/unwired-dev/produc
 matches the **Durable Message Metadata** already in each mailbox's encrypted cache:
 the sender's name and address and the subject. Every word of the query must appear
 in one of them, ignoring case and accents, so `cafe oliver` finds Oliver's
-`Café on Saturday`. Matching saved mail asks Gmail nothing and needs no network, so it also works
+`Café on Saturday`. A listed message also matches when its body saved in the
+[Bounded Encrypted Body Cache](private-inbox-storage.md#message-body-cache) holds every word, as
+the reader shows that body ([#3649](https://github.com/unwired-dev/product/issues/3649)); a
+message without a saved body, or with only a prefetch exclusion marker, matches by its metadata
+alone. The bodies' text is read from the cache when a query is typed and kept in memory only while
+that Inbox is open, so no plaintext body index is written ([ADR 0006](adr/0006-local-metadata-search-provider-full-text-search.md)).
+A body that cannot be read leaves the metadata matches shown, and No Results waits for the saved
+bodies' answer. Matching saved mail asks Gmail nothing and needs no network, so it also works
 in a [Saved Gmail Inbox](#mailbox-sync-status) during an outage; no search index
 leaves the device or reaches Convex. It covers the Inbox messages each mailbox lists:
 the newest 200 and the older ones scrolling has revealed from

@@ -559,6 +559,8 @@ export function createHost(
         native().commitMessageBody(mailbox, id, admission),
       listMessageBodies: (mailbox, ids) =>
         native().listMessageBodies(mailbox, ids),
+      readMessageBodies: (mailbox, ids) =>
+        native().readMessageBodies(mailbox, ids),
       retainMessageBodies: (mailbox, ids, protectedIds) =>
         native().retainMessageBodies(mailbox, ids, protectedIds),
       saveAttachment: (mailbox, attachment) =>

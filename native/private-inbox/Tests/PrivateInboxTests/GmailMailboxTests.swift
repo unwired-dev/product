@@ -935,6 +935,23 @@ extension PrivateInboxTests {
     for file in try files() {
       #expect(try Data(contentsOf: file).range(of: Data("Private synthetic".utf8)) == nil)
     }
+    // Search reads saved bodies in order without marking them read for eviction.
+    let readLong = Date(timeIntervalSince1970: 1_000_000)
+    for file in try files() {
+      try FileManager.default.setAttributes([.modificationDate: readLong], ofItemAtPath: file.path)
+    }
+    let found = try await store.readMessageBodies(
+      connection: first, address: google.address, generation: generation, ids: ["b", "none", "a"])[
+        "documents"] as? [Any]
+    #expect(found?.count == 3)
+    #expect(found?.first as? String == body + " b")
+    #expect(found?[1] is NSNull)
+    #expect(found?.last as? String == body)
+    for file in try files() {
+      #expect(
+        try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+          == readLong)
+    }
     // Body files are read, encrypted and written off the main thread.
     #expect(threads.ranOffMain)
     // Availability can change after preflight while a worker can still finish its read.

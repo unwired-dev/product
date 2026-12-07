@@ -75,6 +75,9 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     self.now = now
   }
 
+  // A session keeps its delegate and resources until invalidated; a running upload still finishes.
+  deinit { session.finishTasksAndInvalidate() }
+
   private var marker: URL { directory.appendingPathComponent("withdrawn") }
   var cache: URL { directory.appendingPathComponent("collector", isDirectory: true) }
 
