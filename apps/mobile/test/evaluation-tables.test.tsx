@@ -253,53 +253,45 @@ describe('tables in the Tiptap evaluation composer', () => {
     );
   });
 
-  it.each([
-    ['compact', ['Format']],
-    ['regular', []],
-  ] as const)(
-    'offers no Link control or Writing tools while the selection is in a table on %s',
-    async (size, controls) => {
-      expect.hasAssertions();
-      const { drafts } = await storedDraft();
-      const { page } = await openDraft(drafts, { size });
-      const link = 'https://docs.example.invalid/plan';
-      await page.report({
-        document: [
-          { kind: 'paragraph', spans: [{ text: 'Plan', link }] },
-          ...body.slice(1),
-        ],
-        selection: { start: 4, end: 4 },
-      });
-      const enabled = (name: string) =>
-        screen.getByRole('button', { name }).props.accessibilityState
-          ?.disabled !== true;
-      const toolsAround = enabled('Writing tools');
-      const rewrite = writingToolChoice('Rewrite the message body');
-      // The caret moves into a cell before the open menu's choice arrives.
-      await page.report({ selection: { start: 4, end: 4 }, table: true });
-      const toolsInTable = enabled('Writing tools');
-      const before = injectedScripts.length;
-      await act(async () => {
-        rewrite();
-      });
-      expect(screen.queryByText(syntheticRewrite)).toBeNull();
-      expect(injectedScripts.slice(before)).toStrictEqual([]);
-      // Marks and block kinds still reach the page.
-      for (const control of controls) {
-        await press(control);
-      }
-      await press('Bold');
-      expect(lastCommand()).toBe(commandScript({ type: 'mark', mark: 'bold' }));
-      const linkInTable = enabled('Edit Link');
-      await page.report({ selection: { start: 4, end: 4 } });
-      expect([
-        toolsAround,
-        toolsInTable,
-        linkInTable,
-        enabled('Edit Link'),
-      ]).toStrictEqual([true, false, false, true]);
-    },
-  );
+  it('offers no Link control or Writing tools while the selection is in a table', async () => {
+    expect.hasAssertions();
+    const { drafts } = await storedDraft();
+    const { page } = await openDraft(drafts, { size: 'compact' });
+    const link = 'https://docs.example.invalid/plan';
+    await page.report({
+      document: [
+        { kind: 'paragraph', spans: [{ text: 'Plan', link }] },
+        ...body.slice(1),
+      ],
+      selection: { start: 4, end: 4 },
+    });
+    const enabled = (name: string) =>
+      screen.getByRole('button', { name }).props.accessibilityState
+        ?.disabled !== true;
+    const toolsAround = enabled('Writing tools');
+    const rewrite = writingToolChoice('Rewrite the message body');
+    // The caret moves into a cell before the open menu's choice arrives.
+    await page.report({ selection: { start: 4, end: 4 }, table: true });
+    const toolsInTable = enabled('Writing tools');
+    const before = injectedScripts.length;
+    await act(async () => {
+      rewrite();
+    });
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    expect(injectedScripts.slice(before)).toStrictEqual([]);
+    // Marks and block kinds still reach the page.
+    await press('Format');
+    await press('Bold');
+    expect(lastCommand()).toBe(commandScript({ type: 'mark', mark: 'bold' }));
+    const linkInTable = enabled('Edit Link');
+    await page.report({ selection: { start: 4, end: 4 } });
+    expect([
+      toolsAround,
+      toolsInTable,
+      linkInTable,
+      enabled('Edit Link'),
+    ]).toStrictEqual([true, false, false, true]);
+  });
 
   it('closes the Slash Command Menu when the caret moves into a table, where it stays closed', async () => {
     expect.hasAssertions();

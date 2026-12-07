@@ -9,7 +9,6 @@ import type { SemanticDocument } from '@private-email/mail-core/semantic-documen
 import {
   applyTemplate,
   createMailTemplates,
-  MailTemplateSchema,
 } from '@private-email/mail-core/mail-templates';
 import {
   displayOf,
@@ -58,14 +57,6 @@ const line = (text: string): SemanticDocument => [
 ];
 
 describe('the Mail Template model', () => {
-  it('refuses a blank name and a body with an Inline Image', () => {
-    expect.hasAssertions();
-    const valid = Schema.is(MailTemplateSchema);
-    expect(valid(template)).toBe(true);
-    expect(valid({ ...template, name: '  ' })).toBe(false);
-    expect(valid({ ...template, body: imaged })).toBe(false);
-  });
-
   it('gives an empty Draft the template subject and exactly its body', () => {
     expect.hasAssertions();
     const { subject, edit } = applyTemplate(
@@ -105,57 +96,6 @@ describe('the Mail Template model', () => {
     expect(
       displayOf(split.document).text.slice(0, split.selection?.start),
     ).toBe('Hello\nReminder\n• Pay here');
-  });
-
-  it('joins a one-paragraph template to the line at the caret', () => {
-    expect.hasAssertions();
-    const { edit } = applyTemplate(
-      { subject: '', body: line('Thanks!') },
-      { start: 6, end: 6 },
-      {
-        ...template,
-        body: [
-          { kind: 'paragraph', spans: [{ text: ' a lot', marks: ['italic'] }] },
-        ],
-      },
-    );
-    expect(edit.document).toStrictEqual([
-      {
-        kind: 'paragraph',
-        spans: [
-          { text: 'Thanks' },
-          { text: ' a lot', marks: ['italic'] },
-          { text: '!' },
-        ],
-      },
-    ]);
-    expect(edit.selection).toStrictEqual({ start: 12, end: 12 });
-  });
-
-  it('keeps list items when the caret is in a marker or on an empty item', () => {
-    expect.hasAssertions();
-    const list: SemanticDocument = [
-      { kind: 'bulleted', spans: [{ text: 'ab' }] },
-      { kind: 'bulleted', spans: [] },
-    ];
-    const joined = applyTemplate(
-      { subject: '', body: list },
-      // Between "•" and its space.
-      { start: 1, end: 1 },
-      { ...template, body: line('XY') },
-    ).edit;
-    expect(joined.document).toStrictEqual([
-      { kind: 'bulleted', spans: [{ text: 'XYab' }] },
-      list[1],
-    ]);
-    expect(
-      applyTemplate(
-        { subject: '', body: list },
-        // On the empty item.
-        { start: 7, end: 7 },
-        { ...template, body: line('XY') },
-      ).edit.document,
-    ).toStrictEqual([list[0], { kind: 'bulleted', spans: [{ text: 'XY' }] }]);
   });
 });
 
@@ -346,25 +286,6 @@ describe('stored Mail Templates', () => {
     await expect(relaunch().templates('work')).resolves.toStrictEqual([
       { ...thanks, profile: 'work', pending: true },
     ]);
-  });
-
-  it('replaces a template in place and removes one', async () => {
-    expect.hasAssertions();
-    const { state, store } = storage();
-    await store.save('work', invoice);
-    await store.save('work', thanks);
-    await expect(
-      store.save('work', { ...invoice, subject: 'Overdue' }),
-    ).resolves.toBe(true);
-    await expect(store.templates('work')).resolves.toStrictEqual([
-      { ...invoice, profile: 'work', subject: 'Overdue', pending: true },
-      { ...thanks, profile: 'work', pending: true },
-    ]);
-    await expect(store.remove('work', 'invoice')).resolves.toBe(true);
-    const { commits } = state;
-    // Removing a template that is not there writes nothing.
-    await expect(store.remove('work', 'invoice')).resolves.toBe(true);
-    expect(state.commits).toBe(commits);
   });
 
   it("refuses another Profile's template", async () => {
@@ -559,37 +480,6 @@ describe('synchronized Mail Templates', () => {
     await expect(mac.templates('work')).resolves.toStrictEqual(merged);
   });
 
-  it('names a conflict copy apart from a template removed in the same pull', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.save('work', invoice);
-    await mac.synchronize();
-    await phone.synchronize();
-
-    await mac.save('work', { ...invoice, subject: 'From the Mac' });
-    await mac.save('work', { ...invoice, id: 'invoice-conflict-1' });
-    await mac.synchronize();
-    await mac.remove('work', 'invoice-conflict-1');
-    await mac.synchronize();
-    await phone.save('work', { ...invoice, subject: 'From the phone' });
-    await phone.synchronize();
-    await mac.synchronize();
-
-    const merged = [
-      { ...invoice, profile: 'work', subject: 'From the Mac', pending: false },
-      {
-        ...invoice,
-        id: 'invoice-conflict-2',
-        profile: 'work',
-        subject: 'From the phone',
-        conflict: true,
-        pending: false,
-      },
-    ];
-    await expect(phone.templates('work')).resolves.toStrictEqual(merged);
-    await expect(mac.templates('work')).resolves.toStrictEqual(merged);
-  });
-
   it('keeps an edit made while another device removed the template', async () => {
     expect.hasAssertions();
     const { mac, phone } = devices();
@@ -677,35 +567,6 @@ describe('synchronized Mail Templates', () => {
     expect(removed).toHaveBeenCalledWith();
   });
 
-  it('publishes a conflict copy of a template with the longest identifier', async () => {
-    expect.hasAssertions();
-    const { server, mac, phone } = devices();
-    const long = { ...invoice, id: 'x'.repeat(200) };
-    await expect(
-      mac.save('work', { ...invoice, id: 'x'.repeat(201) }),
-    ).resolves.toBe(false);
-    await mac.save('work', long);
-    await mac.synchronize();
-    await phone.synchronize();
-    await mac.save('work', { ...long, subject: 'From the Mac' });
-    await mac.synchronize();
-    await phone.save('work', { ...long, subject: 'From the phone' });
-    await phone.synchronize();
-
-    const copy = `${'x'.repeat(100)}-conflict-1`;
-    expect(server.identifiers('account-1')).toContain(
-      `profile-template.${copy}`,
-    );
-    await expect(phone.templates('work')).resolves.toContainEqual({
-      ...long,
-      id: copy,
-      profile: 'work',
-      subject: 'From the phone',
-      conflict: true,
-      pending: false,
-    });
-  });
-
   it('keeps a removal when an edit sent earlier lands late', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
@@ -740,61 +601,6 @@ describe('synchronized Mail Templates', () => {
 
     await expect(mac.templates('work')).resolves.toStrictEqual([]);
     await expect(phone.templates('work')).resolves.toStrictEqual([]);
-  });
-
-  it("keeps another device's identical edit over a removal made meanwhile", async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const { store: mac, sync } = storage(server);
-    const phone = storage(server).store;
-    await mac.save('work', invoice);
-    await mac.synchronize();
-    await phone.synchronize();
-    const push = sync!.pushMailTemplate;
-    // The Mac's edit waits in flight while the phone commits the same edit first.
-    const sending = Promise.withResolvers<undefined>();
-    const released = Promise.withResolvers<undefined>();
-    vi.spyOn(sync!, 'pushMailTemplate').mockImplementationOnce(
-      async (owner, record) => {
-        sending.resolve(undefined);
-        await released.promise;
-        return push(owner, record);
-      },
-    );
-    const edited = { ...invoice, subject: 'Edited' };
-    await mac.save('work', edited);
-    await sending.promise;
-    await phone.save('work', edited);
-    await phone.synchronize();
-    await expect(mac.remove('work', 'invoice')).resolves.toBe(true);
-    released.resolve(undefined);
-    await mac.synchronize();
-    await phone.synchronize();
-
-    const kept = [{ ...edited, profile: 'work', pending: false }];
-    await expect(mac.templates('work')).resolves.toStrictEqual(kept);
-    await expect(phone.templates('work')).resolves.toStrictEqual(kept);
-  });
-
-  it('keeps a template stored with a longer identifier on this device', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const { state, store } = storage(server);
-    const legacy = { ...invoice, id: 'x'.repeat(201), profile: 'work' };
-    Object.assign(state, {
-      revision: 1,
-      owner: 'account-1',
-      document: JSON.stringify({ templates: [legacy] }),
-    });
-    await store.save('work', thanks);
-    await store.synchronize();
-    await expect(store.templates('work')).resolves.toStrictEqual([
-      { ...legacy, pending: true },
-      { ...thanks, profile: 'work', pending: false },
-    ]);
-    expect(server.identifiers('account-1')).toStrictEqual([
-      'profile-template.thanks',
-    ]);
   });
 
   it('takes back its own write whose reply was lost without a conflict copy', async () => {

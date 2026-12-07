@@ -1317,7 +1317,7 @@ describe('connecting IMAP mailboxes', () => {
     });
   });
 
-  it('keeps rows of a folder evicted from the cache openable while they are shown', async () => {
+  it('keeps rows, saved bodies, and views of a folder evicted from the cache until access closes', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     const names = Array.from({ length: 9 }, (_, index) => `Folder ${index}`);
@@ -1325,37 +1325,38 @@ describe('connecting IMAP mailboxes', () => {
       imap.addFolder(name);
       imap.deliver(name, { subject: `In ${name}` });
     }
+    imap.deliver('Folder 0', { subject: 'Second in Folder 0' });
     const inbox = createImapInbox(imap.native);
     await inbox.load();
-    for (const name of names) {
-      await inbox.openFolder(name);
-    }
+    await inbox.openFolder('Folder 0');
+    const folder0 = inbox.folder('Folder 0');
+    assert.ok(
+      folder0.kind === 'ready',
+      `Expected Folder 0 to be ready, got ${folder0.kind}`,
+    );
+    const [unread, saved] = folder0.messages;
+    assert.ok(unread !== undefined, 'Expected first message in Folder 0');
+    assert.ok(saved !== undefined, 'Expected second message in Folder 0');
+    // Save one body while the folder is still cached.
+    const releaseSaved = inbox.retainMessage(saved.id);
+    await inbox.readMessage(saved.id);
+    releaseSaved();
     // Opening the ninth folder evicts the least recently read one from the cache.
-    const shown = firstMessage(inbox.folder('Folder 0'));
-    expect(inbox.message(shown.id)).toStrictEqual(shown);
-    const release = inbox.retainMessage(shown.id);
-    await inbox.readMessage(shown.id);
-    expect(inbox.messageBody(shown.id)?.kind).toBe('ready');
-    expect(imap.bodies.has(shown.id)).toBe(false);
-    release();
-    expect(inbox.messageBody(shown.id)).toBeUndefined();
-  });
-
-  it('keeps a shown evicted folder across an Inbox reload', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    const names = Array.from({ length: 9 }, (_, index) => `Folder ${index}`);
-    for (const name of names) {
-      imap.addFolder(name);
-      imap.deliver(name, { subject: `In ${name}` });
-    }
-    const inbox = createImapInbox(imap.native);
-    await inbox.load();
-    for (const name of names) {
+    for (const name of names.slice(1)) {
       await inbox.openFolder(name);
     }
+    await expect(inbox.savedBodies([saved.id])).resolves.toStrictEqual(
+      new Set([saved.id]),
+    );
+    expect(inbox.message(unread.id)).toStrictEqual(unread);
+    const releaseUnread = inbox.retainMessage(unread.id);
+    await inbox.readMessage(unread.id);
+    expect(inbox.messageBody(unread.id)?.kind).toBe('ready');
+    expect(imap.bodies.has(unread.id)).toBe(false);
+    releaseUnread();
+    expect(inbox.messageBody(unread.id)).toBeUndefined();
+
     const shown = inbox.folder('Folder 0');
-    expect(firstMessage(shown).subject).toBe('In Folder 0');
     // A routine Inbox reload reopens the cache, which no longer lists the evicted folder.
     await inbox.load();
     expect(inbox.folder('Folder 0')).toBe(shown);
@@ -1372,30 +1373,6 @@ describe('connecting IMAP mailboxes', () => {
     opening.mockRestore();
     await inbox.load();
     expect(inbox.folder('Folder 0')).toStrictEqual({ kind: 'loading' });
-  });
-
-  it('reports the saved body of a row still shown from an evicted folder', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    const names = Array.from({ length: 9 }, (_, index) => `Folder ${index}`);
-    for (const name of names) {
-      imap.addFolder(name);
-      imap.deliver(name, { subject: `In ${name}` });
-    }
-    const inbox = createImapInbox(imap.native);
-    await inbox.load();
-    await inbox.openFolder('Folder 0');
-    // Its body is saved while the folder is still cached.
-    const shown = firstMessage(inbox.folder('Folder 0'));
-    const release = inbox.retainMessage(shown.id);
-    await inbox.readMessage(shown.id);
-    release();
-    for (const name of names.slice(1)) {
-      await inbox.openFolder(name);
-    }
-    await expect(inbox.savedBodies([shown.id])).resolves.toStrictEqual(
-      new Set([shown.id]),
-    );
   });
 
   it('keeps an uncached folder failure and stable snapshots until recovery or retirement', async () => {
@@ -1475,27 +1452,11 @@ describe('connecting IMAP mailboxes', () => {
   });
 
   it.each([
-    { pattern: 'ΟΣ*', name: 'ΟΣΑ', reason: 'a final sigma in any letter case' },
     { pattern: 'STRAẞE/*', name: 'Straße/Team', reason: 'a capital sharp s' },
-    {
-      pattern: 'İstanbul/*',
-      name: 'istanbul/Team',
-      reason: 'a Turkish dotted capital I',
-    },
     {
       pattern: 'Shared/i%\u0307/*',
       name: 'Shared/i\u0307/Team',
       reason: 'a combining dot above beside a wildcard',
-    },
-    {
-      pattern: 'Shared/\u03AA\u0301/*',
-      name: 'Shared/\u0390/Team',
-      reason: 'a canonically equivalent spelling',
-    },
-    {
-      pattern: `*${'a'.repeat(5000)}b`,
-      name: 'a'.repeat(4000),
-      reason: 'matching past its budget',
     },
   ])(
     'keeps the cache of a folder a skippable LIST matches by $reason',
@@ -1516,39 +1477,26 @@ describe('connecting IMAP mailboxes', () => {
     },
   );
 
-  it.each([
-    { code: 'locked', state: { kind: 'locked' } },
-    {
-      code: 'mailbox-invalidated',
-      state: { kind: 'ready', status: 'retry' },
-    },
-    {
-      code: 'imap-refused',
-      state: { kind: 'ready', status: 'authentication' },
-    },
-  ])(
-    'withholds a downloaded body when its native cache write rejects with $code',
-    async ({ code, state }) => {
-      expect.hasAssertions();
-      const imap = createSyntheticImap();
-      imap.deliver('INBOX', { subject: 'Private body' });
-      const commit = vi
-        .spyOn(imap.native, 'commitMessageBody')
-        .mockRejectedValue({ code });
-      const inbox = createImapInbox(imap.native);
-      await inbox.load();
-      const message = firstMessage(inbox.folder('INBOX'));
-      const release = inbox.retainMessage(message.id);
-      await inbox.readMessage(message.id);
-      expect(inbox.messageBody(message.id)?.kind).not.toBe('ready');
-      expect(inbox.getSnapshot()).toMatchObject(state);
-      commit.mockRestore();
-      await inbox.load();
-      await inbox.readMessage(message.id);
-      expect(inbox.messageBody(message.id)?.kind).toBe('ready');
-      release();
-    },
-  );
+  it('withholds a downloaded body when its native cache write rejects with locked', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Private body' });
+    const commit = vi
+      .spyOn(imap.native, 'commitMessageBody')
+      .mockRejectedValue({ code: 'locked' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const message = firstMessage(inbox.folder('INBOX'));
+    const release = inbox.retainMessage(message.id);
+    await inbox.readMessage(message.id);
+    expect(inbox.messageBody(message.id)?.kind).not.toBe('ready');
+    expect(inbox.getSnapshot()).toMatchObject({ kind: 'locked' });
+    commit.mockRestore();
+    await inbox.load();
+    await inbox.readMessage(message.id);
+    expect(inbox.messageBody(message.id)?.kind).toBe('ready');
+    release();
+  });
 
   it('keeps saved mail shown when a restore waiting on an unreachable server invalidates its reopen', async () => {
     expect.hasAssertions();

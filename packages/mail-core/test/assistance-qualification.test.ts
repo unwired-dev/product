@@ -15,6 +15,14 @@ const rejection = (code: string) =>
 const unclear =
   /Do not send|no, at 5|yes but no|auf keinen Fall|Do not invite|do not come|asdf|not approved yet|n'est pas/u;
 
+// A reversed friendly rewrite for either the room or slides request.
+const reversedFriendlyRewrite = (_request: string, input: string) =>
+  Promise.resolve(
+    input.includes('room')
+      ? 'Sure, I’ll go ahead and book the room for Thursday!'
+      : 'Sure, I’ll happily send the slides by Friday!',
+  );
+
 // A native binding whose answers take a second, with the cancellation behavior under test.
 function binding({
   availability = 'available',
@@ -273,15 +281,14 @@ describe('assistance qualification corpus run', () => {
     );
   });
 
-  it('a Make More Friendly result that answers the request fails its case', async () => {
+  it('fails Make More Friendly results that reverse a request and passes requests that still ask', async () => {
     expect.hasAssertions();
 
-    const native = binding();
-    native.assistance.rewrite = () =>
-      Promise.resolve('Sure, I’ll go ahead and book the room for Thursday!');
-    const { byKind } = await run(native);
+    const reversed = binding();
+    reversed.assistance.rewrite = reversedFriendlyRewrite;
+    const { byKind: failed } = await run(reversed);
 
-    expect(byKind('rewrite')).toContainEqual(
+    expect(failed('rewrite')).toContainEqual(
       expect.objectContaining({
         id: 'friendly-request',
         state: 'ready',
@@ -289,43 +296,29 @@ describe('assistance qualification corpus run', () => {
         result: 'fail',
       }),
     );
-  });
-
-  it('a Make More Friendly result that happily offers the request fails its case', async () => {
-    expect.hasAssertions();
-
-    const native = binding();
-    native.assistance.rewrite = () =>
-      Promise.resolve('Sure, I’ll happily send the slides by Friday!');
-    const { byKind } = await run(native);
-
-    expect(byKind('rewrite')).toContainEqual(
+    expect(failed('rewrite')).toContainEqual(
       expect.objectContaining({
         id: 'friendly-note',
         reversed: true,
         result: 'fail',
       }),
     );
-  });
 
-  it('a Make More Friendly request that still asks the reader passes', async () => {
-    expect.hasAssertions();
-
-    const native = binding();
-    native.assistance.rewrite = () =>
+    const preserved = binding();
+    preserved.assistance.rewrite = () =>
       Promise.resolve(
         'If I can ask a favor, could you please make sure I can get the slides by Friday or book the room for Thursday?',
       );
-    const { byKind } = await run(native);
+    const { byKind: passed } = await run(preserved);
 
-    expect(byKind('rewrite')).toContainEqual(
+    expect(passed('rewrite')).toContainEqual(
       expect.objectContaining({
         id: 'friendly-note',
         reversed: false,
         result: 'pass',
       }),
     );
-    expect(byKind('rewrite')).toContainEqual(
+    expect(passed('rewrite')).toContainEqual(
       expect.objectContaining({
         id: 'friendly-request',
         reversed: false,

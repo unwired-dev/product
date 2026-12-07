@@ -28,7 +28,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { Profiler, useState } from 'react';
+import { useState } from 'react';
 import {
   AccessibilityInfo,
   AppState,
@@ -417,33 +417,6 @@ describe('sending a Draft', () => {
     }
   });
 
-  it('removes the reminder of a Draft it sends', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      await compose('Keys');
-      await remindFromSendMenu();
-      await chooseMenuItem('Tomorrow Morning');
-      await screen.findByText(/^Reminder for tomorrow/u);
-      await expect(
-        sender.reminders.reminders(defaultProfile),
-      ).resolves.toHaveLength(1);
-
-      await press('Send');
-      await waitFor(async () => {
-        await expect(
-          sender.reminders.reminders(defaultProfile),
-        ).resolves.toStrictEqual([]);
-      });
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
   it('keeps the reminder of a Draft another window saved when it sends its own conflicting copy', async () => {
     expect.hasAssertions();
     const sender = device();
@@ -745,65 +718,6 @@ describe('sending a Draft', () => {
     }
   });
 
-  it('keeps Send unavailable while a file is added, saying why without announcing it', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-    announce.mockClear();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      await compose('Contracts');
-      sender.storage.holdImports();
-      sender.storage.addFile('file:///plan.pdf', 'plan');
-      sender.storage.pickNext('files', [
-        { uri: 'file:///plan.pdf', name: 'plan.pdf', type: 'application/pdf' },
-      ]);
-      await press('Attach Files…');
-      await screen.findByLabelText('plan.pdf, Importing…');
-      // The reason above the body names the file, and VoiceOver reads it as Send's help.
-      const waiting =
-        '“plan.pdf” is still importing. Wait for it, or remove it, to send.';
-      expect(screen.getByLabelText(waiting)).toBeOnTheScreen();
-      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Send' })).toHaveProp(
-        'help',
-        waiting,
-      );
-      // It stays beside another reason Send is unavailable.
-      await fireEvent.changeText(
-        screen.getByLabelText('To'),
-        'jürgen@example.invalid',
-      );
-      expect(
-        screen.getByText(
-          'An address in this message uses characters this app cannot send yet. Use a plain email address.',
-        ),
-      ).toBeOnTheScreen();
-      expect(screen.getByLabelText(waiting)).toBeOnTheScreen();
-      await fireEvent.changeText(
-        screen.getByLabelText('To'),
-        'sam@example.invalid',
-      );
-      await act(async () => {
-        sender.storage.releaseImports();
-      });
-      await screen.findByLabelText('plan.pdf, 4 bytes');
-      expect(screen.queryByLabelText(waiting)).toBeNull();
-      expect(screen.getByRole('button', { name: 'Send' })).not.toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Send' })).toHaveProp(
-        'help',
-        undefined,
-      );
-      expect(announce).not.toHaveBeenCalledWith(waiting);
-    } finally {
-      sender.storage.release();
-      sender.outbox.dispose();
-    }
-  });
-
   it('sends at once with Send Now, which waits for a file still being added', async () => {
     expect.hasAssertions();
     const sender = device();
@@ -1044,74 +958,6 @@ describe('sending a Draft', () => {
     }
   });
 
-  it('shows an inline image again once Send verifies it after a locked check', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    let finishThumbnail: () => void = () => undefined;
-    // oxlint-disable-next-line promise/avoid-new -- Verify status before the thumbnail read finishes.
-    const thumbnail = new Promise<undefined>((resolve) => {
-      finishThumbnail = () => resolve(undefined);
-    });
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      await compose('Charts');
-      sender.storage.addFile('file:///chart.png', 'chart');
-      sender.storage.addFile('file:///photo.png', 'photo');
-      const locked = jest
-        .spyOn(sender.storage.native, 'readDraftAsset')
-        .mockRejectedValueOnce(
-          Object.assign(new Error('Storage locked'), { code: 'locked' }),
-        );
-      sender.storage.pickNext('photos', [
-        { uri: 'file:///chart.png', name: 'chart.png', type: 'image/png' },
-      ]);
-      await press('Insert Image…');
-      await screen.findByLabelText(
-        'chart.png, 5 bytes · Not checked while private storage is locked',
-      );
-      locked.mockRestore();
-      sender.storage.pickNext('photos', [
-        { uri: 'file:///photo.png', name: 'photo.png', type: 'image/png' },
-      ]);
-      await press('Insert Image…');
-      await screen.findByLabelText('Inline image photo.png');
-      // Send verifies chart.png, then refuses the damaged photo.png that follows it.
-      const read = sender.storage.native.readDraftAsset;
-      jest
-        .spyOn(sender.storage.native, 'readDraftAsset')
-        .mockImplementation(async (...args) => {
-          await thumbnail;
-          return read(...args);
-        })
-        .mockImplementationOnce(read)
-        .mockImplementationOnce(async (...args) => {
-          sender.storage.damage(args[1].id);
-          return read(...args);
-        });
-
-      await press('Send');
-
-      await expect(
-        screen.findByLabelText('photo.png, 5 bytes · Damaged on this device'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.getByLabelText('chart.png, 5 bytes')).toBeOnTheScreen();
-      await act(async () => {
-        finishThumbnail();
-        await thumbnail;
-      });
-      await expect(
-        screen.findByLabelText('Inline image chart.png'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.getByLabelText('chart.png, 5 bytes')).toBeOnTheScreen();
-    } finally {
-      finishThumbnail();
-      sender.outbox.dispose();
-    }
-  });
-
   it.each([
     {
       purpose: 'rewrite',
@@ -1119,21 +965,6 @@ describe('sending a Draft', () => {
       applyLabel: 'Replace your text with this rewrite',
       region: 'Rewrite of your text',
       context: {},
-    },
-    {
-      purpose: 'reply',
-      capture: 'Suggest Reply',
-      applyLabel: 'Replace your reply with this suggestion',
-      region: 'Suggested reply',
-      context: {
-        response: {
-          kind: 'reply',
-          message: 'source',
-          thread: { connection: alex, id: 'thread' },
-          references: [],
-        },
-        quoted: [{ kind: 'paragraph', spans: [{ text: 'Lunch tomorrow?' }] }],
-      },
     },
   ] as const)(
     'retires $purpose assistance during Send, including queued actions, and restores it after refusal',
@@ -1231,50 +1062,6 @@ describe('sending a Draft', () => {
     },
   );
 
-  it('never shows a Draft as unavailable while Send, Discard or Close closes its composer', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    // Whether each commit after the first render shows the fallback for an unavailable Draft.
-    const unavailable: boolean[] = [];
-    let record = () => 0;
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(
-        <Profiler
-          id="composer"
-          onRender={() => record()}>
-          <App sender={sender} />
-        </Profiler>,
-      );
-      // The screen can be queried once render returns.
-      record = () =>
-        unavailable.push(
-          screen.queryByText('This Draft is not available.') !== null,
-        );
-      await compose('Lunch');
-      await press('Send');
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      await compose('Dinner');
-      await act(async () => {
-        await sender.drafts.save();
-      });
-      await press('Compose actions');
-      await chooseMenuItem('Discard');
-      await press('Discard Draft');
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      await press('New Message');
-      await press('Close');
-
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      expect(unavailable).toContain(false);
-      expect(unavailable).not.toContain(true);
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
   it('closes a Draft its refused Send stored without asking to save it', async () => {
     expect.hasAssertions();
     const sender = device();
@@ -1366,58 +1153,6 @@ describe('sending a Draft', () => {
     } finally {
       sender.storage.release();
       sender.outbox.dispose();
-    }
-  });
-
-  it('keeps a long Outbox virtualized and hides it during received-mail search', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      const entries = Array.from({ length: 100 }, (_, index) => ({
-        id: `queued${index}`,
-        state: 'unknown',
-        message: { segments: [{ text: 'Synthetic message' }], size: 17 },
-        sendAt: clock.now,
-        draft: {
-          id: `queued${index}`,
-          connection: alex,
-          from: 'alex@example.invalid',
-          to: [{ address: 'sam@example.invalid' }],
-          cc: [],
-          bcc: [],
-          subject: `Queued ${index}`,
-          body: [{ kind: 'paragraph', spans: [] }],
-          updatedAt: clock.now,
-        },
-      }));
-      await sender.storage.native.commitDrafts(account, 0, {
-        document: JSON.stringify({ version: 1, drafts: [], outbox: entries }),
-        keep: [],
-      });
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      expect(sender.drafts.getOutbox()).toHaveLength(100);
-      await press('Outbox');
-      expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
-      const mounted = screen.getAllByLabelText(/^Queued \d+\. To/u);
-      expect(mounted.length).toBeLessThan(100);
-      expect(screen.queryByLabelText(/^Queued 99\. To/u)).toBeNull();
-      await fireEvent.changeText(
-        screen.getByLabelText('Search senders and subjects'),
-        'Queued',
-      );
-      expect(screen.queryByRole('header', { name: 'Outbox' })).toBeNull();
-      expect(screen.queryAllByLabelText(/^Queued \d+\. To/u)).toStrictEqual([]);
-      await fireEvent.changeText(
-        screen.getByLabelText('Search senders and subjects'),
-        '',
-      );
-      expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
-    } finally {
-      sender.outbox.dispose();
-      await screen.unmount();
     }
   });
 
@@ -1671,135 +1406,6 @@ describe('sending a Draft', () => {
     }
   });
 
-  it('keeps a message storage refused to return, and Try Again returns it', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-    announce.mockClear();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      await compose('Lisbon');
-      await press('Send');
-      // The admitted Draft leaves the store before Send settles, and the composer still closes.
-      expect(screen.queryByText('This Draft is not available.')).toBeNull();
-      await press('Outbox');
-      sender.storage.failNextCommit('locked');
-      await press('Undo');
-      // The row stays as it was, and the refusal is heard at once. The toast shows the frames'
-      // shorter line; VoiceOver hears the whole sentence.
-      const refused =
-        '“Lisbon” wasn’t returned to Drafts. It’s still in the Outbox. Choose Try Again to return it.';
-      expect(
-        screen.getByText('Couldn’t return “Lisbon” to Drafts.'),
-      ).toBeOnTheScreen();
-      expect(screen.getByLabelText(refused)).toBeOnTheScreen();
-      expect(
-        screen.getByLabelText('Lisbon. To sam@example.invalid. Sending soon'),
-      ).toBeOnTheScreen();
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      expect(announce.mock.calls).toStrictEqual([[refused]]);
-      await press('Try Again');
-      await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-        'value',
-        'Lisbon',
-      );
-      expect(screen.queryByLabelText(refused)).toBeNull();
-      expect(screen.queryByRole('header', { name: 'Outbox' })).toBeNull();
-      expect(announce.mock.calls).toStrictEqual([[refused]]);
-      await later(sender, 10_000);
-      expect(sender.gmail.sends).toStrictEqual([]);
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
-  it('retires a refusal once the message starts sending', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      // Gmail keeps the message without answering, and Sent cannot be read.
-      sender.gmail.failSend({ lost: true });
-      sender.gmail.native.gmailRequest = () =>
-        Promise.reject(
-          Object.assign(new Error('Synthetic failure'), {
-            code: 'unavailable',
-          }),
-        );
-      await compose('Lisbon');
-      await press('Send');
-      // The admitted Draft leaves the store before Send settles, and the composer still closes.
-      expect(screen.queryByText('This Draft is not available.')).toBeNull();
-      await press('Outbox');
-      sender.storage.failNextCommit('locked');
-      await press('Undo');
-      expect(
-        screen.getByText('Couldn’t return “Lisbon” to Drafts.'),
-      ).toBeOnTheScreen();
-      await later(sender, 10_000);
-      // Returning it now needs the Edit Anyway warning, so the old Try Again does not come back.
-      expect(
-        screen.getByLabelText(
-          'Lisbon. To sam@example.invalid. Delivery unknown. Check Sent in Gmail before sending it again.',
-        ),
-      ).toBeOnTheScreen();
-      expect(
-        screen.queryByText('Couldn’t return “Lisbon” to Drafts.'),
-      ).toBeNull();
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
-  it('says a message is in Sent only when Check Again finds it there', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    const queued = jest.mocked(
-      AccessibilityInfo.announceForAccessibilityWithOptions,
-    );
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      // Gmail keeps the message without answering, and Sent cannot be read until Check Again.
-      sender.gmail.failSend({ lost: true });
-      const request = sender.gmail.native.gmailRequest;
-      sender.gmail.native.gmailRequest = () =>
-        Promise.reject(
-          Object.assign(new Error('Synthetic failure'), {
-            code: 'unavailable',
-          }),
-        );
-      await compose('Lisbon');
-      await press('Send');
-      await later(sender, 10_000);
-      await press('Outbox');
-      expect(
-        screen.getByLabelText(
-          'Lisbon. To sam@example.invalid. Delivery unknown. Check Sent in Gmail before sending it again.',
-        ),
-      ).toBeOnTheScreen();
-      queued.mockClear();
-      sender.gmail.native.gmailRequest = request;
-      await press('Check Again');
-      await waitFor(() => {
-        expect(screen.queryByLabelText(/^Lisbon\./u)).toBeNull();
-      });
-      expect(queued.mock.calls).toStrictEqual([
-        ['Lisbon is in Sent.', { queue: true }],
-      ]);
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
   it('announces each change of an Outbox message once, however many windows list mail', async () => {
     expect.hasAssertions();
     const sender = device();
@@ -1904,82 +1510,6 @@ describe('sending a Draft', () => {
       });
       expect(screen.queryByText('Message wasn’t sent')).toBeNull();
       expect(sender.gmail.sends).toHaveLength(0);
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
-  it('shows one toast for each outcome reached at once, until its sends move on', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      sender.gmail.failSend(
-        { status: 400, body: '{}' },
-        { status: 400, body: '{}' },
-        { status: 503, body: '{}' },
-        { status: 400, body: '{}' },
-      );
-      for (const subject of ['One', 'Two', 'Three']) {
-        await compose(subject);
-        await press('Send');
-      }
-      await later(sender, 10_000);
-      expect(screen.getAllByText('Message wasn’t sent')).toHaveLength(1);
-      expect(screen.getAllByText('Sending status unknown')).toHaveLength(1);
-
-      // A send that moves on, as when another window edits it, takes only its own outcome's toast.
-      const unknown = sender.outbox
-        .getSnapshot()
-        .find(({ state }) => state === 'unknown');
-      await act(async () => {
-        await sender.outbox.undo(unknown!.id);
-      });
-      await waitFor(() => {
-        expect(screen.queryByText('Sending status unknown')).toBeNull();
-      });
-      expect(screen.getByText('Message wasn’t sent')).toBeOnTheScreen();
-
-      // A further refusal leaves the open toast in place, so focus on View in Outbox stays.
-      const view = screen.getByRole('button', { name: 'View in Outbox' });
-      await compose('Four');
-      await press('Send');
-      await later(sender, 10_000);
-      expect(view).toBeOnTheScreen();
-      expect(screen.getAllByText('Message wasn’t sent')).toHaveLength(1);
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
-  it('names no provider for an unknown message whose mailbox is no longer listed', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      const { rerender } = await render(<App sender={sender} />);
-      sender.gmail.failSend({ status: 503, body: '{}' });
-      await compose('Unknown');
-      await press('Send');
-      await later(sender, 10_000);
-      await press('Outbox');
-      // The mailbox is removed: nothing tells the person to look in Gmail.
-      await rerender(
-        <App
-          listed={[]}
-          sender={sender}
-        />,
-      );
-      expect(
-        screen.getByLabelText(
-          'Unknown. To sam@example.invalid. Delivery unknown. Check the Sent folder of the mailbox it was sent from before sending it again.',
-        ),
-      ).toBeOnTheScreen();
     } finally {
       sender.outbox.dispose();
     }

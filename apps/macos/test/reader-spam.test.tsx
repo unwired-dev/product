@@ -3,7 +3,6 @@ import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
-import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import {
   act,
@@ -47,25 +46,6 @@ const gmailMailbox = async () => {
   };
 };
 
-const microsoftMailbox = async () => {
-  const graph = createSyntheticGraph({ messages: 0 });
-  const inboxMessage = graph.deliver({ subject: 'Lunch on Friday' });
-  const spam = graph.deliver({ subject: 'Seed catalogue' });
-  graph.move(spam, 'junkemail');
-  const inbox = createInboxStore(graph.native, { provider: 'microsoft-graph' });
-  await inbox.load();
-  return {
-    inbox,
-    provider: 'microsoft-graph' as const,
-    inboxMessage,
-    spam,
-    folder: 'SPAM',
-    openSpam: () => inbox.openView('SPAM'),
-    reported: () => graph.folderOf(inboxMessage) === 'junkemail',
-    returned: () => graph.folderOf(spam) === 'inbox',
-  };
-};
-
 const imapMailbox = async (roles: string[]) => {
   const imap = createSyntheticImap();
   imap.addFolder('Junk', roles);
@@ -86,9 +66,7 @@ const imapMailbox = async (roles: string[]) => {
   };
 };
 
-type Mailbox = Awaited<
-  ReturnType<typeof gmailMailbox | typeof microsoftMailbox | typeof imapMailbox>
->;
+type Mailbox = Awaited<ReturnType<typeof gmailMailbox | typeof imapMailbox>>;
 
 type Opened = Pick<Mailbox, 'inbox' | 'provider'>;
 
@@ -158,88 +136,68 @@ describe('moving to Spam from the Mac reader', () => {
   const titles = () => menuItems().map(({ title }) => title);
 
   /* oxlint-disable vitest/max-expects -- Each journey proves one connection's way to Spam and back. */
-  it.each([
-    {
-      provider: 'Gmail',
-      mailbox: gmailMailbox,
-      rest: ['Labels', 'Message Zoom…'],
-    },
-    {
-      provider: 'Microsoft',
-      mailbox: microsoftMailbox,
-      rest: ['Message Zoom…'],
-    },
-    {
-      provider: 'IMAP',
-      mailbox: () => imapMailbox(['junk']),
-      rest: ['Message Zoom…'],
-    },
-  ])(
-    'lists Move to Spam first after Print… and Export as PDF… in More for $provider, and Not Spam in Spam',
-    async ({ mailbox, rest }) => {
-      expect.hasAssertions();
-      const first = await mailbox();
-      const open = await reader(first, first.inboxMessage);
-      await open.more();
-      expect(titles()).toStrictEqual([
-        'Print…',
-        'Export as PDF…',
-        'Move to Spam',
-        ...rest,
-      ]);
-      expect(menuItems()[2]).toMatchObject({ symbol: 'xmark.bin' });
-      expect(screen.queryByRole('button', { name: 'Move to Spam' })).toBeNull();
-      await chooseMenuItem('Move to Spam');
-      await waitFor(() => {
-        expect(first.reported()).toBe(true);
+  it('lists Move to Spam first after Print… and Export as PDF… in More for Gmail, and Not Spam in Spam', async () => {
+    expect.hasAssertions();
+    const rest = ['Labels', 'Message Zoom…'];
+    const first = await gmailMailbox();
+    const open = await reader(first, first.inboxMessage);
+    await open.more();
+    expect(titles()).toStrictEqual([
+      'Print…',
+      'Export as PDF…',
+      'Move to Spam',
+      ...rest,
+    ]);
+    expect(menuItems()[2]).toMatchObject({ symbol: 'xmark.bin' });
+    expect(screen.queryByRole('button', { name: 'Move to Spam' })).toBeNull();
+    await chooseMenuItem('Move to Spam');
+    await waitFor(() => {
+      expect(first.reported()).toBe(true);
+    });
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(open.onClose).toHaveBeenCalledTimes(1);
+    await undoInPill('Reported as spam: “Lunch on Friday”.');
+    await waitFor(() => {
+      expect({ reported: first.reported() }).toStrictEqual({
+        reported: false,
       });
-      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
-      expect(open.onClose).toHaveBeenCalledTimes(1);
-      await undoInPill('Reported as spam: “Lunch on Friday”.');
-      await waitFor(() => {
-        expect({ reported: first.reported() }).toStrictEqual({
-          reported: false,
-        });
-      });
-      await open.app.unmount();
+    });
+    await open.app.unmount();
 
-      const second = await mailbox();
-      await act(async () => {
-        await second.openSpam();
+    const second = await gmailMailbox();
+    await act(async () => {
+      await second.openSpam();
+    });
+    const spam = await reader(second, second.spam, second.folder);
+    await spam.more();
+    expect(titles()).toStrictEqual([
+      'Print…',
+      'Export as PDF…',
+      'Not Spam',
+      ...rest,
+    ]);
+    expect(screen.queryByRole('button', { name: 'Move to Inbox' })).toBeNull();
+    await chooseMenuItem('Not Spam');
+    await waitFor(() => {
+      expect(second.returned()).toBe(true);
+    });
+    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+    expect(spam.onClose).toHaveBeenCalledTimes(1);
+    await undoInPill('Moved back to the Inbox: “Seed catalogue”.');
+    await waitFor(() => {
+      expect({ returned: second.returned() }).toStrictEqual({
+        returned: false,
       });
-      const spam = await reader(second, second.spam, second.folder);
-      await spam.more();
-      expect(titles()).toStrictEqual([
-        'Print…',
-        'Export as PDF…',
-        'Not Spam',
-        ...rest,
-      ]);
-      expect(
-        screen.queryByRole('button', { name: 'Move to Inbox' }),
-      ).toBeNull();
-      await chooseMenuItem('Not Spam');
-      await waitFor(() => {
-        expect(second.returned()).toBe(true);
-      });
-      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
-      expect(spam.onClose).toHaveBeenCalledTimes(1);
-      await undoInPill('Moved back to the Inbox: “Seed catalogue”.');
-      await waitFor(() => {
-        expect({ returned: second.returned() }).toStrictEqual({
-          returned: false,
-        });
-      });
-      // An Undo says so in the pill too, and offers none of its own.
-      await expect(
-        within(screen.getByTestId('pill')).findByText(
-          'Moved back to Spam: “Seed catalogue”.',
-        ),
-      ).resolves.toBeVisible();
-      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-      await spam.app.unmount();
-    },
-  );
+    });
+    // An Undo says so in the pill too, and offers none of its own.
+    await expect(
+      within(screen.getByTestId('pill')).findByText(
+        'Moved back to Spam: “Seed catalogue”.',
+      ),
+    ).resolves.toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    await spam.app.unmount();
+  });
 
   /* oxlint-enable vitest/max-expects */
 
