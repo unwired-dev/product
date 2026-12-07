@@ -1,4 +1,4 @@
-import type { StyleProp, TextStyle } from 'react-native';
+import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 
 import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import {
@@ -40,6 +40,7 @@ export function Action({
   expanded,
   variant = 'reader',
   textStyle,
+  targetStyle,
 }: {
   readonly label: string;
   readonly accessibilityLabel?: string;
@@ -50,6 +51,8 @@ export function Action({
   readonly variant?: 'reader' | 'composer';
   // Replaces the label's type, such as the composer's Show Quoted Text.
   readonly textStyle?: StyleProp<TextStyle>;
+  // Lays the label out within its target, such as the reader's Show Quoted Text.
+  readonly targetStyle?: StyleProp<ViewStyle>;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -68,7 +71,7 @@ export function Action({
       {label}
     </Text>
   );
-  const target = [styles.target, composer && styles.composer];
+  const target = [styles.target, composer && styles.composer, targetStyle];
   return (
     // SwiftUI runs the press, outside React Native's responder system. This claims the touch as the
     // responder, so a scroll view with `handled` taps keeps the keyboard up.

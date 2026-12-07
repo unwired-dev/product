@@ -1517,22 +1517,26 @@ export function GmailMessageBody({
         }}
       />
       {collapsible ? (
-        <Action
-          expanded={quotedShown}
-          label={
-            quotedShown
-              ? t('messageBody.hideQuoted')
-              : t('messageBody.showQuoted')
-          }
-          onPress={() => {
-            if (current() && showing.current !== undefined) {
-              confirm?.(withoutLinkFrom(inbox, id));
-              const next = quotedRevision + 1;
-              showing.current = { ...showing.current, quotedRevision: next };
-              setQuotedRevision(next);
+        <View style={styles.quoted}>
+          <Action
+            expanded={quotedShown}
+            textStyle={styles.quotedToggle}
+            targetStyle={styles.quotedTarget}
+            label={
+              quotedShown
+                ? t('messageBody.hideQuoted')
+                : t('messageBody.showQuoted')
             }
-          }}
-        />
+            onPress={() => {
+              if (current() && showing.current !== undefined) {
+                confirm?.(withoutLinkFrom(inbox, id));
+                const next = quotedRevision + 1;
+                showing.current = { ...showing.current, quotedRevision: next };
+                setQuotedRevision(next);
+              }
+            }}
+          />
+        </View>
       ) : null}
       <ReceivedAttachments
         inbox={inbox}
