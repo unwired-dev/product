@@ -3223,13 +3223,14 @@ describe('gmail operational connection registration', () => {
         ),
       ).resolves.toStrictEqual([]);
       // convex-test records a failed scheduled run without throwing, so check that none failed.
-      await expect(
-        t.run(async (ctx) =>
-          (await ctx.db.system.query('_scheduled_functions').collect())
-            .filter((run) => run.state.kind === 'failed')
-            .map((run) => run.name),
-        ),
-      ).resolves.toStrictEqual([]);
+      const runs = await t.run(async (ctx) =>
+        ctx.db.system.query('_scheduled_functions').collect(),
+      );
+      expect(
+        runs
+          .filter((run) => run.state.kind === 'failed')
+          .map((run) => run.name),
+      ).toStrictEqual([]);
     } finally {
       vi.useRealTimers();
     }
