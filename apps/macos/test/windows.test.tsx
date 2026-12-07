@@ -4799,6 +4799,90 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('mounts only the folder rows near the visible part of a long folder choice, and Down still reaches the last one', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const names = Array.from(
+      { length: 200 },
+      (_, index) => `Project ${String(index + 1).padStart(3, '0')}`,
+    );
+    const labels = names.map((name) => gmail.createLabel(name));
+    const id = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    const { registration } = await connectedRegistration();
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', { name: gmailOliver }),
+      );
+      await window.findByRole('button', { name: 'Folders' });
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window: 'inbox-window-first',
+          command: 'move',
+        });
+        await Promise.resolve();
+      });
+      const palette = within(window.getByTestId('command-palette'));
+      expect(
+        palette.getByRole('button', { name: 'Project 001' }),
+      ).toBeVisible();
+      // The panel's rows are mounted; the folders far below it are not.
+      expect(
+        palette.getAllByRole('button', { name: /^Project /u }).length,
+      ).toBeLessThan(names.length);
+      expect(palette.queryByRole('button', { name: 'Project 200' })).toBeNull();
+      const field = window.getByPlaceholderText('Choose a folder');
+      for (const _ of names) {
+        await fireEvent(field, 'keyDown', {
+          nativeEvent: { key: 'ArrowDown' },
+        });
+      }
+      await act(async () => {
+        await fireEvent(field, 'submitEditing');
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(id)).toContain(labels.at(-1));
+      });
+      expect(gmail.labelsOf(id)).not.toContain('INBOX');
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+    }
+  });
+
   it('zooms the open message alone from More and the View menu, and drops it with the message', async () => {
     expect.hasAssertions();
     // The stored Message zoom is 100% until Use … for All Messages keeps another.

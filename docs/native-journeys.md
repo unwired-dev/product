@@ -1142,7 +1142,8 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 With a message open, V opens the Command Palette at "Choose a folder" with
-keyboard focus; Escape goes back to "Type a command" and a second Escape closes
+keyboard focus and the Travel folder row drawn in its virtualized list
+([#3687](https://github.com/unwired-dev/product/issues/3687)); Escape goes back to "Type a command" and a second Escape closes
 it. Then v pressed in the search field types `v` there and opens no folder choice.
 
 ## Mac composer signature journey
