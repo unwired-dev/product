@@ -955,7 +955,11 @@ describe('productSync encrypted payloads', () => {
     expect(page.page.map((payload) => payload.payloadIdentifier)).toStrictEqual(
       ['payload-0', 'payload-1'],
     );
-    expect(page).toMatchObject({ isDone: false, pageStatus: 'SplitRequired' });
+    expect(page).toMatchObject({
+      isDone: false,
+      pageStatus: 'SplitRequired',
+      splitCursor: expect.any(String),
+    });
   });
 
   it('keeps the unpaginated encrypted payload listing response', async () => {
