@@ -33,22 +33,25 @@ import Foundation
     }
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
+        // A session that fails to start can also call back with its error, so whichever answers
+        // first answers the caller.
+        let reply = SingleReply(continuation)
         let session = ASWebAuthenticationSession(
           url: url, callback: .customScheme(callbackScheme)
         ) { callback, error in
           if let callback {
-            continuation.resume(returning: callback)
+            reply.resume(.success(callback))
           } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-            continuation.resume(throwing: RegistrationError.cancelled)
+            reply.resume(.failure(RegistrationError.cancelled))
           } else {
-            continuation.resume(throwing: error ?? RegistrationError.unavailable)
+            reply.resume(.failure(error ?? RegistrationError.unavailable))
           }
         }
         session.presentationContextProvider = self
         self.session = session
         if !session.start() {
           self.session = nil
-          continuation.resume(throwing: RegistrationError.unavailable)
+          reply.resume(.failure(RegistrationError.unavailable))
         }
       }
     } onCancel: {
