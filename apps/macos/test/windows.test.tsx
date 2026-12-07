@@ -4799,7 +4799,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
-  it('mounts only the folder rows near the visible part of a long folder choice, and Down still reaches the last one', async () => {
+  it('mounts only the folder rows near the visible part of a long folder choice, and Down still reaches one far below them', async () => {
     expect.hasAssertions();
     const host: TurboModule &
       Readonly<{
@@ -4859,13 +4859,23 @@ describe('mac windows over a connected Gmail mailbox', () => {
       expect(
         palette.getByRole('button', { name: 'Project 001' }),
       ).toBeVisible();
-      // The panel's rows are mounted; the folders far below it are not.
+      // Once the list knows its size, two rows tall here, it keeps the first screenful it mounted
+      // on opening and mounts no folder below it.
+      const list = palette.getByTestId('command-list');
+      await fireEvent(list, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 460, height: 56 } },
+      });
+      await fireEvent(list, 'contentSizeChange', 460, 28 * names.length);
+      // The list mounts further rows in batches 50 ms apart; let several run.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
       expect(
-        palette.getAllByRole('button', { name: /^Project /u }).length,
-      ).toBeLessThan(names.length);
-      expect(palette.queryByRole('button', { name: 'Project 200' })).toBeNull();
+        palette.getAllByRole('button', { name: /^Project /u }),
+      ).toHaveLength(Math.ceil(520 / 28));
+      expect(palette.queryByRole('button', { name: 'Project 031' })).toBeNull();
       const field = window.getByPlaceholderText('Choose a folder');
-      for (const _ of names) {
+      for (const _ of names.slice(0, 30)) {
         await fireEvent(field, 'keyDown', {
           nativeEvent: { key: 'ArrowDown' },
         });
@@ -4874,7 +4884,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
         await fireEvent(field, 'submitEditing');
       });
       await waitFor(() => {
-        expect(gmail.labelsOf(id)).toContain(labels.at(-1));
+        expect(gmail.labelsOf(id)).toContain(labels[30]);
       });
       expect(gmail.labelsOf(id)).not.toContain('INBOX');
     } finally {

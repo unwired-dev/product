@@ -1057,7 +1057,6 @@ function Palette({
           <FlatList
             {...scrolling}
             data={choices}
-            extraData={selected?.index}
             getItemLayout={(_, index) => ({
               length: styles.row.height,
               offset: styles.row.height * index,
@@ -1069,6 +1068,7 @@ function Palette({
             keyExtractor={({ id }) => id}
             ListEmptyComponent={empty}
             ref={folders}
+            windowSize={5}
             renderItem={({ item: choice, index }) => (
               <CommandRow
                 detail={choice.disabled}
