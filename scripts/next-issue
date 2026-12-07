@@ -106,14 +106,12 @@ const BlockerSchema = Schema.Struct({
 });
 const PaginatedBlockersSchema = Schema.Array(Schema.Array(BlockerSchema));
 
-function usage() {
-  stderr.write('Usage: scripts/next-issue [--limit <n>]\n');
-  exit(2);
+async function usage() {
+  await exitWithStderr('Usage: scripts/next-issue [--limit <n>]\n', 2);
 }
 
-function fail(message, code = 1) {
-  stderr.write(`next-issue: ${message}\n`);
-  exit(code);
+async function fail(message, code = 1) {
+  await exitWithStderr(`next-issue: ${message}\n`, code);
 }
 
 let limitRaw = '5';
@@ -123,23 +121,23 @@ for (let index = 2; index < argv.length; index += 1) {
     const next = argv[index + 1];
     if (next === undefined || next === '') {
       // Match bash `${2:?--limit needs a value}` status 1 parity.
-      fail('--limit needs a value', 1);
+      await fail('--limit needs a value', 1);
     }
     limitRaw = next;
     index += 1;
   } else {
-    usage();
+    await usage();
   }
 }
 
 if (!/^[1-9][0-9]*$/u.test(limitRaw)) {
-  fail('--limit must be a positive whole number', 2);
+  await fail('--limit must be a positive whole number', 2);
 }
 const limit = Number(limitRaw);
 
 const concurrencyRaw = env.NEXT_ISSUE_CONCURRENCY ?? '8';
 if (!/^[1-9][0-9]*$/u.test(concurrencyRaw)) {
-  fail('NEXT_ISSUE_CONCURRENCY must be a positive whole number', 2);
+  await fail('NEXT_ISSUE_CONCURRENCY must be a positive whole number', 2);
 }
 const concurrency = Number(concurrencyRaw);
 
@@ -178,13 +176,13 @@ async function ghDecode(args, schema, label) {
   try {
     return Schema.decodeSync(Schema.fromJsonString(schema))(text);
   } catch (error) {
-    fail(
+    await fail(
       `invalid ${label} response: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
 }
 
-function computePriority(issue, field) {
+async function computePriority(issue, field) {
   const matches = [];
   for (const fieldValue of issue.issue_field_values ?? []) {
     if (fieldValue.issue_field_id === field.id) {
@@ -204,7 +202,9 @@ function computePriority(issue, field) {
         (candidate) => `priority: ${candidate.name}`.toLowerCase() === lower,
       );
       if (!option) {
-        fail(`label \`${label}\` on #${issue.number} names no Priority option`);
+        await fail(
+          `label \`${label}\` on #${issue.number} names no Priority option`,
+        );
       }
       matches.push({ name: option.name, rank: option.rank, source: 'label' });
     }
@@ -243,7 +243,7 @@ const repo = (
   await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])
 ).trim();
 if (!repo.includes('/')) {
-  fail(`invalid repository name: ${repo}`);
+  await fail(`invalid repository name: ${repo}`);
 }
 const owner = repo.split('/')[0];
 
@@ -279,7 +279,7 @@ const [fieldsRaw, issuesPages, prs] = await Promise.all([
 
 const priorityFieldRaw = fieldsRaw.find((entry) => entry.name === 'Priority');
 if (!priorityFieldRaw || !priorityFieldRaw.options) {
-  fail(`${owner} has no native Priority issue field`);
+  await fail(`${owner} has no native Priority issue field`);
 }
 const field = {
   id: priorityFieldRaw.id,
@@ -304,38 +304,40 @@ for (const pr of prs) {
   }
 }
 
-const ranked = issuesPages
-  .flat()
-  .filter((issue) => {
-    if (issue.pull_request != null) {
-      return false;
-    }
-    const names = issue.labels.map((label) => label.name);
-    if (!names.includes('ready-for-agent')) {
-      return false;
-    }
-    return names.every((name) => !EXCLUDED_LABELS.has(name));
-  })
-  .map((issue) => ({
+const eligibleIssues = issuesPages.flat().filter((issue) => {
+  if (issue.pull_request != null) {
+    return false;
+  }
+  const names = issue.labels.map((label) => label.name);
+  if (!names.includes('ready-for-agent')) {
+    return false;
+  }
+  return names.every((name) => !EXCLUDED_LABELS.has(name));
+});
+
+const ranked = [];
+for (const issue of eligibleIssues) {
+  ranked.push({
     number: issue.number,
     title: issue.title,
     url: issue.html_url,
     created_at: issue.created_at,
-    priority: computePriority(issue, field),
+    priority: await computePriority(issue, field),
     blocked_by: issue.issue_dependencies_summary?.total_blocked_by ?? null,
     open_prs: openPrsByIssueUrl.get(issue.html_url) ?? [],
-  }))
-  .toSorted((left, right) => {
-    const leftRank = left.priority.rank ?? 1e9;
-    const rightRank = right.priority.rank ?? 1e9;
-    if (leftRank !== rightRank) {
-      return leftRank - rightRank;
-    }
-    if (left.created_at !== right.created_at) {
-      return left.created_at < right.created_at ? -1 : 1;
-    }
-    return left.number - right.number;
   });
+}
+ranked.sort((left, right) => {
+  const leftRank = left.priority.rank ?? 1e9;
+  const rightRank = right.priority.rank ?? 1e9;
+  if (leftRank !== rightRank) {
+    return leftRank - rightRank;
+  }
+  if (left.created_at !== right.created_at) {
+    return left.created_at < right.created_at ? -1 : 1;
+  }
+  return left.number - right.number;
+});
 
 let control = null;
 if (
@@ -348,14 +350,14 @@ if (
     'recent issues',
   );
   for (const entry of recent) {
-    const priority = computePriority(entry, field);
+    const priority = await computePriority(entry, field);
     if (priority.source !== 'unset') {
       control = { number: entry.number, priority };
       break;
     }
   }
   if (!control) {
-    fail(
+    await fail(
       'every issue reads unprioritized, so do the 100 most recently updated; treat priority as unknown',
     );
   }

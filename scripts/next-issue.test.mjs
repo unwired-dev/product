@@ -42,9 +42,20 @@ if (args[0] === 'repo') {
     out({ nameWithOwner: 'owner/repo' });
   }
 }
-else if (args[0] === 'pr' && args[1] === 'list') out(store.prs ?? []);
+else if (args[0] === 'pr' && args[1] === 'list') {
+  if (store.prDelayMs) setTimeout(() => out(store.prs ?? []), store.prDelayMs);
+  else out(store.prs ?? []);
+}
 else if (args[0] !== 'api' || args.includes('--method') || args.includes('-X')) process.exit(1);
-else if (resource === 'orgs/owner/issue-fields') out(store.fields);
+else if (resource === 'orgs/owner/issue-fields') {
+  if (store.fieldsError) {
+    process.stderr.write(store.fieldsError.stderr, () => {
+      process.exit(store.fieldsError.code);
+    });
+  } else {
+    out(store.fields);
+  }
+}
 else if (resource === 'repos/owner/repo/issues' && query.startsWith('state=open&labels=ready-for-agent&')) out(pages(store.issues, 2));
 else if (resource === 'repos/owner/repo/issues' && query.startsWith('state=all&sort=updated&')) out(store.recent ?? []);
 else if (blocked) {
@@ -392,4 +403,17 @@ test('preserves base exit codes and stderr for missing --limit and gh failures',
   assert.equal(largeGhFail.stdout, '');
   assert.equal(largeGhFail.stderr.length, largeStderr.length);
   assert.equal(largeGhFail.stderr, largeStderr);
+
+  // Concurrent schema failure during a large piped stderr drain must not preempt
+  // exitWithStderr or truncate the in-flight stderr buffer (S4).
+  const concurrentFail = run(t, {
+    issues: [],
+    fieldsError: { code: 17, stderr: largeStderr },
+    prs: { message: 'not a list' },
+    prDelayMs: 5,
+  });
+  assert.equal(concurrentFail.status, 17);
+  assert.equal(concurrentFail.stdout, '');
+  assert.equal(concurrentFail.stderr.length, largeStderr.length);
+  assert.equal(concurrentFail.stderr, largeStderr);
 });

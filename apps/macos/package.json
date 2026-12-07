@@ -10,7 +10,7 @@
     "dev": "react-native start",
     "macos": "pnpm native:build Debug && open ../../artifacts/macos-inbox/DerivedData/Build/Products/Debug/UnwiredMail.app",
     "native:build": "node --env-file-if-exists=../../.env.local ../../scripts/run-zsh.mjs scripts/build-native.zsh",
-    "native:generate": "ruby scripts/create-project.rb",
+    "native:generate": "zsh ../../scripts/with-native-build-lock.zsh ruby scripts/create-project.rb",
     "native:pods": "cd macos && pod install",
     "qualify:assistance": "zsh scripts/qualify-assistance.zsh",
     "qualify:error-reporting": "zsh scripts/qualify-error-reporting.zsh",

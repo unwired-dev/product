@@ -10,7 +10,7 @@
     "dev": "expo start --dev-client",
     "ios": "node --env-file-if-exists=../../.env.local node_modules/expo/bin/cli run:ios",
     "native:build": "node --env-file-if-exists=../../.env.local ../../scripts/run-zsh.mjs scripts/build-native.zsh",
-    "native:generate": "expo prebuild --platform ios",
+    "native:generate": "zsh ../../scripts/with-native-build-lock.zsh expo prebuild --platform ios",
     "test": "jest --runInBand",
     "test:native": "zsh scripts/test-native.zsh",
     "test:visual": "zsh scripts/test-visual.zsh",

@@ -401,6 +401,33 @@ test('fingerprint distinguishes unset vs empty env vars and refuses stamping mid
     assert.notEqual(unsetFp.stdout.trim(), emptyFp.stdout.trim());
   }
 
+  // Podspec switches for react-native-screens, Reanimated, and Worklets affect
+  // iOS compiler flags and must invalidate the fingerprint (S5).
+  const baseMobileFp = spawnSync(
+    process.execPath,
+    [fpScript, 'mobile', 'Release'],
+    { encoding: 'utf8', env: { PATH: inheritedEnv.PATH } },
+  );
+  assert.equal(baseMobileFp.status, 0, baseMobileFp.stderr);
+  for (const key of [
+    'RNS_DEBUG_LOGGING',
+    'RNS_USE_CXXBRIDGE',
+    'IS_REANIMATED_PROFILING',
+    'IS_WORKLETS_PROFILING',
+  ]) {
+    const toggled = spawnSync(
+      process.execPath,
+      [fpScript, 'mobile', 'Release'],
+      { encoding: 'utf8', env: { PATH: inheritedEnv.PATH, [key]: '1' } },
+    );
+    assert.equal(toggled.status, 0, toggled.stderr);
+    assert.notEqual(
+      toggled.stdout.trim(),
+      baseMobileFp.stdout.trim(),
+      `expected ${key}=1 to change mobile fingerprint`,
+    );
+  }
+
   for (const host of ['mobile', 'macos']) {
     const fixture = createFixture(t, { host });
     const nativeDir = host === 'mobile' ? 'ios' : 'macos';
@@ -491,4 +518,69 @@ test('native build lock serializes concurrent builds and reports the holder pid'
       'u',
     ),
   );
+});
+
+test('with-native-build-lock serializes standalone generators and allows re-entry when already held', async (t) => {
+  const fixture = createFixture(t, { host: 'mobile' });
+  const lockWrapper = path.join(root, 'scripts/with-native-build-lock.zsh');
+  writeFileSync(fixture.lockFile, '');
+
+  // Re-entrant nested call under an already-held lock succeeds immediately without deadlocking.
+  const nested = spawnSync(
+    '/bin/zsh',
+    [lockWrapper, '/bin/zsh', lockWrapper, 'print', '-r', '--', 'nested-ok'],
+    {
+      encoding: 'utf8',
+      env: {
+        __ETC_ZSHENV_SOURCED: '1',
+        PATH: inheritedEnv.PATH,
+        UNWIRED_NATIVE_BUILD_LOCK_FILE: fixture.lockFile,
+      },
+    },
+  );
+  assert.equal(nested.status, 0, nested.stderr);
+  assert.equal(nested.stdout.trim(), 'nested-ok');
+
+  // Standalone generator blocks while another process holds the build lock (S15).
+  const holder = spawn('zsh', [
+    '-c',
+    'zmodload zsh/system; zsystem flock -f fd "$1"; (print $$ > "$1"); print held; read -r',
+    'holder',
+    fixture.lockFile,
+  ]);
+  const holderClosed = once(holder, 'close');
+  await once(holder.stdout, 'data');
+
+  const standalone = spawn(
+    '/bin/zsh',
+    [lockWrapper, 'print', '-r', '--', 'generated'],
+    {
+      env: {
+        __ETC_ZSHENV_SOURCED: '1',
+        PATH: inheritedEnv.PATH,
+        UNWIRED_NATIVE_BUILD_LOCK_FILE: fixture.lockFile,
+      },
+    },
+  );
+  let stdout = '';
+  let stderr = '';
+  standalone.stdout.on('data', (chunk) => {
+    stdout += chunk;
+    if (stdout.includes('Waiting for the native build lock')) {
+      holder.stdin.end();
+    }
+  });
+  standalone.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+  let status = null;
+  try {
+    [status] = await once(standalone, 'close');
+  } finally {
+    holder.stdin.end();
+    await holderClosed;
+  }
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /Waiting for the native build lock/u);
+  assert.match(stdout, /generated/u);
 });

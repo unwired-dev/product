@@ -1,11 +1,38 @@
+require 'fileutils'
 require 'json'
 require 'xcodeproj'
+
+def acquire_native_build_lock_if_needed
+  return nil if !ENV['CI'].to_s.empty? || ENV.fetch('UNWIRED_NATIVE_BUILD_LOCK', '1') == '0'
+
+  lock_path = ENV['UNWIRED_NATIVE_BUILD_LOCK_FILE'].to_s
+  if lock_path.empty?
+    temp_dir = `getconf DARWIN_USER_TEMP_DIR 2>/dev/null`.strip
+    temp_dir = ENV.fetch('TMPDIR', '/tmp') if temp_dir.empty?
+    lock_path = File.join(temp_dir.chomp('/'), 'unwired-native-build.lock')
+  end
+  lock_path = File.expand_path(lock_path)
+  return nil if ENV['UNWIRED_NATIVE_BUILD_LOCK_HELD_FILE'] == lock_path
+
+  FileUtils.mkdir_p(File.dirname(lock_path))
+  lock_io = File.open(lock_path, File::RDWR | File::CREAT, 0o644)
+  lock_io.flock(File::LOCK_EX)
+  lock_io.rewind
+  lock_io.truncate(0)
+  lock_io.write("#{Process.pid}\n")
+  lock_io.flush
+  ENV['UNWIRED_NATIVE_BUILD_LOCK_HELD_FILE'] = lock_path
+  lock_io
+end
 
 scenario = ENV['UNWIRED_MOCK_SCENARIO']
 scenario = nil if scenario == ''
 scenarios = JSON.parse(File.read(File.expand_path('../../../scripts/mock-mail-scenarios.json', __dir__)))
 raise 'Unknown Mock Mail Session scenario' if scenario && !scenarios['build'].include?(scenario)
 raise 'Mock scenarios require Testing configuration' if scenario && ENV['UNWIRED_BUILD_CONFIGURATION'] != 'Testing'
+
+native_build_lock_io = acquire_native_build_lock_if_needed
+at_exit { native_build_lock_io&.close }
 
 Dir.chdir(File.expand_path('../macos', __dir__))
 # Invalidate any cached build-native workspace stamp when regenerating directly.

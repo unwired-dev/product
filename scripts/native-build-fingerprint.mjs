@@ -109,7 +109,7 @@ const sharedEnv = [
   'UNWIRED_ERROR_REPORTING_QUALIFICATION',
   'UNWIRED_NATIVE_ERROR_REPORTING_QUALIFIED',
   'UNWIRED_ERROR_REPORTING_CHANNEL',
-  // React Native & CocoaPods configuration switches read by react_native_pods.rb.
+  // React Native & CocoaPods configuration switches read by podspecs and react_native_pods.rb.
   'USE_FRAMEWORKS',
   'USE_HERMES',
   'USE_THIRD_PARTY_JSC',
@@ -118,15 +118,19 @@ const sharedEnv = [
   'PRODUCTION',
   'ENTERPRISE_REPOSITORY',
   'REACT_NATIVE_PATH',
+  'REACT_NATIVE_NODE_MODULES_DIR',
   'APP_PATH',
   'PROJECT_ROOT',
+  'HERMES_OVERRIDE_HERMESC_PATH',
+  'INSTALL_YOGA_FROM_LOCATION',
+  'INSTALL_YOGA_WITHOUT_PATH_OPTION',
 ];
 addEnv(sharedEnv);
 addEnvPrefix('RCT_');
 
 if (host === 'mobile') {
-  // Include Expo's effective dotenv/mode controls, CocoaPods switches, and
-  // EXPO_PUBLIC_* variables, excluding build-runner control variables such as
+  // Include Expo's effective dotenv/mode controls, CocoaPods/podspec switches,
+  // and EXPO_PUBLIC_* variables, excluding build-runner control variables such as
   // UNWIRED_FORCE_REGENERATE or UNWIRED_IOS_ARTIFACT_ROOT.
   addEnv([
     'NODE_ENV',
@@ -137,9 +141,13 @@ if (host === 'mobile') {
     'EXPO_USE_COMMUNITY_AUTOLINKING',
     'EXPO_USE_SOURCE',
     'EX_DEV_CLIENT_NETWORK_INSPECTOR',
-    'RNS_GAMMA_ENABLED',
+    'IS_REANIMATED_PROFILING',
+    'IS_REANIMATED_EXAMPLE_APP',
+    'IS_WORKLETS_PROFILING',
+    'GH_EXAMPLE_APP_NAME',
   ]);
   addEnvPrefix('EXPO_PUBLIC_');
+  addEnvPrefix('RNS_');
   for (const file of [
     'apps/mobile/app.config.ts',
     'apps/mobile/package.json',
