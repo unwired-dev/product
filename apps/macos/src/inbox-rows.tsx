@@ -8,13 +8,7 @@ import {
   messageRowLabel,
   messageRowPreview,
 } from '@private-email/mail-core/mailboxes';
-import {
-  memo,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -46,24 +40,8 @@ const shifted = (touch: object) =>
 // Rows grow with macOS's sidebar icon size, as AppKit's sidebar rows do: 2pt less above and below at
 // Small, 2pt more at Large. Medium, the default, is the design's row.
 const sidebarInsets: Readonly<Record<string, number>> = { 1: -2, 3: 2 };
-const sizeMode = 'NSTableViewDefaultSizeMode';
-const sidebarInset = () => sidebarInsets[String(Settings.get(sizeMode))] ?? 0;
-// Read once for every row, and again when macOS reports another size.
-let inset = sidebarInset();
-const insetListeners = new Set<() => void>();
-Settings.watchKeys(sizeMode, () => {
-  inset = sidebarInset();
-  for (const listener of insetListeners) {
-    listener();
-  }
-});
-const subscribeInset = (listener: () => void) => {
-  insetListeners.add(listener);
-  return () => {
-    insetListeners.delete(listener);
-  };
-};
-const currentInset = () => inset;
+const sidebarInset = () =>
+  sidebarInsets[String(Settings.get('NSTableViewDefaultSizeMode'))] ?? 0;
 
 type MessageRowProps = {
   readonly message: Message | GmailMessage | ImapMessage;
@@ -162,7 +140,7 @@ const DrawnRow = memo(function DrawnRow({
   const time = useMessageTime(message.receivedAt, now);
   const [focused, setFocused] = useState(false);
   const previewLines = usePreviewLines(useProfile());
-  const inset = useSyncExternalStore(subscribeInset, currentInset);
+  const inset = sidebarInset();
   const attachment = 'attachment' in message && message.attachment;
   const label = messageRowLabel(t, message, { pinned, mailbox, status });
   const row = (
