@@ -460,6 +460,7 @@ test('concurrent schema failure during backpressured stderr drain does not trunc
       FAKE_GH_LOG: logPath,
     },
   });
+  const closed = once(child, 'close');
   let stdout = '';
   child.stdout.on('data', (chunk) => {
     stdout += chunk.toString('utf8');
@@ -470,12 +471,22 @@ test('concurrent schema failure during backpressured stderr drain does not trunc
   await once(child.stderr, 'readable');
   writeFileSync(prWaitFile, 'go');
   const deadline = Date.now() + 5000;
-  while (!existsSync(prDoneFile) && Date.now() < deadline) {
+  while (
+    !existsSync(prDoneFile) &&
+    child.exitCode === null &&
+    Date.now() < deadline
+  ) {
     await delay(5);
   }
   assert.equal(existsSync(prDoneFile), true, 'expected gh pr list to finish');
-  // Give next-issue time to decode the malformed PR response while stderr is paused.
-  await delay(50);
+  // Wait for next-issue to process the malformed PR response while stderr stays
+  // paused; racing against `closed` fails fast if a premature exit regresses.
+  await Promise.race([closed, delay(150)]);
+  assert.equal(
+    child.exitCode,
+    null,
+    'child exited prematurely before stderr finished draining',
+  );
 
   let stderr = '';
   child.stderr.on('data', (chunk) => {
@@ -483,7 +494,7 @@ test('concurrent schema failure during backpressured stderr drain does not trunc
   });
   child.stderr.resume();
 
-  const [status] = await once(child, 'close');
+  const [status] = await closed;
   assert.equal(status, 17);
   assert.equal(stdout, '');
   assert.equal(stderr.length, largeStderr.length);
