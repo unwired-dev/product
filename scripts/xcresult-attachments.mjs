@@ -174,31 +174,43 @@ function writeSummaryOutput(summary) {
   }
 }
 
-function prepareSourceDir() {
-  if (!values.xcresult) {
-    return { ok: true, sourceDir: values.attachments, tempExportDir: null };
+function formatXcrunError(error) {
+  if (
+    error instanceof Error &&
+    'stderr' in error &&
+    typeof error.stderr === 'string' &&
+    error.stderr.trim()
+  ) {
+    return error.stderr.trim();
   }
-  if (!existsSync(values.xcresult)) {
-    stderr.write(
-      `xcresult-attachments: missing xcresult bundle: ${values.xcresult}\n`,
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function exportXcresult(xcresultPath, tempExportDir) {
+  try {
+    execFileSync(
+      'xcrun',
+      [
+        'xcresulttool',
+        'export',
+        'attachments',
+        '--path',
+        xcresultPath,
+        '--output-path',
+        tempExportDir,
+      ],
+      { stdio: 'pipe', encoding: 'utf8' },
     );
-    return { ok: false, tempExportDir: null };
+    return true;
+  } catch (error) {
+    stderr.write(
+      `xcresult-attachments: xcrun export failed: ${formatXcrunError(error)}\n`,
+    );
+    return false;
   }
-  const tempExportDir = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-'));
-  execFileSync(
-    'xcrun',
-    [
-      'xcresulttool',
-      'export',
-      'attachments',
-      '--path',
-      values.xcresult,
-      '--output-path',
-      tempExportDir,
-    ],
-    { stdio: 'pipe', encoding: 'utf8' },
-  );
-  return { ok: true, sourceDir: tempExportDir, tempExportDir };
 }
 
 function copyValidatedEntries(validated, outDir) {
@@ -251,12 +263,20 @@ function copyValidatedEntries(validated, outDir) {
 function run() {
   let tempExportDir = null;
   try {
-    const prepared = prepareSourceDir();
-    ({ tempExportDir } = prepared);
-    if (!prepared.ok) {
-      return 1;
+    let sourceDir = values.attachments;
+    if (values.xcresult) {
+      if (!existsSync(values.xcresult)) {
+        stderr.write(
+          `xcresult-attachments: missing xcresult bundle: ${values.xcresult}\n`,
+        );
+        return 1;
+      }
+      tempExportDir = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-'));
+      sourceDir = tempExportDir;
+      if (!exportXcresult(values.xcresult, tempExportDir)) {
+        return 1;
+      }
     }
-    const { sourceDir } = prepared;
     const manifestPath = path.join(sourceDir, 'manifest.json');
     if (!existsSync(manifestPath)) {
       stderr.write(

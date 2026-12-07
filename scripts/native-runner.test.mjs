@@ -241,7 +241,13 @@ import path from 'node:path';
 const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 const log = (entry) => fs.appendFileSync(${JSON.stringify(eventsLog)}, entry + '\\n');
-if (command === 'xcrun' && args[1] === 'create') { log('sim-create'); console.log('owned-1'); }
+const nextDevice = () => {
+  const file = ${JSON.stringify(path.join(directory, 'sim-count'))};
+  const count = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) + 1 : 1;
+  fs.writeFileSync(file, String(count));
+  return 'owned-' + count;
+};
+if (command === 'xcrun' && args[1] === 'create') { log('sim-create'); console.log(nextDevice()); }
 if (command === 'xcrun' && args[1] === 'install') { log('sim-install'); }
 if (command === 'xcrun' && args[1] === 'uninstall') {
   log('sim-uninstall:' + args[3]);
@@ -267,7 +273,11 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
   for (const command of ['xcrun', 'xcodebuild', 'ruby', 'codesign']) {
     writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
   }
-  const runOnce = (appearance, extraEnv = {}) => {
+  const runOnce = (
+    appearance,
+    extraEnv = {},
+    devices = ['com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro'],
+  ) => {
     const env = {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -282,38 +292,49 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
       [
         path.join(scripts, 'test-native.zsh'),
         path.join(directory, 'Preview.app'),
-        'com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro',
+        ...devices,
       ],
       { cwd: root, env, encoding: 'utf8' },
     );
   };
 
-  // First run: builds probe once and runs light + dark on one booted simulator
-  // with distinct disposable bundle IDs so Keychain state never leaks across appearances.
-  const first = runOnce('light,dark');
+  // First run: builds probe once and runs light + dark on BOTH default devices
+  // (iPhone + iPad) with distinct disposable bundle IDs per appearance (S2).
+  const first = runOnce('light,dark', {}, []);
   assert.equal(first.status, 0, first.stdout + first.stderr);
   const events1 = readFileSync(eventsLog, 'utf8').trim().split('\n');
   assert.equal(
     events1.filter((entry) => entry === 'build-for-testing').length,
     1,
   );
-  assert.equal(events1.filter((entry) => entry === 'sim-create').length, 1);
+  assert.equal(events1.filter((entry) => entry === 'sim-create').length, 2);
   assert.equal(
     events1.filter((entry) => entry.startsWith('sim-uninstall:')).length,
-    1,
+    2,
   );
-  assert.equal(events1.filter((entry) => entry === 'sim-install').length, 2);
+  assert.equal(events1.filter((entry) => entry === 'sim-install').length, 4);
   assert.deepEqual(
     events1.filter((entry) => entry.startsWith('appearance:')),
-    ['appearance:light', 'appearance:dark'],
+    [
+      'appearance:light',
+      'appearance:dark',
+      'appearance:light',
+      'appearance:dark',
+    ],
   );
   const tests1 = events1.filter((entry) => entry.startsWith('test:'));
-  assert.equal(tests1.length, 2);
-  const [, lightResult, lightBundle] = tests1[0].split(':');
-  const [, darkResult, darkBundle] = tests1[1].split(':');
-  assert.equal(lightResult, 'owned-1-light.xcresult');
-  assert.equal(darkResult, 'owned-1-dark.xcresult');
-  assert.notEqual(lightBundle, darkBundle);
+  assert.equal(tests1.length, 4);
+  const [, d1Light, b1Light] = tests1[0].split(':');
+  const [, d1Dark, b1Dark] = tests1[1].split(':');
+  const [, d2Light, b2Light] = tests1[2].split(':');
+  const [, d2Dark, b2Dark] = tests1[3].split(':');
+  assert.equal(d1Light, 'owned-1-light.xcresult');
+  assert.equal(d1Dark, 'owned-1-dark.xcresult');
+  assert.equal(d2Light, 'owned-2-light.xcresult');
+  assert.equal(d2Dark, 'owned-2-dark.xcresult');
+  assert.notEqual(b1Light, b1Dark);
+  assert.notEqual(b2Light, b2Dark);
+  assert.notEqual(b1Dark, b2Dark);
 
   // An uninstall failure between appearances must fail the run, never silently continue.
   writeFileSync(eventsLog, '');

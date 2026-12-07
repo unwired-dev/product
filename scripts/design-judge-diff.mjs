@@ -135,15 +135,9 @@ const appPng = PNG.sync.read(readFileSync(values.app));
 const exactSizeMatch =
   framePng.width === appPng.width && framePng.height === appPng.height;
 
-// Never silently stretch incompatible viewports; only resample across differing
-// densities when declared scales confirm matching point viewports.
-if (!exactSizeMatch) {
-  if (scaleFrame === null || scaleApp === null) {
-    stderr.write(
-      `design-judge-diff: image dimensions differ (frame ${framePng.width}x${framePng.height} vs app ${appPng.width}x${appPng.height}); pass --scale-frame and --scale-app to verify matching point viewports\n`,
-    );
-    exit(1);
-  }
+// Validate point geometry whenever both scales are declared, and never silently
+// stretch mismatched pixel dimensions without matching point viewports.
+if (scaleFrame !== null && scaleApp !== null) {
   const ratio = scaleFrame / scaleApp;
   const scaledAppW = Math.round(appPng.width * ratio);
   const scaledAppH = Math.round(appPng.height * ratio);
@@ -160,6 +154,11 @@ if (!exactSizeMatch) {
     );
     exit(1);
   }
+} else if (!exactSizeMatch) {
+  stderr.write(
+    `design-judge-diff: image dimensions differ (frame ${framePng.width}x${framePng.height} vs app ${appPng.width}x${appPng.height}); pass --scale-frame and --scale-app to verify matching point viewports\n`,
+  );
+  exit(1);
 }
 
 const alignedApp = exactSizeMatch

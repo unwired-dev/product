@@ -157,7 +157,7 @@ for device_type in "${device_types[@]}"; do
         # Uninstall the previous bundle (failing on error) and install a fresh
         # disposable bundle ID so iOS Keychain state never carries across appearances.
         xcrun simctl uninstall "$device_id" "$active_bundle_id"
-        appearance_dir="$run_dir/appearance-${appearance}-${attempt}-${appearance_index}"
+        appearance_dir="$run_dir/appearance-${device_id}-${appearance}-${attempt}-${appearance_index}"
         mkdir -p "$appearance_dir"
         active_bundle_id=$(python3 "$repo_root/scripts/prepare-mock-app.py" mobile "$source_app" "$appearance_dir/Mock.app")
         xcrun simctl install "$device_id" "$appearance_dir/Mock.app"

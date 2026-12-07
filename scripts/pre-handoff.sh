@@ -31,11 +31,17 @@ par_logs=()
 stop_parallel() {
   local pid
   for pid in ${par_pids[@]+"${par_pids[@]}"}; do
-    kill -TERM "$pid" 2>/dev/null || true
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
   done
+  local deadline=$((SECONDS + 2))
   for pid in ${par_pids[@]+"${par_pids[@]}"}; do
+    while kill -0 -- "-$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
+      sleep 0.05
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
+  par_pids=()
 }
 
 cleanup() {
@@ -52,15 +58,18 @@ step() {
   "$@" || failed+=("$*")
 }
 
-# Run the independent script and contract suites concurrently, then replay their
-# logs in deterministic order so output never interleaves.
+# Run the independent script and contract suites concurrently in their own
+# process groups so interruption stops descendants cleanly, then replay logs
+# in deterministic order.
 run_parallel() {
   local idx=${#par_labels[@]}
   local log="$logs/step-$idx.log"
   par_labels+=("$*")
   par_logs+=("$log")
-  "$@" >"$log" 2>&1 &
+  set -m
+  "$@" </dev/null >"$log" 2>&1 &
   par_pids+=("$!")
+  set +m
 }
 
 wait_parallel() {

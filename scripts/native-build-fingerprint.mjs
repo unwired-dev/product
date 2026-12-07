@@ -88,16 +88,20 @@ const sharedEnv = [
 addEnv(sharedEnv);
 
 if (host === 'mobile') {
-  addEnv(['NODE_ENV', 'APP_VARIANT']);
-  // Include any EXPO_PUBLIC_* and UNWIRED_* variables that Expo prebuild reads.
-  const dynamicKeys = Object.keys(env)
-    .filter(
-      (key) =>
-        key.startsWith('EXPO_PUBLIC_') ||
-        (key.startsWith('UNWIRED_') && !sharedEnv.includes(key)),
-    )
+  // Include Expo's effective dotenv/mode controls and EXPO_PUBLIC_* variables,
+  // excluding build-runner control variables such as UNWIRED_FORCE_REGENERATE or
+  // UNWIRED_IOS_ARTIFACT_ROOT that do not change the generated workspace.
+  addEnv([
+    'NODE_ENV',
+    'APP_VARIANT',
+    'EXPO_NO_DOTENV',
+    '__EXPO_CONFIG_MODE',
+    'EAS_BUILD',
+  ]);
+  const expoPublicKeys = Object.keys(env)
+    .filter((key) => key.startsWith('EXPO_PUBLIC_'))
     .toSorted();
-  addEnv(dynamicKeys);
+  addEnv(expoPublicKeys);
   for (const file of [
     'apps/mobile/app.config.ts',
     'apps/mobile/package.json',

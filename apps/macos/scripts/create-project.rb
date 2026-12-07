@@ -8,6 +8,9 @@ raise 'Unknown Mock Mail Session scenario' if scenario && !scenarios['build'].in
 raise 'Mock scenarios require Testing configuration' if scenario && ENV['UNWIRED_BUILD_CONFIGURATION'] != 'Testing'
 
 Dir.chdir(File.expand_path('../macos', __dir__))
+# Invalidate any cached build-native workspace stamp when regenerating directly.
+stamp = 'UnwiredMail.xcworkspace/.unwired-build-fingerprint'
+File.delete(stamp) if File.exist?(stamp)
 project = Xcodeproj::Project.new('UnwiredMail.xcodeproj')
 target = project.new_target(:application, 'UnwiredMail', :osx, '27.0')
 group = project.main_group.new_group('UnwiredMail', 'UnwiredMail')

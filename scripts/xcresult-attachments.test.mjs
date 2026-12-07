@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -224,4 +225,35 @@ test('rejects path traversal and symlinks pointing outside the attachment direct
   assert.equal(symlinkResult.status, 1);
   assert.match(symlinkResult.stderr, /regular file/u);
   assert.equal(existsSync(outDir), false);
+});
+
+test('removes temporary export directory when xcrun export fails', (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'xcresult-att-fail-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const bin = path.join(directory, 'bin');
+  const tmp = path.join(directory, 'tmp');
+  const fakeBundle = path.join(directory, 'Run.xcresult');
+  mkdirSync(bin);
+  mkdirSync(tmp);
+  mkdirSync(fakeBundle);
+  writeFileSync(
+    path.join(bin, 'xcrun'),
+    '#!/usr/bin/env sh\necho "xcrun boom" >&2\nexit 1\n',
+    { mode: 0o755 },
+  );
+  const result = spawnSync(
+    process.execPath,
+    [script, '--xcresult', fakeBundle, '--out', path.join(directory, 'out')],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        TMPDIR: tmp,
+      },
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /xcrun export failed: xcrun boom/u);
+  assert.deepEqual(readdirSync(tmp), []);
 });

@@ -84,7 +84,7 @@ const PrListSchema = Schema.Array(
 
 const BlockerSchema = Schema.Struct({
   number: Schema.Number,
-  state: Schema.String,
+  state: Schema.Literals(['open', 'closed']),
   state_reason: Schema.NullOr(Schema.String),
   repository_url: Schema.String,
 });
@@ -136,27 +136,30 @@ async function gh(args) {
     return text;
   } catch (error) {
     const errStderr =
-      error instanceof Error && 'stderr' in error && typeof error.stderr === 'string'
+      error instanceof Error &&
+      'stderr' in error &&
+      typeof error.stderr === 'string'
         ? error.stderr
         : '';
+    const hasNumericExit =
+      error instanceof Error &&
+      'code' in error &&
+      typeof error.code === 'number' &&
+      error.code > 0;
+    if (hasNumericExit) {
+      if (errStderr.length > 0) {
+        stderr.write(errStderr);
+      }
+      exit(error.code);
+    }
     if (errStderr.length > 0) {
       stderr.write(errStderr);
-      if (!errStderr.endsWith('\n')) {
-        stderr.write('\n');
-      }
     } else {
       stderr.write(
         `next-issue: gh ${args.join(' ')} failed: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
-    const numericCode =
-      error instanceof Error &&
-      'code' in error &&
-      typeof error.code === 'number' &&
-      error.code > 0
-        ? error.code
-        : 1;
-    exit(numericCode);
+    exit(1);
   }
 }
 

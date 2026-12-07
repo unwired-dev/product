@@ -203,6 +203,27 @@ test('rejects incompatible point viewports and samples original un-interpolated 
   assert.equal(mismatch.status, 1);
   assert.match(mismatch.stderr, /incompatible viewports/u);
 
+  // Equal pixel dimensions with conflicting declared scales (20x20 @2x = 10pt vs @3x = 6.67pt) must fail (S7).
+  const samePxDiffScale = spawnSync(
+    process.execPath,
+    [
+      script,
+      '--frame',
+      framePath,
+      '--app',
+      framePath,
+      '--out',
+      outDir,
+      '--scale-frame',
+      '2',
+      '--scale-app',
+      '3',
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(samePxDiffScale.status, 1);
+  assert.match(samePxDiffScale.stderr, /incompatible viewports/u);
+
   // Alternating black/white pixels at 3x: --sample must read an exact source pixel, never interpolated gray.
   const bw = new PNG({ width: 30, height: 30 });
   for (let y = 0; y < 30; y += 1) {

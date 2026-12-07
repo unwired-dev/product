@@ -138,13 +138,13 @@ test('pre-handoff fails cleanly when comparison base cannot be resolved', (t) =>
   assert.match(res.stdout, /pre-handoff: FAIL: no comparison base/u);
 });
 
-test('pre-handoff stops background parallel checks when terminated', async (t) => {
+test('pre-handoff stops background parallel checks and their descendants when terminated', async (t) => {
   const repo = makeRepo(t);
   const started = path.join(repo.dir, 'started');
   const finished = path.join(repo.dir, 'finished');
   writeFileSync(
     path.join(repo.dir, 'scripts/check-workflow-permissions.sh'),
-    `#!/usr/bin/env bash\ntouch ${JSON.stringify(started)}\nsleep 10\ntouch ${JSON.stringify(finished)}\n`,
+    `#!/usr/bin/env bash\n(touch ${JSON.stringify(started)}; sleep 10; touch ${JSON.stringify(finished)}) &\nwait\n`,
     { mode: 0o755 },
   );
   const child = spawn(

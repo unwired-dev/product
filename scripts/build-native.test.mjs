@@ -186,7 +186,8 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
     1,
   );
 
-  // Explicit force flag regenerates even with identical inputs.
+  // Explicit force flag regenerates even with identical inputs, and the next
+  // ordinary build reuses that workspace without regenerating again (S11).
   const forced = fixture.run('Testing', {
     UNWIRED_MOCK_SCENARIO: 'registration-apple',
     UNWIRED_FORCE_REGENERATE: '1',
@@ -194,6 +195,34 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
   assert.equal(forced.status, 0, forced.stderr);
   assert.equal(
     forced.commands.filter((line) => line === 'pnpm native:generate').length,
+    1,
+  );
+  const afterForced = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'registration-apple',
+  });
+  assert.equal(afterForced.status, 0, afterForced.stderr);
+  assert.equal(
+    afterForced.commands.filter((line) => line === 'pnpm native:generate')
+      .length,
+    0,
+  );
+
+  // Removing the workspace stamp (as standalone create-project.rb does) forces
+  // the next build to regenerate rather than reusing an overwritten project (S1).
+  rmSync(
+    path.join(
+      fixture.checkout,
+      'apps/macos/macos/UnwiredMail.xcworkspace/.unwired-build-fingerprint',
+    ),
+  );
+  const afterStandaloneGen = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'registration-apple',
+  });
+  assert.equal(afterStandaloneGen.status, 0, afterStandaloneGen.stderr);
+  assert.equal(
+    afterStandaloneGen.commands.filter(
+      (line) => line === 'pnpm native:generate',
+    ).length,
     1,
   );
 });
@@ -307,6 +336,33 @@ test('Mobile build retries pod install, reuses unchanged workspace, and regenera
   assert.equal(prodAgain.status, 0, prodAgain.stderr);
   assert.equal(
     prodAgain.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    1,
+  );
+
+  // Changing only UNWIRED_IOS_ARTIFACT_ROOT with the same scenario reuses the workspace (S11).
+  const prodOtherDir = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: '',
+    UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod-2'),
+  });
+  assert.equal(prodOtherDir.status, 0, prodOtherDir.stderr);
+  assert.equal(
+    prodOtherDir.commands.filter(
+      (line) => line === 'pnpm native:generate --no-install',
+    ).length,
+    0,
+  );
+
+  // Changing Expo's dotenv mode invalidates the iOS fingerprint (S5).
+  const modeChanged = fixture.run('Release', {
+    UNWIRED_MOCK_SCENARIO: '',
+    UNWIRED_IOS_ARTIFACT_ROOT: path.join(fixture.directory, 'artifacts-prod-2'),
+    __EXPO_CONFIG_MODE: 'production',
+  });
+  assert.equal(modeChanged.status, 0, modeChanged.stderr);
+  assert.equal(
+    modeChanged.commands.filter(
       (line) => line === 'pnpm native:generate --no-install',
     ).length,
     1,

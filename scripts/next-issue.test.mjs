@@ -339,6 +339,14 @@ test('fails closed on malformed blocker or PR responses without printing candida
   assert.equal(badBlocker.stdout, '');
   assert.match(badBlocker.stderr, /invalid blocked_by/u);
 
+  const unknownBlockerState = run(t, {
+    issues: [issue(1, { option: 101, blockers: 1 })],
+    blockers: { 1: [blocker(99, 'unknown')] },
+  });
+  assert.equal(unknownBlockerState.status, 1);
+  assert.equal(unknownBlockerState.stdout, '');
+  assert.match(unknownBlockerState.stderr, /invalid blocked_by/u);
+
   const badPrs = run(t, {
     issues: [issue(1, { option: 101 })],
     prs: { message: 'not a list' },
@@ -359,9 +367,17 @@ test('preserves base exit codes and stderr for missing --limit and gh failures',
 
   const ghFail = run(t, {
     issues: [],
-    repoError: { code: 4, stderr: 'gh: authentication required\n' },
+    repoError: { code: 4, stderr: 'gh: authentication required' },
   });
   assert.equal(ghFail.status, 4);
   assert.equal(ghFail.stdout, '');
-  assert.equal(ghFail.stderr, 'gh: authentication required\n');
+  assert.equal(ghFail.stderr, 'gh: authentication required');
+
+  const silentGhFail = run(t, {
+    issues: [],
+    repoError: { code: 4, stderr: '' },
+  });
+  assert.equal(silentGhFail.status, 4);
+  assert.equal(silentGhFail.stdout, '');
+  assert.equal(silentGhFail.stderr, '');
 });
