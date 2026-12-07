@@ -28,7 +28,6 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
-  searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
@@ -94,6 +93,7 @@ import {
   useProfile,
   useReloadMailboxes,
   useSavedBodies,
+  useSavedResults,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
 import {
@@ -1153,10 +1153,7 @@ export function Inbox({
     return listedIn === inboxFolder ? {} : { folder: listedIn };
   };
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
-  const results = useMemo(
-    () => (searched === '' ? undefined : searchMessages(listed, searched)),
-    [listed, searched],
-  );
+  const { results, bodiesSearched } = useSavedResults(listed, searched);
   // Asked again when a result is opened or the reader closes, since opening saves the body.
   const saved = useSavedBodies(
     results,
@@ -1818,7 +1815,8 @@ export function Inbox({
                 results={results}
                 noMail={hasNoMail({ ready, syncing, count: messages.length })}
                 ready={ready}
-                unlisted={unlisted}
+                // No Results waits for the saved bodies' answer too.
+                unlisted={unlisted || !bodiesSearched}
                 scope={emptyScope}
                 syncing={syncing}
                 query={searched}

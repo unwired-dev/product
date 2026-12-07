@@ -33,7 +33,9 @@ headers, never body prose:
   `List-Unsubscribe=One-Click`.
 - Otherwise **mailto** ([RFC 2369](https://www.rfc-editor.org/rfc/rfc2369)): the
   first `mailto:` URI naming exactly one valid address. Only its `subject` and
-  `body` fields are kept, so fields such as `cc` never add recipients.
+  `body` fields are kept, so fields such as `cc` never add recipients. A field's
+  value runs from its first `=` to the next `&`, so later `=` characters, such as
+  base64 padding, stay in it.
 - Otherwise nothing: an `https:` link without the one-click header (an
   unsubscribe page: the approved frames show no Open Unsubscribe Page action, so
   ADR 0044's page action waits for a later slice), `http:` and other schemes, an

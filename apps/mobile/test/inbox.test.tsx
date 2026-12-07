@@ -1610,6 +1610,30 @@ describe('connected Gmail Inbox', () => {
     expect(screen.queryByText(/^Mail servers found no mail/u)).toBeNull();
   });
 
+  it('lists saved mail whose saved body holds every word of the query', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({
+      subject: 'Lunch',
+      content: { text: 'We met at the Café on Friday.' },
+    });
+    gmail.deliver({ subject: 'Not saved', content: { text: 'Café' } });
+    // Its body was saved on this device by an earlier open.
+    const earlier = createInboxStore(gmail.native);
+    await earlier.load();
+    await earlier.readMessage(lunch);
+    earlier.forget();
+    await renderConnected(savedOnly(gmail.native));
+    await screen.findByRole('button', { name: /Not saved/u });
+    const field = screen.getByLabelText('Search senders and subjects');
+    await fireEvent(field, 'focus');
+    await fireEvent.changeText(field, 'friday cafe');
+    await expect(
+      screen.findByRole('button', { name: /Lunch/u }),
+    ).resolves.toBeVisible();
+    expect(screen.queryByRole('button', { name: /Not saved/u })).toBeNull();
+  });
+
   it('shows Searching and an empty mail server answer without the From mail servers heading', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -5271,5 +5295,37 @@ describe('pinning', () => {
     } finally {
       platform.restore();
     }
+  });
+});
+
+describe('window bar', () => {
+  // Bars, reader toasts and selection panes set their value on every render (#3660).
+  it('notifies its subscribers only when the bar, reader notice or selection changes', () => {
+    expect.hasAssertions();
+    const windowBar = createWindowBar();
+    const listener = jest.fn();
+    windowBar.subscribe(listener);
+    const content = <View testID="search" />;
+    const toast = <View testID="saved" />;
+    // Each setter is given a value twice; only the first call that changes it notifies.
+    const notifications = (set: () => void) => {
+      listener.mockClear();
+      set();
+      set();
+      return listener.mock.calls.length;
+    };
+    expect([
+      notifications(() => windowBar.show(null)),
+      notifications(() => windowBar.showReaderNotice(null)),
+      notifications(() => windowBar.showSelection(null)),
+      notifications(() => windowBar.show(content)),
+      notifications(() => windowBar.show(content, true)),
+      notifications(() => windowBar.show(content, true, toast)),
+      notifications(() => windowBar.showReaderNotice(toast)),
+      notifications(() => windowBar.showSelection(toast)),
+      notifications(() => windowBar.show(null)),
+      notifications(() => windowBar.showReaderNotice(null)),
+      notifications(() => windowBar.showSelection(null)),
+    ]).toStrictEqual([0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
   });
 });
