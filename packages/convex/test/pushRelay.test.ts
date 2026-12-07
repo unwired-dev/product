@@ -8,7 +8,7 @@ import { convexTest } from 'convex-test';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-import type { DataModel, Id } from '../convex/_generated/dataModel.js';
+import type { DataModel, Doc, Id } from '../convex/_generated/dataModel.js';
 
 import { api, internal } from '../convex/_generated/api.js';
 import { decodeGmailPushEnvelope } from '../convex/gmailPushPayload.js';
@@ -3098,6 +3098,162 @@ describe('gmail push relay', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('verifies a pending Gmail route without paging through verified or expired ones', async () => {
+    expect.assertions(2);
+    vi.useFakeTimers();
+
+    try {
+      const now = Date.now();
+      const digest = routingDigest('pending-among-verified@example.com');
+      const t = convexTest(schema, modules);
+      const pendingConnectionId = await t.run(async (ctx) => {
+        const productAccountId = await ctx.db.insert('productAccounts', {
+          createdAt: now,
+          lastSeenAt: now,
+          tokenIdentifier: 'pending-among-verified-account',
+        });
+        const insertRoute = async (
+          index: number,
+          proof: Partial<Doc<'mailProviderConnections'>>,
+        ) =>
+          ctx.db.insert('mailProviderConnections', {
+            connectedAt: now,
+            emailAddress: 'pending-among-verified@example.com',
+            gmailRoutingDigest: digest,
+            gmailRoutingKeyVersion: 1,
+            lastVerifiedAt: now,
+            opaqueConnectionId: opaqueConnectionId(
+              `pending-among-verified-${index}`,
+            ),
+            productAccountId,
+            provider: 'gmail',
+            providerAccountIdentifier: `pending-among-verified-${index}`,
+            trustedDeviceId: await ctx.db.insert('trustedDevices', {
+              deviceIdentifier: `pending-among-verified-device-${index}`,
+              lastSeenAt: now,
+              platform: 'ios',
+              productAccountId,
+              registeredAt: now,
+            }),
+            updatedAt: now,
+            ...proof,
+          });
+        await Promise.all(
+          Array.from({ length: 11 }, async (_, index) =>
+            insertRoute(index, {
+              pushOwnershipVerifiedAt: now - 1,
+              pushVerifiedAt: now - 1,
+              pushVerifiedHistoryId: '90',
+            }),
+          ),
+        );
+        // Requests older than the 10-minute signal lifetime are not read either.
+        await Promise.all(
+          Array.from({ length: 11 }, async (_, index) =>
+            insertRoute(index + 12, {
+              pushVerificationHistoryId: '100',
+              pushVerificationOwnershipVerifiedAt: now - 10 * 60 * 1000 - 1,
+              pushVerificationRequestedAt: now - 10 * 60 * 1000 - 1,
+            }),
+          ),
+        );
+        return insertRoute(11, {
+          pushVerificationHistoryId: '100',
+          pushVerificationOwnershipVerifiedAt: now,
+          pushVerificationRequestedAt: now,
+        });
+      });
+
+      await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
+        historyId: '101',
+        routingDigest: digest,
+      });
+
+      const [pending, scheduled] = await t.run(async (ctx) =>
+        Promise.all([
+          ctx.db.get('mailProviderConnections', pendingConnectionId),
+          ctx.db.system.query('_scheduled_functions').collect(),
+        ]),
+      );
+      expect(pending!.pushVerifiedHistoryId).toBe('100');
+      expect(
+        scheduled.filter(({ name }) =>
+          name.includes('continuePendingGmailConnectionVerification'),
+        ),
+      ).toStrictEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads at most 100 of a digest’s verified Gmail routes, newest first', async () => {
+    expect.assertions(1);
+
+    const now = Date.now();
+    const digest = routingDigest('crowded-digest@example.com');
+    const t = convexTest(schema, modules);
+    const newestDeviceId = await t.run(async (ctx) => {
+      const productAccountId = await ctx.db.insert('productAccounts', {
+        createdAt: now,
+        lastSeenAt: now,
+        tokenIdentifier: 'crowded-digest-account',
+      });
+      const insertRoute = async (
+        index: number,
+        verifiedAt: number,
+        apns: Partial<Doc<'trustedDevices'>>,
+      ) => {
+        const trustedDeviceId = await ctx.db.insert('trustedDevices', {
+          deviceIdentifier: `crowded-digest-device-${index}`,
+          lastSeenAt: now,
+          platform: 'ios',
+          productAccountId,
+          registeredAt: now,
+          ...apns,
+        });
+        await ctx.db.insert('mailProviderConnections', {
+          connectedAt: now,
+          emailAddress: 'crowded-digest@example.com',
+          gmailRoutingDigest: digest,
+          gmailRoutingKeyVersion: 1,
+          lastVerifiedAt: now,
+          opaqueConnectionId: opaqueConnectionId(`crowded-digest-${index}`),
+          productAccountId,
+          provider: 'gmail',
+          providerAccountIdentifier: `crowded-digest-${index}`,
+          pushOwnershipVerifiedAt: verifiedAt,
+          pushVerifiedAt: verifiedAt,
+          pushVerifiedHistoryId: '100',
+          trustedDeviceId,
+          updatedAt: now,
+        });
+        return trustedDeviceId;
+      };
+      // The oldest route can be woken but lies beyond the 99 newer routes that cannot.
+      await insertRoute(0, now - 1000, {
+        apnsEnvironment: 'production',
+        apnsToken: apnsToken('crowded-digest-oldest-token'),
+      });
+      await Promise.all(
+        Array.from({ length: 99 }, async (_, index) =>
+          insertRoute(index + 1, now - 500, {}),
+        ),
+      );
+      return insertRoute(100, now, {
+        apnsEnvironment: 'production',
+        apnsToken: apnsToken('crowded-digest-newest-token'),
+      });
+    });
+
+    await expect(
+      t.query(internal.pushRelay.resolveGmailRecipients, {
+        routingDigest: digest,
+      }),
+    ).resolves.toStrictEqual([
+      expect.objectContaining({ trustedDeviceId: newestDeviceId }),
+    ]);
   });
 
   it('rejects a spoofed low Gmail history id when the exact email differs', async () => {
