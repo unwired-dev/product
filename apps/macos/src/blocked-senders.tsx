@@ -7,21 +7,20 @@ import { defaultProfile } from '@private-email/mail-core/registration';
 import { spacing } from '@private-email/mail-core/theme';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
-import {
-  createContext,
-  Fragment,
-  use,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { createContext, use, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { blockedSenders } from './registration.ts';
-import { SettingsGroup, SettingsRow, SettingsRowButton } from './settings.tsx';
+import {
+  SettingsGroup,
+  SettingsGroupCell,
+  SettingsList,
+  SettingsRow,
+  SettingsRowButton,
+} from './settings.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
 export const BlockedSendersContext =
@@ -62,6 +61,26 @@ type Listing = Readonly<{
   name: string;
   blockedAt: number;
 }>;
+
+// One item of the page's list: a Mail Profile's name, a kind's header, a block's row in its card,
+// the card's − or a footer.
+type Item =
+  | Readonly<{ key: string; kind: 'profile'; profile: string }>
+  | Readonly<{ key: string; kind: 'title'; listing: Listing['kind'] }>
+  | Readonly<{
+      key: string;
+      kind: 'row';
+      listing: Listing;
+      detail: string;
+      first: boolean;
+    }>
+  | Readonly<{
+      key: string;
+      kind: 'controls';
+      profile: string;
+      listing: Listing['kind'];
+    }>
+  | Readonly<{ key: string; kind: 'footer'; text: string }>;
 
 const isListing = (listed: Listed, chosen: Listing | undefined) =>
   listed.some(
@@ -167,25 +186,9 @@ export function BlockedSenderSettings({
       unsubscribe();
     };
   }, [store, scopes]);
-  if (listed === undefined) {
-    return null;
-  }
-  if (
-    listed.some(
-      ({ senders, domains }) => senders === undefined || domains === undefined,
-    )
-  ) {
-    return <SettingsGroup footer={t('blockedSenders.unavailable')} />;
-  }
-  const groups = listed.filter(
-    ({ senders, domains }) =>
-      (senders?.length ?? 0) + (domains?.length ?? 0) > 0,
-  );
   // A selected block unblocked elsewhere is no longer selected, nor when blocked again.
-  const chosen = isListing(groups, selected) ? selected : undefined;
-  if (groups.length === 0) {
-    return <SettingsGroup footer={t('blockedSenders.none')} />;
-  }
+  const chosen =
+    listed !== undefined && isListing(listed, selected) ? selected : undefined;
   const unblock = async () => {
     if (chosen === undefined) {
       return;
@@ -201,91 +204,132 @@ export function BlockedSenderSettings({
       setFailed(`${chosen.profile}\n${chosen.kind}\n${chosen.name}`);
     }
   };
-  // One kind of block in a Mail Profile, with − to unblock the selected one.
-  const section = ({
-    profile,
-    kind,
-    rows,
-    footer,
-  }: Readonly<{
-    profile: string;
-    kind: Listing['kind'];
-    rows: ReadonlyArray<
-      Readonly<{ name: string; blockedAt: number; detail: string }>
-    >;
-    footer: string | undefined;
-  }>) =>
-    rows.length === 0 ? null : (
-      <SettingsGroup
-        title={t(
-          kind === 'domain'
-            ? 'blockedSenders.domains'
-            : 'blockedSenders.addresses',
-        )}
-        footer={footer}>
-        {rows.map(({ name, blockedAt, detail }) => {
+  const page = (items: readonly Item[]) => (
+    <SettingsList
+      data={items}
+      joined={(item) =>
+        item.kind === 'controls' || (item.kind === 'row' && !item.first)
+      }
+      renderItem={(item) => {
+        if (item.kind === 'profile') {
+          return (
+            <View style={styles.profile}>
+              <Label
+                accessibilityRole="header"
+                style={[styles.profileName, { color: colors.textPrimary }]}>
+                {profileName(t, item.profile, profiles)}
+              </Label>
+            </View>
+          );
+        }
+        if (item.kind === 'title') {
+          return (
+            <SettingsGroup
+              title={t(
+                item.listing === 'domain'
+                  ? 'blockedSenders.domains'
+                  : 'blockedSenders.addresses',
+              )}
+            />
+          );
+        }
+        if (item.kind === 'row') {
+          const { profile, kind, name } = item.listing;
           const unblockFailed = failed === `${profile}\n${kind}\n${name}`;
           return (
-            <SettingsRowButton
-              key={name}
-              accessibilityRole="button"
-              accessibilityLabel={name}
-              accessibilityState={{
-                selected:
-                  chosen?.profile === profile &&
-                  chosen.kind === kind &&
-                  chosen.name === name,
-              }}
-              onPress={() => {
-                setSelected({ profile, kind, name, blockedAt });
-              }}>
-              <SettingsRow
-                title={name}
-                subtitle={
-                  unblockFailed ? t('blockedSenders.unblockFailed') : detail
-                }
-                subtitleTone={unblockFailed ? 'warning' : undefined}
-              />
-            </SettingsRowButton>
+            <SettingsGroupCell edge={item.first ? 'top' : undefined}>
+              <SettingsRowButton
+                accessibilityRole="button"
+                accessibilityLabel={name}
+                accessibilityState={{
+                  selected:
+                    chosen?.profile === profile &&
+                    chosen.kind === kind &&
+                    chosen.name === name,
+                }}
+                onPress={() => {
+                  setSelected(item.listing);
+                }}>
+                <SettingsRow
+                  title={name}
+                  subtitle={
+                    unblockFailed
+                      ? t('blockedSenders.unblockFailed')
+                      : item.detail
+                  }
+                  subtitleTone={unblockFailed ? 'warning' : undefined}
+                />
+              </SettingsRowButton>
+            </SettingsGroupCell>
           );
-        })}
-        <View style={[styles.controls, { borderTopColor: colors.separator }]}>
-          <Button
-            label="−"
-            accessibilityLabel={t('blockedSenders.unblock')}
-            disabled={chosen?.profile !== profile || chosen.kind !== kind}
-            onPress={() => {
-              void unblock();
-            }}
-          />
-        </View>
-      </SettingsGroup>
-    );
-  return groups.map(({ profile, senders = [], domains = [] }, index) => {
-    const footer =
-      index === groups.length - 1 ? t('blockedSenders.footer') : undefined;
-    return (
-      <Fragment key={profile}>
-        <View style={styles.profile}>
-          <Label
-            accessibilityRole="header"
-            style={[styles.profileName, { color: colors.textPrimary }]}>
-            {profileName(t, profile, profiles)}
-          </Label>
-        </View>
-        {section({
-          profile,
-          kind: 'domain',
+        }
+        if (item.kind === 'controls') {
+          return (
+            <SettingsGroupCell edge="bottom">
+              <View
+                style={[styles.controls, { borderTopColor: colors.separator }]}>
+                <Button
+                  label="−"
+                  accessibilityLabel={t('blockedSenders.unblock')}
+                  disabled={
+                    chosen?.profile !== item.profile ||
+                    chosen.kind !== item.listing
+                  }
+                  onPress={() => {
+                    void unblock();
+                  }}
+                />
+              </View>
+            </SettingsGroupCell>
+          );
+        }
+        return <SettingsGroup footer={item.text} />;
+      }}
+    />
+  );
+  if (listed === undefined) {
+    return page([]);
+  }
+  if (
+    listed.some(
+      ({ senders, domains }) => senders === undefined || domains === undefined,
+    )
+  ) {
+    return page([
+      {
+        key: 'unavailable',
+        kind: 'footer',
+        text: t('blockedSenders.unavailable'),
+      },
+    ]);
+  }
+  const groups = listed.filter(
+    ({ senders, domains }) =>
+      (senders?.length ?? 0) + (domains?.length ?? 0) > 0,
+  );
+  if (groups.length === 0) {
+    return page([
+      { key: 'none', kind: 'footer', text: t('blockedSenders.none') },
+    ]);
+  }
+  // Each Mail Profile's name, then each kind of its blocks as a header, a card of rows ending in −
+  // that unblocks the selected one, and the last kind's footer.
+  return page(
+    groups.flatMap(({ profile, senders = [], domains = [] }, index) => {
+      const footer =
+        index === groups.length - 1 ? t('blockedSenders.footer') : undefined;
+      const kinds = [
+        {
+          listing: 'domain' as const,
           rows: Arr.sort(domains, newestFirst).map((block) => ({
             name: block.domain,
             blockedAt: block.blockedAt,
             detail: domainDetail(t, block),
           })),
           footer: senders.length === 0 ? footer : undefined,
-        })}
-        {section({
-          profile,
-          kind: 'address',
+        },
+        {
+          listing: 'address' as const,
           rows: Arr.sort(senders, newestFirst).map(
             ({ address, blockedAt, moved }) => {
               const blocked = date.format(blockedAt);
@@ -300,8 +344,40 @@ export function BlockedSenderSettings({
             },
           ),
           footer,
-        })}
-      </Fragment>
-    );
-  });
+        },
+      ];
+      return [
+        { key: `${profile}\nprofile`, kind: 'profile', profile } as const,
+        ...kinds.flatMap(({ listing, rows, footer: text }): Item[] =>
+          rows.length === 0
+            ? []
+            : [
+                { key: `${profile}\n${listing}`, kind: 'title', listing },
+                ...rows.map(({ name, blockedAt, detail }, at): Item => ({
+                  key: `${profile}\n${listing}\n${name}`,
+                  kind: 'row',
+                  listing: { profile, kind: listing, name, blockedAt },
+                  detail,
+                  first: at === 0,
+                })),
+                {
+                  key: `${profile}\n${listing}\n−`,
+                  kind: 'controls',
+                  profile,
+                  listing,
+                },
+                ...(text === undefined
+                  ? []
+                  : [
+                      {
+                        key: `${profile}\nfooter`,
+                        kind: 'footer',
+                        text,
+                      } as const,
+                    ]),
+              ],
+        ),
+      ];
+    }),
+  );
 }

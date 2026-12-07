@@ -28,7 +28,6 @@ import type { SettingsRequest } from './settings-window.ts';
 import type { SettingsButton, SettingsDestination } from './settings.tsx';
 import type { DeviceDetailState } from './trusted-devices.tsx';
 
-import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { AnnouncedAlert, Button, Notice, SFSymbol } from './design.tsx';
 import { native } from './host.ts';
 import { ImapSetup } from './imap-setup.tsx';
@@ -866,9 +865,6 @@ export function AccountSettings({
           mailboxes={mailboxes}
           store={store}
         />
-      ) : null}
-      {destination === 'blockedSenders' ? (
-        <BlockedSenderSettings profiles={profilesOf(snapshot)} />
       ) : null}
       {shows('privacy') && mailboxes.length > 0 ? (
         <RemoteContentSettings
