@@ -34,7 +34,7 @@ import type {
 import type { Registration } from './registration.ts';
 
 import { logNote, rejectionCode } from './diagnostics.ts';
-import { gmailAction } from './gmail-actions.ts';
+import { gmailAction, inView, labelsOf, resultView } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
 import { createImapInbox, createImapReceipts } from './imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from './inbox-store.ts';
@@ -1513,17 +1513,29 @@ const imapSearchScope = (folders: readonly ImapFolder[] | undefined) =>
 // How long the query must stay unchanged before the mail servers are asked, so typing asks nothing.
 const onlineSearchPause = 500;
 
+// Whether a held result is still in the place a search answer found it. The IMAP Inbox itself
+// drops a result it moved, so only Gmail and Microsoft results are compared.
+const inFoundPlace = (
+  answer: GmailMessage | ImapMessage,
+  held: GmailMessage | ImapMessage,
+  provider: MailProvider | undefined,
+) =>
+  !('threadId' in answer && 'threadId' in held) ||
+  inView(resultView(answer, provider), labelsOf(held));
+
 // One view's online search. This composes Promise-returning Inbox actions without another Effect
 // run. Replacing the view's query or scope replaces this store, so an old answer cannot reappear.
 // Only the scope's own ready mailboxes are asked, once the store has been listened to for the
 // pause and only while the field's latest text still matches, and it reads as searching from the
 // start, so nothing claims no matches meanwhile. A
-// result stays listed while its Inbox still holds it, so one the provider confirmed deleted, or a
-// change made here moved away, leaves the open search; it shows the changes made to it here.
+// result stays listed while its Inbox still holds it in the place this search found it, so one the
+// provider confirmed deleted, or a change made here moved away, leaves the open search until Undo
+// returns it; it shows the changes made to it here.
 export function createGmailSearch<
   M extends Readonly<{
     id: string;
     address?: string | undefined;
+    provider?: MailProvider | undefined;
     profile: string;
     inbox: Readonly<{
       getSnapshot: () => Readonly<{
@@ -1583,7 +1595,10 @@ export function createGmailSearch<
     );
     const results = found.results.flatMap((result) => {
       const message = holding.get(result.mailbox.id)?.get(result.message.id);
-      if (message === undefined) {
+      if (
+        message === undefined ||
+        !inFoundPlace(result.message, message, result.mailbox.provider)
+      ) {
         return [];
       }
       return message === result.message ? [result] : [{ ...result, message }];
@@ -1702,6 +1717,7 @@ export function createGmailSearch<
       wait();
       request += 1;
       asking = false;
+      answered = undefined;
       publish({ searching: false });
     },
   };

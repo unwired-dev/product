@@ -567,12 +567,12 @@ the existing presentation and image bounds and never enter the encrypted body ca
 unless the message is also listed in the Inbox or another cached view. A mail-server
 result offers the organizing actions of the place it is in (`resultView`: Inbox, Spam,
 Trash, otherwise All Mail), only while the open, verified mailbox and owner that found it
-hold it. Its changes use the ordinary pending queue; a settled change replaces its labels,
-and one that takes it out of that place removes it from the open search until a later
-change, such as Undo, returns it. A search answer read before a settlement shows the
-settled labels or leaves the result out, and an answer arriving while a change to a held
-result is pending keeps the place it was found in. Search neither persists a body index
-nor calls Convex.
+hold it. Its changes use the ordinary pending queue, and the connection keeps each held
+result's newest observation: an answer stands for the moment its request began, a settled
+change for its settlement, so an older answer never overwrites a newer one or a change made
+here. Each open search lists a result only while it is in the place that search found it,
+so a change that moves it away removes it until a later change, such as Undo, returns it.
+Search neither persists a body index nor calls Convex.
 Controlled TypeScript pagination/failure journeys and native
 URLSession search-page responses remain separate from protected live-Gmail evidence.
 

@@ -498,10 +498,10 @@ describe('synchronizing a Gmail Inbox', () => {
     const again = inbox.searchGmail('Invoice');
     await inbox.organize(result, gmailAction.trash);
     expect(gmail.labelsOf(archived)).toContain('TRASH');
-    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+    expect(ready(inbox.getSnapshot()).found?.[0]?.labels).toContain('TRASH');
     held.resolve(undefined);
     await again;
-    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+    expect(ready(inbox.getSnapshot()).found?.[0]?.labels).toContain('TRASH');
   });
 
   it('keeps cached mail through authentication and retry states, and hides it when storage fails', async () => {

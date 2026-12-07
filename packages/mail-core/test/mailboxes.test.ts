@@ -875,6 +875,47 @@ describe('mailbox connections and the unified Inbox', () => {
     stop();
   });
 
+  it('keeps a result archived from one search out of it when another search finds it in All Mail', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    const first = createGmailSearch(shown, 'invoice', everything);
+    const stop = first.subscribe(() => undefined);
+    await first.search();
+    const listed = () =>
+      onlineAnswer(first.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      );
+    expect(listed()).toStrictEqual([id]);
+
+    await inbox.organize(
+      gmailResult(first.getSnapshot().found, id),
+      gmailAction.archive,
+    );
+    expect(listed()).toStrictEqual([]);
+    const second = createGmailSearch(shown, 'invoice', everything);
+    const stopSecond = second.subscribe(() => undefined);
+    await second.search();
+    expect(resultView(gmailResult(second.getSnapshot().found, id))).toBe(
+      allMail,
+    );
+    expect(listed()).toStrictEqual([]);
+
+    // A forgotten search lists nothing again and asks for no further page.
+    first.forget();
+    await inbox.organize(
+      gmailResult(second.getSnapshot().found, id),
+      gmailAction.star,
+    );
+    expect(first.getSnapshot().found).toBeUndefined();
+    expect(first.more()).toBeUndefined();
+    stopSecond();
+    stop();
+  });
+
   it('keeps one connection usable and isolated while another needs Gmail again', async () => {
     expect.hasAssertions();
     const { gmail, synthetic, registration, mailboxes } = await twoMailboxes();
