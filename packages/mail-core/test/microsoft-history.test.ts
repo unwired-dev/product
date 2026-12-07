@@ -333,31 +333,20 @@ const parentOf = (url: URL) =>
   /mailFolders\/(?<id>[^/]+)\/childFolders/u.exec(url.pathname)?.groups?.id;
 const skipOf = (url: URL) => Number(url.searchParams.get('$skip') ?? 0);
 
-// Projects and the Inbox each list themselves among their own folders, and the folder list's
-// first continuation is an empty page continuing to the page Graph would have sent.
+// Projects and the Inbox each list themselves among their own folders.
 const listingAgain =
   (projects: string) =>
   (url: URL, page: FolderPage): FolderPage => {
     const parent = parentOf(url);
-    if (parent === projects || parent === inboxId) {
-      return {
-        ...page,
-        value: [
-          ...page.value,
-          { id: parent, displayName: 'Again', childFolderCount: 1 },
-        ],
-      };
-    }
-    if (
-      parent !== undefined ||
-      skipOf(url) !== 2 ||
-      url.searchParams.has('then')
-    ) {
-      return page;
-    }
-    const then = new URL(url);
-    then.searchParams.set('then', '1');
-    return { value: [], '@odata.nextLink': then.toString() };
+    return parent === projects || parent === inboxId
+      ? {
+          ...page,
+          value: [
+            ...page.value,
+            { id: parent, displayName: 'Again', childFolderCount: 1 },
+          ],
+        }
+      : page;
   };
 
 // Every page of the folder list names 100 new folders and continues, until the page after `last`.
@@ -394,21 +383,18 @@ const repeatingPage = () => {
 
 // The folder list names the Inbox with no folders of its own, then names it again with them.
 const inboxFoldersLater = (url: URL, page: FolderPage): FolderPage => {
-  if (parentOf(url) !== undefined || page['@odata.nextLink'] !== undefined) {
-    return {
-      ...page,
-      value: page.value.map((folder) =>
-        folder.id === inboxId ? { ...folder, childFolderCount: 0 } : folder,
-      ),
-    };
-  }
-  return {
-    ...page,
-    value: [
-      ...page.value,
-      { id: inboxId, displayName: 'Inbox', childFolderCount: 1 },
-    ],
-  };
+  const value = page.value.map((folder) =>
+    folder.id === inboxId ? { ...folder, childFolderCount: 0 } : folder,
+  );
+  return parentOf(url) !== undefined || page['@odata.nextLink'] !== undefined
+    ? { ...page, value }
+    : {
+        ...page,
+        value: [
+          ...value,
+          { id: inboxId, displayName: 'Inbox', childFolderCount: 1 },
+        ],
+      };
 };
 
 // The folder list's second page continues to an empty page that continues back to it.
@@ -706,26 +692,32 @@ describe('microsoft historical metadata backfill', () => {
     await expect(inventoryOf(graph)).resolves.not.toHaveProperty('partial');
   });
 
-  it('reads the folders of a folder Graph lists again with folders of its own', async () => {
-    expect.hasAssertions();
-    const graph = createGraph(2);
-    const receipts = graph.createFolder('Receipts', 'inbox');
-    const ids = delivered(graph, 1, receipts);
-    const inbox = createInbox(rewritingFolders(graph, inboxFoldersLater));
-    await inbox.load();
-    await backfilled(inbox);
-    const folders = await downloaded(graph);
-    expect(folders.get(receipts)).toStrictEqual(ids);
-  });
+  it.each([
+    ['a single page', undefined],
+    ['pages', 2],
+  ])(
+    'reads the folders of a folder Graph lists again with folders of its own, in %s',
+    async (_, size) => {
+      expect.hasAssertions();
+      const graph = createGraph(size);
+      const receipts = graph.createFolder('Receipts', 'inbox');
+      const ids = delivered(graph, 1, receipts);
+      const inbox = createInbox(rewritingFolders(graph, inboxFoldersLater));
+      await inbox.load();
+      await backfilled(inbox);
+      const folders = await downloaded(graph);
+      expect(folders.get(receipts)).toStrictEqual(ids);
+    },
+  );
 
-  it('stops walking folders when a continuation leads back to a page already read', async () => {
+  it('stops walking folders at a continuation that brings nothing new', async () => {
     expect.hasAssertions();
     const graph = createGraph(2);
     const inbox = createInbox(rewritingFolders(graph, cyclingPage));
     await inbox.load();
     await walkEnded(graph);
     await expect(inventoryOf(graph)).resolves.toMatchObject({ partial: true });
-    expect(cycleStarts(graph)).toHaveLength(2);
+    expect(cycleStarts(graph)).toHaveLength(1);
   });
 
   it('keeps every downloaded folder when a refreshed walk is cut short', async () => {

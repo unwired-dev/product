@@ -234,7 +234,12 @@ const walkedPage = (
     stagnant: boolean;
   }>,
 ): GraphInventory => {
-  const seen = [...(walk?.seen ?? []), ...fresh.filter((id) => !roles.has(id))];
+  const seen = [
+    ...new Set([
+      ...(walk?.seen ?? []),
+      ...fresh.filter((id) => !roles.has(id)),
+    ]),
+  ];
   const pages = (walk?.pages ?? 0) + 1;
   if (
     stagnant ||
@@ -828,8 +833,10 @@ export function createGraphReader(
       path: readonly string[];
       inbox: boolean;
     }> = [{ url: graphFolders, path: [], inbox: false }];
-    // A folder listed again, such as one Graph lists as its own folder, is left out.
+    // A folder listed again, such as one Graph lists as its own folder, is left out; its folders
+    // are listed once, when it is first listed with folders of its own.
     const found = new Set<string>();
+    const parents = new Set<string>();
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       if (listed.length >= folderLimit) {
         limited = true;
@@ -837,12 +844,9 @@ export function createGraphReader(
       }
       const page = yield* graphGet(scope)(next.url, decodeGraphFolders);
       limited ||= page['@odata.nextLink'] !== undefined;
-      for (const { id, displayName, childFolderCount = 0 } of newFolders(
-        page.value,
-        found,
-      )) {
-        const path = [...next.path, displayName];
+      for (const { id, displayName } of newFolders(page.value, found)) {
         if (!roles.has(id)) {
+          const path = [...next.path, displayName];
           listed.push({
             id,
             name: path.join(' / '),
@@ -850,13 +854,16 @@ export function createGraphReader(
             inboxPath: next.inbox,
           });
         }
-        if (childFolderCount > 0) {
-          queue.push({
-            url: graphChildFolders(id),
-            path,
-            inbox: next.inbox || roles.get(id) === 'inbox',
-          });
-        }
+      }
+      for (const { id, displayName } of newFolders(
+        page.value.filter(({ childFolderCount = 0 }) => childFolderCount > 0),
+        parents,
+      )) {
+        queue.push({
+          url: graphChildFolders(id),
+          path: [...next.path, displayName],
+          inbox: next.inbox || roles.get(id) === 'inbox',
+        });
       }
     }
     return {
@@ -1160,7 +1167,7 @@ export function createGraphReader(
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
   // has none. A folder listed again, such as one listed as its own descendant, adds no list unless
   // it now has folders and its list was not read. A continuation naming its own page or following
-  // a page with only folders already listed, a folder past `inventoryLimit`, or lists left after
+  // a page with no new folder or list, a folder past `inventoryLimit`, or lists left after
   // `inventoryPages` pages end the walk cut short: it is saved `partial`, so no folder leaves the
   // history. The well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
@@ -1207,8 +1214,7 @@ export function createGraphReader(
       roles,
       stagnant:
         next !== undefined &&
-        (next === url ||
-          (page.value.length > 0 && fresh.length + parents.length === 0)),
+        (next === url || fresh.length + parents.length === 0),
     });
     if (after.walk === undefined) {
       done.add(walked);
