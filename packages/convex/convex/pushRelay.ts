@@ -2720,10 +2720,18 @@ async function claimActiveMicrosoftGraphWakeup(
   args: ActiveMicrosoftGraphWakeupArgs,
 ): Promise<ApnsRecipient | null> {
   const device = await ctx.db.get('trustedDevices', args.route.trustedDeviceId);
-  if (!hasActiveApnsRoute(device)) {
+  const attemptCount = microsoftGraphWakeupAttemptCount(args.state);
+  if (
+    !hasActiveApnsRoute(device) ||
+    attemptCount >= microsoftGraphWakeupMaximumAttempts
+  ) {
     await ctx.db.delete('microsoftGraphWakeupStates', args.state._id);
     return null;
   }
+  // Each claim counts as an attempt, so a delivery that never completes ends with its lease.
+  await ctx.db.patch('microsoftGraphWakeupStates', args.state._id, {
+    attemptCount: attemptCount + 1,
+  });
   await ctx.scheduler.runAfter(
     microsoftGraphWakeupClaimLeaseMs,
     internal.apns.deliverMicrosoftGraphWakeup,
@@ -2847,7 +2855,7 @@ function shouldDiscardMicrosoftGraphWakeup(
     return microsoftGraphWakeupPendingAt(context.state) <= args.scheduledAt;
   }
   return (
-    microsoftGraphWakeupAttemptCount(context.state) + 1 >=
+    microsoftGraphWakeupAttemptCount(context.state) >=
     microsoftGraphWakeupMaximumAttempts
   );
 }
@@ -2863,7 +2871,8 @@ function nextMicrosoftGraphWakeupAttemptCount(
   state: Doc<'microsoftGraphWakeupStates'>,
   delivered: boolean,
 ): number {
-  return delivered ? 0 : microsoftGraphWakeupAttemptCount(state) + 1;
+  // A newer notification may reset the count during the attempt, which still counts.
+  return delivered ? 0 : Math.max(1, microsoftGraphWakeupAttemptCount(state));
 }
 
 function nextMicrosoftGraphWakeupDelay(
