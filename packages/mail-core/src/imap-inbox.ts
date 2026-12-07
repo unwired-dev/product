@@ -889,6 +889,17 @@ const expected = (kind: ImapFailure['kind']) =>
   kind === 'authentication' || kind === 'retry' || kind === 'interrupted';
 const closesAccess = (kind: ImapFailure['kind']) =>
   kind === 'locked' || kind === 'revoked' || kind === 'invalidated';
+// A saved-body lookup that failed answers unknown, logged unless access is refused or closed.
+const unknownBodies =
+  (message: string) =>
+  <A, R>(lookup: Effect.Effect<A, ImapFailure, R>) =>
+    lookup.pipe(
+      Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
+        expected(kind) || closesAccess(kind)
+          ? Effect.undefined
+          : Effect.logError(message, diagnostic).pipe(Effect.as(undefined)),
+      ),
+    );
 const changesAccess = (kind: ImapFailure['kind']) =>
   closesAccess(kind) || kind === 'authentication';
 const statusOf = (kind: ImapFailure['kind']): Sync =>
@@ -3084,14 +3095,7 @@ export function createImapInbox(
               : [],
           );
         }),
-        Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
-          expected(kind) || closesAccess(kind)
-            ? Effect.void.pipe(Effect.as(undefined))
-            : Effect.logError(
-                'Saved IMAP bodies could not be listed:',
-                diagnostic,
-              ).pipe(Effect.as(undefined)),
-        ),
+        unknownBodies('Saved IMAP bodies could not be listed:'),
       ),
     );
   };
@@ -3119,14 +3123,7 @@ export function createImapInbox(
           Effect.map((matched) =>
             current(scope) ? matched : new Set<string>(),
           ),
-          Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
-            expected(kind) || closesAccess(kind)
-              ? Effect.void.pipe(Effect.as(undefined))
-              : Effect.logError(
-                  'Saved IMAP bodies could not be searched:',
-                  diagnostic,
-                ).pipe(Effect.as(undefined)),
-          ),
+          unknownBodies('Saved IMAP bodies could not be searched:'),
         ),
     );
   };
