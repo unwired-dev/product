@@ -3100,7 +3100,7 @@ describe('gmail push relay', () => {
     }
   });
 
-  it('verifies a pending Gmail route without paging through the verified ones', async () => {
+  it('verifies a pending Gmail route without paging through verified or expired ones', async () => {
     expect.assertions(2);
     vi.useFakeTimers();
 
@@ -3146,6 +3146,16 @@ describe('gmail push relay', () => {
               pushOwnershipVerifiedAt: now - 1,
               pushVerifiedAt: now - 1,
               pushVerifiedHistoryId: '90',
+            }),
+          ),
+        );
+        // Requests older than the 10-minute signal lifetime are not read either.
+        await Promise.all(
+          Array.from({ length: 11 }, async (_, index) =>
+            insertRoute(index + 12, {
+              pushVerificationHistoryId: '100',
+              pushVerificationOwnershipVerifiedAt: now - 10 * 60 * 1000 - 1,
+              pushVerificationRequestedAt: now - 10 * 60 * 1000 - 1,
             }),
           ),
         );
