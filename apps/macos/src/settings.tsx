@@ -182,8 +182,9 @@ const styles = StyleSheet.create({
   // An end of a card is a whole card, uniformly rounded so AppKit keeps its continuous corners,
   // that runs past the edge joining the next part, where its cell clips it.
   cell: { overflow: 'hidden' },
-  cellTop: { marginBottom: -radius.card, paddingBottom: radius.card },
-  cellBottom: { marginTop: -radius.card, paddingTop: radius.card },
+  // A continuous corner curves for about 1.5 radii, so each end runs two past its join.
+  cellTop: { marginBottom: -2 * radius.card, paddingBottom: 2 * radius.card },
+  cellBottom: { marginTop: -2 * radius.card, paddingTop: 2 * radius.card },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
