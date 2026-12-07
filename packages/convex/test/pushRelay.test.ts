@@ -4179,6 +4179,11 @@ describe('gmail push relay', () => {
 
   it('ends a Microsoft Graph wakeup whose claimed deliveries never complete', async () => {
     expect.assertions(1);
+    // Scheduled deliveries stay queued, so only the claims below run.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
 
     const t = convexTest(schema, modules);
     const asUser = t.withIdentity(appleIdentity);

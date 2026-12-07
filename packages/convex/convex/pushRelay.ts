@@ -2871,7 +2871,8 @@ function nextMicrosoftGraphWakeupAttemptCount(
   state: Doc<'microsoftGraphWakeupStates'>,
   delivered: boolean,
 ): number {
-  return delivered ? 0 : microsoftGraphWakeupAttemptCount(state);
+  // A newer notification may reset the count during the attempt, which still counts.
+  return delivered ? 0 : Math.max(1, microsoftGraphWakeupAttemptCount(state));
 }
 
 function nextMicrosoftGraphWakeupDelay(
