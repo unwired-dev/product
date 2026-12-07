@@ -1,4 +1,5 @@
 import { ok } from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
   Outbox,
@@ -4493,6 +4494,100 @@ describe('mac windows over a connected Gmail mailbox', () => {
       });
       expect(gmail.labelsOf(id)).toContain(travel);
       expect(window.queryByPlaceholderText('Choose a folder')).toBeNull();
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+    }
+  });
+
+  it('mounts only the folder rows near the visible part of a long folder choice, and Down still reaches one far below them', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        saveFocus: () => void;
+        restoreFocus: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      saveFocus: () => undefined,
+      restoreFocus: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const names = Array.from(
+      { length: 200 },
+      (_, index) => `Project ${String(index + 1).padStart(3, '0')}`,
+    );
+    const labels = names.map((name) => gmail.createLabel(name));
+    const id = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    const { registration } = await connectedRegistration();
+    showMailboxes(
+      createMailboxes(
+        syntheticConnections({ [alex]: { native: gmail.native } }),
+        registration,
+      ),
+    );
+    const app = await render(
+      <RegistrationGate
+        store={started(registration)}
+        preview={false}>
+        <InboxWindow windowId="first" />
+      </RegistrationGate>,
+    );
+    try {
+      const window = within(await app.findByTestId('inbox-window-first'));
+      await fireEvent.press(
+        await window.findByRole('button', { name: gmailOliver }),
+      );
+      await window.findByRole('button', { name: 'Folders' });
+      await act(async () => {
+        DeviceEventEmitter.emit('openCommandPalette', {
+          window: 'inbox-window-first',
+          command: 'move',
+        });
+        await Promise.resolve();
+      });
+      const palette = within(window.getByTestId('command-palette'));
+      expect(
+        palette.getByRole('button', { name: 'Project 001' }),
+      ).toBeVisible();
+      // Once the list knows its size, two rows tall here, it keeps the first screenful it mounted
+      // on opening and mounts no folder below it.
+      const list = palette.getByTestId('command-list');
+      await fireEvent(list, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 460, height: 56 } },
+      });
+      await fireEvent(list, 'contentSizeChange', 460, 28 * names.length);
+      // The list mounts further rows in batches 50 ms apart; let several run.
+      await act(async () => {
+        await delay(300);
+      });
+      expect(
+        palette.getAllByRole('button', { name: /^Project /u }),
+      ).toHaveLength(Math.ceil(520 / 28));
+      expect(palette.queryByRole('button', { name: 'Project 031' })).toBeNull();
+      const field = window.getByPlaceholderText('Choose a folder');
+      for (const _ of names.slice(0, 30)) {
+        await fireEvent(field, 'keyDown', {
+          nativeEvent: { key: 'ArrowDown' },
+        });
+      }
+      await act(async () => {
+        await fireEvent(field, 'submitEditing');
+      });
+      await waitFor(() => {
+        expect(gmail.labelsOf(id)).toContain(labels[30]);
+      });
+      expect(gmail.labelsOf(id)).not.toContain('INBOX');
     } finally {
       await app.unmount();
       module.mockRestore();
