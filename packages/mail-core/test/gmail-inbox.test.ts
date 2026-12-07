@@ -456,7 +456,9 @@ describe('synchronizing a Gmail Inbox', () => {
     });
     await inbox.load();
     await inbox.searchGmail('Invoice');
-    const [result] = ready(inbox.getSnapshot()).found ?? [];
+    const { found } = ready(inbox.getSnapshot());
+    assert.ok(found);
+    const [result] = found;
     assert.ok(result);
 
     // Another Gmail mailbox replaces this one; its Inbox holds no result of the one before.
@@ -472,32 +474,32 @@ describe('synchronizing a Gmail Inbox', () => {
     const gmail = createSyntheticGmail();
     const archived = gmail.deliver({ subject: 'Invoice archived' });
     gmail.archive(archived);
-    let held: PromiseWithResolvers<void> | undefined;
+    const search = { answered: Promise.resolve() };
     const inbox = createInboxStore({
       ...gmail.native,
       gmailRequest: async (path, query, request) => {
         const answer = gmail.native.gmailRequest(path, query, request);
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the held search waits.
-        if (
-          query.some(([name, value]) => name === 'q' && value === 'Invoice')
-        ) {
-          await held?.promise;
-        }
+        const searching = query.some(([name]) => name === 'q');
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search waits.
+        await (searching ? search.answered : undefined);
         return answer;
       },
     });
     await inbox.load();
     await inbox.searchGmail('Invoice');
-    const [result] = ready(inbox.getSnapshot()).found ?? [];
+    const { found } = ready(inbox.getSnapshot());
+    assert.ok(found);
+    const [result] = found;
     assert.ok(result);
 
     // The search is asked again; before Gmail's answer arrives, the result is sent to Trash.
-    held = Promise.withResolvers();
+    const held = Promise.withResolvers<undefined>();
+    search.answered = held.promise;
     const again = inbox.searchGmail('Invoice');
     await inbox.organize(result, gmailAction.trash);
     expect(gmail.labelsOf(archived)).toContain('TRASH');
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
-    held.resolve();
+    held.resolve(undefined);
     await again;
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
