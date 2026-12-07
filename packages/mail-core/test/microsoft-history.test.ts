@@ -400,8 +400,9 @@ const repeatingPage = () => {
   };
 };
 
-// The folder list's second page continues to its first page, which then ends the list.
-const backToFirst = () => {
+// The folder list's second page continues to its first page, named as `name` gives it, which then
+// ends the list.
+const backToFirst = (name: (first: string) => string) => () => {
   let first: string | undefined = undefined;
   let back = false;
   return (url: URL, page: FolderPage): FolderPage => {
@@ -410,12 +411,26 @@ const backToFirst = () => {
     }
     if (skipOf(url) === 2) {
       back = true;
-      return { ...page, '@odata.nextLink': first };
+      return {
+        ...page,
+        '@odata.nextLink': first === undefined ? undefined : name(first),
+      };
     }
     first ??= url.toString();
     return back ? { value: [] } : page;
   };
 };
+
+// The folder list's second page continues to the Inbox's empty folder list.
+const intoInboxList =
+  () =>
+  (url: URL, page: FolderPage): FolderPage =>
+    parentOf(url) === undefined && skipOf(url) === 2
+      ? {
+          ...page,
+          '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/mailFolders('${inboxId}')/childFolders?$top=100`,
+        }
+      : page;
 
 // The folder list's second page continues through the empty pages `cycle=1` and `cycle=2`; the
 // last continues back to `back`, the second page itself or the first empty page.
@@ -838,7 +853,18 @@ describe('microsoft historical metadata backfill', () => {
 
   it.each([
     { name: 'its own page', cut: repeatingPage },
-    { name: 'the first page', cut: backToFirst },
+    { name: 'the first page', cut: backToFirst((first) => first) },
+    {
+      name: 'the first page named otherwise',
+      cut: backToFirst((first) => {
+        const url = new URL(first);
+        url.search = new URLSearchParams(
+          [...url.searchParams].toReversed(),
+        ).toString();
+        return url.toString();
+      }),
+    },
+    { name: "another folder's list", cut: intoInboxList },
   ])(
     'keeps every downloaded folder when a refreshed walk continues to $name',
     async ({ cut }) => {

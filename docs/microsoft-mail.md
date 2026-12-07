@@ -180,9 +180,9 @@ bounds never evict downloaded history.
 
 When Move to lists only part of the mailbox's folders, each backfill run first
 walks every folder list page, nested folders included, saving its place after
-each page. A folder Graph lists again, a continuation naming a page the walk
-already read or queued, a folder past the first 10,000, or lists left after
-20,000 pages end the walk cut short. Until a walk completes without being cut
+each page. A folder Graph lists again, a continuation leaving its folder list or
+naming a page the walk already read or queued, a folder past the first 10,000,
+or lists left after 20,000 pages end the walk cut short. Until a walk completes without being cut
 short, including on later runs, the progress names no total and is not
 complete, and no folder leaves the history before the current run's walk
 completes. Each walk step adds the folders found so far to the download as

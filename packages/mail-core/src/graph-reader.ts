@@ -264,20 +264,33 @@ const walkedPage = (
       };
 };
 
-// Whether a continuation names a page the walk read or will read: its own page, a continuation it
-// followed, or the first page of the folder list or of a listed folder's folders.
-const revisits = (
-  walk: GraphInventory['walk'],
-  {
-    url,
-    next,
-    named,
-  }: Readonly<{ url: string; next: string; named: ReadonlySet<string> }>,
-) =>
-  next === url ||
-  next === graphFolders ||
-  (walk?.links ?? []).includes(next) ||
-  [...named].some((id) => graphChildFolders(id) === next);
+// A folder list page whichever form its URL takes: the folder whose folders it lists, none for the
+// top level, and the page as that folder and its sorted query.
+const listPage = (link: string) => {
+  const url = new URL(link);
+  const { plain, quoted } =
+    /mail[Ff]olders(?:\/(?<plain>[\w=-]+)|\('(?<quoted>[\w=-]+)'\))?/u.exec(
+      url.pathname,
+    )?.groups ?? {};
+  const list = plain ?? quoted ?? '';
+  url.searchParams.sort();
+  return { list, page: `${list}?${url.searchParams.toString()}` };
+};
+
+// Whether a continuation leaves its folder list or names a page of it the walk read or will read:
+// its own page, the list's first page, or a continuation the walk followed.
+const revisits = (walk: GraphInventory['walk'], url: string, next: string) => {
+  const at = listPage(url);
+  const to = listPage(next);
+  const first = listPage(
+    at.list === '' ? graphFolders : graphChildFolders(at.list),
+  );
+  return (
+    to.list !== at.list ||
+    [at.page, first.page].includes(to.page) ||
+    (walk?.links ?? []).some((link) => listPage(link).page === to.page)
+  );
+};
 
 // The folders not yet in `found`, each once; they join `found`.
 const newFolders = <Folder extends Readonly<{ id: string }>>(
@@ -1180,7 +1193,7 @@ export function createGraphReader(
   // One folder list page of the inventory's walk, which begins anew once per backfill run. Its new
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
   // has none. A folder listed again, such as one listed as its own descendant, a continuation
-  // naming its own page or one the walk followed, a folder past `inventoryLimit`, or
+  // leaving its list or naming a page the walk read, a folder past `inventoryLimit`, or
   // lists left after `inventoryPages` pages end the walk cut short: it is saved `partial`, so no
   // folder leaves the history. The well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
@@ -1200,8 +1213,10 @@ export function createGraphReader(
         }),
       ),
     );
-    const named = new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]);
-    const fresh = newFolders(page.value, named);
+    const fresh = newFolders(
+      page.value,
+      new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]),
+    );
     const next = page['@odata.nextLink'];
     // The continuations the walk followed, so one naming a page already read ends it.
     const links = [
@@ -1229,7 +1244,7 @@ export function createGraphReader(
       roles,
       repeated:
         fresh.length < page.value.length ||
-        (next !== undefined && revisits(walk, { url, next, named })),
+        (next !== undefined && revisits(walk, url, next)),
     });
     if (after.walk === undefined) {
       done.add(walked);
