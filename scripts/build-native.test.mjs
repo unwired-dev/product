@@ -207,6 +207,23 @@ test('Mac build reuses unchanged workspace and regenerates on input change or fo
     0,
   );
 
+  // Editing apps/macos/react-native.config.cjs invalidates workspace reuse so
+  // CocoaPods autolinking changes re-run pod install.
+  writeFileSync(
+    path.join(fixture.checkout, 'apps/macos/react-native.config.cjs'),
+    'module.exports = { project: { macos: { sourceDir: "./macos" } } };\n',
+  );
+  const autolinkingChanged = fixture.run('Testing', {
+    UNWIRED_MOCK_SCENARIO: 'registration-apple',
+  });
+  assert.equal(autolinkingChanged.status, 0, autolinkingChanged.stderr);
+  assert.equal(
+    autolinkingChanged.commands.filter(
+      (line) => line === 'pnpm native:generate',
+    ).length,
+    1,
+  );
+
   // Removing the workspace stamp (as standalone create-project.rb does) forces
   // the next build to regenerate rather than reusing an overwritten project (S1).
   rmSync(

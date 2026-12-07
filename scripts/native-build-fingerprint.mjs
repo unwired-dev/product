@@ -149,7 +149,10 @@ if (host === 'mobile') {
   addEnvPrefix('RNS_');
   for (const file of [
     'apps/mobile/app.config.ts',
+    'apps/mobile/app.json',
     'apps/mobile/package.json',
+    'apps/mobile/react-native.config.js',
+    'apps/mobile/react-native.config.cjs',
     'apps/mobile/.env',
     'apps/mobile/.env.local',
     'apps/mobile/.env.development',
@@ -178,9 +181,12 @@ if (host === 'mobile') {
   }
   for (const file of [
     'apps/macos/package.json',
+    'apps/macos/react-native.config.js',
+    'apps/macos/react-native.config.cjs',
     'apps/macos/scripts/create-project.rb',
     'apps/macos/scripts/cocoapods-paths.rb',
     'apps/macos/macos/Podfile',
+    'apps/macos/macos/PrivacyInfo.xcprivacy',
     'apps/macos/macos/UnwiredMail/Info.plist',
     'apps/macos/macos/UnwiredMail/UnwiredMail.entitlements',
     'apps/macos/macos/UnwiredMail/UnwiredMail.adhoc.entitlements',
