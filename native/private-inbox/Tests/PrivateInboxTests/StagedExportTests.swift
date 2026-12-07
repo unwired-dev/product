@@ -34,4 +34,15 @@ struct StagedExportTests {
     }
     #expect(!FileManager.default.fileExists(atPath: root.path))
   }
+
+  // A write that fails after the staging folder exists leaves no folder behind.
+  @Test func removesItsFolderWhenTheWriteFails() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    #expect(throws: (any Error).self) {
+      try stageExport(Data("key".utf8), named: String(repeating: "k", count: 256), under: root)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+  }
 }
