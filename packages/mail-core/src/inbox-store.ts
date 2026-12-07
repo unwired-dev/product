@@ -3570,9 +3570,8 @@ export function createInboxStore(
     requestedLabels(labels, action) && providerReader.applied(labels, action);
 
   // An online result follows its settled change: the confirmed labels replace its own, and one the
-  // change took out of the place it was in when changed, or that the provider no longer has,
-  // leaves. A search answered after the change began cannot undo it, even for a message the
-  // search had not yet found.
+  // change took out of the place it was found in, or that the provider no longer has, leaves. A
+  // search answered after the change began cannot undo it, even for a message it had not found.
   const settledResult = (
     document: MailboxDocument,
     head: PendingAction,
@@ -3586,8 +3585,7 @@ export function createInboxStore(
     }
     if (
       result !== undefined &&
-      (labels === undefined ||
-        !inView(resultView(head.message, provider), labels))
+      (labels === undefined || !inView(resultView(result, provider), labels))
     ) {
       found.delete(result.id);
     }
@@ -4270,8 +4268,19 @@ export function createInboxStore(
     if (!stillShows(mailbox, reading)) {
       return undefined;
     }
+    // A held result keeps the place it was found in while a change here is on its way, so the
+    // change's settlement still compares with that place.
+    const changing = new Set(
+      [
+        ...(shown?.document?.pending ?? []),
+        ...queued.map(({ pending }) => pending),
+      ].map(({ message }) => message.id),
+    );
     for (const message of messages) {
-      if ((settledResults.get(message.id) ?? 0) <= since) {
+      if (
+        (settledResults.get(message.id) ?? 0) <= since &&
+        !(found.has(message.id) && changing.has(message.id))
+      ) {
         found.set(message.id, message);
       }
     }
