@@ -318,6 +318,9 @@ it.
   Sign-In, which Sign in with Apple cannot renew after a relaunch. Convex refuses
   a missing or wrong credential, a device that predates device credentials, a
   device of another account, a removed device and a Product Account being deleted.
+  It checks the credential first, so a wrong credential gets the same refusal
+  whether the device is active, revoked or absent; only a revoked device's own
+  credential learns of its revocation (#3340).
 - When storage refuses to record Gmail's answer, the app saves it again with the
   next retry while it keeps running, so a message Gmail never received stays
   retryable rather than reading as unknown.
@@ -437,7 +440,8 @@ exact message size, and the HTML and plain-text block structure.
 the device credential alone, repeating a held claim, other accounts, malformed
 identifiers, another device's credential, devices without credentials, account
 deletion and revoked devices, including sign-out retaining a content-free claim
-that prevents another device taking over. The account
+that prevents another device taking over, and the same refusal for a wrong
+credential on an active, revoked or absent device. The account
 deletion test removes claims.
 
 The host journeys in `apps/*/test/send.test.tsx` send from the composer, use

@@ -3,8 +3,10 @@
 /* oxlint-disable vitest/no-conditional-in-test -- Table cases exercise distinct removal protocols against the same no-takeover invariant. */
 
 import { convexTest } from 'convex-test';
+import { ConvexError } from 'convex/values';
 
 import { api } from '../convex/_generated/api.js';
+import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
 import schema from '../convex/schema.js';
 import { connectTrusted } from './devices.js';
 
@@ -169,6 +171,9 @@ describe('claiming a Draft for delivery', () => {
       } else {
         await t.run(async (ctx) => {
           await ctx.db.insert('revokedTrustedDevices', {
+            credentialDigest: await trustedDeviceCredentialDigest(
+              phone.trustedDeviceCredential ?? '',
+            ),
             deviceIdentifier: 'device-001',
             productAccountId: phone.productAccountId,
             productSyncKeyEpoch: 1,
@@ -181,7 +186,7 @@ describe('claiming a Draft for delivery', () => {
 
       await expect(claim(phone)).rejects.toThrow(
         removal === 'sign-out'
-          ? 'Trusted device required'
+          ? 'TRUSTED_DEVICE_RECONNECT_REQUIRED'
           : 'TRUSTED_DEVICE_REVOKED',
       );
       await expect(claim(mac)).resolves.toStrictEqual({ claimed: false });
@@ -201,4 +206,73 @@ describe('claiming a Draft for delivery', () => {
       ]);
     },
   );
+  it('refuses a wrong credential alike for an active, revoked or absent device', async () => {
+    expect.hasAssertions();
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(identity('apple-user-001'));
+    const active = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    const revoked = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-002',
+      platform: 'macos',
+      supportsDeviceCredentials: true,
+    });
+    const absent = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-003',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert('revokedTrustedDevices', {
+        credentialDigest: await trustedDeviceCredentialDigest(
+          revoked.trustedDeviceCredential ?? '',
+        ),
+        deviceIdentifier: 'device-002',
+        productAccountId: revoked.productAccountId,
+        productSyncKeyEpoch: 1,
+        revokedAt: Date.now(),
+        trustedDeviceId: revoked.trustedDeviceId,
+      });
+      await ctx.db.delete('trustedDevices', revoked.trustedDeviceId);
+      await ctx.db.delete('trustedDevices', absent.trustedDeviceId);
+    });
+    const claim = (device: typeof active, trustedDeviceCredential: string) =>
+      t.mutation(api.draftDelivery.claim, {
+        claimIdentifier,
+        productAccountId: device.productAccountId,
+        trustedDeviceCredential,
+        trustedDeviceId: device.trustedDeviceId,
+      });
+    const refusal = async (promise: Promise<unknown>) => {
+      try {
+        await promise;
+        return 'claimed';
+      } catch (error) {
+        return error instanceof ConvexError
+          ? JSON.stringify(error.data)
+          : String(error);
+      }
+    };
+    for (const credential of ['f'.repeat(64), 'not a credential', '']) {
+      const refusals = await Promise.all(
+        [active, revoked, absent].map(async (device) =>
+          refusal(claim(device, credential)),
+        ),
+      );
+      expect(refusals).toStrictEqual(
+        Array.from({ length: 3 }, () => refusals[0]),
+      );
+      expect(refusals[0]).toContain('TRUSTED_DEVICE_RECONNECT_REQUIRED');
+    }
+    // Only the revoked device's own credential learns of its revocation.
+    await expect(
+      claim(revoked, revoked.trustedDeviceCredential ?? ''),
+    ).rejects.toMatchObject({ data: { code: 'TRUSTED_DEVICE_REVOKED' } });
+    await expect(
+      t.run((ctx) => ctx.db.query('draftDeliveryClaims').collect()),
+    ).resolves.toHaveLength(0);
+  });
 });
