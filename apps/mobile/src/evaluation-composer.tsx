@@ -142,9 +142,9 @@ import {
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
 import { useMailboxList } from './mailbox-state.ts';
 import {
-  useComposerNavigation,
   useDraftStore,
   useDrafts,
+  useLeaveGuard,
   useOutbox,
 } from './mailbox.tsx';
 import { AssistanceContext } from './message-summary.tsx';
@@ -1515,8 +1515,7 @@ function EvaluationEditor({
     return answer === 'save' ? saveDraft() : deleteDraft();
   };
   // Leaving for another destination asks the same question first.
-  const navigation = useComposerNavigation();
-  useLayoutEffect(() => navigation.register(close));
+  useLeaveGuard(close);
   // Quoted correspondence and its images stay as the Draft has them, shown only as text.
   const { quoted: _quoted, ...owned } = draft;
   const controls = {

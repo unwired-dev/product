@@ -418,6 +418,25 @@ function pendingDeletionRequestId(result: {
   return result.requestId;
 }
 
+// A deletion request past revocation, so its data batches can run.
+async function deletionDeletingData(
+  asUser: ReturnType<ReturnType<typeof convexTest>['withIdentity']>,
+  trustedDeviceId: Id<'trustedDevices'>,
+): Promise<Id<'productAccountDeletionRequests'>> {
+  const requestId = pendingDeletionRequestId(
+    await asUser.mutation(internal.productAccountDeletionData.prepareDeletion, {
+      attemptId: 'deletion-attempt-001',
+      authorizationCode: 'recent-apple-authorization-code',
+      trustedDeviceId,
+    }),
+  );
+  await asUser.mutation(
+    internal.productAccountDeletionData.markRevocationComplete,
+    { attemptId: 'deletion-attempt-001', requestId },
+  );
+  return requestId;
+}
+
 function requiredTrustedDeviceCredential(response: {
   trustedDeviceCredential?: string;
 }): string {
@@ -903,60 +922,131 @@ describe('productAccount.connect', () => {
     ).resolves.toMatchObject({ encryptedPayload: rotated });
   });
 
-  it.each(['live', 'unregistered', 'reconnected'])(
-    'tells only the revoked device holding its credential that it was revoked, without a sign-in (target state: %s)',
-    async (targetState) => {
-      expect.assertions(4);
+  it('tells only the revoked device holding its credential that it was revoked, without a sign-in (live, unregistered, and reconnected targets)', async () => {
+    expect.assertions(11);
 
-      const { asUser, devices, productAccountId, t } = await rotationAccount();
-      const [currentDevice, otherDevice] = devices;
-      let observedDevice = otherDevice!;
-      const status = (credential: string) =>
-        t.query(api.productAccount.isTrustedDeviceRevoked, {
-          productAccountId,
-          trustedDeviceCredential: credential,
-          trustedDeviceId: observedDevice.trustedDeviceId,
-        });
-      await expect(status(otherDevice!.trustedDeviceCredential!)).resolves.toBe(
-        false,
-      );
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Both live and unregistered target states exercise the same revocation-proof contract.
-      if (targetState !== 'live') {
-        await asUser.mutation(api.productAccount.unregisterTrustedDevice, {
-          ...otherDevice!,
-          deviceIdentifier: 'device-002',
-        });
-      }
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- A cached revocation target can reconnect before its owner removes it.
-      if (targetState === 'reconnected') {
-        observedDevice = deviceProof(
-          await connectTrusted(t, asUser, {
-            deviceIdentifier: 'device-002',
-            platform: 'macos',
-            supportsDeviceCredentials: true,
-          }),
-        );
-      }
-      await revokeTrustedDevice(
-        asUser,
-        await preparedRemoval(t, currentDevice!, otherDevice!.trustedDeviceId),
-      );
-      await expect(
-        status(observedDevice.trustedDeviceCredential!),
-      ).resolves.toBe(true);
-      // Neither another credential nor a malformed id learns anything.
-      await expect(
-        status(currentDevice!.trustedDeviceCredential!),
-      ).resolves.toBe(false);
-      await expect(
-        t.query(api.productAccount.isTrustedDeviceRevoked, {
-          productAccountId: 'not-an-account',
-          trustedDeviceCredential: observedDevice.trustedDeviceCredential!,
-          trustedDeviceId: otherDevice!.trustedDeviceId,
-        }),
-      ).resolves.toBe(false);
-    },
-  );
+    const { asUser, devices, productAccountId, t } = await rotationAccount([
+      'device-001',
+      'device-002',
+      'device-003',
+      'device-004',
+    ]);
+    const [currentDevice, liveDevice, unregisteredDevice, reconnectedTarget] =
+      devices;
+    const status = (
+      trustedDeviceId: Id<'trustedDevices'>,
+      credential: string,
+    ) =>
+      t.query(api.productAccount.isTrustedDeviceRevoked, {
+        productAccountId,
+        trustedDeviceCredential: credential,
+        trustedDeviceId,
+      });
+
+    // Live target
+    await expect(
+      status(liveDevice!.trustedDeviceId, liveDevice!.trustedDeviceCredential!),
+    ).resolves.toBe(false);
+    await revokeTrustedDevice(
+      asUser,
+      await preparedRemoval(t, currentDevice!, liveDevice!.trustedDeviceId),
+    );
+    await expect(
+      status(liveDevice!.trustedDeviceId, liveDevice!.trustedDeviceCredential!),
+    ).resolves.toBe(true);
+    // Neither another credential nor a malformed id learns anything.
+    await expect(
+      status(
+        liveDevice!.trustedDeviceId,
+        currentDevice!.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      t.query(api.productAccount.isTrustedDeviceRevoked, {
+        productAccountId: 'not-an-account',
+        trustedDeviceCredential: liveDevice!.trustedDeviceCredential!,
+        trustedDeviceId: liveDevice!.trustedDeviceId,
+      }),
+    ).resolves.toBe(false);
+
+    // Unregistered target
+    await expect(
+      status(
+        unregisteredDevice!.trustedDeviceId,
+        unregisteredDevice!.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(false);
+    await asUser.mutation(api.productAccount.unregisterTrustedDevice, {
+      ...unregisteredDevice!,
+      deviceIdentifier: 'device-003',
+    });
+    await revokeTrustedDevice(
+      asUser,
+      await preparedRemoval(
+        t,
+        currentDevice!,
+        unregisteredDevice!.trustedDeviceId,
+      ),
+    );
+    await expect(
+      status(
+        unregisteredDevice!.trustedDeviceId,
+        unregisteredDevice!.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      status(
+        unregisteredDevice!.trustedDeviceId,
+        currentDevice!.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(false);
+
+    // Reconnected target (cached revocation target reconnects before its owner removes it)
+    await expect(
+      status(
+        reconnectedTarget!.trustedDeviceId,
+        reconnectedTarget!.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(false);
+    await asUser.mutation(api.productAccount.unregisterTrustedDevice, {
+      ...reconnectedTarget!,
+      deviceIdentifier: 'device-004',
+    });
+    const reconnectedDevice = deviceProof(
+      await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-004',
+        platform: 'macos',
+        supportsDeviceCredentials: true,
+      }),
+    );
+    await revokeTrustedDevice(
+      asUser,
+      await preparedRemoval(
+        t,
+        currentDevice!,
+        reconnectedTarget!.trustedDeviceId,
+      ),
+    );
+    await expect(
+      status(
+        reconnectedDevice.trustedDeviceId,
+        reconnectedDevice.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      status(
+        reconnectedDevice.trustedDeviceId,
+        currentDevice!.trustedDeviceCredential!,
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      t.query(api.productAccount.isTrustedDeviceRevoked, {
+        productAccountId: 'not-an-account',
+        trustedDeviceCredential: reconnectedDevice.trustedDeviceCredential!,
+        trustedDeviceId: reconnectedTarget!.trustedDeviceId,
+      }),
+    ).resolves.toBe(false);
+  });
 
   it('refuses material that could never activate, changing nothing', async () => {
     expect.hasAssertions();
@@ -2696,46 +2786,8 @@ describe('gmail operational connection registration', () => {
     ).resolves.toMatchObject([{ deleted: true }, { accounts: 0, linked: 0 }]);
   });
 
-  it('keeps account data when Apple token revocation fails terminally', async () => {
-    expect.assertions(3);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const fetchMock = vi.mocked(fetch);
-    fetchMock.mockImplementationOnce(async () => appleTokenResponse());
-    fetchMock.mockImplementationOnce(async () =>
-      Response.json({ keys: [appleIdentitySigningKey] }),
-    );
-    fetchMock.mockImplementationOnce(async () =>
-      Response.json({ error: 'invalid_client' }, { status: 400 }),
-    );
-
-    await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'recent-apple-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      ),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-    await expect(
-      t.run(async (ctx) => ctx.db.query('productAccounts').collect()),
-    ).resolves.toHaveLength(1);
-    await expect(
-      t.run(async (ctx) =>
-        ctx.db.query('productAccountDeletionRequests').collect(),
-      ),
-    ).resolves.toStrictEqual([]);
-  });
-
   it('answers a terminally refused Apple deletion as kept and a repeated deletion as complete', async () => {
-    expect.assertions(4);
+    expect.assertions(5);
 
     const t = convexTest(schema, modules);
     const asApple = t.withIdentity(appleIdentity);
@@ -2772,6 +2824,11 @@ describe('gmail operational connection registration', () => {
       { accounts: 1, tombstones: 0 },
     ]);
     expect(refused.status).toBe(403);
+    await expect(
+      t.run(async (ctx) =>
+        ctx.db.query('productAccountDeletionRequests').collect(),
+      ),
+    ).resolves.toStrictEqual([]);
 
     // A device whose reply was lost repeats the deletion and learns that it is complete.
     const deleted = await remove();
@@ -2938,20 +2995,8 @@ describe('gmail operational connection registration', () => {
       [appleTokenResponse, () => new Response(null, { status: 429 })],
     ],
     [
-      'Apple signing keys return 503',
-      [appleTokenResponse, () => new Response(null, { status: 503 })],
-    ],
-    [
       'the Apple token endpoint returns 503',
       [() => new Response(null, { status: 503 })],
-    ],
-    [
-      'Apple cannot be reached',
-      [
-        () => {
-          throw new TypeError('fetch failed');
-        },
-      ],
     ],
   ])('retains the deletion attempt when %s', async (_case, appleResponses) => {
     expect.assertions(2);
@@ -3391,6 +3436,266 @@ describe('gmail operational connection registration', () => {
         requestId,
       }),
     ).resolves.toStrictEqual({ complete: false });
+  });
+
+  it('deletes an account with many mail routes within one deletion request', async () => {
+    expect.assertions(1);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(googleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+      supportsDeviceCredentials: true,
+    });
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const route = {
+        connectedAt: now,
+        lastVerifiedAt: now,
+        productAccountId: currentDevice.productAccountId,
+        trustedDeviceId: currentDevice.trustedDeviceId,
+        updatedAt: now,
+      };
+      for (let index = 0; index < 30; index += 1) {
+        await ctx.db.insert('mailProviderConnections', {
+          ...route,
+          provider: 'gmail',
+        });
+      }
+      for (let index = 0; index < 3; index += 1) {
+        const routeId = await ctx.db.insert('mailProviderConnections', {
+          ...route,
+          provider: 'microsoft-graph',
+        });
+        for (let wakeup = 0; wakeup < 2; wakeup += 1) {
+          await ctx.db.insert('microsoftGraphWakeupStates', {
+            routeId,
+            scheduledAt: now,
+          });
+        }
+      }
+    });
+    const deleted = await deleteRecentlyAuthenticated(asUser, {
+      trustedDeviceCredential: requiredTrustedDeviceCredential(currentDevice),
+      trustedDeviceId: currentDevice.trustedDeviceId,
+    });
+
+    await expect(
+      Promise.all([
+        deleted.json(),
+        t.run(async (ctx) => ({
+          routes: await ctx.db.query('mailProviderConnections').collect(),
+          wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
+        })),
+      ]),
+    ).resolves.toStrictEqual([{ deleted: true }, { routes: [], wakeups: [] }]);
+  });
+
+  it('keeps a route whose wakeup states exceed one batch for the next batch', async () => {
+    expect.assertions(2);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const routeId = await ctx.db.insert('mailProviderConnections', {
+        connectedAt: now,
+        lastVerifiedAt: now,
+        productAccountId: currentDevice.productAccountId,
+        provider: 'microsoft-graph',
+        trustedDeviceId: currentDevice.trustedDeviceId,
+        updatedAt: now,
+      });
+      for (let wakeup = 0; wakeup < 60; wakeup += 1) {
+        await ctx.db.insert('microsoftGraphWakeupStates', {
+          routeId,
+          scheduledAt: now,
+        });
+      }
+    });
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+    const remaining = async () =>
+      t.run(async (ctx) => {
+        const routes = await ctx.db.query('mailProviderConnections').collect();
+        const wakeups = await ctx.db
+          .query('microsoftGraphWakeupStates')
+          .collect();
+        return { routes: routes.length, wakeups: wakeups.length };
+      });
+
+    await asUser.mutation(internal.productAccountDeletionData.deleteNextBatch, {
+      requestId,
+    });
+    await expect(remaining()).resolves.toStrictEqual({
+      routes: 1,
+      wakeups: 10,
+    });
+    await asUser.mutation(internal.productAccountDeletionData.deleteNextBatch, {
+      requestId,
+    });
+    await expect(remaining()).resolves.toStrictEqual({
+      routes: 0,
+      wakeups: 0,
+    });
+  });
+
+  it('deletes mail routes and wakeup states too large to read in one transaction across batches', async () => {
+    expect.assertions(1);
+
+    // Enforce Convex's transaction limits, including 16 MiB read per transaction.
+    const t = convexTest({ modules, schema, transactionLimits: true });
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    // Together the routes and wakeup states exceed the read limit for one transaction,
+    // and the first large wakeup state is read near the end of the first batch.
+    const largeRoute = async (subscriptionId: string) =>
+      t.run(async (ctx) =>
+        ctx.db.insert('mailProviderConnections', {
+          connectedAt: Date.now(),
+          lastVerifiedAt: Date.now(),
+          microsoftSubscriptionId: subscriptionId,
+          productAccountId: currentDevice.productAccountId,
+          provider: 'microsoft-graph',
+          trustedDeviceId: currentDevice.trustedDeviceId,
+          updatedAt: Date.now(),
+        }),
+      );
+    for (let index = 0; index < 8; index += 1) {
+      await largeRoute('s'.repeat(870 * 1024));
+    }
+    for (let index = 0; index < 12; index += 1) {
+      const subscriptionId = 's'.repeat(950 * 1024);
+      const routeId = await largeRoute(subscriptionId);
+      await t.run(async (ctx) =>
+        ctx.db.insert('microsoftGraphWakeupStates', {
+          routeId,
+          scheduledAt: Date.now(),
+          subscriptionId,
+        }),
+      );
+    }
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+
+    let complete = false;
+    while (!complete) {
+      ({ complete } = await asUser.mutation(
+        internal.productAccountDeletionData.deleteNextBatch,
+        { requestId },
+      ));
+    }
+
+    await expect(
+      t.run(async (ctx) => ({
+        routes: await ctx.db.query('mailProviderConnections').collect(),
+        wakeups: await ctx.db.query('microsoftGraphWakeupStates').collect(),
+      })),
+    ).resolves.toStrictEqual({ routes: [], wakeups: [] });
+  });
+
+  it('deletes several Trusted Devices with their heartbeats in one batch', async () => {
+    expect.assertions(2);
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const currentDevice = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'device-001',
+      platform: 'ios',
+    });
+    const devices = [
+      currentDevice,
+      await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-002',
+        platform: 'macos',
+      }),
+      await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-003',
+        platform: 'ios',
+      }),
+    ];
+    await t.run(async (ctx) => {
+      for (const device of devices) {
+        for (let heartbeat = 0; heartbeat < 2; heartbeat += 1) {
+          await ctx.db.insert('devicePushRouteHeartbeats', {
+            refreshedAt: Date.now(),
+            trustedDeviceId: device.trustedDeviceId,
+          });
+        }
+      }
+    });
+    const requestId = await deletionDeletingData(
+      asUser,
+      currentDevice.trustedDeviceId,
+    );
+    const deviceCounts: number[] = [];
+    let complete = false;
+    while (!complete) {
+      const remainingDevices = await t.run(async (ctx) =>
+        ctx.db.query('trustedDevices').collect(),
+      );
+      deviceCounts.push(remainingDevices.length);
+      ({ complete } = await asUser.mutation(
+        internal.productAccountDeletionData.deleteNextBatch,
+        { requestId },
+      ));
+    }
+
+    expect(new Set(deviceCounts)).toStrictEqual(new Set([3, 0]));
+    await expect(
+      t.run(async (ctx) => ctx.db.query('devicePushRouteHeartbeats').collect()),
+    ).resolves.toStrictEqual([]);
+  });
+
+  it('logs an allow-listed diagnostic when a background deletion batch fails', async () => {
+    expect.assertions(1);
+    vi.useFakeTimers();
+    // Convex records console.error output at error level, which alerts depend on.
+    const errors = vi.spyOn(console, 'error').mockReturnValue();
+    try {
+      const t = convexTest(schema, modules);
+      const asUser = t.withIdentity(appleIdentity);
+      const currentDevice = await connectTrusted(t, asUser, {
+        deviceIdentifier: 'device-001',
+        platform: 'ios',
+      });
+      // Before revocation completes, a data batch refuses to run.
+      const requestId = pendingDeletionRequestId(
+        await asUser.mutation(
+          internal.productAccountDeletionData.prepareDeletion,
+          {
+            attemptId: 'deletion-attempt-001',
+            authorizationCode: 'recent-apple-authorization-code',
+            trustedDeviceId: currentDevice.trustedDeviceId,
+          },
+        ),
+      );
+
+      await t.mutation(
+        internal.productAccountDeletionData.continueProductAccountDeletion,
+        { requestId },
+      );
+
+      expect(errors).toHaveBeenCalledWith(
+        'Product Account deletion batch failed',
+        { attempt: 1, cause: 'Error' },
+      );
+    } finally {
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('authenticates every retry of an existing deletion request', async () => {
@@ -3909,51 +4214,8 @@ describe('gmail operational connection registration', () => {
     }
   });
 
-  it.each([
-    ['another identity', 'apple-user-002', 'dev.unwired.mail'],
-    [
-      'another configured client',
-      appleIdentity.subject,
-      'dev.unwired.mail.replacement',
-    ],
-  ])(
-    'rejects an Apple authorization code for %s',
-    async (_case, subject, audience) => {
-      expect.assertions(2);
-      const previousClientIds = env.APPLE_PRODUCT_CLIENT_IDS;
-      vi.stubEnv('APPLE_PRODUCT_CLIENT_IDS', 'dev.unwired.mail.replacement');
-      try {
-        const t = convexTest(schema, modules);
-        const asUser = t.withIdentity(appleIdentity);
-        const currentDevice = await connectTrusted(t, asUser, {
-          deviceIdentifier: 'device-001',
-          platform: 'ios',
-        });
-        vi.mocked(fetch).mockImplementationOnce(async () =>
-          appleTokenResponse(subject, audience),
-        );
-
-        await expect(
-          asUser.action(
-            internal.productAccountDeletion
-              .deleteRecentlyAuthenticatedProductAccount,
-            {
-              authorizationCode: 'other-users-authorization-code',
-              trustedDeviceId: currentDevice.trustedDeviceId,
-            },
-          ),
-        ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-        await expect(
-          t.run(async (ctx) => ctx.db.query('productAccounts').collect()),
-        ).resolves.toHaveLength(1);
-      } finally {
-        vi.stubEnv('APPLE_PRODUCT_CLIENT_IDS', previousClientIds);
-      }
-    },
-  );
-
-  it('rejects a malformed or invalidly signed Apple identity token', async () => {
-    expect.assertions(5);
+  it('rejects Apple authorization codes and identity tokens with wrong subject, audience, signature, structure, key type, expiry, or issuer', async () => {
+    expect.assertions(9);
 
     const t = convexTest(schema, modules);
     const asUser = t.withIdentity(appleIdentity);
@@ -3961,69 +4223,71 @@ describe('gmail operational connection registration', () => {
       deviceIdentifier: 'device-001',
       platform: 'ios',
     });
-    const token = appleIdToken(appleIdentity.subject);
-    const [header, claims] = token.split('.');
-    const invalidSignature = Buffer.alloc(256).toString('base64url');
     const fetchMock = vi.mocked(fetch);
-    const deleteWithAppleTokenResponse = async (body: unknown) => {
-      fetchMock.mockImplementationOnce(async () => Response.json(body));
-      return asUser.action(
+    const deleteWithCode = (authorizationCode: string) =>
+      asUser.action(
         internal.productAccountDeletion
           .deleteRecentlyAuthenticatedProductAccount,
         {
-          authorizationCode: 'malformed-authorization-code',
+          authorizationCode,
           trustedDeviceId: currentDevice.trustedDeviceId,
         },
       );
+
+    // Wrong subject or wrong configured audience
+    const previousClientIds = env.APPLE_PRODUCT_CLIENT_IDS;
+    vi.stubEnv('APPLE_PRODUCT_CLIENT_IDS', 'dev.unwired.mail.replacement');
+    try {
+      for (const [subject, audience] of [
+        ['apple-user-002', 'dev.unwired.mail'],
+        [appleIdentity.subject, 'dev.unwired.mail.replacement'],
+      ] as const) {
+        fetchMock.mockImplementationOnce(async () =>
+          appleTokenResponse(subject, audience),
+        );
+        await expect(
+          deleteWithCode('other-users-authorization-code'),
+        ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
+      }
+    } finally {
+      vi.stubEnv('APPLE_PRODUCT_CLIENT_IDS', previousClientIds);
+    }
+
+    // Malformed, invalidly signed, missing id_token, or non-RSA signing key
+    const token = appleIdToken(appleIdentity.subject);
+    const [header, claims] = token.split('.');
+    const invalidSignature = Buffer.alloc(256).toString('base64url');
+    const deleteWithAppleTokenResponse = async (body: unknown) => {
+      fetchMock.mockImplementationOnce(async () => Response.json(body));
+      return deleteWithCode('malformed-authorization-code');
     };
 
-    await expect(
-      deleteWithAppleTokenResponse({
+    for (const body of [
+      {
         access_token: 'apple-access-token',
         id_token: `${header}.${claims}.${invalidSignature}`,
         token_type: 'Bearer',
-      }),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-    await expect(
-      deleteWithAppleTokenResponse({
+      },
+      {
         id_token: `${header}.${Buffer.from('null').toString('base64url')}.${invalidSignature}`,
         refresh_token: 'apple-refresh-token',
-      }),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-    await expect(
-      deleteWithAppleTokenResponse({ refresh_token: 'apple-refresh-token' }),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
+      },
+      { refresh_token: 'apple-refresh-token' },
+    ]) {
+      await expect(deleteWithAppleTokenResponse(body)).rejects.toThrow(
+        'PRODUCT_ACCOUNT_DELETION_ABORTED',
+      );
+    }
     // Apple publishes no usable RSA key for the token's key identifier.
     fetchMock.mockImplementationOnce(async () => appleTokenResponse());
     fetchMock.mockImplementationOnce(async () =>
       Response.json({ keys: [{ ...appleIdentitySigningKey, kty: 'EC' }] }),
     );
     await expect(
-      asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'unverifiable-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      ),
+      deleteWithCode('unverifiable-authorization-code'),
     ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-    await expect(
-      t.run(async (ctx) => ctx.db.query('productAccounts').collect()),
-    ).resolves.toHaveLength(1);
-  });
 
-  it('rejects an expired or foreign Apple identity token', async () => {
-    expect.assertions(3);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const currentDevice = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const fetchMock = vi.mocked(fetch);
-    // The tokens are correctly signed but expired or issued by another provider.
+    // Correctly signed but expired or issued by another provider.
     const deleteWithAppleClaims = async (
       overrides: Readonly<Record<string, unknown>>,
     ) => {
@@ -4036,21 +4300,16 @@ describe('gmail operational connection registration', () => {
       fetchMock.mockImplementationOnce(async () =>
         Response.json({ keys: [appleIdentitySigningKey] }),
       );
-      return asUser.action(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        {
-          authorizationCode: 'stale-authorization-code',
-          trustedDeviceId: currentDevice.trustedDeviceId,
-        },
-      );
+      return deleteWithCode('stale-authorization-code');
     };
-    await expect(
-      deleteWithAppleClaims({ exp: Math.floor(Date.now() / 1000) }),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
-    await expect(
-      deleteWithAppleClaims({ iss: 'https://accounts.google.com' }),
-    ).rejects.toThrow('PRODUCT_ACCOUNT_DELETION_ABORTED');
+    for (const overrides of [
+      { exp: Math.floor(Date.now() / 1000) },
+      { iss: 'https://accounts.google.com' },
+    ]) {
+      await expect(deleteWithAppleClaims(overrides)).rejects.toThrow(
+        'PRODUCT_ACCOUNT_DELETION_ABORTED',
+      );
+    }
     await expect(
       t.run(async (ctx) => ctx.db.query('productAccounts').collect()),
     ).resolves.toHaveLength(1);

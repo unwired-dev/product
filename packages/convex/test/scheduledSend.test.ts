@@ -16,6 +16,9 @@ import {
 } from './devices.js';
 
 const modules = import.meta.glob('../convex/**/*.ts');
+const apnsPrivateKeyPem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  .privateKey.export({ format: 'pem', type: 'pkcs8' })
+  .toString();
 
 const apnsResponse = vi.hoisted(() => ({ body: '', status: 500 }));
 
@@ -399,13 +402,9 @@ describe('scheduled Send admission', () => {
       apnsToken: apnsToken('scheduled-send-token'),
       trustedDeviceId: device.trustedDeviceId,
     });
-    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
     vi.stubEnv('APNS_KEY_ID', 'key-id');
     vi.stubEnv('APNS_TEAM_ID', 'team-id');
-    vi.stubEnv(
-      'APNS_PRIVATE_KEY',
-      privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-    );
+    vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
     vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
     try {
       await t.action(internal.apns.deliverScheduledSendWakeup, {
@@ -452,13 +451,9 @@ describe('scheduled Send admission', () => {
         apnsToken: apnsToken('scheduled-send-token'),
         trustedDeviceId: device.trustedDeviceId,
       });
-      const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
       vi.stubEnv('APNS_KEY_ID', 'key-id');
       vi.stubEnv('APNS_TEAM_ID', 'team-id');
-      vi.stubEnv(
-        'APNS_PRIVATE_KEY',
-        privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-      );
+      vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
       vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
       apnsResponse.body = JSON.stringify({ reason: rejection.reason });
       apnsResponse.status = 400;

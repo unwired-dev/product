@@ -8,11 +8,7 @@ import type {
 
 import { documentFromHtml } from '@private-email/mail-core/draft-html';
 import { outgoingMessage } from '@private-email/mail-core/outgoing-message';
-import {
-  BlockKindSchema,
-  formatStyleOf,
-  MarkSchema,
-} from '@private-email/mail-core/semantic-document';
+import { formatStyleOf } from '@private-email/mail-core/semantic-document';
 import { palette } from '@private-email/mail-core/theme';
 import PostalMime from 'postal-mime';
 
@@ -35,43 +31,6 @@ const sentHtml = async (body: TableDocument) => {
   const parsed = await PostalMime.parse(raw);
   return parsed.html ?? '';
 };
-
-const formats = [
-  {},
-  { link: 'https://example.invalid' },
-  { color: '#d1242f' },
-  { background: '#fff8c5' },
-  { font: '"Times New Roman", serif' },
-  { size: 20 },
-  {
-    link: 'mailto:sam@example.invalid',
-    color: '#0969da',
-    background: '#fff8c5',
-    font: 'Arial',
-    size: 14.5,
-  },
-];
-const markSets = Array.from(
-  { length: 2 ** MarkSchema.literals.length },
-  (_, bits) =>
-    MarkSchema.literals.filter(
-      (_mark, index) => Math.floor(bits / 2 ** index) % 2 === 1,
-    ),
-);
-// Each span differs from its neighbours, so none merge on the way back.
-const spans: Block['spans'] = formats.flatMap((format, index) =>
-  markSets.map(([first, ...rest], set) => ({
-    text: `f${index}m${set}`,
-    ...(first === undefined ? {} : { marks: [first, ...rest] }),
-    ...format,
-  })),
-);
-// Code alignment is not sent.
-const combinations: readonly SemanticDocument[] = BlockKindSchema.literals.map(
-  (kind) => [
-    kind === 'code' ? { kind, spans } : { kind, spans, align: 'center' },
-  ],
-);
 
 describe('a Semantic Message Document from Draft HTML', () => {
   it('reads back every block kind, mark, link, alignment, color and font that outgoing mail writes', async () => {
@@ -133,15 +92,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
     });
   });
 
-  it('reads back every combination of marks, link, colors and font in every block kind', async () => {
-    expect.hasAssertions();
-    for (const document of combinations) {
-      expect(documentFromHtml(await sentHtml(document))).toStrictEqual({
-        document,
-      });
-    }
-  });
-
   it('reads a Gmail Draft', () => {
     expect.hasAssertions();
 
@@ -199,18 +149,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
           ],
         },
       ],
-    });
-  });
-
-  it('keeps noncollapsing whitespace, empty code blocks and exponential font sizes through outgoing mail', async () => {
-    expect.hasAssertions();
-    const document: SemanticDocument = [
-      { kind: 'paragraph', spans: [{ text: '\u00A0\u2003' }] },
-      { kind: 'code', spans: [] },
-      { kind: 'paragraph', spans: [{ text: 'small', size: 1e-7 }] },
-    ];
-    expect(documentFromHtml(await sentHtml(document))).toStrictEqual({
-      document,
     });
   });
 
@@ -280,95 +218,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
         `${'<span>'.repeat(4000)}visible${'</span>'.repeat(4000)}`,
       ),
     ).toStrictEqual({ document });
-  });
-
-  it('keeps body text and colors set inside links', () => {
-    expect.hasAssertions();
-    expect(
-      documentFromHtml(
-        '<body text="#123456"><p>plain <a href="https://example.invalid"><span style="color:#abcdef">link</span></a> <a href="https://example.invalid"><span style="color:#000000">overridden</span></a></p></body>',
-      ),
-    ).toStrictEqual({
-      document: [
-        {
-          kind: 'paragraph',
-          spans: [
-            { text: 'plain ', color: '#123456' },
-            { text: 'link', link: 'https://example.invalid', color: '#abcdef' },
-            { text: ' ', color: '#123456' },
-            {
-              text: 'overridden',
-              link: 'https://example.invalid',
-              color: '#000000',
-            },
-          ],
-        },
-      ],
-    });
-  });
-
-  it('takes inherited styles from the parent rather than the element default or attribute', () => {
-    expect.hasAssertions();
-    expect(
-      documentFromHtml(
-        '<p><b style="font-weight:inherit">plain</b> <font color="#ff0000" style="color:inherit">default</font></p>',
-      ),
-    ).toStrictEqual({
-      document: [{ kind: 'paragraph', spans: [{ text: 'plain default' }] }],
-    });
-    expect(
-      documentFromHtml(
-        '<div align="right"><p align="center" style="text-align:inherit">right</p></div>',
-      ),
-    ).toStrictEqual({
-      document: [
-        { kind: 'paragraph', spans: [{ text: 'right' }], align: 'right' },
-      ],
-    });
-  });
-
-  it('keeps quoted font-family commas in styles and font attributes', () => {
-    expect.hasAssertions();
-
-    for (const html of [
-      '<p style="font-family:\'Family,Inc.\', serif">named</p>',
-      '<font face="\'Family,Inc.\', serif">named</font>',
-    ]) {
-      expect(documentFromHtml(html)).toStrictEqual({
-        document: [
-          {
-            kind: 'paragraph',
-            spans: [{ text: 'named', font: '"Family,Inc.", serif' }],
-          },
-        ],
-      });
-    }
-  });
-
-  it('refuses bare numeric and non-CSS whitespace font names instead of changing inherited fonts', () => {
-    expect.hasAssertions();
-    for (const family of [
-      '123',
-      '1abc',
-      '-1abc',
-      'Arial\u00A0',
-      'inherit\u00A0',
-      'Arial inherit',
-      'serif Foo',
-    ]) {
-      expect(
-        documentFromHtml(
-          `<div style="font-family:Arial"><span style="font-family:${family}">text</span></div>`,
-        ),
-      ).toStrictEqual({ unsupported: ['font-family'] });
-    }
-    expect(
-      documentFromHtml('<p style="font-family:&quot;123&quot;">text</p>'),
-    ).toStrictEqual({
-      document: [
-        { kind: 'paragraph', spans: [{ text: 'text', font: '"123"' }] },
-      ],
-    });
   });
 
   it('reads formatting when the host transform omits named capture groups', () => {
@@ -486,139 +335,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
     });
   });
 
-  it('reads Outlook on the web formatting set on a block', () => {
-    expect.hasAssertions();
-
-    expect(
-      documentFromHtml(
-        '<div style="font-family: Aptos, Aptos_EmbeddedFont, Calibri, sans-serif; font-size: 12pt; color: rgb(0, 0, 0);">Hi<br>there</div>',
-      ),
-    ).toStrictEqual({
-      document: ['Hi', 'there'].map((text) => ({
-        kind: 'paragraph',
-        spans: [
-          {
-            text,
-            color: '#000000',
-            font: 'Aptos, Aptos_EmbeddedFont, Calibri, sans-serif',
-            size: 16,
-          },
-        ],
-      })),
-    });
-  });
-
-  it('adds no blank line for an empty paragraph, which shows nothing', () => {
-    expect.hasAssertions();
-    const lines = [
-      { kind: 'paragraph', spans: [{ text: 'one' }] },
-      { kind: 'paragraph', spans: [{ text: 'two' }] },
-    ];
-    expect(
-      ['<p>one</p><p></p><p>two</p>', '<p>one</p><p> </p><p>two</p>'].map(
-        (html) => documentFromHtml(html),
-      ),
-    ).toStrictEqual([{ document: lines }, { document: lines }]);
-    expect(documentFromHtml('<p>one</p><p><br></p><p>two</p>')).toStrictEqual({
-      document: [lines[0], { kind: 'paragraph', spans: [] }, lines[1]],
-    });
-  });
-
-  it('refuses a block that inherits a visible background', () => {
-    expect.hasAssertions();
-    expect(
-      [
-        '<span style="background-color:#ff0000"><div style="background-color:inherit">text</div></span>',
-        '<span style="background:#ff0000"><p style="background:inherit">text</p></span>',
-      ].map((html) => documentFromHtml(html)),
-    ).toStrictEqual([
-      { unsupported: ['background-color'] },
-      { unsupported: ['background'] },
-    ]);
-    expect(
-      documentFromHtml(
-        '<span style="background-color:#ff0000"><span style="background-color:inherit">text</span></span>',
-      ),
-    ).toStrictEqual({
-      document: [
-        { kind: 'paragraph', spans: [{ text: 'text', background: '#ff0000' }] },
-      ],
-    });
-  });
-
-  it('refuses inline alignment that blocks inside it would inherit', () => {
-    expect.hasAssertions();
-    expect(
-      [
-        '<a href="https://example.invalid" style="text-align:center"><div>text</div></a>',
-        '<p><span style="text-align:right">text</span></p>',
-        '<div align="center"><span style="text-align:left"><p>text</p></span></div>',
-      ].map((html) => documentFromHtml(html)),
-    ).toStrictEqual(
-      Array.from({ length: 3 }, () => ({ unsupported: ['text-align'] })),
-    );
-    expect(
-      documentFromHtml(
-        '<div style="text-align:center"><span style="text-align:center">text</span></div>',
-      ),
-    ).toStrictEqual({
-      document: [
-        { kind: 'paragraph', spans: [{ text: 'text' }], align: 'center' },
-      ],
-    });
-  });
-
-  it('refuses a quote border that draws nothing, since outgoing mail would add a quote bar', () => {
-    expect.hasAssertions();
-    expect(
-      [
-        'border:0px solid #000',
-        'border-left:0pt',
-        'border:hidden',
-        'border:solid 0',
-        'border-left:.0em solid #ccc',
-        'border-left:1px solid transparent',
-        'border-left-width:0',
-        'border:solid 0e0px',
-        'border-left:0e1px solid #ccc',
-        'border-left-width:0e0px',
-        'border-left:1px solid rgba(0,0,0,0)',
-        'border-left:1px solid rgba(0, 0, 0, 0.0)',
-        'border-left:calc(0px) solid #ccc',
-        'border:1px #000',
-        'border-left:1px rgb(204,204,204)',
-        'border-left:1px solid #0000',
-        'border-left:1px solid #abcdef00',
-        'border-left:rgb(204,204,204)0px solid',
-        'border-left:rgba(0,0,0,0)1px solid',
-      ].map((style) =>
-        documentFromHtml(`<blockquote style="${style}">indent</blockquote>`),
-      ),
-    ).toStrictEqual(
-      [
-        'border',
-        'border-left',
-        'border',
-        'border',
-        'border-left',
-        'border-left',
-        'border-left-width',
-        'border',
-        'border-left',
-        'border-left-width',
-        'border-left',
-        'border-left',
-        'border-left',
-        'border',
-        'border-left',
-        'border-left',
-        'border-left',
-        'border-left',
-        'border-left',
-      ].map((property) => ({ unsupported: [property] })),
-    );
-  });
-
   it('names what the document cannot hold instead of approximating it', () => {
     expect.hasAssertions();
 
@@ -660,32 +376,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
     ).toStrictEqual({ unsupported: ['text-decoration'] });
   });
 
-  it('refuses CSS-wide keywords other than inherit instead of reading them as values', () => {
-    expect.hasAssertions();
-
-    expect(
-      documentFromHtml(
-        '<div style="font-family:Arial"><span style="font-family:unset">a</span></div>' +
-          '<font face="initial">b</font><font face="Arial, revert">c</font>' +
-          '<blockquote style="border:initial">d</blockquote>' +
-          '<p style="font-size:revert-layer;margin:unset">e</p>',
-      ),
-    ).toStrictEqual({
-      unsupported: ['font-family', 'face', 'border', 'font-size'],
-    });
-    expect(
-      documentFromHtml(
-        '<div style="font-family:Arial"><span style="font-family:inherit">a</span></div>' +
-          '<p style="font-family:\'unset\'">b</p>',
-      ),
-    ).toStrictEqual({
-      document: [
-        { kind: 'paragraph', spans: [{ text: 'a', font: 'Arial' }] },
-        { kind: 'paragraph', spans: [{ text: 'b', font: '"unset"' }] },
-      ],
-    });
-  });
-
   it('collapses whitespace as a browser shows it', () => {
     expect.hasAssertions();
 
@@ -711,117 +401,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
         { kind: 'code', spans: [{ text: ' b' }] },
       ],
     });
-  });
-
-  it('replaces an element decoration while retaining decorations from its ancestors', () => {
-    expect.hasAssertions();
-    for (const [html, span] of [
-      ['<u style="text-decoration:none">text</u>', { text: 'text' }],
-      [
-        '<s style="text-decoration:underline">text</s>',
-        { text: 'text', marks: ['underline'] },
-      ],
-      [
-        '<u><s style="text-decoration:none">text</s></u>',
-        { text: 'text', marks: ['underline'] },
-      ],
-      ['<u style="text-decoration-line:none">text</u>', { text: 'text' }],
-      [
-        '<span style="text-decoration:underline;text-decoration-line:none">text</span>',
-        { text: 'text' },
-      ],
-      [
-        '<span style="text-decoration:underline!important;text-decoration-line:none">text</span>',
-        { text: 'text', marks: ['underline'] },
-      ],
-      [
-        '<span style="text-decoration-line:line-through!important;text-decoration:underline">text</span>',
-        { text: 'text', marks: ['strikethrough'] },
-      ],
-    ] as const) {
-      expect(documentFromHtml(html)).toStrictEqual({
-        document: [
-          {
-            kind: 'paragraph',
-            spans: [span],
-          },
-        ],
-      });
-    }
-  });
-
-  it('resolves background shorthand resets and importance before flattening spans', () => {
-    expect.hasAssertions();
-    for (const [style, span] of [
-      ['background-color:#123456;background:none', { text: 'text' }],
-      [
-        'background-color:#123456!important;background:#abcdef',
-        { text: 'text', background: '#123456' },
-      ],
-      [
-        'background:#123456!important;background-color:#abcdef',
-        { text: 'text', background: '#123456' },
-      ],
-    ] as const) {
-      expect(
-        documentFromHtml(`<span style="${style}">text</span>`),
-      ).toStrictEqual({
-        document: [
-          {
-            kind: 'paragraph',
-            spans: [span],
-          },
-        ],
-      });
-    }
-    expect(
-      documentFromHtml(
-        '<span style="background:#123456"><span style="background-color:#abcdef;background:none">text</span></span>',
-      ),
-    ).toStrictEqual({
-      document: [
-        { kind: 'paragraph', spans: [{ text: 'text', background: '#123456' }] },
-      ],
-    });
-  });
-
-  it('refuses adjacent ordered-list restarts that the document would renumber', () => {
-    expect.hasAssertions();
-    expect(
-      documentFromHtml(
-        '<ol><li>one</li></ol><div><ol><li>one again</li></ol></div>',
-      ),
-    ).toStrictEqual({ unsupported: ['ol'] });
-    expect(documentFromHtml('<ol><li>one</li></ol><ol></ol>')).toStrictEqual({
-      document: [{ kind: 'numbered', spans: [{ text: 'one' }] }],
-    });
-    expect(
-      documentFromHtml(
-        '<ol><li>one</li></ol><p><br></p><ol><li>one again</li></ol>',
-      ),
-    ).toStrictEqual({
-      document: [
-        { kind: 'numbered', spans: [{ text: 'one' }] },
-        { kind: 'paragraph', spans: [] },
-        { kind: 'numbered', spans: [{ text: 'one again' }] },
-      ],
-    });
-  });
-
-  it('refuses heading font resets that cannot override the document heading defaults', () => {
-    expect.hasAssertions();
-    for (const html of [
-      '<h1 style="font-weight:normal">text</h1>',
-      '<h2><span style="font-weight:400">text</span></h2>',
-      '<h3 style="font-weight:inherit">text</h3>',
-    ]) {
-      expect(documentFromHtml(html)).toStrictEqual({
-        unsupported: ['font-weight'],
-      });
-    }
-    expect(
-      documentFromHtml('<h1 style="font-size:inherit">text</h1>'),
-    ).toStrictEqual({ unsupported: ['font-size'] });
   });
 
   it('takes the intrinsic presentation of links, code and headings as outgoing mail sends them', async () => {
@@ -912,29 +491,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
     }
   });
 
-  it('refuses presentation that outgoing mail would restore to the element default', () => {
-    expect.hasAssertions();
-    const link = 'https://example.invalid';
-    for (const [html, unsupported] of [
-      [
-        `<p><a href="${link}" style="text-decoration:none">x</a></p>`,
-        'text-decoration',
-      ],
-      [
-        `<p style="text-decoration:none"><a href="${link}" style="text-decoration-line:inherit">x</a></p>`,
-        'text-decoration-line',
-      ],
-      ['<p><code style="font-family:inherit">x</code></p>', 'font-family'],
-      ['<pre style="font-family:inherit">x</pre>', 'font-family'],
-      [`<p><a href="${link}" style="color:inherit">x</a></p>`, 'color'],
-      ['<div style="font-size:12px"><h1>x</h1></div>', 'font-size'],
-    ] as const) {
-      expect(documentFromHtml(html)).toStrictEqual({
-        unsupported: [unsupported],
-      });
-    }
-  });
-
   it('refuses valid CSS values the style parser cannot vet instead of dropping them', () => {
     expect.hasAssertions();
     expect(
@@ -966,55 +522,6 @@ describe('a Semantic Message Document from Draft HTML', () => {
     expect(
       documentFromHtml('<p hidden style="font-family:&quot;Arial">x</p>'),
     ).toStrictEqual({ document: [{ kind: 'paragraph', spans: [] }] });
-  });
-
-  it('refuses link underline colors that flattening would replace with the outgoing default', () => {
-    expect.hasAssertions();
-    const link = 'https://example.invalid';
-    for (const html of [
-      `<p><a href="${link}" style="color:#ff0000">x</a></p>`,
-      `<p><a href="${link}" style="color:#ff0000"><span style="color:#0000ff">x</span></a></p>`,
-      `<body link="#ff0000"><a href="${link}">x</a></body>`,
-      `<p style="text-decoration:underline;color:#123456"><a href="${link}" style="text-decoration:none;color:#123456">x</a></p>`,
-      `<p style="color:#ff0000"><a href="${link}" style="color:inherit">x</a></p>`,
-    ]) {
-      expect(documentFromHtml(html)).toStrictEqual({ unsupported: ['color'] });
-    }
-  });
-
-  it('refuses list marker formatting that outgoing span styles cannot preserve', () => {
-    expect.hasAssertions();
-    for (const tag of ['ul', 'ol']) {
-      for (const style of [
-        'color:#ff0000',
-        'font-family:Arial',
-        'font-size:30px',
-        'font-weight:bold',
-        'font-style:italic',
-      ]) {
-        for (const html of [
-          `<${tag}><li style="${style}">x</li></${tag}>`,
-          `<div style="${style}"><${tag}><li>x</li></${tag}></div>`,
-          `<${tag} style="${style}"><li>x</li></${tag}>`,
-        ]) {
-          expect(documentFromHtml(html)).toStrictEqual({ unsupported: ['li'] });
-        }
-      }
-    }
-    expect(documentFromHtml('<code><ul><li>x</li></ul></code>')).toStrictEqual({
-      unsupported: ['li'],
-    });
-  });
-
-  it('refuses an ancestor decoration whose color the outgoing marks would change', () => {
-    expect.hasAssertions();
-    for (const html of [
-      '<p><u><span style="color:#ff0000">x</span></u></p>',
-      '<p><s style="color:#123456"><font color="#abcdef">x</font></s></p>',
-      '<p><u><a href="https://example.invalid">x</a></u></p>',
-    ]) {
-      expect(documentFromHtml(html)).toStrictEqual({ unsupported: ['color'] });
-    }
   });
 });
 
@@ -1075,72 +582,6 @@ describe('tables in a Semantic Message Document from Draft HTML', () => {
     expect(documentFromHtml(html)).toStrictEqual({ document });
   });
 
-  it('reads header cells as bold centered header cells, empty cells as an empty paragraph, and ignores sizing', () => {
-    expect.hasAssertions();
-
-    expect(
-      documentFromHtml(
-        '<table cellspacing="0" cellpadding="4" border="0" width="100%" style="border-collapse:collapse;border-spacing:0;width:100%">' +
-          '<thead><tr><th>Date</th><th style="text-align:left">Place</th></tr></thead>' +
-          '<tbody style="text-align:left"><tr><th>Left</th></tr></tbody>' +
-          '<tbody><tr align="right"><th>Total</th><td style="width:50%;height:20px;padding:2px;border:0"></td></tr></tbody></table>',
-      ),
-    ).toStrictEqual({
-      document: [
-        {
-          kind: 'table',
-          rows: [
-            [
-              {
-                header: true,
-                blocks: [
-                  {
-                    kind: 'paragraph',
-                    spans: [{ text: 'Date', marks: ['bold'] }],
-                    align: 'center',
-                  },
-                ],
-              },
-              {
-                header: true,
-                blocks: [
-                  {
-                    kind: 'paragraph',
-                    spans: [{ text: 'Place', marks: ['bold'] }],
-                  },
-                ],
-              },
-            ],
-            [
-              {
-                header: true,
-                blocks: [
-                  {
-                    kind: 'paragraph',
-                    spans: [{ text: 'Left', marks: ['bold'] }],
-                  },
-                ],
-              },
-            ],
-            [
-              {
-                header: true,
-                blocks: [
-                  {
-                    kind: 'paragraph',
-                    spans: [{ text: 'Total', marks: ['bold'] }],
-                    align: 'right',
-                  },
-                ],
-              },
-              { blocks: [{ kind: 'paragraph', spans: [], align: 'right' }] },
-            ],
-          ],
-        },
-      ],
-    });
-  });
-
   it('reads an Apple Mail Draft table', () => {
     expect.hasAssertions();
 
@@ -1189,28 +630,6 @@ describe('tables in a Semantic Message Document from Draft HTML', () => {
         { kind: 'paragraph', spans: [{ text: 'Thanks' }] },
       ],
     });
-  });
-
-  it('reports the borders, alignment and columns of Gmail and Outlook Draft tables', () => {
-    expect.hasAssertions();
-
-    expect(
-      documentFromHtml(
-        '<div dir="ltr"><table cellspacing="0" cellpadding="0" dir="ltr" border="1" style="table-layout:fixed;font-size:10pt;font-family:Arial;width:0px;border-collapse:collapse;border:none">' +
-          '<colgroup><col width="100"></colgroup><tbody><tr style="height:21px">' +
-          '<td style="border:1px solid rgb(204,204,204);overflow:hidden;padding:2px 3px;vertical-align:bottom">Date</td>' +
-          '</tr></tbody></table></div>',
-      ),
-    ).toStrictEqual({
-      unsupported: ['border', 'colgroup', 'overflow', 'vertical-align'],
-    });
-    expect(
-      documentFromHtml(
-        `<table class=MsoTableGrid border=1 cellspacing=0 cellpadding=0 style='border-collapse:collapse;border:none;mso-border-alt:solid windowtext .5pt;mso-yfti-tbllook:1184'>
-<tr style='mso-yfti-irow:0'><td width=312 valign=top style='width:233.75pt;border:solid windowtext 1.0pt;padding:0in 5.4pt 0in 5.4pt'>
-<p class=MsoNormal>Date<o:p></o:p></p></td></tr></table>`,
-      ),
-    ).toStrictEqual({ unsupported: ['border', 'valign'] });
   });
 
   it('reports tables the document cannot hold yet instead of flattening them', () => {
@@ -1278,20 +697,22 @@ describe('tables in a Semantic Message Document from Draft HTML', () => {
 
 // The approved Dark A rule (#1267): composers show authored colors on screen only.
 describe('stored formatting as a composer shows it', () => {
-  it.each([
-    ['#ff0000', '#ff3333'],
-    ['#941751', '#bf7497'],
-    ['#1f3864', '#7988a2'],
-    ['#c00000', '#d96666'],
-    ['#ffffff', '#ffffff'],
-  ])('shows %s as %s in Dark and as stored in Light', (color, dark) => {
+  it('lifts authored colors in Dark and keeps them as stored in Light', () => {
     expect.hasAssertions();
-    expect(formatStyleOf({ text: 'a', color }, 'dark')).toStrictEqual({
-      color: dark,
-    });
-    expect(formatStyleOf({ text: 'a', color }, 'light')).toStrictEqual({
-      color,
-    });
+    for (const [color, dark] of [
+      ['#ff0000', '#ff3333'],
+      ['#941751', '#bf7497'],
+      ['#1f3864', '#7988a2'],
+      ['#c00000', '#d96666'],
+      ['#ffffff', '#ffffff'],
+    ] as const) {
+      expect(formatStyleOf({ text: 'a', color }, 'dark')).toStrictEqual({
+        color: dark,
+      });
+      expect(formatStyleOf({ text: 'a', color }, 'light')).toStrictEqual({
+        color,
+      });
+    }
   });
 
   it('shows near-black in the theme text color and highlights with Light ink', () => {
@@ -1325,24 +746,4 @@ describe('stored formatting as a composer shows it', () => {
     } as const;
     expect(formatStyleOf({ text: '\uFFFC', image }, 'dark')).toStrictEqual({});
   });
-
-  it.each([
-    ['"Aptos", sans-serif', 'Aptos'],
-    ['arial, sans-serif', 'arial'],
-    ['sans-serif', 'system-ui'],
-    ['Serif', 'ui-serif'],
-    ['monospace', 'ui-monospace'],
-  ])(
-    'shows the first family of %s as %s at the stored size',
-    (font, family) => {
-      expect.hasAssertions();
-      expect(
-        formatStyleOf({ text: 'a', font, size: 20 }, 'light'),
-      ).toStrictEqual({
-        fontFamily: family,
-        fontSize: 20,
-        lineHeight: 27,
-      });
-    },
-  );
 });

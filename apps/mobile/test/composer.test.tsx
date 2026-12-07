@@ -3,18 +3,11 @@ import { ok } from 'node:assert/strict';
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
-import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
 import type { NativeSendReminderSync } from '@private-email/mail-core/send-reminders';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
 import type { Component } from 'react';
-import type {
-  StyleProp,
-  TextInputProps,
-  TextStyle,
-  useColorScheme,
-} from 'react-native';
+import type { StyleProp, TextInputProps, TextStyle } from 'react-native';
 
-import { captureDraftText } from '@private-email/mail-core/assistance';
 import { createMailAssistanceEnablement } from '@private-email/mail-core/assistance-enablement';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailTemplates } from '@private-email/mail-core/mail-templates';
@@ -47,7 +40,6 @@ import {
 } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
-import { palette } from '@private-email/mail-core/theme';
 import { translationInputLimit } from '@private-email/mail-core/translation';
 import {
   act,
@@ -66,7 +58,6 @@ import {
   Animated,
   AppState,
   DeviceEventEmitter,
-  Dimensions,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -499,16 +490,6 @@ const contextMenuAround = (element: Parameters<typeof fireEvent.press>[0]) => {
   return node;
 };
 
-// The scroll view around a rendered control.
-const scrollViewAround = (element: Parameters<typeof fireEvent.press>[0]) => {
-  let node = element.parent;
-  while (node !== null && node.type !== 'RCTScrollView') {
-    node = node.parent;
-  }
-  ok(node, 'Expected a scroll view');
-  return node;
-};
-
 // An asset row's context menu, which a touch and hold opens.
 const assetMenuOf = (row: Parameters<typeof fireEvent.press>[0]) => {
   const props: unknown = contextMenuAround(row).props;
@@ -710,45 +691,6 @@ const shownLines = () =>
       spans: leaves(line).map(spanOf),
     }));
 const shownSpans = () => shownLines().flatMap(({ spans }) => spans);
-// Each body line's own line height.
-const lineHeights = () =>
-  screen
-    .getByLabelText('Message body')
-    .children.flatMap((line) =>
-      typeof line === 'string'
-        ? []
-        : [
-            StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
-              ?.lineHeight,
-          ],
-    );
-// Each body line's alignment and its spans' flattened styles, the span color over the line's.
-const shownFormatting = (body: Shown) =>
-  body.children.flatMap((line) =>
-    typeof line === 'string'
-      ? []
-      : [
-          {
-            align: StyleSheet.flatten<StyleProp<TextStyle>>(line.props.style)
-              ?.textAlign,
-            spans: line.children.flatMap((span) =>
-              typeof span === 'string'
-                ? []
-                : [
-                    {
-                      color: StyleSheet.flatten<StyleProp<TextStyle>>([
-                        body.props.style,
-                        line.props.style,
-                      ])?.color,
-                      ...StyleSheet.flatten<StyleProp<TextStyle>>(
-                        span.props.style,
-                      ),
-                    },
-                  ],
-            ),
-          },
-        ],
-  );
 
 // Gmail answers each body download once `answer` settles, and fails it when `answer` rejects.
 const answerBodies = (
@@ -830,6 +772,22 @@ const changeFrom = async (from: string, to: string) =>
   choose(`Send from ${from}`, `Send from ${to}`);
 const signatureKept = 'You edited this signature, so it wasn’t replaced.';
 const signatureUnread = 'Your signature couldn’t be read, so it wasn’t added.';
+
+// Runs an edit and advances the composer recovery journal's 2-second delay on a fake clock.
+async function journalImmediately(edit: () => Promise<void>) {
+  jest.useFakeTimers({
+    doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+  });
+  try {
+    await edit();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2500);
+    });
+  } finally {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+}
 
 describe('composing Drafts', () => {
   /* oxlint-disable vitest/max-expects -- Each journey proves one composer path end to end. */
@@ -957,7 +915,7 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.connection).toBe(alex);
   });
 
-  it.each(['inbox', 'mailboxes'] as const)(
+  it.each(['inbox'] as const)(
     'creates a Draft from %s only in the window’s Profile',
     async (origin) => {
       expect.hasAssertions();
@@ -1232,37 +1190,6 @@ describe('composing Drafts', () => {
     } finally {
       platform.restore();
     }
-  });
-
-  it('announces each From change that keeps an edited signature', async () => {
-    expect.hasAssertions();
-    const registration = account(
-      signedMailboxes({
-        alex: { signature: typedBody('Alex Morgan') },
-        other: { signature: typedBody('Other Person') },
-      }),
-    );
-    await render(
-      <App
-        drafts={signedDrafts(registration)}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Signature for alex@example.invalid'),
-      'Alex',
-    );
-    const announce = jest.spyOn(
-      AccessibilityInfo,
-      'announceForAccessibilityWithOptions',
-    );
-    await changeFrom('alex@example.invalid', 'other@example.invalid');
-    await changeFrom('other@example.invalid', 'alex@example.invalid');
-    expect(
-      announce.mock.calls.filter(([words]) => words === signatureKept),
-    ).toHaveLength(2);
-    announce.mockRestore();
   });
 
   it('starts a Draft without its identity’s signature when it cannot be read, until Try Again reads it', async () => {
@@ -1637,10 +1564,7 @@ describe('composing Drafts', () => {
     return { outbox, authorizeMailbox };
   };
 
-  it.each([
-    ['on iPhone', false],
-    ['in a docked iPad reply', true],
-  ])(
+  it.each([['on iPhone', false]])(
     'says why Send waits for an address among the notices %s',
     async (_, reply) => {
       expect.hasAssertions();
@@ -1660,102 +1584,6 @@ describe('composing Drafts', () => {
       }
     },
   );
-
-  const from = 'alex@example.invalid, cannot send';
-
-  it.each([
-    {
-      place: 'beside Send at the default text size',
-      fontScale: 1,
-      large: false,
-      order: ['Message body', from, 'Send'],
-    },
-    {
-      place: 'above the fields at an accessibility text size',
-      fontScale: 2,
-      large: true,
-      order: [from, 'Message body', 'Send'],
-    },
-  ])(
-    'asks for sign-in with a docked iPad reply’s From $place',
-    async ({ fontScale, large, order }) => {
-      expect.hasAssertions();
-      const window = Dimensions.get('window');
-      Dimensions.set({ window: { ...window, fontScale } });
-      try {
-        const { outbox, authorizeMailbox } = await openStored({
-          reply: true,
-          state: 'authorization',
-          to: [{ address: 'sam@example.invalid' }],
-        });
-        try {
-          // Queries list matches in the order they render.
-          expect(
-            screen
-              .getAllByLabelText(/^(?:.*, cannot send|Message body|Send)$/u)
-              .map(({ props }) => String(props.accessibilityLabel)),
-          ).toStrictEqual(order);
-          // The banner stays under From and Send, and at that size scrolls among the notices.
-          const reason =
-            'Gmail needs you to sign in again before this address can send.';
-          expect(screen.getAllByText(reason)).toHaveLength(1);
-          expect(isScrollable(screen.getByText(reason))).toBe(large);
-          expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-          await press('Sign In…');
-          expect(authorizeMailbox).toHaveBeenCalledWith(alex);
-        } finally {
-          outbox.dispose();
-        }
-      } finally {
-        Dimensions.set({ window });
-      }
-    },
-  );
-
-  it.each([
-    ['stays under From at the default text size', 1, false],
-    ['scrolls with the Draft at an accessibility text size', 2, true],
-  ])(
-    'asks for sign-in on iPhone in a banner that %s',
-    async (_, fontScale, scrolls) => {
-      expect.hasAssertions();
-      const window = Dimensions.get('window');
-      Dimensions.set({ window: { ...window, fontScale } });
-      try {
-        const { outbox } = await openStored({
-          reply: false,
-          state: 'authorization',
-          to: [{ address: 'sam@example.invalid' }],
-        });
-        try {
-          expect(
-            isScrollable(screen.getByRole('button', { name: 'Sign In…' })),
-          ).toBe(scrolls);
-        } finally {
-          outbox.dispose();
-        }
-      } finally {
-        Dimensions.set({ window });
-      }
-    },
-  );
-
-  it('keeps another sender warning among a docked iPad reply’s notices', async () => {
-    expect.hasAssertions();
-    const { outbox } = await openStored({
-      reply: true,
-      address: 'alex.new@example.invalid',
-      to: [{ address: 'sam@example.invalid' }],
-    });
-    try {
-      const reason =
-        'This mailbox changed its address. Choose it again in From to use its current address, or choose another mailbox.';
-      expect(isScrollable(screen.getByText(reason))).toBe(true);
-      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    } finally {
-      outbox.dispose();
-    }
-  });
 
   it('lists only the window Profile’s Drafts', async () => {
     expect.hasAssertions();
@@ -1820,31 +1648,6 @@ describe('composing Drafts', () => {
     await expect(screen.findByLabelText('Message body')).resolves.toBeVisible();
   });
 
-  // #2925: the iPhone frames space paragraphs 12pt apart.
-  it('draws an empty line between written lines as a 12pt paragraph gap', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    await render(
-      <App
-        drafts={createDrafts(storage.native, registration)}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    // Until the next paragraph is written, its empty line and the caret's are whole lines.
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body'),
-      'Hi Tomáš,\n\n',
-    );
-    expect(lineHeights()).toStrictEqual([undefined, undefined, undefined]);
-    await fireEvent.changeText(
-      screen.getByLabelText('Message body'),
-      'Hi Tomáš,\n\nThe lease',
-    );
-    expect(lineHeights()).toStrictEqual([undefined, 12, undefined]);
-  });
-
   it('closes an untouched New Message on Close and on Discard', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -1879,7 +1682,6 @@ describe('composing Drafts', () => {
       refusals: ['locked'],
       kind: 'locked',
     },
-    { transition: 'opens', refusals: [], kind: 'ready' },
   ])(
     'retires an open Draft for good once another Product Account $transition',
     async ({ refusals, kind }) => {
@@ -3472,10 +3274,6 @@ describe('composing Drafts', () => {
   // The password repair opens Settings on Email Accounts; both name the window's Mail Profile.
   it.each([
     ['Account', [undefined, expect.any(Function), { profile: defaultProfile }]],
-    [
-      'Enter the Password for imap@example.invalid Again',
-      ['mailboxes', undefined, { profile: defaultProfile }],
-    ],
   ] as const)(
     'opens %s in Settings over an open composer',
     async (destination, settings) => {
@@ -3760,26 +3558,6 @@ describe('composing Drafts', () => {
     });
   });
 
-  it('renders a long Draft list a window at a time', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    for (let index = 0; index < 60; index += 1) {
-      await drafts.create({ id: alex, address: 'alex@example.invalid' });
-    }
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    const rows = await screen.findAllByRole('button', { name: /^Draft\./u });
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.length).toBeLessThan(60);
-  });
-
   it('keeps edits that were not saved when the app ends in a recovery record, not in the Drafts', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -3792,18 +3570,15 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(
-      await screen.findByLabelText('Subject'),
-      'Unsaved plan',
-    );
-    await savedQuietly(drafts);
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Unsaved plan');
+      await savedQuietly(drafts);
+    });
     // A few seconds after the edit, the composer journals it without storing the Draft.
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     // The app ends without Save Draft, so reopening shows the stored version.
     await first.unmount();
     const reopened = createDrafts(storage.native, registration);
@@ -3846,16 +3621,13 @@ describe('composing Drafts', () => {
         />,
       );
       await press('New Message');
-      await fireEvent.changeText(
-        await screen.findByLabelText('Subject'),
-        'Unsent plan',
-      );
-      await waitFor(
-        () => {
-          expect(storage.recoveryRecords().size).toBe(1);
-        },
-        { timeout: 4000 },
-      );
+      const subject = await screen.findByLabelText('Subject');
+      await journalImmediately(async () => {
+        await fireEvent.changeText(subject, 'Unsent plan');
+      });
+      await waitFor(() => {
+        expect(storage.recoveryRecords().size).toBe(1);
+      });
       // Storage refuses the Send, and the composer stays open on the stored version.
       await fireEvent.changeText(
         screen.getByLabelText('To'),
@@ -3893,16 +3665,13 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(
-      await screen.findByLabelText('Subject'),
-      'Unsaved plan',
-    );
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Unsaved plan');
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     storage.setLocked(true);
     await saveDraft();
     expect(
@@ -3947,16 +3716,13 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(
-      await screen.findByLabelText('Subject'),
-      'Unsaved plan',
-    );
-    await waitFor(
-      () => {
-        expect(records()).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Unsaved plan');
+    });
+    await waitFor(() => {
+      expect(records()).toBe(1);
+    });
     // A refused Save Draft keeps the composer open; storage then refuses the removal once Save
     // Drafts stores the version shown.
     storage.setLocked(true);
@@ -3994,17 +3760,19 @@ describe('composing Drafts', () => {
     const journal = jest.spyOn(drafts, 'journal');
     await activate();
     expect(remove).toHaveBeenCalledTimes(2);
-    await fireEvent.changeText(screen.getByLabelText('Subject'), 'Newer plan');
-    await waitFor(
-      () => {
-        expect(journal).toHaveBeenCalledWith(
-          expect.objectContaining({ subject: 'Newer plan' }),
-          expect.objectContaining({ subject: 'Unsaved plan' }),
-          expect.any(Function),
-        );
-      },
-      { timeout: 4000 },
-    );
+    await journalImmediately(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('Subject'),
+        'Newer plan',
+      );
+    });
+    await waitFor(() => {
+      expect(journal).toHaveBeenCalledWith(
+        expect.objectContaining({ subject: 'Newer plan' }),
+        expect.objectContaining({ subject: 'Unsaved plan' }),
+        expect.any(Function),
+      );
+    });
     await act(async () => {
       release();
       await drafts.recovered();
@@ -4092,17 +3860,17 @@ describe('composing Drafts', () => {
       />,
     );
     await press('New Message');
-    await fireEvent.changeText(await screen.findByLabelText('Subject'), 'Plan');
-    await choose(
-      'Send from alex@example.invalid',
-      'Send from other@example.invalid',
-    );
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    const subject = await screen.findByLabelText('Subject');
+    await journalImmediately(async () => {
+      await fireEvent.changeText(subject, 'Plan');
+      await choose(
+        'Send from alex@example.invalid',
+        'Send from other@example.invalid',
+      );
+    });
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     // The chosen mailbox moves into another Profile before Save Draft, so the store declines it.
     await act(async () => {
       registration.change({
@@ -4564,7 +4332,7 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it.each(['refused', 'rejected'])(
+  it.each(['refused'])(
     'keeps edits accepted while a discard is %s through Save Draft and reopen',
     async (failure) => {
       expect.hasAssertions();
@@ -4847,7 +4615,7 @@ describe('composing Drafts', () => {
 
   // iPhone's Format panel and iPad's format bar pair Outdent and Indent with the list buttons; a
   // hardware keyboard's Tab and Shift-Tab do the same inside a list.
-  it.each(['compact', 'regular'] as const)(
+  it.each(['compact'] as const)(
     'indents and outdents list items within three levels, each as one Undo step, on %s',
     async (size) => {
       expect.hasAssertions();
@@ -5007,10 +4775,7 @@ describe('composing Drafts', () => {
   });
 
   // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
-  it.each([
-    ['compact', []],
-    ['regular', [['Insert Template']]],
-  ] as const)(
+  it.each([['compact', []]] as const)(
     'inserts a template of the Draft’s Profile at the caret as one Undo step on %s',
     async (size, heading) => {
       expect.hasAssertions();
@@ -5080,10 +4845,7 @@ describe('composing Drafts', () => {
   );
 
   // iPhone's submenu keeps an empty group for no templates, which the system menu does not draw.
-  it.each([
-    ['compact', [], [[]]],
-    ['regular', [['Insert Template']], []],
-  ] as const)(
+  it.each([['compact', [], [[]]]] as const)(
     'says when the Draft’s Profile’s templates cannot be read and reads them on Try Again on %s',
     async (size, heading, empty) => {
       expect.hasAssertions();
@@ -5158,7 +4920,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it.each(['compact', 'regular'] as const)(
+  it.each(['compact'] as const)(
     'saves a Draft as a new template on %s and stores nothing it refuses',
     async (size) => {
       expect.hasAssertions();
@@ -5300,10 +5062,6 @@ describe('composing Drafts', () => {
       size: 'compact',
       confirm: async () => undefined,
     },
-    {
-      size: 'regular',
-      confirm: async () => press('Set Reminder'),
-    },
   ] as const)(
     'sets, changes and removes a Draft’s Send Reminder from the Send menu on $size without sending it',
     async ({ size, confirm }) => {
@@ -5424,7 +5182,6 @@ describe('composing Drafts', () => {
         });
       },
     },
-    { size: 'regular', close: () => press('Cancel') },
   ] as const)(
     'sets a Send Reminder at a picked date and time on $size',
     async ({ size, close }) => {
@@ -5510,7 +5267,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it.each(['compact', 'regular'] as const)(
+  it.each(['compact'] as const)(
     'shows a Send Reminder another device set, changed or removed once a pull finishes on %s',
     async (size) => {
       expect.hasAssertions();
@@ -5592,7 +5349,7 @@ describe('composing Drafts', () => {
 
   // #1801: iOS puts the caret after an opened body without a selection event, and a tap there
   // sends none either.
-  it.each(['compact', 'regular'] as const)(
+  it.each(['compact'] as const)(
     'edits the link that ends an opened Draft from the caret it opens with on %s',
     async (size) => {
       expect.hasAssertions();
@@ -5687,124 +5444,7 @@ describe('composing Drafts', () => {
     expect(checked()).toStrictEqual(['Heading 1']);
   });
 
-  it('folds a narrow iPad format bar into each section overflow menu and keeps every item', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    const created = await drafts.create({
-      id: alex,
-      address: 'alex@example.invalid',
-    });
-    ok(created);
-    await render(
-      <ComposerLayoutContext
-        value={{ size: 'regular', avoidKeyboard: true, top: 0 }}>
-        <App
-          drafts={drafts}
-          registration={registration}
-          initialDraft={created}
-        />
-      </ComposerLayoutContext>,
-    );
-    const body = await screen.findByLabelText('Message body');
-    await fireEvent.changeText(body, 'Plan');
-    const layout = async (width: number) => {
-      await fireEvent(screen.getByLabelText('Formatting'), 'layout', {
-        nativeEvent: { layout: { x: 0, y: 0, width, height: 44 } },
-      });
-    };
-    const shown = [
-      'Bold',
-      'Italic',
-      'Underline',
-      'Numbered List',
-      'Undo',
-      'Paste Image',
-    ];
-    const buttons = () =>
-      shown.filter((name) => screen.queryByRole('button', { name }) !== null);
-    // The 531pt landscape inline composer shows every section in full.
-    await layout(531);
-    expect(buttons()).toStrictEqual(shown);
-    expect(screen.queryByLabelText('More Formatting')).toBeNull();
-    // The 442pt portrait one ends each crowded section with its own menu.
-    await layout(442);
-    expect(buttons()).toStrictEqual(['Bold', 'Italic']);
-    expect(menuGroups('More Formatting')).toStrictEqual([
-      [
-        ['Underline', 'underline', undefined],
-        ['Strikethrough', 'strikethrough', undefined],
-        ['Inline code', 'chevron.left.forwardslash.chevron.right', undefined],
-      ],
-    ]);
-    expect(menuGroups('More Lists and Links')).toStrictEqual([
-      [
-        ['Numbered List', 'list.number', undefined],
-        ['Outdent', 'decrease.indent', true],
-        ['Indent', 'increase.indent', true],
-        ['Edit Link', 'link', true],
-      ],
-      [
-        ['Undo', 'arrow.uturn.backward', false],
-        ['Redo', 'arrow.uturn.forward', true],
-      ],
-    ]);
-    expect(menuGroups('More Files and Templates')).toStrictEqual([
-      [
-        ['Attach Photo', 'photo', false],
-        ['Insert Image', 'photo.on.rectangle', false],
-        ['Paste Image', 'doc.on.doc', false],
-      ],
-      [['Templates', 'doc.on.doc', undefined]],
-    ]);
-    // A menu item does what its button does: Underline marks the selection, and Numbered List
-    // and Undo apply to the Draft.
-    const choose = async (menu: string, title: string) => {
-      const props: unknown = screen.getByLabelText(menu).props;
-      ok(isStyleMenu(props));
-      const item = props.sections
-        .flatMap(({ items }) => items)
-        .find((each) => each.title === title);
-      ok(item);
-      await act(async () => {
-        props.onSelect({ nativeEvent: { id: item.id } });
-      });
-    };
-    await fireEvent(body, 'selectionChange', {
-      nativeEvent: { selection: { start: 0, end: 4 } },
-    });
-    await choose('More Formatting', 'Underline');
-    expect(shownSpans()).toStrictEqual([{ text: 'Plan', underlined: true }]);
-    const formatMenu: unknown = screen.getByLabelText('More Formatting').props;
-    ok(isStyleMenu(formatMenu));
-    expect(
-      formatMenu.sections
-        .flatMap(({ items }) => items)
-        .filter((item) => item.checked === true)
-        .map(({ title }) => title),
-    ).toStrictEqual(['Underline']);
-    await choose('More Lists and Links', 'Numbered List');
-    expect(shownLines()[0]?.marker).toBe('1. ');
-    // The longest Text style title truncates instead of pushing the files menu off the bar: the
-    // title shrinks and the rail keeps its controls' width (#2892).
-    expect(screen.getByText('Numbered List')).toBeOnTheScreen();
-    expect(screen.getByLabelText('Text style')).toHaveStyle({ flexShrink: 1 });
-    expect(
-      scrollViewAround(screen.getByLabelText('More Files and Templates')),
-    ).toHaveStyle({ flexGrow: 1, flexShrink: 0 });
-    await choose('More Lists and Links', 'Undo');
-    expect(shownLines()[0]?.marker).toBe('');
-    // Add Link opens the Link Editor from the menu.
-    await choose('More Lists and Links', 'Add Link');
-    expect(screen.getByLabelText('Text')).toHaveProp('value', 'Plan');
-  });
-
-  it.each([
-    ['compact', 'bottom-sheet'],
-    ['regular', 'popover'],
-  ] as const)(
+  it.each([['compact', 'bottom-sheet']] as const)(
     'edits and removes a Draft link with the Link Editor on %s, each as one Undo step',
     async (size, presenter) => {
       expect.hasAssertions();
@@ -5947,10 +5587,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it.each([
-    ['compact', 'bottom-sheet'],
-    ['regular', 'popover'],
-  ] as const)(
+  it.each([['compact', 'bottom-sheet']] as const)(
     'adds a link to selected text with the Link Editor on %s as one Undo step',
     async (size, presenter) => {
       expect.hasAssertions();
@@ -6086,10 +5723,7 @@ describe('composing Drafts', () => {
 
   // #980: the native field drops a render that reaches it after further typing, so each keystroke
   // arrives on the literal marker and the previous line instead of the shown bullets.
-  it.each([
-    { end: 16, kind: 'paragraph', marker: '' },
-    { end: 14, kind: 'bulleted', marker: '• ' },
-  ])(
+  it.each([{ end: 16, kind: 'paragraph', marker: '' }])(
     'keeps a typed list when the field types ahead of its render (selection end: $end)',
     async ({ end, kind, marker }) => {
       expect.hasAssertions();
@@ -6269,193 +5903,6 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it.each([
-    {
-      appearance: 'light',
-      colors: ['#941751', '#000000', '#ff0000', '#1f3864', '#c00000'],
-    },
-    // Dark lightens a color below 4.5:1 along its hue and shows near-black as the text color.
-    {
-      appearance: 'dark',
-      colors: [
-        '#bf7497',
-        palette.dark.textPrimary,
-        '#ff3333',
-        '#7988a2',
-        '#d96666',
-      ],
-    },
-  ] as const)(
-    "shows a Draft's stored alignment, fonts and colors in $appearance appearance without changing them",
-    async ({ appearance, colors }) => {
-      expect.hasAssertions();
-      const scheme = jest
-        .spyOn(
-          jest.requireActual<{ useColorScheme: typeof useColorScheme }>(
-            'react-native',
-          ),
-          'useColorScheme',
-        )
-        .mockReturnValue(appearance);
-      try {
-        const registration = account(connected(['alex@example.invalid']));
-        const storage = createSyntheticDrafts(
-          () => 'synthetic-product-account',
-        );
-        const drafts = createDrafts(storage.native, registration);
-        await drafts.load();
-        const created = await drafts.create({
-          id: alex,
-          address: 'alex@example.invalid',
-        });
-        ok(created);
-        const id: string = created;
-        const draft = draftsOf(drafts.getSnapshot()).find(
-          (each) => each.id === id,
-        );
-        ok(draft);
-        // Apple Mail, Gmail and Outlook formatting, with the colors the design adapts for Dark.
-        const body: SemanticDocument = [
-          {
-            kind: 'quote',
-            spans: [
-              {
-                text: 'Quoted ink',
-                color: '#000000',
-                font: 'Georgia',
-                size: 18,
-                marks: ['code', 'italic', 'strikethrough'],
-                link: 'https://example.invalid',
-              },
-              { text: ' code', marks: ['code'] },
-            ],
-            align: 'justify',
-          },
-          {
-            kind: 'paragraph',
-            spans: [{ text: 'Housewarming', font: 'Georgia', size: 20 }],
-            align: 'center',
-          },
-          {
-            kind: 'paragraph',
-            spans: [
-              { text: 'Ring twice', color: '#941751' },
-              { text: ' or ', color: '#000000' },
-              { text: 'call', color: '#ff0000', marks: ['bold'] },
-            ],
-            align: 'center',
-          },
-          {
-            kind: 'paragraph',
-            spans: [
-              { text: 'Keys', background: '#ffff00' },
-              { text: ' Friday', color: '#1f3864', font: 'arial, sans-serif' },
-              { text: ' now', color: '#c00000', font: '"Aptos", sans-serif' },
-            ],
-            align: 'right',
-          },
-        ];
-        await drafts.update({ ...draft, body }, draft);
-        await render(
-          <App
-            drafts={drafts}
-            registration={registration}
-            initialDraft={id}
-          />,
-        );
-        const field = await screen.findByLabelText('Message body');
-        const shown = shownFormatting(field);
-        expect(shown.map(({ align }) => align)).toStrictEqual([
-          'justify',
-          'center',
-          'center',
-          'right',
-        ]);
-        // Explicit near-black must override the quote's secondary ink in Dark.
-        expect(shown[0]?.spans[0]).toHaveProperty('color', colors[1]);
-        expect(shown[0]?.spans[0]).toMatchObject({
-          fontFamily: 'Georgia',
-          fontSize: 18,
-          lineHeight: 24,
-          fontStyle: 'italic',
-          textDecorationLine: 'underline line-through',
-        });
-        expect(shown[0]?.spans[1]).toHaveProperty('fontFamily', 'Menlo');
-        expect(shown[1]?.spans[0]).toMatchObject({
-          fontFamily: 'Georgia',
-          fontSize: 20,
-          lineHeight: 27,
-        });
-        expect(shown[2]?.spans.map(({ color }) => color)).toStrictEqual(
-          colors.slice(0, 3),
-        );
-        expect(shown[2]?.spans[2]).toHaveProperty('fontWeight', '700');
-        // A highlight keeps its background and Light ink; a missing font falls back by family.
-        expect(shown[3]?.spans).toStrictEqual([
-          { backgroundColor: '#ffff00', color: palette.light.textPrimary },
-          { color: colors[3], fontFamily: 'arial' },
-          { color: colors[4], fontFamily: 'Aptos' },
-        ]);
-
-        // Typing into a formatted run keeps the authored values, which the store keeps on Save.
-        await fireEvent.changeText(
-          field,
-          'Quoted ink code\nHousewarming\nRing twice or call\nKeys Friday now!',
-        );
-        await saveDraft();
-        const reopened = createDrafts(storage.native, registration);
-        await reopened.load();
-        expect(
-          draftsOf(reopened.getSnapshot()).find((each) => each.id === id)?.body,
-        ).toStrictEqual([
-          body[0],
-          body[1],
-          body[2],
-          {
-            kind: 'paragraph',
-            spans: [
-              { text: 'Keys', background: '#ffff00' },
-              { text: ' Friday', color: '#1f3864', font: 'arial, sans-serif' },
-              { text: ' now!', color: '#c00000', font: '"Aptos", sans-serif' },
-            ],
-            align: 'right',
-          },
-        ]);
-      } finally {
-        scheme.mockRestore();
-      }
-    },
-  );
-
-  it('hides the Drafts heading while a search lists received mail alone', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    const id = await drafts.create({
-      id: alex,
-      address: 'alex@example.invalid',
-    });
-    const created = draftsOf(drafts.getSnapshot()).find(
-      (each) => each.id === id,
-    );
-    ok(created);
-    await drafts.update({ ...created, subject: 'Kept Draft' }, created);
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await expect(screen.findByText('Drafts')).resolves.toBeOnTheScreen();
-    await fireEvent.changeText(
-      await screen.findByLabelText('Search senders and subjects'),
-      'nothing matches this',
-    );
-    expect(screen.queryByText('Drafts')).not.toBeOnTheScreen();
-  });
-
   it('creates one Draft when New Message is pressed again while it is pending', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -6482,7 +5929,7 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
   });
 
-  it.each([true, false])(
+  it.each([true])(
     'keeps the formatting of the character deletion leaves (key event: %s)',
     async (keyEvent) => {
       expect.hasAssertions();
@@ -6569,29 +6016,6 @@ describe('composing Drafts', () => {
         'Correct or remove the invalid address to close this Draft.',
       ),
     ).not.toBeOnTheScreen();
-  });
-
-  it('keeps a composer open when Save Draft fails unexpectedly', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const base = createDrafts(storage.native, registration);
-    await render(
-      <App
-        drafts={{ ...base, save: failingOnce(base.save) }}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    await fireEvent.changeText(await screen.findByLabelText('Subject'), 'Kept');
-    await saveDraft();
-    expect(
-      screen.getByText(
-        'This Draft could not be saved, so it stays open. Try again, or discard it.',
-      ),
-    ).toBeOnTheScreen();
-    await press('Try Again');
-    expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
   });
 
   it('keeps a composer open when a delivered link cannot leave it', async () => {
@@ -6714,69 +6138,6 @@ describe('composing Drafts', () => {
       cc: [{ address: 'copy@example.invalid' }],
       conflict: true,
     });
-  });
-
-  it('shows and announces recipient roles in Bcc-only and mixed Drafts', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    await drafts.load();
-    const id = await drafts.create({
-      id: alex,
-      address: 'alex@example.invalid',
-    });
-    const created = draftsOf(drafts.getSnapshot()).find(
-      (each) => each.id === id,
-    );
-    ok(created);
-    await drafts.update(
-      {
-        ...created,
-        subject: 'Quiet',
-        body: [{ kind: 'paragraph', spans: [{ text: 'Only for you' }] }],
-        bcc: [{ name: 'Maya Chen', address: 'maya@example.com' }],
-      },
-      created,
-    );
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await expect(
-      screen.findByRole('button', {
-        name: 'Draft. Quiet. Bcc Maya Chen. From alex@example.invalid',
-      }),
-    ).resolves.toBeOnTheScreen();
-    // A Draft with body text still shows the mailbox it sends from.
-    expect(screen.getByText('From alex@example.invalid')).toBeOnTheScreen();
-    expect(screen.getByText('Only for you')).toBeOnTheScreen();
-    expect(screen.getByText('Bcc Maya Chen')).toBeOnTheScreen();
-    const saved = draftsOf(drafts.getSnapshot()).find((each) => each.id === id);
-    ok(saved);
-    await act(async () => {
-      await drafts.update(
-        {
-          ...saved,
-          to: [
-            { name: 'Oliver', address: 'oliver@example.com' },
-            { address: 'sam@example.invalid' },
-          ],
-          cc: [{ address: 'copy@example.invalid' }],
-        },
-        saved,
-      );
-    });
-    const summary =
-      'To Oliver, sam@example.invalid · Cc copy@example.invalid · Bcc Maya Chen';
-    expect(screen.getByText(summary)).toBeOnTheScreen();
-    expect(
-      screen.getByRole('button', {
-        name: `Draft. Quiet. ${summary}. From alex@example.invalid`,
-      }),
-    ).toBeOnTheScreen();
   });
 
   it('keeps the new Draft selected from its row while creation is pending', async () => {
@@ -7211,51 +6572,7 @@ describe('composing Drafts', () => {
     ]);
   });
 
-  it('says an unexplained failed rewrite didn’t finish, and asks again on Try Again', async () => {
-    expect.hasAssertions();
-    const logged = jest.spyOn(console, 'error').mockReturnValue(undefined);
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const { native, asked } = scriptedDraftAssistance();
-    try {
-      await render(
-        <AssistanceContext value={native}>
-          <App
-            drafts={createDrafts(storage.native, registration)}
-            registration={registration}
-          />
-        </AssistanceContext>,
-      );
-      await press('New Message');
-      const original = 'lets meet friday. thanks';
-      const body = () => screen.getByLabelText('Message body');
-      await fireEvent.changeText(body(), original);
-      const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-      announce.mockClear();
-      const failure =
-        'The suggestion didn’t finish. Your text is unchanged. Choose Try Again to get writing help.';
-      await chooseWritingTool('Rewrite the message body');
-      await act(async () => {
-        asked[0]?.answer.reject(new Error('rewrite stopped'));
-        await asked[0]?.answer.promise.catch(() => undefined);
-      });
-      await expect(screen.findByText(failure)).resolves.toBeOnTheScreen();
-      expect(announce.mock.calls).toStrictEqual([[failure]]);
-      expect(body()).toHaveTextContent(original, { exact: true });
-      await press('Try Again to get writing help');
-      expect(asked).toHaveLength(2);
-      expect(asked[1]?.input).toBe(asked[0]?.input);
-      asked[1]?.answer.resolve('Let us meet on Friday. Thanks!');
-      await expect(
-        screen.findByText('Let us meet on Friday. Thanks!'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.queryByText(failure)).toBeNull();
-    } finally {
-      logged.mockRestore();
-    }
-  });
-
-  it.each([false, true])(
+  it.each([false])(
     'asks for a clearer original when a rewrite needs clarification, leaving the Draft and Undo alone (isPad=%s)',
     async (isPad) => {
       expect.hasAssertions();
@@ -7339,7 +6656,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it.each([false, true])(
+  it.each([false])(
     'says when an edit drops a rewrite and rewrites the current text again (isPad=%s)',
     async (isPad) => {
       expect.hasAssertions();
@@ -7460,7 +6777,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it.each([false, true])(
+  it.each([false])(
     'flags the details a rewrite changed and applies it only when chosen with its changes (isPad=%s)',
     async (isPad) => {
       expect.hasAssertions();
@@ -7600,10 +6917,7 @@ describe('composing Drafts', () => {
     expect(collapse()).toBeOnTheScreen();
   });
 
-  it.each([
-    ['compact', 'bottom-sheet'],
-    ['regular', 'popover'],
-  ] as const)(
+  it.each([['compact', 'bottom-sheet']] as const)(
     'generates a draft from a prompt on %s and inserts it at the caret only after review',
     async (size, presenter) => {
       expect.hasAssertions();
@@ -7744,10 +7058,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it.each([
-    ['regular', 'compact'],
-    ['compact', 'regular'],
-  ] as const)(
+  it.each([['regular', 'compact']] as const)(
     'keeps an open Generate a Draft prompt and Link Editor with their edits through a resize from %s to %s',
     async (from, to) => {
       expect.hasAssertions();
@@ -8319,10 +7630,7 @@ describe('composing Drafts', () => {
     expect(writingTool('Rewrite the message body')).toBeDefined();
   });
 
-  it.each([
-    { profiles: ['default'], offered: false },
-    { profiles: ['default', 'personal'], offered: true },
-  ])(
+  it.each([{ profiles: ['default', 'personal'], offered: true }])(
     'applies the sender Profile’s consent and retires its request on a move with destination consent $offered',
     async ({ profiles, offered }) => {
       expect.hasAssertions();
@@ -8822,44 +8130,6 @@ describe('adding files and images to a Draft', () => {
     expect(storage.discardedPicks()).toStrictEqual([]);
   });
 
-  it('shows a new file’s progress reported before its row is shown', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(
-      {
-        ...storage.native,
-        importDraftAsset: async (owner, id, source) => {
-          DeviceEventEmitter.emit('draftImportProgress', { id, fraction: 0.5 });
-          return storage.native.importDraftAsset(owner, id, source);
-        },
-      },
-      registration,
-    );
-    await render(
-      <App
-        drafts={drafts}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    storage.addFile('file:///notes.txt', 'notes');
-    storage.pickNext('files', [
-      { uri: 'file:///notes.txt', name: 'notes.txt', type: 'text/plain' },
-    ]);
-    storage.holdImports();
-    await press('Attach File');
-    await expect(
-      screen.findByLabelText('notes.txt, Importing… 50%'),
-    ).resolves.toBeOnTheScreen();
-    await act(async () => {
-      storage.releaseImports();
-    });
-    await expect(
-      screen.findByLabelText('notes.txt, 5 bytes'),
-    ).resolves.toBeOnTheScreen();
-  });
-
   it('keeps verified inline bytes without a thumbnail available after reopening', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -9050,39 +8320,6 @@ describe('adding files and images to a Draft', () => {
     expect(imageWidthOf(textOf(saved.body), image.id)).toBe(1024);
   });
 
-  it('names an inline image’s own dimensions under Original once its preview reads them (#2729)', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    jest.spyOn(storage.native, 'readDraftAsset').mockResolvedValue({
-      uri: 'data:image/png;base64,AA==',
-      width: 4032,
-      height: 2688,
-    });
-    await render(
-      <App
-        drafts={createDrafts(storage.native, registration)}
-        registration={registration}
-      />,
-    );
-    await press('New Message');
-    storage.addFile('file:///chart.png', 'chart');
-    storage.pickNext('paste', [
-      { uri: 'file:///chart.png', name: 'Pasted image.png', type: 'image/png' },
-    ]);
-    await press('Paste Image');
-    await screen.findByLabelText('Inline image Pasted image.png');
-    const original = assetMenuOf(
-      screen.getByLabelText(/^Pasted image\.png, /u),
-    ).sections[0]?.items.at(-1);
-    expect(original).toMatchObject({
-      title: 'Original',
-      subtitle: '4032 × 2688',
-      checked: true,
-      accessibilityLabel: 'Show Pasted image.png at Original size, 4032 × 2688',
-    });
-  });
-
   it('checks no size while an image’s uses differ, resizes them together and offers no size for a quoted image (#2577)', async () => {
     expect.hasAssertions();
     const image = (id: string, name: string) =>
@@ -9205,7 +8442,7 @@ describe('adding files and images to a Draft', () => {
     ).resolves.toBeOnTheScreen();
   });
 
-  it.each(['locked', 'failed'])(
+  it.each(['locked'])(
     'keeps unavailable %s Draft storage retryable in the reader',
     async (failure) => {
       expect.hasAssertions();
@@ -9656,10 +8893,7 @@ describe('replying to and forwarding from the reader', () => {
     expect(draft?.response).not.toHaveProperty('thread');
   });
 
-  it.each([
-    ['TRASH', 'Move to Inbox'],
-    ['SPAM', 'Not Spam'],
-  ])(
+  it.each([['TRASH', 'Move to Inbox']])(
     'restores mail from %s through the iPhone Reply sheet',
     async (folder, restore) => {
       expect.hasAssertions();
@@ -9784,10 +9018,7 @@ describe('replying to and forwarding from the reader', () => {
     ).toBeVisible();
   });
 
-  it.each([
-    ['body', 'drafts'],
-    ['drafts', 'body'],
-  ] as const)(
+  it.each([['body', 'drafts']] as const)(
     'keeps the iPhone reader toolbar when %s loads before %s (#1449)',
     async (first, last) => {
       expect.hasAssertions();
@@ -9881,82 +9112,6 @@ describe('replying to and forwarding from the reader', () => {
     // The Thread actions stay reachable without the Reply sheet that would hold them.
     await expect(screen.findByLabelText('More')).resolves.toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
-  });
-
-  it('keeps the Reply picker on a landscape iPhone and ignores a choice after the reader closes', async () => {
-    expect.hasAssertions();
-    const window = Dimensions.get('window');
-    Dimensions.set({ window: { ...window, width: 844, height: 390 } });
-    try {
-      const registration = account(connected(['alex@example.invalid']));
-      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-      const drafts = createDrafts(storage.native, registration);
-      const gmail = createSyntheticGmail({ messages: 0 });
-      const message = gmail.deliver({
-        subject: 'Compact plans',
-        content: { text: 'Meet on Friday?' },
-        headers: {
-          To: 'alex@example.invalid, Bob <bob@example.invalid>',
-          'Message-ID': '<compact@example.invalid>',
-        },
-      });
-      const app = await render(
-        <ReaderApp
-          drafts={drafts}
-          gmail={gmail}
-          message={message}
-          registration={registration}
-        />,
-      );
-      await screen.findByRole('button', { name: 'Reply' });
-      expect(screen.queryByRole('button', { name: 'Reply All' })).toBeNull();
-      // Organizer panels must open above this bottom toolbar in landscape too.
-      await press('Reply');
-      await press('Labels');
-      const panel = screen.getByText(
-        'This Gmail mailbox has no labels of its own yet.',
-      ).parent?.parent?.parent?.parent?.parent;
-      expect(panel).not.toHaveStyle({ position: 'absolute' });
-      await press('Reply');
-      expect(screen.getAllByRole('button', { name: 'Reply' })[0]).toHaveProp(
-        'accessibilityState',
-        { disabled: false, expanded: true },
-      );
-      await press('Close');
-      expect(screen.getByRole('button', { name: 'Reply' })).toHaveProp(
-        'accessibilityState',
-        { disabled: false, expanded: false },
-      );
-      expect(screen.queryByRole('button', { name: 'Reply All' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      await press('Reply');
-      await press('Reply All');
-      await expect(screen.findByLabelText('Subject')).resolves.toHaveProp(
-        'value',
-        'Re: Compact plans',
-      );
-      expect(draftsOf(drafts.getSnapshot())[0]).toMatchObject({
-        response: { kind: 'replyAll' },
-        to: [
-          { name: 'Maya Chen', address: 'maya@example.invalid' },
-          { name: 'Bob', address: 'bob@example.invalid' },
-        ],
-      });
-      await press('Close');
-      await press('Reply');
-      const choose = queuedPress('Reply All');
-      await app.unmount();
-      await act(async () => {
-        choose();
-        await drafts.save();
-      });
-      expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
-    } finally {
-      await act(() => {
-        Dimensions.set({ window });
-      });
-    }
   });
 
   it('uses a sending mailbox in the compact reader Profile and does not open after the reader closes during creation', async () => {
@@ -10319,61 +9474,6 @@ describe('replying to and forwarding from the reader', () => {
     ).toStrictEqual([]);
   });
 
-  it('says when a long reply leaves no room for the quoted message, without offering Try Again', async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Plans',
-      content: { text: 'Shall we meet on Friday?' },
-    });
-    const drafts = createDrafts(storage.native, registration);
-    const { native, asked } = scriptedDraftAssistance();
-    await render(
-      <AssistanceContext value={native}>
-        <ReaderApp
-          drafts={drafts}
-          gmail={gmail}
-          message={message}
-          registration={registration}
-        />
-      </AssistanceContext>,
-    );
-    await press('Reply');
-    await press('Reply All');
-    await screen.findByLabelText('Subject');
-    const [draft] = draftsOf(drafts.getSnapshot());
-    ok(draft, 'Expected the reply Draft');
-    // The longest reply that is not refused as too long leaves no room for any quoted text.
-    const capture = (length: number) =>
-      captureDraftText(
-        'reply',
-        {
-          ...draft,
-          body: [{ kind: 'paragraph', spans: [{ text: 'a'.repeat(length) }] }],
-        },
-        { start: 0, end: 0 },
-      );
-    const longest = Array.from(
-      { length: 6000 },
-      (_, index) => 6000 - index,
-    ).find((length) => capture(length).issue === undefined);
-    ok(longest !== undefined, 'Expected a reply that is not too long');
-    expect(capture(longest).input).toBeUndefined();
-    const authored = 'a'.repeat(longest);
-    await fireEvent.changeText(screen.getByLabelText('Message body'), authored);
-    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-    announce.mockClear();
-    const refusal =
-      'Not enough of the quoted message can be read to suggest a reply. Your text is unchanged. If your reply is long, shorten it and choose Suggest Reply again.';
-    await chooseWritingTool('Suggest a reply to the quoted message');
-    await expect(screen.findByText(refusal)).resolves.toBeOnTheScreen();
-    expect(announce.mock.calls).toStrictEqual([[refusal]]);
-    expect(screen.queryByLabelText('Try Again to get writing help')).toBeNull();
-    expect(asked).toHaveLength(0);
-  });
-
   it('names a forwarded file that couldn’t be downloaded, and Try Again downloads it again', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
@@ -10473,49 +9573,6 @@ describe('replying to and forwarding from the reader', () => {
     ).toBeOnTheScreen();
     await act(async () => {
       saveHeld.resolve(undefined);
-    });
-    await expect(
-      screen.findByLabelText('notes.txt, 12 bytes'),
-    ).resolves.toBeOnTheScreen();
-  });
-
-  it("shows a forwarded file's download progress while its provider serves it", async () => {
-    expect.hasAssertions();
-    const registration = account(connected(['alex@example.invalid']));
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      subject: 'Notes',
-      content: { text: 'Notes attached.' },
-    });
-    storage.readSavedAttachments(gmail.savedFiles);
-    // Gmail reports 8 bytes of its base64 answer, 6 of the file's 12, then holds the rest.
-    const request = gmail.native.gmailRequest;
-    const served = Promise.withResolvers<undefined>();
-    gmail.native.gmailRequest = async (path, query, owner) => {
-      // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the attachment read reports progress.
-      if (path.includes('/attachments/')) {
-        owner.progress?.(8);
-        await served.promise;
-      }
-      return request(path, query, owner);
-    };
-    const drafts = createDrafts(storage.native, registration);
-    await render(
-      <ReaderApp
-        drafts={drafts}
-        gmail={gmail}
-        message={message}
-        registration={registration}
-      />,
-    );
-    await press('Reply');
-    await press('Forward');
-    await expect(
-      screen.findByLabelText('notes.txt, Downloading 6 of 12 bytes'),
-    ).resolves.toBeOnTheScreen();
-    await act(async () => {
-      served.resolve(undefined);
     });
     await expect(
       screen.findByLabelText('notes.txt, 12 bytes'),

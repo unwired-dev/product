@@ -1,5 +1,8 @@
 import type { Drafts } from '@private-email/mail-core/drafts';
-import type { ViewScope } from '@private-email/mail-core/mailboxes';
+import type {
+  MailboxMessage,
+  ViewScope,
+} from '@private-email/mail-core/mailboxes';
 import type { Outbox } from '@private-email/mail-core/outbox';
 import type { ReactNode } from 'react';
 
@@ -8,13 +11,17 @@ import {
   createGmailSearch,
   profileMailboxes,
   readingProfile,
+  savedBodyMatches,
   savedMessageBodies,
+  searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import {
   createContext,
   use,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -48,6 +55,7 @@ export type SendReminders = typeof defaultSendReminders;
 const DraftsContext = createContext<Drafts>(defaultDrafts);
 const MailTemplatesContext = createContext(defaultMailTemplates);
 const SendRemindersContext = createContext(defaultSendReminders);
+// fallow-ignore-next-line code-duplication -- iPhone and iPad keep the same contexts and leave guard: the apps share no UI package.
 const OutboxContext = createContext<Outbox>(defaultOutbox);
 // The Mail Profile whose mail the hooks below read.
 const ProfileContext = createContext(defaultProfile);
@@ -60,6 +68,16 @@ export function useComposerNavigation() {
 }
 export function useLeaveComposer() {
   return useComposerNavigation().leave;
+}
+// While mounted and `enabled`, leaving for another destination first runs the composer's latest
+// `finish`, registered once rather than on every render.
+export function useLeaveGuard(finish: () => Promise<boolean>, enabled = true) {
+  const navigation = useComposerNavigation();
+  const latest = useEffectEvent(finish);
+  useLayoutEffect(
+    () => (enabled ? navigation.register(() => latest()) : undefined),
+    [enabled, navigation],
+  );
 }
 
 const waitingForMailbox = { kind: 'loading' } as const;
@@ -343,6 +361,59 @@ export function useSavedBodies(
     answer.refresh === refresh
     ? answer.saved
     : undefined;
+}
+
+// The saved results of `query` among `entries`: those whose sender, address or subject matches at
+// once, then with those whose saved body holds every word once each connection's cache has
+// answered, which `bodiesSearched` waits for. Each answer belongs to the entries and query it was
+// asked for, so a slower reply for an earlier query, scope or set of mailboxes is never shown; any
+// body saved or pruned while the results are shown asks again, and keeps them until it answers.
+export function useSavedResults(
+  entries: ReadonlyArray<MailboxMessage<InboxMailbox>>,
+  query: string,
+) {
+  const { bodies } = use(MailboxesContext);
+  const matched = useMemo(
+    () => (query === '' ? undefined : searchMessages(entries, query)),
+    [entries, query],
+  );
+  const [answer, setAnswer] = useState<
+    Readonly<{
+      matched: typeof matched;
+      results: ReadonlyArray<MailboxMessage<InboxMailbox>>;
+      asking?: true;
+    }>
+  >();
+  useEffect(() => {
+    if (matched === undefined) {
+      return;
+    }
+    let current = true;
+    let asked = 0;
+    const lookup = async () => {
+      asked += 1;
+      const question = asked;
+      const results = await savedBodyMatches(entries, matched, query);
+      if (current && question === asked) {
+        setAnswer({ matched, results });
+      }
+    };
+    void lookup();
+    const unsubscribe = bodies?.subscribe(() => {
+      setAnswer((previous) => previous && { ...previous, asking: true });
+      void lookup();
+    });
+    return () => {
+      current = false;
+      unsubscribe?.();
+    };
+  }, [entries, matched, query, bodies]);
+  const answered = answer !== undefined && answer.matched === matched;
+  return {
+    results: answered ? answer.results : matched,
+    bodiesSearched:
+      matched === undefined || (answered && answer.asking === undefined),
+  };
 }
 
 // Each query/view owns a separate shared store. A changed view hides the previous store during

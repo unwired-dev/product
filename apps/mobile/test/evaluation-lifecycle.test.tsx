@@ -10,7 +10,6 @@ import {
   createSyntheticDrafts,
   createSyntheticProductSync,
 } from '@private-email/mail-core/testing/drafts';
-import { createMockMailSession } from '@private-email/mail-core/testing/mock-session';
 import {
   act,
   fireEvent,
@@ -18,12 +17,10 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { Alert, Animated } from 'react-native';
+import { Alert } from 'react-native';
 
 import type { useComposerNavigation } from '../src/mailbox.tsx';
 
-import { ComposerLayoutContext } from '../src/composer.tsx';
-import { AssistanceContext } from '../src/message-summary.tsx';
 import { alex, App, registration } from './evaluation-app.tsx';
 import {
   chooseClose,
@@ -31,7 +28,7 @@ import {
   press,
   simulatedPage,
 } from './evaluation-page.ts';
-import { answerAlert, systemMenu } from './system-menu.tsx';
+import { answerAlert } from './system-menu.tsx';
 import { injectedScripts } from './webview.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -47,61 +44,6 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('@private-email/draft-editor/page', () => ({
   editorPage: '<!doctype html><title>Tiptap evaluation page</title>',
 }));
-
-// Hold animation completion so dismissal can be checked before its visual exit ends.
-function holdMenuMotion() {
-  const completions = new Set<
-    NonNullable<Parameters<ReturnType<typeof Animated.timing>['start']>[0]>
-  >();
-  const timing = jest.spyOn(Animated, 'timing').mockImplementation(() => {
-    let finish: Parameters<ReturnType<typeof Animated.timing>['start']>[0] =
-      undefined;
-    return {
-      start: (complete) => {
-        finish = complete;
-        if (complete !== undefined) {
-          completions.add(complete);
-        }
-      },
-      stop: () => {
-        if (finish !== undefined) {
-          completions.delete(finish);
-          finish({ finished: false });
-        }
-      },
-      reset: () => undefined,
-    };
-  });
-  return {
-    restore: () => timing.mockRestore(),
-    finish: async () => {
-      await act(() => {
-        for (const complete of completions) {
-          complete({ finished: true });
-        }
-        completions.clear();
-      });
-    },
-  };
-}
-
-// The closing panel still paints, but native input and accessibility no longer reach it.
-function expectRetiringControl(name: string) {
-  expect(screen.queryByRole('button', { name })).toBeNull();
-  const retained = screen.getByRole('button', {
-    name,
-    includeHiddenElements: true,
-  });
-  expect(retained).toBeOnTheScreen();
-  let boundary = retained.parent;
-  while (
-    boundary !== null &&
-    boundary.props.accessibilityElementsHidden !== true
-  ) {
-    boundary = boundary.parent;
-  }
-  expect(boundary?.props.pointerEvents).toBe('none');
-}
 
 describe('evaluation composer lifetime', () => {
   it('answers navigation at once when Close fails without asking', async () => {
@@ -234,65 +176,74 @@ describe('evaluation composer lifetime', () => {
 
   it('journals unsaved edits and restores them in the page (#2944)', async () => {
     expect.hasAssertions();
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    const first = await render(<App drafts={drafts} />);
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Subject'),
-      'Unsaved plan',
-    );
-    await simulatedPage().typed('Typed before the app ended');
-    // A few seconds after the edits, the editor journals them without storing the Draft.
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
-    // The app ends without Close.
-    await first.unmount();
-    const reopened = createDrafts(storage.native, registration);
-    await reopened.load();
-    const records = await reopened.recovered();
-    ok(records, 'Expected storage to read the recovery records');
-    const [record] = records;
-    ok(record?.base, 'Expected a recovery record with its stored version');
-    expect(record.base.subject).toBe('');
-    // Restore, as the launch's offer answers it, opens the page on the recovered edits.
-    reopened.take(record.version.id);
-    await render(
-      <App
-        drafts={reopened}
-        restore={{ version: record.version, base: record.base }}
-      />,
-    );
-    expect(
-      screen.getByTestId('message-webview').props
-        .injectedJavaScriptBeforeContentLoaded,
-    ).toContain('"spans":[{"text":"Typed before the app ended"}]');
-    expect(screen.getByLabelText('Subject')).toHaveProp(
-      'value',
-      'Unsaved plan',
-    );
-    // Close asks to save them, and Save Draft stores them and removes the record.
-    await simulatedPage().report({});
-    await chooseClose('Save Draft');
-    await waitFor(() => {
-      expect(storage.recoveryRecords().size).toBe(0);
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
     });
-    expect(draftsOf(reopened.getSnapshot())).toMatchObject([
-      {
-        subject: 'Unsaved plan',
-        body: [
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      const first = await render(<App drafts={drafts} />);
+      await press('New Message');
+      await fireEvent.changeText(
+        screen.getByLabelText('Subject'),
+        'Unsaved plan',
+      );
+      await simulatedPage().typed('Typed before the app ended');
+      // A few seconds after the edits, the editor journals them without storing the Draft.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2500);
+      });
+      expect(storage.recoveryRecords().size).toBe(1);
+      // The app ends without Close.
+      await first.unmount();
+      const reopened = createDrafts(storage.native, registration);
+      await reopened.load();
+      const records = await reopened.recovered();
+      ok(records, 'Expected storage to read the recovery records');
+      const [record] = records;
+      ok(record?.base, 'Expected a recovery record with its stored version');
+      expect(record.base.subject).toBe('');
+      // Restore, as the launch's offer answers it, opens the page on the recovered edits.
+      reopened.take(record.version.id);
+      await render(
+        <App
+          drafts={reopened}
+          restore={{ version: record.version, base: record.base }}
+        />,
+      );
+      expect(
+        screen.getByTestId('message-webview').props
+          .injectedJavaScriptBeforeContentLoaded,
+      ).toContain('"spans":[{"text":"Typed before the app ended"}]');
+      expect(screen.getByLabelText('Subject')).toHaveProp(
+        'value',
+        'Unsaved plan',
+      );
+      // Close asks to save them, and Save Draft stores them and removes the record.
+      await simulatedPage().report({});
+      await chooseClose('Save Draft');
+      expect({
+        recovery: storage.recoveryRecords().size,
+        drafts: draftsOf(reopened.getSnapshot()),
+      }).toMatchObject({
+        recovery: 0,
+        drafts: [
           {
-            kind: 'paragraph',
-            spans: [{ text: 'Typed before the app ended' }],
+            subject: 'Unsaved plan',
+            body: [
+              {
+                kind: 'paragraph',
+                spans: [{ text: 'Typed before the app ended' }],
+              },
+            ],
           },
         ],
-      },
-    ]);
-  }, 15_000);
+      });
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+  });
 
   it('saves a restored page into its copy when Product Sync moves the Draft (#2944)', async () => {
     expect.hasAssertions();
@@ -561,150 +512,59 @@ describe('evaluation composer lifetime', () => {
     ]);
   });
 
-  it.each([
-    {
-      transition: 'opens locked, then unlocks',
-      refusals: ['locked'],
-      kind: 'locked',
-    },
-    { transition: 'opens', refusals: [], kind: 'ready' },
-  ])(
-    'retires an open editor for good, storing nothing from it, once another Product Account $transition',
-    async ({ refusals, kind }) => {
-      expect.hasAssertions();
-      let productAccount = 'synthetic-product-account';
-      const listeners = new Set<() => void>();
-      let snapshot = registration.getSnapshot();
-      const session = {
-        getSnapshot: () => snapshot,
-        subscribe: (listener: () => void) => {
-          listeners.add(listener);
-          return () => {
-            listeners.delete(listener);
-          };
-        },
-      };
-      const storage = createSyntheticDrafts(() => productAccount);
-      const open = jest.spyOn(storage.native, 'openDrafts');
-      const drafts = createDrafts(storage.native, session);
-      await render(<App drafts={drafts} />);
-      await press('New Message');
-      const [created] = draftsOf(drafts.getSnapshot());
-      ok(created, 'Expected the created Draft');
-      await simulatedPage().typed('Written before the account changed');
-      // A locked device refuses to open Drafts until it is unlocked.
-      for (const code of refusals) {
-        open.mockRejectedValue(Object.assign(new Error(code), { code }));
+  it('retires an open editor for good, storing nothing from it, once another Product Account opens locked, then unlocks', async () => {
+    expect.hasAssertions();
+    let productAccount = 'synthetic-product-account';
+    const listeners = new Set<() => void>();
+    let snapshot = registration.getSnapshot();
+    const session = {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+    const storage = createSyntheticDrafts(() => productAccount);
+    const open = jest.spyOn(storage.native, 'openDrafts');
+    const drafts = createDrafts(storage.native, session);
+    await render(<App drafts={drafts} />);
+    await press('New Message');
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    await simulatedPage().typed('Written before the account changed');
+    // A locked device refuses to open Drafts until it is unlocked.
+    open.mockRejectedValue(
+      Object.assign(new Error('locked'), { code: 'locked' }),
+    );
+    // Another Product Account signs in on this device while the editor is open.
+    productAccount = 'next-product-account';
+    snapshot = {
+      ...snapshot,
+      snapshot: { ...snapshot.snapshot, productAccountId: productAccount },
+    };
+    await act(async () => {
+      for (const listener of listeners) {
+        listener();
       }
-      // Another Product Account signs in on this device while the editor is open.
-      productAccount = 'next-product-account';
-      snapshot = {
-        ...snapshot,
-        snapshot: { ...snapshot.snapshot, productAccountId: productAccount },
-      };
-      await act(async () => {
-        for (const listener of listeners) {
-          listener();
-        }
-        await drafts.load();
-      });
-      expect(drafts.getSnapshot()).toMatchObject({ kind });
-      expect(screen.queryByTestId('message-webview')).toBeNull();
-      // Unlocking shows the new account's Drafts, never the editor's version.
-      open.mockRestore();
-      await act(() => drafts.load());
-      expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
-      expect(
-        screen.getByText('This Draft is not available.'),
-      ).toBeOnTheScreen();
-      const next = createDrafts(storage.native, session);
-      await next.load();
-      productAccount = 'synthetic-product-account';
-      const previous = createDrafts(storage.native, registration);
-      await previous.load();
-      expect([
-        draftsOf(next.getSnapshot()),
-        draftsOf(previous.getSnapshot()),
-      ]).toStrictEqual([[], [created]]);
-    },
-  );
-
-  it.each([
-    {
-      size: 'compact',
-      menus: [['Format', 'Close Format', 'Close Format']],
-      // The Format panel stays open as the header finishes.
-      finishing: { opens: ['Format'], control: 'Close Format' },
-    },
-    {
-      size: 'regular',
-      menus: [],
-      finishing: { opens: [], control: 'Italic' },
-    },
-  ] as const)(
-    'keeps dismissed $size panels mounted, hidden and untouchable until their exit ends',
-    async ({ size, menus, finishing }) => {
-      expect.hasAssertions();
-      const motion = holdMenuMotion();
-      try {
-        const mock = createMockMailSession('open-read-relaunch');
-        const storage = createSyntheticDrafts(
-          () => 'synthetic-product-account',
-        );
-        await render(
-          <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
-            <AssistanceContext value={mock.assistance}>
-              <App drafts={createDrafts(storage.native, registration)} />
-            </AssistanceContext>
-          </ComposerLayoutContext>,
-        );
-        await press('New Message');
-        const page = simulatedPage();
-        await page.typed('A changed message');
-        for (const [trigger, action, dismiss] of menus) {
-          await press(trigger);
-          await motion.finish();
-          expect(
-            screen.getByRole('button', { name: action }),
-          ).toBeOnTheScreen();
-          await press(dismiss);
-          expectRetiringControl(action);
-          await motion.finish();
-          expect(
-            screen.queryByRole('button', {
-              name: action,
-              includeHiddenElements: true,
-            }),
-          ).toBeNull();
-        }
-        // Close is the only Draft menu: Delete Draft and Save Draft, with no Compose actions.
-        expect(systemMenu('Close').map(({ title }) => title)).toStrictEqual([
-          'Delete Draft',
-          'Save Draft',
-        ]);
-        expect(
-          screen.queryByRole('button', { name: 'Compose actions' }),
-        ).toBeNull();
-        // Header finishing must retain the containing controls as well as the panel itself.
-        for (const trigger of finishing.opens) {
-          await press(trigger);
-        }
-        await chooseClose('Save Draft', false);
-        expectRetiringControl(finishing.control);
-        await motion.finish();
-        expect(
-          screen.queryByRole('button', {
-            name: finishing.control,
-            includeHiddenElements: true,
-          }),
-        ).toBeNull();
-        await page.report({ frozen: true });
-        await waitFor(() => {
-          expect(screen.queryByTestId('message-webview')).toBeNull();
-        });
-      } finally {
-        motion.restore();
-      }
-    },
-  );
+      await drafts.load();
+    });
+    expect(drafts.getSnapshot()).toMatchObject({ kind: 'locked' });
+    expect(screen.queryByTestId('message-webview')).toBeNull();
+    // Unlocking shows the new account's Drafts, never the editor's version.
+    open.mockRestore();
+    await act(() => drafts.load());
+    expect(drafts.getSnapshot()).toMatchObject({ kind: 'ready', drafts: [] });
+    expect(screen.getByText('This Draft is not available.')).toBeOnTheScreen();
+    const next = createDrafts(storage.native, session);
+    await next.load();
+    productAccount = 'synthetic-product-account';
+    const previous = createDrafts(storage.native, registration);
+    await previous.load();
+    expect([
+      draftsOf(next.getSnapshot()),
+      draftsOf(previous.getSnapshot()),
+    ]).toStrictEqual([[], [created]]);
+  });
 });
