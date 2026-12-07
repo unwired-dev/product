@@ -780,7 +780,7 @@ describe('productSync encrypted payloads', () => {
   });
 
   it('paginates, caps, and preserves unpaginated encrypted payload listing across pages', async () => {
-    expect.assertions(4);
+    expect.assertions(5);
 
     const { asUser, connect } = await connectAppleDevice();
 
@@ -822,6 +822,14 @@ describe('productSync encrypted payloads', () => {
       },
     );
     const cappedResponse = requirePayloadPage(capped);
+    const nonFinite = await Promise.all(
+      [Number.NaN, Number.POSITIVE_INFINITY].map(async (numItems) =>
+        asUser.query(api.productSync.listEncryptedPayloadsForTrustedDevice, {
+          paginationOpts: { cursor: null, numItems },
+          trustedDeviceId: connect.trustedDeviceId,
+        }),
+      ),
+    );
     const unpaginated = await asUser.query(
       api.productSync.listEncryptedPayloadsForTrustedDevice,
       {
@@ -842,6 +850,10 @@ describe('productSync encrypted payloads', () => {
       isDone: cappedResponse.isDone,
       length: cappedResponse.page.length,
     }).toStrictEqual({ isDone: false, length: 100 });
+    // A NaN or infinite page size reads one server page.
+    expect(
+      nonFinite.map((page) => requirePayloadPage(page).page.length),
+    ).toStrictEqual([100, 100]);
     expect(unpaginated).toHaveLength(100);
   });
 
@@ -879,6 +891,36 @@ describe('productSync encrypted payloads', () => {
         'message-category-learning-signal:002',
       ],
     );
+  });
+
+  it('bounds encrypted payload listing by the caller’s row limit', async () => {
+    expect.assertions(2);
+
+    const { asUser, connect } = await connectAppleDevice();
+
+    for (let index = 0; index < 3; index += 1) {
+      await putPayload(asUser, connect.trustedDeviceId, `payload-${index}`);
+    }
+
+    const page = requirePayloadPage(
+      await asUser.query(
+        api.productSync.listEncryptedPayloadsForTrustedDevice,
+        {
+          paginationOpts: { ...firstPage, maximumRowsRead: 2 },
+          payloadIdentifierPrefix: 'payload-',
+          trustedDeviceId: connect.trustedDeviceId,
+        },
+      ),
+    );
+
+    expect(page.page.map((payload) => payload.payloadIdentifier)).toStrictEqual(
+      ['payload-0', 'payload-1'],
+    );
+    expect(page).toMatchObject({
+      isDone: false,
+      pageStatus: 'SplitRequired',
+      splitCursor: expect.any(String),
+    });
   });
 
   it('returns the recovery envelope to a new device of its Product Account only', async () => {
