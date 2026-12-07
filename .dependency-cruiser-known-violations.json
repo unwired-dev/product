@@ -33,48 +33,6 @@
     }
   },
   {
-    "type": "cycle",
-    "from": "packages/mail-core/src/message-body.ts",
-    "to": "packages/mail-core/src/message-presentation.ts",
-    "unresolvedTo": "./message-presentation.ts",
-    "dependencyTypes": ["local", "export"],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "packages/mail-core/src/message-presentation.ts",
-        "dependencyTypes": ["local", "export"]
-      },
-      {
-        "name": "packages/mail-core/src/message-body.ts",
-        "dependencyTypes": ["local", "type-only", "import"]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "packages/mail-core/src/testing/registration-product-sync.ts",
-    "to": "packages/mail-core/src/testing/registration-vault.ts",
-    "unresolvedTo": "./registration-vault.ts",
-    "dependencyTypes": ["local", "type-only", "import"],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "packages/mail-core/src/testing/registration-vault.ts",
-        "dependencyTypes": ["local", "type-only", "import"]
-      },
-      {
-        "name": "packages/mail-core/src/testing/registration-product-sync.ts",
-        "dependencyTypes": ["local", "import"]
-      }
-    ]
-  },
-  {
     "type": "dependency",
     "from": "packages/convex/test/productSync.test.ts",
     "to": "packages/contracts/fixtures/productSync.payloadChanged.error.json",

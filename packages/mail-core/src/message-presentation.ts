@@ -1,8 +1,8 @@
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
+import type { BodyDocument } from './body-document.ts';
 import type { BodyLink, InlineImage, RemoteImage } from './html-sanitizer.ts';
-import type { BodyDocument } from './message-body.ts';
 import type { ReadableBody } from './readable-text.ts';
 
 import { labelImagePlaceholders, sanitizeHtml } from './html-sanitizer.ts';
