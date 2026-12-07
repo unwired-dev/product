@@ -24,10 +24,18 @@ The replacement targets iOS, iPadOS, and macOS 27 or newer.
   Before a rerun, check `uptime` and wait while the 1-minute load is above 100,
   whether from other tasks or your own builds: journeys failed at loads of
   117–380. Run your own journeys one at a time.
-- The Mac runner holds a per-user lock for its whole XCUITest run; another Mac
-  journey waits for it and logs how long. An event-synthesis timeout during a
-  concurrent desktop UI automation run is contention, not a product failure:
-  rerun the journey alone before reporting it.
+- The Mac runner holds a per-user lock for its whole XCUITest execution;
+  another Mac journey waits for it and logs how long. `WindowProbe` builds
+  before acquiring that lock and reuses a local content-hashed probe cache
+  outside CI (`UNWIRED_PROBE_CACHE=0` disables caching). An event-synthesis
+  timeout during a concurrent desktop UI automation run is contention, not a
+  product failure: rerun the journey alone before reporting it.
+- Both `apps/mobile` and `apps/macos` `native:build` scripts hold a shared
+  per-user native build lock (`unwired-native-build.lock`, opt out with
+  `UNWIRED_NATIVE_BUILD_LOCK=0`) outside CI so concurrent worktrees do not
+  saturate the host with overlapping `xcodebuild` compilations. Both also reuse
+  an existing generated workspace and `Pods/` when the native input fingerprint
+  is unchanged (`UNWIRED_FORCE_REGENERATE=1` forces regeneration).
 - Run `scripts/pre-handoff.sh` without a concurrent native build, journey or
   other heavy local job.
 
@@ -45,11 +53,17 @@ The replacement targets iOS, iPadOS, and macOS 27 or newer.
   unexpected success with zero selected tests as infrastructure failure. Retry
   once on a fresh owned device. An assertion failure is a test failure; normal
   service connection logs do not justify a retry.
-- For the Expo Inbox journeys, run `pnpm test:native` from `apps/mobile`
-  after the documented build prerequisites. The runner owns its Simulator
-  lifecycle and result paths. The [Mac runner](../macos-client.md#verification)
-  owns its probe project and results; run it against a task-built app on a
-  logged-in macOS desktop.
+- For the Expo Inbox journeys, build with
+  `UNWIRED_MOCK_SCENARIO=<scenario> mise exec -- pnpm --filter @private-email/mobile native:build`
+  and run `pnpm test:native` from `apps/mobile`. The runner owns its Simulator
+  lifecycle, caches `InboxProbe` locally outside CI (`UNWIRED_PROBE_CACHE=0`
+  disables), and accepts `UNWIRED_APPEARANCE=light,dark` (or `both`) to run both
+  appearances on one settled Simulator with a fresh disposable bundle ID per
+  appearance so iOS Keychain state never carries across appearances.
+  Use `pnpm xcresult:attachments --xcresult <bundle> --out <dir>` to export
+  human-named sRGB PNGs and dimensions from a result bundle. The
+  [Mac runner](../macos-client.md#verification) owns its probe project and
+  results; run it against a task-built app on a logged-in macOS desktop.
 - Capture screens from the shell that already holds Screen Recording, by window
   id (`screencapture -l <id> <path.png>`). A task-built probe or bundle that captures
   itself raises a permission prompt that a locked desktop cannot dismiss.

@@ -90,8 +90,10 @@ import * as Layer from 'effect/Layer';
 
 All host and root Oxlint configurations enforce `effect-imports/namespace-imports` for
 `effect/*` and `@effect/*`. Named, default, side-effect and root `effect` barrel
-imports fail lint, including named type imports. Namespace type imports are
-allowed. The TypeScript Effect plugin also suggests namespace imports for the
+imports fail lint, including named type imports. Named and star re-exports fail
+the same way, as do any re-export or dynamic `import()` of the `effect` barrel.
+Namespace type imports, `export * as Module from 'effect/Module'` and dynamic
+imports of a subpath are allowed. The TypeScript Effect plugin also suggests namespace imports for the
 installed Effect packages; Oxlint is the enforcement layer. Run
 `pnpm test:tooling` from the root to check every configuration against accepted
 and rejected import forms and the [boundary rules](agents/effect.md#enforcement).
@@ -346,15 +348,12 @@ Legacy Swift CI and manual qualification jobs are disabled by maintainer decisio
 
 A focused native XCTest journey is also available through the
 [isolated Mock Mail Session runner](mock-mail-sessions.md). Select
-`UNWIRED_MOCK_SCENARIO=open-read-relaunch` when generating the native project
-before building the app. Ordinary builds are rejected by this runner. First build a simulator Release
-app using isolated DerivedData (from `apps/mobile`, after native generation):
+`UNWIRED_MOCK_SCENARIO=open-read-relaunch` when building the simulator Release
+app (from `apps/mobile`, or root `pnpm native:build:ios`); ordinary builds are
+rejected by this runner:
 
 ```sh
-xcodebuild build -workspace ios/UnwiredMail.xcworkspace \
-  -scheme UnwiredMail -configuration Release -sdk iphonesimulator \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath ../../artifacts/expo-bootstrap/DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-
+UNWIRED_MOCK_SCENARIO=open-read-relaunch mise exec -- pnpm native:build
 mise exec -- pnpm test:native ../../artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app
 ```
 
@@ -519,7 +518,7 @@ follows Print… in the same group and is offered exactly when Print… is. It r
 page to a PDF (`expo-print`) and opens the system Save to Files picker, the one that saves
 attachments, with the file named after the subject (a slash or colon becomes a hyphen, and a
 name longer than 255 bytes is shortened). The rendered PDF is deleted once its protected copy
-is staged, and that copy once the picker closes; launch clears any left by a terminated app.
+is staged, readable by this user only, and that copy once the picker closes; launch clears any left by a terminated app.
 When another message opens while the PDF renders, the PDF is deleted and no picker opens. A second Export as PDF… or Print… while
 either is open starts nothing, cancelling says nothing, and a PDF that cannot be made or
 saved is explained in an alert.

@@ -625,14 +625,19 @@ export function createSyntheticDrafts(
     // missing, damaged or another account's.
     bytesOf: (owner: string, id: string, digest: string) => {
       const asset = assets.get(id);
-      return asset?.owner !== owner ||
+      if (
+        asset?.owner !== owner ||
         asset.damaged === true ||
         asset.digest !== digest
-        ? undefined
-        : Uint8Array.from(
-            asset.bytes,
-            (character) => character.codePointAt(0) ?? 0,
-          );
+      ) {
+        return undefined;
+      }
+      const { bytes: text } = asset;
+      const bytes = new Uint8Array(text.length);
+      for (let index = 0; index < text.length; index += 1) {
+        bytes[index] = text.codePointAt(index) ?? 0;
+      }
+      return bytes;
     },
     // The identifiers of asset bytes on this device.
     assets: () => [...assets.keys()],

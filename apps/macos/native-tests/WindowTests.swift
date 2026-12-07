@@ -191,6 +191,14 @@ final class WindowTests: XCTestCase {
     let choice = window.textFields["Choose a folder"]
     XCTAssertTrue(choice.waitForExistence(timeout: 10))
     waitForFocus(choice)
+    // #3687: the folder rows draw in a scroll view that mounts only the rows near its visible part.
+    let travel = window.scrollViews.buttons["Travel"]
+    XCTAssertTrue(travel.waitForExistence(timeout: 10))
+    XCTAssertTrue(travel.isHittable)
+    let shot = XCTAttachment(screenshot: window.screenshot())
+    shot.name = "Folder choice"
+    shot.lifetime = .keepAlways
+    add(shot)
     app.typeKey(.escape, modifierFlags: [])
     let commands = window.textFields["Type a command"]
     XCTAssertTrue(commands.waitForExistence(timeout: 10))
@@ -3438,7 +3446,6 @@ final class WindowTests: XCTestCase {
 
   // Keep language changes, window menus, and relaunch in one native journey, through the sign-in
   // page's Language pop-up, whose AppKit menu owns the choice (#1196).
-  // swiftlint:disable:next function_body_length
   func testLanguagePreferenceAcrossWindowsAndRelaunch() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -3509,7 +3516,6 @@ final class WindowTests: XCTestCase {
   }
 
   // Keep the existing single-process lifecycle journey together.
-  // swiftlint:disable:next function_body_length
   func testIndependentWindowsCloseReopenAndQuit() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -3815,7 +3821,6 @@ final class WindowTests: XCTestCase {
   // queries, so they are upper bounds. A key or format bar sample runs from the key press or
   // button release to the body edit showing its result, all recorded by the app. The app also
   // records each main-thread stall of 100 ms or longer, which the samples' windows attribute.
-  // swiftlint:disable:next function_body_length
   func testWarmCachePerformance() throws {
     continueAfterFailure = false
     executionTimeAllowance = 1200
@@ -4300,7 +4305,6 @@ final class WindowTests: XCTestCase {
     try imapSpamAndTrashFolders(appearance: "Dark")
   }
 
-  // swiftlint:disable:next function_body_length
   private func imapSpamAndTrashFolders(appearance: String) throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -4867,7 +4871,6 @@ final class WindowTests: XCTestCase {
   // #1901: moving the Microsoft mailbox into a Work Mail Profile takes its messages, Search
   // results and Drafts to Work's window only, beside a Primary Profile window that keeps the
   // Gmail mailbox; moving it back restores them to the Primary Profile.
-  // swiftlint:disable:next function_body_length
   func testMailProfileIsolation() throws {
     continueAfterFailure = false
     // Two Inbox windows at their 760-point minimum width need a display at least twice as wide.
@@ -5922,27 +5925,26 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
 
-    // #2784: Search's No Results and Searching, as #2090's frames draw them. The Mock Mail
-    // Session holds the mail server search, so Searching stays.
+    // #2784: Search's Searching and No Results, as #2090's frames draw them. The Mock Mail
+    // Session holds the mail server search, asked once typing pauses, for 30 seconds, then finds
+    // nothing.
     let search = window.textFields["Absender und Betreffe durchsuchen"]
     app.typeKey("f", modifierFlags: .command)
     waitForFocus(search)
     app.typeText("zzqx")
-    let noResults = window.staticTexts["Keine Ergebnisse"]
-    XCTAssertTrue(noResults.waitForExistence(timeout: 15))
-    let servers = window.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
-    let searchHeading = text("Keine Ergebnisse · Alle Postfächer", in: window)
-    let detail = text("Prüfe die Schreibweise oder suche nach weniger Wörtern.", in: window)
-    assertLaidOut([searchHeading, noResults, detail, servers, search], in: window)
-    XCTAssertLessThanOrEqual(searchHeading.frame.maxX, toolbar[0].frame.minX)
-    attach(window, "Search No Results")
-    servers.click()
     let searching = text("Alle Postfächer wird durchsucht …", in: window)
     XCTAssertTrue(searching.waitForExistence(timeout: 15))
     assertLaidOut(
       [searching, window.progressIndicators["Mail-Server werden durchsucht"], search], in: window)
     XCTAssertLessThanOrEqual(searching.frame.maxX, toolbar[0].frame.minX)
     attach(window, "Search Searching")
+    let noResults = window.staticTexts["Keine Ergebnisse"]
+    XCTAssertTrue(noResults.waitForExistence(timeout: 45))
+    let searchHeading = text("Keine Ergebnisse · Alle Postfächer", in: window)
+    let detail = text("Prüfe die Schreibweise oder suche nach weniger Wörtern.", in: window)
+    assertLaidOut([searchHeading, noResults, detail, search], in: window)
+    XCTAssertLessThanOrEqual(searchHeading.frame.maxX, toolbar[0].frame.minX)
+    attach(window, "Search No Results")
     // Clearing the query shows the Inbox again.
     app.typeKey("a", modifierFlags: .command)
     app.typeKey(.delete, modifierFlags: [])
@@ -6214,7 +6216,6 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
   }
 
-  // swiftlint:disable:next function_body_length
   private func keyboardAndAccessibility(appearance: String) throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -7219,7 +7220,6 @@ final class WindowTests: XCTestCase {
   }
 
   private func json(_ object: [String: Any]) -> String {
-    // swiftlint:disable:next force_try
     String(
       decoding: try! JSONSerialization.data(withJSONObject: object, options: .sortedKeys),
       as: UTF8.self)

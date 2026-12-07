@@ -1,4 +1,5 @@
 import type { EncryptedProductSyncPayload } from '@private-email/contracts/productSync';
+import type { PaginationOptions } from 'convex/server';
 import type { Infer } from 'convex/values';
 
 import {
@@ -706,7 +707,7 @@ async function writeEncryptedPayloadIfUnchanged(
 async function listEncryptedPayloadsForProductAccount(
   ctx: QueryCtx,
   args: Readonly<{
-    paginationOpts?: Readonly<{ cursor: string | null; numItems: number }>;
+    paginationOpts?: PaginationOptions;
     payloadIdentifierPrefix?: string;
   }>,
   productAccountId: Id<'productAccounts'>,
@@ -735,20 +736,15 @@ async function listEncryptedPayloadsForProductAccount(
     return payloads.map(serializePayload);
   }
 
-  const paginationOpts = {
-    cursor: args.paginationOpts.cursor,
-    numItems: Math.min(
-      Math.max(args.paginationOpts.numItems, 1),
-      encryptedProductSyncPayloadPageSize,
-    ),
-  };
-  const payloads = await payloadsQuery.order('asc').paginate(paginationOpts);
+  const { numItems } = args.paginationOpts;
+  const payloads = await payloadsQuery.order('asc').paginate({
+    ...args.paginationOpts,
+    numItems: Number.isFinite(numItems)
+      ? Math.min(Math.max(numItems, 1), encryptedProductSyncPayloadPageSize)
+      : encryptedProductSyncPayloadPageSize,
+  });
 
-  return {
-    continueCursor: payloads.continueCursor,
-    isDone: payloads.isDone,
-    page: payloads.page.map(serializePayload),
-  };
+  return { ...payloads, page: payloads.page.map(serializePayload) };
 }
 
 const encryptedPayloadListArgs = {

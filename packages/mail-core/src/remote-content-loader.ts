@@ -184,7 +184,6 @@ export function createRemoteContentLoader(
     attempts: number;
     reserved: number;
     sequence: number;
-    admitted: number;
   }
   const owner = Symbol('remote-images');
   // Advances when the open Inbox closes, so a load for the previous owner is dropped.
@@ -196,6 +195,9 @@ export function createRemoteContentLoader(
     { permits: Semaphore.Semaphore; pending: number }
   >();
   const retained = new Map<string, RetainedRemote>();
+  // A message's retained remote images, counted from the entries so a release cannot count twice.
+  const retainedCount = (id: string) =>
+    [...retained.keys()].filter((key) => key.startsWith(`${id}\n`)).length;
 
   const release = (
     id: string,
@@ -238,7 +240,6 @@ export function createRemoteContentLoader(
         near: new Set(),
         networkUrls: new Set(),
         readers: new Map(),
-        admitted: 0,
       });
     }
     if (lanes.get(id)?.pending === 0) {
@@ -321,7 +322,6 @@ export function createRemoteContentLoader(
         wanted.has(resource[2]);
       if (resource[1] === id && !shown.has(resource[2]) && !settling) {
         retained.delete(key);
-        remote.admitted -= 1;
         remote.images.set(resource[2], { kind: 'deferred' });
       }
     }
@@ -362,7 +362,6 @@ export function createRemoteContentLoader(
         return true;
       }
       retained.delete(`${id}\n${url}`);
-      remote.admitted -= 1;
       remote.images.set(url, { kind: 'deferred' });
       return false;
     });
@@ -379,7 +378,7 @@ export function createRemoteContentLoader(
     if (
       remote === undefined ||
       !remote.near.has(url) ||
-      remote.admitted + inlineImages(id) >= inlineImageLimits.admitted
+      retainedCount(id) + inlineImages(id) >= inlineImageLimits.admitted
     ) {
       return false;
     }
@@ -397,7 +396,6 @@ export function createRemoteContentLoader(
     ) {
       return false;
     }
-    remote.admitted += 1;
     retained.set(`${id}\n${url}`, {
       resource: [connection, id, url],
       image,
@@ -566,7 +564,6 @@ export function createRemoteContentLoader(
       attempts: 0,
       reserved: 0,
       sequence: 0,
-      admitted: 0,
     };
     loads.set(id, initial);
     const allowed = new Set(sources);

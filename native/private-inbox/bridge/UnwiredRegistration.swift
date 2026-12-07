@@ -2411,6 +2411,18 @@ extension UnwiredRegistration {
     }
   }
 
+  @objc(readMessageBodies:ids:resolver:rejecter:)
+  func readMessageBodies(
+    _ scope: [String: Any], ids: [String], resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("readMessageBodies", resolve, reject: reject) {
+      let (connection, address, generation) = try Self.scope(scope)
+      return try await $0.readMessageBodies(
+        connection: connection, address: address, generation: generation, ids: ids)
+    }
+  }
+
   @objc(commitMessageBody:id:admission:resolver:rejecter:)
   func commitMessageBody(
     _ scope: [String: Any], id: String, admission: [String: Any],
@@ -2896,14 +2908,12 @@ extension UnwiredRegistration {
   ) {
     DispatchQueue.main.async {
       let origin = AttachmentPresenter.origin()
-      let folder = Self.recoveryKeyExports
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-      let discard = { _ = try? FileManager.default.removeItem(at: folder) }
       do {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent((name as NSString).lastPathComponent)
-        try Data(contents.utf8).write(
-          to: file, options: [.withoutOverwriting, .completeFileProtection])
+        let file = try stageExport(
+          Data(contents.utf8), named: name, under: Self.recoveryKeyExports)
+        let discard = {
+          _ = try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
         let presented = AttachmentPresenter.present(
           file, action: .save, from: origin,
           failed: { _ in
@@ -2914,9 +2924,11 @@ extension UnwiredRegistration {
           discard()
           resolve(saved == nil ? "cancelled" : "saved")
         }
-        guard presented else { throw RegistrationError.unavailable }
+        guard presented else {
+          discard()
+          throw RegistrationError.unavailable
+        }
       } catch {
-        discard()
         reject("unavailable", nil, nil)
       }
     }
@@ -2934,15 +2946,11 @@ extension UnwiredRegistration {
     DispatchQueue.main.async {
       let origin = AttachmentPresenter.origin()
       let rendered = URL(string: pdf)
-      let folder = Self.messagePDFExports
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-      let discard = { _ = try? FileManager.default.removeItem(at: folder) }
       defer {
         if let rendered, rendered.isFileURL { _ = try? FileManager.default.removeItem(at: rendered) }
       }
       do {
         guard let rendered, rendered.isFileURL else { throw RegistrationError.unavailable }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // As on the Mac: a file name cannot hold a slash or a colon, and a subject such as
         // "Contract.docx" keeps its own ending before the PDF's. A name holds at most 255 bytes.
         var title = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
@@ -2954,9 +2962,11 @@ extension UnwiredRegistration {
           while stem.utf8.count > 251 { stem.removeLast() }
           title = stem + ".pdf"
         }
-        let file = folder.appendingPathComponent(title)
-        try Data(contentsOf: rendered).write(
-          to: file, options: [.withoutOverwriting, .completeFileProtection])
+        let file = try stageExport(
+          Data(contentsOf: rendered), named: title, under: Self.messagePDFExports)
+        let discard = {
+          _ = try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
         let presented = AttachmentPresenter.present(
           file, action: .save, from: origin,
           failed: { _ in
@@ -2967,9 +2977,11 @@ extension UnwiredRegistration {
           discard()
           resolve(saved == nil ? "cancelled" : "saved")
         }
-        guard presented else { throw RegistrationError.unavailable }
+        guard presented else {
+          discard()
+          throw RegistrationError.unavailable
+        }
       } catch {
-        discard()
         reject("unavailable", nil, nil)
       }
     }

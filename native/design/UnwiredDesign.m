@@ -1416,8 +1416,11 @@ static UIMenu *UnwiredMenu(NSArray<NSDictionary *> *sections, void (^select)(NSS
 }
 
 // The pressed content lifts as an opaque card, as transparent rows and headers would not read.
+// A choice can redraw or remove the content before the menu finishes closing; a preview needs
+// a view in a window, so the menu then closes without one (#3620).
 - (UITargetedPreview *)preview
 {
+  if (!self.window) return nil;
   UIPreviewParameters *parameters = [UIPreviewParameters new];
   parameters.backgroundColor = self.previewColor;
   parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:self.previewRadius];

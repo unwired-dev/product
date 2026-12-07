@@ -132,7 +132,6 @@ export default defineSchema({
       'apnsToken',
       'apnsTokenRegisteredAt',
     ])
-    .index('by_apnsToken_and_lastSeenAt', ['apnsToken', 'lastSeenAt'])
     .index('by_productAccountId_and_deviceIdentifier', [
       'productAccountId',
       'deviceIdentifier',
@@ -225,16 +224,10 @@ export default defineSchema({
     trustedDeviceId: v.id('trustedDevices'),
     updatedAt: v.number(),
     wakeAttemptedAt: v.optional(v.number()),
-  })
-    .index('by_productAccountId_and_scheduleId', [
-      'productAccountId',
-      'scheduleId',
-    ])
-    .index('by_trustedDeviceId_and_state_and_dueAt', [
-      'trustedDeviceId',
-      'state',
-      'dueAt',
-    ]),
+  }).index('by_productAccountId_and_scheduleId', [
+    'productAccountId',
+    'scheduleId',
+  ]),
 
   // A Trusted Device's permission to send one Draft, under an identifier opaque to the backend.
   draftDeliveryClaims: defineTable({
@@ -318,21 +311,11 @@ export default defineSchema({
     trustedDeviceId: v.id('trustedDevices'),
     updatedAt: v.number(),
   })
-    .index('by_provider_and_emailAddress_and_pushVerifiedAt', [
-      'provider',
-      'emailAddress',
-      'pushVerifiedAt',
-    ])
     .index('by_provider_email_gmailDigest_pushVerifiedAt', [
       'provider',
       'emailAddress',
       'gmailRoutingDigest',
       'pushVerifiedAt',
-    ])
-    .index('by_provider_and_emailAddress_and_pushVerificationRequestedAt', [
-      'provider',
-      'emailAddress',
-      'pushVerificationRequestedAt',
     ])
     .index('by_productAccountId_and_provider_and_emailAddress', [
       'productAccountId',
@@ -343,10 +326,6 @@ export default defineSchema({
       'productAccountId',
       'provider',
       'trustedDeviceId',
-      'providerAccountIdentifier',
-    ])
-    .index('by_productAccountId_and_providerAccountIdentifier', [
-      'productAccountId',
       'providerAccountIdentifier',
     ])
     .index('by_productId_provider_deviceId_connectionId', [

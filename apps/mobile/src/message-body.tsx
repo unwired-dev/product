@@ -51,6 +51,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import {
   inspectLink,
+  linkDestination,
   messageLinkAt,
 } from '@private-email/mail-core/link-inspection';
 import {
@@ -140,11 +141,12 @@ export const LinkConfirmationContext = createContext<
   Dispatch<SetStateAction<PendingLink | undefined>> | undefined
 >(undefined);
 
+// Hands the system web, mail and telephone addresses only, whatever the caller passes.
 export async function openLink(href: string) {
-  try {
-    await Linking.openURL(href);
-  } catch {
-    // A refused system handoff leaves the reader usable.
+  if (linkDestination(href) === href) {
+    await Linking.openURL(href).catch(() => {
+      // A refused system handoff leaves the reader usable.
+    });
   }
 }
 
@@ -1517,22 +1519,26 @@ export function GmailMessageBody({
         }}
       />
       {collapsible ? (
-        <Action
-          expanded={quotedShown}
-          label={
-            quotedShown
-              ? t('messageBody.hideQuoted')
-              : t('messageBody.showQuoted')
-          }
-          onPress={() => {
-            if (current() && showing.current !== undefined) {
-              confirm?.(withoutLinkFrom(inbox, id));
-              const next = quotedRevision + 1;
-              showing.current = { ...showing.current, quotedRevision: next };
-              setQuotedRevision(next);
+        <View style={styles.quoted}>
+          <Action
+            expanded={quotedShown}
+            textStyle={styles.quotedToggle}
+            targetStyle={styles.quotedTarget}
+            label={
+              quotedShown
+                ? t('messageBody.hideQuoted')
+                : t('messageBody.showQuoted')
             }
-          }}
-        />
+            onPress={() => {
+              if (current() && showing.current !== undefined) {
+                confirm?.(withoutLinkFrom(inbox, id));
+                const next = quotedRevision + 1;
+                showing.current = { ...showing.current, quotedRevision: next };
+                setQuotedRevision(next);
+              }
+            }}
+          />
+        </View>
       ) : null}
       <ReceivedAttachments
         inbox={inbox}

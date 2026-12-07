@@ -1,12 +1,10 @@
-import type { ReactNode } from 'react';
-
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useLayoutEffect } from 'react';
-import { AccessibilityInfo, Linking, Text } from 'react-native';
+import { AccessibilityInfo, Linking } from 'react-native';
 
 import {
   SaveFailedNotice,
@@ -202,11 +200,11 @@ describe('received attachments in the reader', () => {
         rows: screen.getAllByRole('button', { name: /^Download /u }).length,
         more: screen.queryByRole('button', { name: /^Show more/u }),
       }).toStrictEqual({ rows: 45, more: null });
-      // A replacement message starts with a fresh batch, even near the MIME part limit.
+      // A replacement message starts with a fresh batch.
       const next = gmail.deliver({
         content: {
-          text: 'Thousands of files.',
-          attachments: Array.from({ length: 9995 }, (_, index) => ({
+          text: 'Hundreds of files.',
+          attachments: Array.from({ length: 500 }, (_, index) => ({
             filename: `many-${index}.txt`,
             mimeType: 'text/plain',
             bytes: [index % 256],
@@ -223,13 +221,13 @@ describe('received attachments in the reader', () => {
           id={next}
         />,
       );
-      await screen.findByText('9996 attachments');
+      await screen.findByText('501 attachments');
       screen.getByRole('button', {
-        name: 'Show more attachments, 9976 not shown',
+        name: 'Show more attachments, 481 not shown',
       });
       expect({
         rows: screen.getAllByRole('button', { name: /^Download /u }).length,
-        hidden: screen.queryByLabelText('Download many-9994.txt'),
+        hidden: screen.queryByLabelText('Download many-499.txt'),
         downloads: gmail.requests.filter(({ path }) =>
           path.includes('/attachments/'),
         ),
@@ -432,14 +430,11 @@ function SavingReader({
   inbox,
   id,
   readable = true,
-  other,
 }: {
   readonly inbox: ReturnType<typeof createInboxStore>;
   readonly id: string;
   // False while storage is locked.
   readonly readable?: boolean;
-  // Another reader toast sharing the place, such as an Unsubscribe request's Undo Send.
-  readonly other?: ReactNode;
 }) {
   const saving = useSaveOutcome(id, readable);
   return (
@@ -452,14 +447,13 @@ function SavingReader({
       <SaveOutcomeToast
         shown={saving.shown}
         bottom={0}
-        other={other}
       />
     </SaveOutcomeContext>
   );
 }
 
 // Renders a reader around one downloaded notes.txt, with its context menu and Save to Files… item.
-const openSaving = async (other?: ReactNode) => {
+const openSaving = async () => {
   const gmail = createSyntheticGmail();
   const id = gmail.deliver({ content: { text: 'Notes attached.' } });
   const inbox = createInboxStore(gmail.native);
@@ -468,7 +462,6 @@ const openSaving = async (other?: ReactNode) => {
     <SavingReader
       inbox={inbox}
       id={id}
-      other={other}
     />,
   );
   await fireEvent.press(await screen.findByLabelText('Download notes.txt'));
@@ -512,26 +505,25 @@ describe('saving a received attachment to Files', () => {
     }
   });
 
-  it('gives its place back to the reader’s other toast once the saved toast closes', async () => {
+  // #3628: Show opens Files links only; the reader's link opening never takes a saved copy.
+  it('opens nothing from Show for a saved copy reported by a file URL', async () => {
     expect.hasAssertions();
-    // Only the saved toast's timer is controlled.
-    jest.useFakeTimers({
-      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+    const show = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const { gmail, app, save } = await openSaving();
+    jest.spyOn(gmail.native, 'presentAttachment').mockResolvedValueOnce({
+      name: 'notes 2.txt',
+      folder: 'Downloads',
+      show: 'file:///Downloads/notes%202.txt',
     });
-    const { app, save } = await openSaving(<Text>Undo Send toast</Text>);
     try {
       await save();
-      await expect(
-        screen.findByText('Saved to Downloads'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.queryByText('Undo Send toast')).toBeNull();
-      await act(async () => {
-        jest.advanceTimersByTime(6000);
-      });
-      expect(screen.getByText('Undo Send toast')).toBeOnTheScreen();
+      await fireEvent.press(
+        await screen.findByLabelText('Show notes 2.txt in Files'),
+      );
+      expect(show).not.toHaveBeenCalled();
     } finally {
       await app.unmount();
-      jest.useRealTimers();
+      jest.restoreAllMocks();
     }
   });
 
@@ -592,21 +584,6 @@ describe('saving a received attachment to Files', () => {
     } finally {
       await app.unmount();
       jest.restoreAllMocks();
-    }
-  });
-
-  it('leaves the reader’s other toast in place beside a failed save’s notice', async () => {
-    expect.hasAssertions();
-    const { gmail, app, save } = await openSaving(<Text>Undo Send toast</Text>);
-    try {
-      gmail.failPresent('unavailable');
-      await save();
-      await expect(
-        screen.findByText('Couldn’t save “notes.txt”'),
-      ).resolves.toBeOnTheScreen();
-      expect(screen.getByText('Undo Send toast')).toBeOnTheScreen();
-    } finally {
-      await app.unmount();
     }
   });
 

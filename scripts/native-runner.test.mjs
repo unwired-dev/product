@@ -135,6 +135,7 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
             ...process.env,
             PATH: `${bin}:${process.env.PATH}`,
             RUBY: path.join(bin, 'ruby'),
+            UNWIRED_PROBE_CACHE_DIR: path.join(directory, 'probe-cache'),
           },
           encoding: 'utf8',
         },
@@ -193,6 +194,183 @@ if (command === 'xcodebuild' && args[0] === 'test-without-building') {
     }
   });
 }
+
+test('native runner: caches InboxProbe build and runs multi-appearance on one simulator', (t) => {
+  mkdirSync(path.join(root, 'scratchpad'), { recursive: true });
+  const directory = mkdtempSync(path.join(root, 'scratchpad/native-runner-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const scripts = path.join(directory, 'apps/mobile/scripts');
+  const nativeTests = path.join(directory, 'apps/mobile/native-tests');
+  const bin = path.join(directory, 'bin');
+  const probeCache = path.join(directory, 'probe-cache');
+  for (const directoryPath of [
+    scripts,
+    nativeTests,
+    bin,
+    path.join(directory, 'Preview.app'),
+    path.join(directory, 'scripts'),
+  ]) {
+    mkdirSync(directoryPath, { recursive: true });
+  }
+  cpSync(
+    path.join(root, 'apps/mobile/scripts/test-native.zsh'),
+    path.join(scripts, 'test-native.zsh'),
+  );
+  writeFileSync(path.join(nativeTests, 'InboxTests.swift'), '// swift v1\n');
+  writeFileSync(path.join(nativeTests, 'create-project.rb'), '# rb v1\n');
+  cpSync(
+    path.join(root, 'scripts/record-host-load.sh'),
+    path.join(directory, 'scripts/record-host-load.sh'),
+  );
+  cpSync(
+    path.join(root, 'scripts/prepare-mock-app.py'),
+    path.join(directory, 'scripts/prepare-mock-app.py'),
+  );
+  cpSync(
+    path.join(root, 'scripts/mock-mail-scenarios.json'),
+    path.join(directory, 'scripts/mock-mail-scenarios.json'),
+  );
+  writeFileSync(
+    path.join(directory, 'Preview.app/Info.plist'),
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>UnwiredMockScenario</key><string>open-read-relaunch</string></dict></plist>`,
+  );
+  const eventsLog = path.join(directory, 'events.log');
+  const stub = `#!${process.execPath}
+import fs from 'node:fs';
+import path from 'node:path';
+const command = path.basename(process.argv[1]);
+const args = process.argv.slice(2);
+const log = (entry) => fs.appendFileSync(${JSON.stringify(eventsLog)}, entry + '\\n');
+const nextDevice = () => {
+  const file = ${JSON.stringify(path.join(directory, 'sim-count'))};
+  const count = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) + 1 : 1;
+  fs.writeFileSync(file, String(count));
+  return 'owned-' + count;
+};
+if (command === 'xcrun' && args[1] === 'create') { log('sim-create'); console.log(nextDevice()); }
+if (command === 'xcrun' && args[1] === 'install') { log('sim-install'); }
+if (command === 'xcrun' && args[1] === 'uninstall') {
+  log('sim-uninstall:' + args[3]);
+  if (process.env.FAIL_UNINSTALL === '1') {
+    console.error('uninstall failed');
+    process.exit(1);
+  }
+}
+if (command === 'xcrun' && args[1] === 'privacy') { log('privacy:' + args[5]); }
+if (command === 'xcrun' && args[1] === 'ui' && args[3] === 'appearance') { log('appearance:' + args[4]); }
+if (command === 'xcodebuild' && args[0] === '-version') { console.log('Xcode 27.0'); }
+if (command === 'xcodebuild' && args[0] === 'build-for-testing') {
+  log('build-for-testing');
+  const dd = args[args.indexOf('-derivedDataPath') + 1];
+  fs.mkdirSync(path.join(dd, 'Build/Products/Debug-iphonesimulator/InboxProbe-Runner.app'), { recursive: true });
+}
+if (command === 'xcodebuild' && args[0] === 'test-without-building') {
+  const resultPath = args[args.indexOf('-resultBundlePath') + 1];
+  log('test:' + path.basename(resultPath) + ':' + process.env.UNWIRED_BUNDLE_ID);
+  console.log('Executed 1 test, with 0 failures');
+}
+`;
+  for (const command of ['xcrun', 'xcodebuild', 'ruby', 'codesign']) {
+    writeFileSync(path.join(bin, command), stub, { mode: 0o755 });
+  }
+  const runOnce = (
+    appearance,
+    extraEnv = {},
+    devices = ['com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro'],
+  ) => {
+    const env = {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      RUBY: path.join(bin, 'ruby'),
+      UNWIRED_APPEARANCE: appearance,
+      UNWIRED_PROBE_CACHE_DIR: probeCache,
+      ...extraEnv,
+    };
+    delete env.CI;
+    return spawnSync(
+      'zsh',
+      [
+        path.join(scripts, 'test-native.zsh'),
+        path.join(directory, 'Preview.app'),
+        ...devices,
+      ],
+      { cwd: root, env, encoding: 'utf8' },
+    );
+  };
+
+  // First run: builds probe once and runs light + dark on BOTH default devices
+  // (iPhone + iPad) with distinct disposable bundle IDs per appearance (S2).
+  const first = runOnce('light,dark', {}, []);
+  assert.equal(first.status, 0, first.stdout + first.stderr);
+  const events1 = readFileSync(eventsLog, 'utf8').trim().split('\n');
+  assert.equal(
+    events1.filter((entry) => entry === 'build-for-testing').length,
+    1,
+  );
+  assert.equal(events1.filter((entry) => entry === 'sim-create').length, 2);
+  assert.equal(
+    events1.filter((entry) => entry.startsWith('sim-uninstall:')).length,
+    2,
+  );
+  assert.equal(events1.filter((entry) => entry === 'sim-install').length, 4);
+  assert.deepEqual(
+    events1.filter((entry) => entry.startsWith('appearance:')),
+    [
+      'appearance:light',
+      'appearance:dark',
+      'appearance:light',
+      'appearance:dark',
+    ],
+  );
+  const tests1 = events1.filter((entry) => entry.startsWith('test:'));
+  assert.equal(tests1.length, 4);
+  const [, d1Light, b1Light] = tests1[0].split(':');
+  const [, d1Dark, b1Dark] = tests1[1].split(':');
+  const [, d2Light, b2Light] = tests1[2].split(':');
+  const [, d2Dark, b2Dark] = tests1[3].split(':');
+  assert.equal(d1Light, 'owned-1-light.xcresult');
+  assert.equal(d1Dark, 'owned-1-dark.xcresult');
+  assert.equal(d2Light, 'owned-2-light.xcresult');
+  assert.equal(d2Dark, 'owned-2-dark.xcresult');
+  assert.notEqual(b1Light, b1Dark);
+  assert.notEqual(b2Light, b2Dark);
+  assert.notEqual(b1Dark, b2Dark);
+
+  // Duplicate or empty UNWIRED_APPEARANCE entries fail before booting a simulator (S14).
+  for (const invalidAppearance of ['light,light', 'light,', ',dark']) {
+    writeFileSync(eventsLog, '');
+    const invalid = runOnce(invalidAppearance);
+    assert.equal(invalid.status, 2);
+    assert.equal(readFileSync(eventsLog, 'utf8').trim(), '');
+  }
+
+  // An uninstall failure between appearances must fail the run, never silently continue.
+  writeFileSync(eventsLog, '');
+  const uninstallFail = runOnce('light,dark', { FAIL_UNINSTALL: '1' });
+  assert.notEqual(uninstallFail.status, 0);
+
+  // Second run with unchanged InboxTests.swift skips build-for-testing completely.
+  writeFileSync(eventsLog, '');
+  const second = runOnce('dark');
+  assert.equal(second.status, 0, second.stdout + second.stderr);
+  assert.match(second.stdout, /Reusing cached InboxProbe build/u);
+  const events2 = readFileSync(eventsLog, 'utf8').trim().split('\n');
+  assert.equal(
+    events2.filter((entry) => entry === 'build-for-testing').length,
+    0,
+  );
+
+  // Editing InboxTests.swift invalidates the probe cache and triggers a rebuild.
+  writeFileSync(path.join(nativeTests, 'InboxTests.swift'), '// swift v2\n');
+  writeFileSync(eventsLog, '');
+  const third = runOnce('dark');
+  assert.equal(third.status, 0, third.stdout + third.stderr);
+  const events3 = readFileSync(eventsLog, 'utf8').trim().split('\n');
+  assert.equal(
+    events3.filter((entry) => entry === 'build-for-testing').length,
+    1,
+  );
+});
 
 for (const [count, code, expectedExit, expectedAttempts] of [
   [55, 0, 0, 1],

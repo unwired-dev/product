@@ -1,5 +1,8 @@
 import type { Translate } from '@private-email/localization';
-import type { ViewScope } from '@private-email/mail-core/mailboxes';
+import type {
+  searchMessages,
+  ViewScope,
+} from '@private-email/mail-core/mailboxes';
 import type { ComponentProps, ReactNode, RefObject } from 'react';
 import type { TextInputInstance } from 'react-native';
 
@@ -12,7 +15,6 @@ import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   inboxMessages,
   inboxUnlisted,
-  searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { spacing } from '@private-email/mail-core/theme';
 import { use, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -48,7 +50,7 @@ import { InboxFilterButton } from './inbox-filters.tsx';
 import { SearchScope } from './inbox-heading.tsx';
 import { ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
-import { useGmailSearch } from './mailbox.tsx';
+import { useGmailSearch, useSavedResults } from './mailbox.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -60,6 +62,17 @@ const fieldLift = 10;
  * Close, so editing the query never shows the Inbox in its place. It searches
  * the shown mailbox or folder, or every Inbox of the Profile when a narrower
  * view widens it.
+ *
+ * @param {RefObject} field The toolbar's search field.
+ * @param {object} options What Search reads.
+ * @param {InboxMailbox[]} options.mailboxes The Profile's mailboxes.
+ * @param {InboxMailbox[]} options.shown The mailboxes the Inbox shows.
+ * @param {object[]} options.listed The shown mailbox's or folder's messages.
+ * @param {string} options.profile The Profile's id.
+ * @param {ViewScope} options.scoped The shown view's scope.
+ * @param {boolean} options.several Whether the Profile has several connections.
+ * @param {string | undefined} options.folder The shown IMAP folder, if any.
+ * @returns {object} The query, its results and the field's actions.
  */
 export function useInboxSearch(
   field: RefObject<TextInputInstance | null>,
@@ -108,21 +121,24 @@ export function useInboxSearch(
     [searchesAll, mailboxes, everyInbox, listed],
   );
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
-  const results = useMemo(
-    () => (searched === '' ? undefined : searchMessages(searchable, searched)),
-    [searchable, searched],
-  );
+  const { results, bodiesSearched } = useSavedResults(searchable, searched);
   const online = useGmailSearch(
     searchesAll ? mailboxes : shown,
     searched,
     searchesAll ? everyInbox : scoped,
   );
+  const type = (text: string) => {
+    online.typed(text);
+    setQuery(text);
+  };
   return {
     query,
-    setQuery,
+    setQuery: type,
     searching: opened || query !== '',
     searched,
     results,
+    // Saved mail matches nothing, its bodies included.
+    noSavedResults: bodiesSearched && results?.length === 0,
     online,
     widens,
     all,
@@ -139,7 +155,7 @@ export function useInboxSearch(
     },
     close: () => {
       field.current?.clear();
-      setQuery('');
+      type('');
       setOpened(false);
       setAll(false);
       Keyboard.dismiss();
@@ -436,17 +452,14 @@ function searchingScope(
 }
 
 // A mail server search action as the system button, with its accent text as the label (#3169). It
-// spans the column, so the hosted label wraps at the width it is measured at; under No Results the
-// label is centred like the text above it. The host keeps the hosted label within the height it
+// spans the column, so the hosted label wraps at the width it is measured at. The host keeps the hosted label within the height it
 // first measured, so a longer query, a narrower column or a text size changed while the results
 // show would clip the label; a fresh host for each label, width and text size measures it again.
 function SearchAction({
   label,
-  centered = false,
   onPress,
 }: {
   readonly label: string;
-  readonly centered?: boolean;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
@@ -469,7 +482,7 @@ function SearchAction({
             matchContents={{ vertical: true }}>
             <View
               accessibilityElementsHidden
-              style={[styles.searchAction, centered && styles.centered]}>
+              style={styles.searchAction}>
               <Text style={[textStyles.body, { color: colors.accentInk }]}>
                 {label}
               </Text>
@@ -481,36 +494,23 @@ function SearchAction({
   );
 }
 
-// Gmail's own search, asked for explicitly below the results saved on this device, which it never
-// replaces. Each mailbox that Gmail could not search says why. While the mail servers are searched,
+// Gmail's own search, asked once typing pauses, below the results saved on this device, which it
+// never replaces. Each mailbox that Gmail could not search says why. While the mail servers are searched,
 // Searching names the scope.
 function OnlineResults({
   search,
   query,
   scope,
-  centered = false,
 }: {
   readonly search: ReturnType<typeof useGmailSearch>;
   readonly query: string;
   readonly scope: string;
-  readonly centered?: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const { found, searching } = search;
-  if (!search.available) {
+  if (!search.available || (found === undefined && !searching)) {
     return null;
-  }
-  if (found === undefined && !searching) {
-    return (
-      <SearchAction
-        label={t('search.online', { query })}
-        centered={centered}
-        onPress={() => {
-          void search.search();
-        }}
-      />
-    );
   }
   return (
     <View style={searching ? styles.fill : undefined}>
@@ -556,11 +556,12 @@ function OnlineResults({
 }
 
 // Below the results: No Results when neither saved mail nor a complete mail server answer matches,
-// which VoiceOver hears once as it appears, then the mail server search. iPhone draws No Results
+// which VoiceOver hears once as it appears and which says alone that the mail servers found
+// nothing, as the frames draw it; otherwise the mail server search. iPhone draws No Results
 // with the Profile Locked recipe's icon tile and the saved-search line; iPad, as the Mac, names the
 // scope and the query.
 export function SearchFooter({
-  search: { online: search, searched: query, results, searchesAll },
+  search: { online: search, searched: query, noSavedResults, searchesAll },
   mailboxes,
   shown,
   ready,
@@ -583,7 +584,7 @@ export function SearchFooter({
   // Search widened to every Inbox has answered once each of them has listed.
   const answered =
     ready &&
-    results?.length === 0 &&
+    noSavedResults &&
     !(searchesAll
       ? mailboxes === undefined ||
         mailboxes.some(({ state }) => inboxUnlisted(state))
@@ -597,7 +598,6 @@ export function SearchFooter({
   useOutcomeAnnouncement(noResults ? title : undefined, true);
   const online = (
     <OnlineResults
-      centered={noResults}
       query={query}
       search={search}
       scope={searchingScope(t, {
@@ -649,7 +649,6 @@ export function SearchFooter({
             })
           : t('search.empty', { query })}
       </Text>
-      {online}
     </View>
   );
 }

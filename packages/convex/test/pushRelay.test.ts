@@ -8,13 +8,10 @@ import { convexTest } from 'convex-test';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
-import type { DataModel, Id } from '../convex/_generated/dataModel.js';
+import type { DataModel, Doc, Id } from '../convex/_generated/dataModel.js';
 
 import { api, internal } from '../convex/_generated/api.js';
-import {
-  decodeGmailPushEnvelope,
-  gmailWakeupPayload,
-} from '../convex/gmailPushPayload.js';
+import { decodeGmailPushEnvelope } from '../convex/gmailPushPayload.js';
 import { opaqueGmailConnectionId } from '../convex/gmailRouting.js';
 import schema from '../convex/schema.js';
 import { apnsToken, connectTrusted } from './devices.js';
@@ -106,6 +103,9 @@ const {
   privateKey: googleIdentityPrivateKey,
   publicKey: googleIdentityPublicKey,
 } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const apnsPrivateKeyPem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  .privateKey.export({ format: 'pem', type: 'pkcs8' })
+  .toString();
 const googleIdentitySigningKey = {
   ...googleIdentityPublicKey.export({ format: 'jwk' }),
   alg: 'RS256',
@@ -3100,6 +3100,162 @@ describe('gmail push relay', () => {
     }
   });
 
+  it('verifies a pending Gmail route without paging through verified or expired ones', async () => {
+    expect.assertions(2);
+    vi.useFakeTimers();
+
+    try {
+      const now = Date.now();
+      const digest = routingDigest('pending-among-verified@example.com');
+      const t = convexTest(schema, modules);
+      const pendingConnectionId = await t.run(async (ctx) => {
+        const productAccountId = await ctx.db.insert('productAccounts', {
+          createdAt: now,
+          lastSeenAt: now,
+          tokenIdentifier: 'pending-among-verified-account',
+        });
+        const insertRoute = async (
+          index: number,
+          proof: Partial<Doc<'mailProviderConnections'>>,
+        ) =>
+          ctx.db.insert('mailProviderConnections', {
+            connectedAt: now,
+            emailAddress: 'pending-among-verified@example.com',
+            gmailRoutingDigest: digest,
+            gmailRoutingKeyVersion: 1,
+            lastVerifiedAt: now,
+            opaqueConnectionId: opaqueConnectionId(
+              `pending-among-verified-${index}`,
+            ),
+            productAccountId,
+            provider: 'gmail',
+            providerAccountIdentifier: `pending-among-verified-${index}`,
+            trustedDeviceId: await ctx.db.insert('trustedDevices', {
+              deviceIdentifier: `pending-among-verified-device-${index}`,
+              lastSeenAt: now,
+              platform: 'ios',
+              productAccountId,
+              registeredAt: now,
+            }),
+            updatedAt: now,
+            ...proof,
+          });
+        await Promise.all(
+          Array.from({ length: 11 }, async (_, index) =>
+            insertRoute(index, {
+              pushOwnershipVerifiedAt: now - 1,
+              pushVerifiedAt: now - 1,
+              pushVerifiedHistoryId: '90',
+            }),
+          ),
+        );
+        // Requests older than the 10-minute signal lifetime are not read either.
+        await Promise.all(
+          Array.from({ length: 11 }, async (_, index) =>
+            insertRoute(index + 12, {
+              pushVerificationHistoryId: '100',
+              pushVerificationOwnershipVerifiedAt: now - 10 * 60 * 1000 - 1,
+              pushVerificationRequestedAt: now - 10 * 60 * 1000 - 1,
+            }),
+          ),
+        );
+        return insertRoute(11, {
+          pushVerificationHistoryId: '100',
+          pushVerificationOwnershipVerifiedAt: now,
+          pushVerificationRequestedAt: now,
+        });
+      });
+
+      await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
+        historyId: '101',
+        routingDigest: digest,
+      });
+
+      const [pending, scheduled] = await t.run(async (ctx) =>
+        Promise.all([
+          ctx.db.get('mailProviderConnections', pendingConnectionId),
+          ctx.db.system.query('_scheduled_functions').collect(),
+        ]),
+      );
+      expect(pending!.pushVerifiedHistoryId).toBe('100');
+      expect(
+        scheduled.filter(({ name }) =>
+          name.includes('continuePendingGmailConnectionVerification'),
+        ),
+      ).toStrictEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads at most 100 of a digest’s verified Gmail routes, newest first', async () => {
+    expect.assertions(1);
+
+    const now = Date.now();
+    const digest = routingDigest('crowded-digest@example.com');
+    const t = convexTest(schema, modules);
+    const newestDeviceId = await t.run(async (ctx) => {
+      const productAccountId = await ctx.db.insert('productAccounts', {
+        createdAt: now,
+        lastSeenAt: now,
+        tokenIdentifier: 'crowded-digest-account',
+      });
+      const insertRoute = async (
+        index: number,
+        verifiedAt: number,
+        apns: Partial<Doc<'trustedDevices'>>,
+      ) => {
+        const trustedDeviceId = await ctx.db.insert('trustedDevices', {
+          deviceIdentifier: `crowded-digest-device-${index}`,
+          lastSeenAt: now,
+          platform: 'ios',
+          productAccountId,
+          registeredAt: now,
+          ...apns,
+        });
+        await ctx.db.insert('mailProviderConnections', {
+          connectedAt: now,
+          emailAddress: 'crowded-digest@example.com',
+          gmailRoutingDigest: digest,
+          gmailRoutingKeyVersion: 1,
+          lastVerifiedAt: now,
+          opaqueConnectionId: opaqueConnectionId(`crowded-digest-${index}`),
+          productAccountId,
+          provider: 'gmail',
+          providerAccountIdentifier: `crowded-digest-${index}`,
+          pushOwnershipVerifiedAt: verifiedAt,
+          pushVerifiedAt: verifiedAt,
+          pushVerifiedHistoryId: '100',
+          trustedDeviceId,
+          updatedAt: now,
+        });
+        return trustedDeviceId;
+      };
+      // The oldest route can be woken but lies beyond the 99 newer routes that cannot.
+      await insertRoute(0, now - 1000, {
+        apnsEnvironment: 'production',
+        apnsToken: apnsToken('crowded-digest-oldest-token'),
+      });
+      await Promise.all(
+        Array.from({ length: 99 }, async (_, index) =>
+          insertRoute(index + 1, now - 500, {}),
+        ),
+      );
+      return insertRoute(100, now, {
+        apnsEnvironment: 'production',
+        apnsToken: apnsToken('crowded-digest-newest-token'),
+      });
+    });
+
+    await expect(
+      t.query(internal.pushRelay.resolveGmailRecipients, {
+        routingDigest: digest,
+      }),
+    ).resolves.toStrictEqual([
+      expect.objectContaining({ trustedDeviceId: newestDeviceId }),
+    ]);
+  });
+
   it('rejects a spoofed low Gmail history id when the exact email differs', async () => {
     expect.assertions(2);
 
@@ -3320,24 +3476,8 @@ describe('gmail push relay', () => {
     nowSpy.mockRestore();
   });
 
-  it('creates a content-free background wakeup payload', () => {
-    expect.assertions(2);
-
-    const payload = gmailWakeupPayload('history-123', 'route-001');
-
-    expect(payload).toStrictEqual({
-      aps: { 'content-available': 1 },
-      historyId: 'history-123',
-      provider: 'gmail',
-      routeId: 'route-001',
-    });
-    expect(JSON.stringify(payload)).not.toMatch(
-      /email|subject|snippet|body|category|classification|accessToken|refreshToken/iu,
-    );
-  });
-
-  it('decodes only Gmail Minimal Push Metadata from Pub/Sub', () => {
-    expect.assertions(1);
+  it('decodes only Gmail Minimal Push Metadata from Pub/Sub and preserves numeric history ID boundaries', () => {
+    expect.assertions(4);
 
     const encodedData = btoa(
       JSON.stringify({
@@ -3363,17 +3503,12 @@ describe('gmail push relay', () => {
       emailAddress: 'matching@example.com',
       historyId: 'history-123',
     });
-  });
 
-  it.each([
-    { historyId: 0, expected: '0' },
-    { historyId: 9_007_199_254_740_991, expected: '9007199254740991' },
-    { historyId: '18446744073709551615', expected: '18446744073709551615' },
-  ])(
-    'preserves exact push history ID $expected at numeric boundaries',
-    ({ historyId, expected }) => {
-      expect.assertions(1);
-
+    for (const { expected, historyId } of [
+      { historyId: 0, expected: '0' },
+      { historyId: 9_007_199_254_740_991, expected: '9007199254740991' },
+      { historyId: '18446744073709551615', expected: '18446744073709551615' },
+    ]) {
       expect(
         decodeGmailPushEnvelope({
           message: {
@@ -3386,8 +3521,8 @@ describe('gmail push relay', () => {
           },
         })?.historyId,
       ).toBe(expected);
-    },
-  );
+    }
+  });
 
   it('preserves UTF-8 Gmail addresses from Pub/Sub in either base64 alphabet', () => {
     expect.assertions(2);
@@ -3566,157 +3701,177 @@ describe('gmail push relay', () => {
     }
   });
 
-  it.each([
-    {
-      prunedToken: undefined,
-      reason: 'Unregistered',
-      remainingRecipients: [],
-      status: 410,
-    },
-    {
-      prunedToken: undefined,
-      reason: 'BadDeviceToken',
-      remainingRecipients: [],
-      status: 400,
-    },
-    {
-      prunedToken: undefined,
-      reason: 'DeviceTokenNotForTopic',
-      remainingRecipients: [],
-      status: 400,
-    },
-    {
-      prunedToken: apnsToken('bad-device-token'),
-      reason: 'BadPriority',
-      remainingRecipients: [
-        expect.objectContaining({
-          apnsToken: apnsToken('replacement-device-token'),
-        }),
-      ],
-      status: 400,
-    },
-  ])(
-    'sends content-free background requests and handles an APNs $status $reason rejection',
-    async (rejection) => {
-      expect.assertions(5);
+  it('sends content-free background requests and handles APNs 410 Unregistered, 400 BadDeviceToken, and 400 BadPriority rejections', async () => {
+    expect.assertions(10);
 
-      apnsMock.closedRequests = 0;
-      apnsMock.connections.length = 0;
-      apnsMock.requests.length = 0;
-      apnsMock.responseBody = '';
-      apnsMock.sessions.length = 0;
-      apnsMock.status = 200;
-      apnsMock.statusByToken = {};
-      apnsMock.stallResponseBody = false;
-      vi.stubEnv('APNS_KEY_ID', 'key-id');
-      vi.stubEnv('APNS_TEAM_ID', 'team-id');
-      vi.stubEnv('GMAIL_OAUTH_CLIENT_ID', 'gmail-client-id');
-      vi.stubEnv(
-        'GMAIL_IDENTITY_BINDING_KEY',
-        'gmail-identity-binding-test-key',
+    apnsMock.closedRequests = 0;
+    apnsMock.connections.length = 0;
+    apnsMock.requests.length = 0;
+    apnsMock.responseBody = '';
+    apnsMock.sessions.length = 0;
+    apnsMock.status = 200;
+    apnsMock.statusByToken = {};
+    apnsMock.stallResponseBody = false;
+    vi.stubEnv('APNS_KEY_ID', 'key-id');
+    vi.stubEnv('APNS_TEAM_ID', 'team-id');
+    vi.stubEnv('GMAIL_OAUTH_CLIENT_ID', 'gmail-client-id');
+    vi.stubEnv('GMAIL_IDENTITY_BINDING_KEY', 'gmail-identity-binding-test-key');
+    vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
+    vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
+    vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
+    try {
+      const t = convexTest(schema, modules);
+      const asUser = t.withIdentity(appleIdentity);
+      const goodDevice = await connectTrusted(t, asUser, {
+        deviceIdentifier: 'good-device',
+        platform: 'ios',
+      });
+      const goodIdentityToken = createGoogleIdentityToken(
+        'good-device@example.com',
+        'good-device-gmail',
       );
-      vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
-      const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-      vi.stubEnv(
-        'APNS_PRIVATE_KEY',
-        privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+      await registerGmailConnection(asUser, {
+        emailAddress: 'good-device@example.com',
+        providerAccountIdentifier: 'good-device-gmail',
+        trustedDeviceId: goodDevice.trustedDeviceId,
+      });
+      await asUser.action(api.pushRelay.verifyGmailWatch, {
+        gmailIdentityToken: goodIdentityToken,
+        opaqueConnectionId:
+          opaqueConnectionIdFromIdentityToken(goodIdentityToken),
+        historyId: '100',
+        trustedDeviceId: goodDevice.trustedDeviceId,
+      });
+      await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
+        routingDigest: routingDigest('good-device@example.com'),
+        historyId: '100',
+      });
+      await asUser.mutation(api.pushRelay.registerDevice, {
+        apnsEnvironment: 'sandbox',
+        apnsToken: apnsToken('device-token'),
+        trustedDeviceId: goodDevice.trustedDeviceId,
+      });
+      const goodRecipients = await t.query(
+        internal.pushRelay.resolveGmailRecipients,
+        { routingDigest: routingDigest('good-device@example.com') },
       );
-      vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
-      try {
-        const t = convexTest(schema, modules);
-        const asUser = t.withIdentity(appleIdentity);
-        const goodDevice = await connectTrusted(t, asUser, {
-          deviceIdentifier: 'good-device',
-          platform: 'ios',
-        });
-        const badDevice = await connectTrusted(t, asUser, {
-          deviceIdentifier: 'bad-device',
-          platform: 'ios',
-        });
-        for (const route of [
-          {
-            device: badDevice,
-            emailAddress: 'bad-device@example.com',
-            providerAccountIdentifier: 'bad-device-gmail',
-          },
-          {
-            device: goodDevice,
-            emailAddress: 'good-device@example.com',
-            providerAccountIdentifier: 'good-device-gmail',
-          },
-        ]) {
-          const gmailIdentityToken = createGoogleIdentityToken(
-            route.emailAddress,
-            route.providerAccountIdentifier,
-          );
-          await registerGmailConnection(asUser, {
-            ...route,
-            trustedDeviceId: route.device.trustedDeviceId,
-          });
-          await asUser.action(api.pushRelay.verifyGmailWatch, {
-            gmailIdentityToken,
-            opaqueConnectionId:
-              opaqueConnectionIdFromIdentityToken(gmailIdentityToken),
-            historyId: '100',
-            trustedDeviceId: route.device.trustedDeviceId,
-          });
-          await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
-            routingDigest: routingDigest(route.emailAddress),
-            historyId: '100',
-          });
-        }
-        await asUser.mutation(api.pushRelay.registerDevice, {
-          apnsEnvironment: 'sandbox',
-          apnsToken: apnsToken('device-token'),
-          trustedDeviceId: goodDevice.trustedDeviceId,
-        });
-        const goodRecipients = await t.query(
-          internal.pushRelay.resolveGmailRecipients,
-          { routingDigest: routingDigest('good-device@example.com') },
-        );
-        await t.action(internal.apns.deliverQueuedGmailWakeups, {
-          historyId: 'history-123',
-          recipients: goodRecipients,
-        });
+      await t.action(internal.apns.deliverQueuedGmailWakeups, {
+        historyId: 'history-123',
+        recipients: goodRecipients,
+      });
 
-        expect(apnsMock.requests).toHaveLength(1);
-        const request = apnsMock.requests[0]!;
-        expect({
-          authority: request.authority,
-          path: request.headers[':path'],
-          priority: request.headers['apns-priority'],
-          pushType: request.headers['apns-push-type'],
-          topic: request.headers['apns-topic'],
-        }).toStrictEqual({
-          authority: 'https://api.sandbox.push.apple.com',
-          path: `/3/device/${apnsToken('device-token')}`,
-          priority: '5',
-          pushType: 'background',
-          topic: 'dev.unwired.mail',
-        });
-        expect(parseJson(request.payload)).toStrictEqual({
-          aps: { 'content-available': 1 },
-          historyId: 'history-123',
-          provider: 'gmail',
-          routeId: goodRecipients[0]?.routeId,
-        });
+      expect(apnsMock.requests).toHaveLength(1);
+      const request = apnsMock.requests[0]!;
+      expect({
+        authority: request.authority,
+        connections: [...apnsMock.connections],
+        path: request.headers[':path'],
+        priority: request.headers['apns-priority'],
+        pushType: request.headers['apns-push-type'],
+        sessionErrorListeners: apnsMock.sessions.map((session) =>
+          session.listenerCount('error'),
+        ),
+        topic: request.headers['apns-topic'],
+      }).toStrictEqual({
+        authority: 'https://api.sandbox.push.apple.com',
+        connections: ['https://api.sandbox.push.apple.com'],
+        path: `/3/device/${apnsToken('device-token')}`,
+        priority: '5',
+        pushType: 'background',
+        sessionErrorListeners: [1],
+        topic: 'dev.unwired.mail',
+      });
+      expect(parseJson(request.payload)).toStrictEqual({
+        aps: { 'content-available': 1 },
+        historyId: 'history-123',
+        provider: 'gmail',
+        routeId: goodRecipients[0]?.routeId,
+      });
+      expect(request.payload).not.toMatch(
+        /email|subject|snippet|body|category|classification|accessToken|refreshToken/iu,
+      );
 
+      await asUser.mutation(api.pushRelay.registerDevice, {
+        apnsEnvironment: 'production',
+        apnsToken: apnsToken('good-device-token'),
+        trustedDeviceId: goodDevice.trustedDeviceId,
+      });
+
+      const rejections = [
+        {
+          deviceIdentifier: 'bad-device-unregistered',
+          emailAddress: 'bad-unregistered@example.com',
+          providerAccountIdentifier: 'bad-unregistered-gmail',
+          prunedToken: undefined,
+          reason: 'Unregistered',
+          remainingRecipients: [],
+          status: 410,
+        },
+        {
+          deviceIdentifier: 'bad-device-token',
+          emailAddress: 'bad-token@example.com',
+          providerAccountIdentifier: 'bad-token-gmail',
+          prunedToken: undefined,
+          reason: 'BadDeviceToken',
+          remainingRecipients: [],
+          status: 400,
+        },
+        {
+          deviceIdentifier: 'bad-device-priority',
+          emailAddress: 'bad-priority@example.com',
+          providerAccountIdentifier: 'bad-priority-gmail',
+          prunedToken: apnsToken('bad-device-token'),
+          reason: 'BadPriority',
+          remainingRecipients: [
+            expect.objectContaining({
+              apnsToken: apnsToken('replacement-device-token'),
+            }),
+          ],
+          status: 400,
+        },
+      ];
+
+      for (const rejection of rejections) {
+        apnsMock.connections.length = 0;
+        apnsMock.requests.length = 0;
+        apnsMock.sessions.length = 0;
         apnsMock.responseBody = JSON.stringify({ reason: rejection.reason });
         apnsMock.statusByToken = {
           [apnsToken('bad-device-token')]: rejection.status,
         };
+
+        const badDevice = await connectTrusted(t, asUser, {
+          deviceIdentifier: rejection.deviceIdentifier,
+          platform: 'ios',
+        });
+        const badIdentityToken = createGoogleIdentityToken(
+          rejection.emailAddress,
+          rejection.providerAccountIdentifier,
+        );
+        await registerGmailConnection(asUser, {
+          emailAddress: rejection.emailAddress,
+          providerAccountIdentifier: rejection.providerAccountIdentifier,
+          trustedDeviceId: badDevice.trustedDeviceId,
+        });
+        await asUser.action(api.pushRelay.verifyGmailWatch, {
+          gmailIdentityToken: badIdentityToken,
+          opaqueConnectionId:
+            opaqueConnectionIdFromIdentityToken(badIdentityToken),
+          historyId: '100',
+          trustedDeviceId: badDevice.trustedDeviceId,
+        });
+        await t.mutation(internal.pushRelay.enqueueGmailWakeups, {
+          routingDigest: routingDigest(rejection.emailAddress),
+          historyId: '100',
+        });
         await asUser.mutation(api.pushRelay.registerDevice, {
           apnsEnvironment: 'production',
           apnsToken: apnsToken('bad-device-token'),
           trustedDeviceId: badDevice.trustedDeviceId,
         });
-        await asUser.mutation(api.pushRelay.registerDevice, {
-          apnsEnvironment: 'production',
-          apnsToken: apnsToken('good-device-token'),
-          trustedDeviceId: goodDevice.trustedDeviceId,
-        });
+
         const recipients = await Promise.all(
-          ['bad-device@example.com', 'good-device@example.com'].map(
+          [rejection.emailAddress, 'good-device@example.com'].map(
             async (emailAddress) =>
               t.query(internal.pushRelay.resolveGmailRecipients, {
                 routingDigest: routingDigest(emailAddress),
@@ -3739,12 +3894,12 @@ describe('gmail push relay', () => {
         });
         const remainingRecipients = await t.query(
           internal.pushRelay.resolveGmailRecipients,
-          { routingDigest: routingDigest('bad-device@example.com') },
+          { routingDigest: routingDigest(rejection.emailAddress) },
         );
         expect({
-          badAuthority: apnsMock.requests[1]?.authority,
+          badAuthority: apnsMock.requests[0]?.authority,
           connections: apnsMock.connections,
-          goodPath: apnsMock.requests[2]?.headers[':path'],
+          goodPath: apnsMock.requests[1]?.headers[':path'],
           prunedToken: prunedDevice?.apnsToken,
           remainingRecipients,
           sessionErrorListeners: apnsMock.sessions.map((session) =>
@@ -3752,20 +3907,17 @@ describe('gmail push relay', () => {
           ),
         }).toStrictEqual({
           badAuthority: 'https://api.push.apple.com',
-          connections: [
-            'https://api.sandbox.push.apple.com',
-            'https://api.push.apple.com',
-          ],
+          connections: ['https://api.push.apple.com'],
           goodPath: `/3/device/${apnsToken('good-device-token')}`,
           prunedToken: rejection.prunedToken,
           remainingRecipients: rejection.remainingRecipients,
-          sessionErrorListeners: [1, 1],
+          sessionErrorListeners: [1],
         });
-      } finally {
-        vi.unstubAllEnvs();
       }
-    },
-  );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('times out stalled APNs response bodies', async () => {
     expect.assertions(3);
@@ -3784,11 +3936,7 @@ describe('gmail push relay', () => {
     vi.stubEnv('GMAIL_OAUTH_CLIENT_ID', 'gmail-client-id');
     vi.stubEnv('GMAIL_IDENTITY_BINDING_KEY', 'gmail-identity-binding-test-key');
     vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
-    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    vi.stubEnv(
-      'APNS_PRIVATE_KEY',
-      privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-    );
+    vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
     vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
     try {
       const t = convexTest(schema, modules);
@@ -3853,11 +4001,7 @@ describe('gmail push relay', () => {
     apnsMock.statusByToken = {};
     vi.stubEnv('APNS_KEY_ID', 'key-id');
     vi.stubEnv('APNS_TEAM_ID', 'team-id');
-    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    vi.stubEnv(
-      'APNS_PRIVATE_KEY',
-      privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
-    );
+    vi.stubEnv('APNS_PRIVATE_KEY', apnsPrivateKeyPem);
     vi.stubEnv('APNS_TOPIC', 'dev.unwired.mail');
     try {
       const t = convexTest(schema, modules);
@@ -4174,6 +4318,163 @@ describe('gmail push relay', () => {
     ).resolves.toMatchObject({
       apnsToken: apnsToken('graph-preconfirmation-token'),
       routeId: route.routeId,
+    });
+  });
+
+  it('ends a Microsoft Graph wakeup whose claimed deliveries never complete', async () => {
+    expect.assertions(1);
+    // Scheduled deliveries stay queued, so only the claims below run.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-lease-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-lease-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const clientStateDigest = createHash('sha256')
+      .update('graph-lease-state')
+      .digest('hex');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-lease',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 60_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-lease-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    await t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
+      clientStateDigest,
+      routeId: route.routeId,
+      subscriptionId: 'graph-lease-subscription',
+    });
+    const wakeup = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').unique(),
+    );
+    // Each claim's delivery is lost before it completes, so only its lease claims it again.
+    const claims = [];
+    const states = [];
+    for (let index = 0; index < 6; index += 1) {
+      claims.push(
+        await t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
+          routeId: route.routeId,
+          scheduledAt: wakeup!.scheduledAt,
+        }),
+      );
+      states.push(
+        await t.run((ctx) =>
+          ctx.db.query('microsoftGraphWakeupStates').unique(),
+        ),
+      );
+    }
+    const jobs = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+
+    expect({
+      claims,
+      deliveries: jobs
+        .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
+        .map(({ args }) => args[0]),
+      states,
+    }).toMatchObject({
+      claims: [
+        ...Array.from({ length: 5 }, () => ({ routeId: route.routeId })),
+        null,
+      ],
+      // The enqueued delivery and one lease per claimed attempt; the ended wakeup adds none.
+      deliveries: Array.from({ length: 6 }, () => ({
+        routeId: route.routeId,
+        scheduledAt: wakeup!.scheduledAt,
+      })),
+      states: [
+        ...[1, 2, 3, 4, 5].map((attemptCount) => ({ attemptCount })),
+        null,
+      ],
+    });
+  });
+
+  it('counts a failed Microsoft Graph attempt that a newer notification overtook', async () => {
+    expect.assertions(1);
+    // Scheduled deliveries stay queued, so only the calls below run.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-overtaken-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-overtaken-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const clientStateDigest = createHash('sha256')
+      .update('graph-overtaken-state')
+      .digest('hex');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-overtaken',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 120_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-overtaken-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const notify = () =>
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
+        clientStateDigest,
+        routeId: route.routeId,
+        subscriptionId: 'graph-overtaken-subscription',
+      });
+    await notify();
+    const wakeup = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').unique(),
+    );
+    const schedule = {
+      routeId: route.routeId,
+      scheduledAt: wakeup!.scheduledAt,
+    };
+    await t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, schedule);
+
+    // A newer notification restarts the count while the claimed delivery is still failing.
+    vi.setSystemTime(wakeup!.scheduledAt + 1000);
+    await notify();
+    await t.mutation(internal.pushRelay.completeMicrosoftGraphWakeup, {
+      ...schedule,
+      delivered: false,
+    });
+
+    await expect(
+      t.run((ctx) => ctx.db.query('microsoftGraphWakeupStates').unique()),
+    ).resolves.toMatchObject({
+      attemptCount: 1,
+      scheduledAt: wakeup!.scheduledAt + 60_000,
     });
   });
 

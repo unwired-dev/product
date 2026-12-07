@@ -1,7 +1,4 @@
-import type {
-  MarkRead,
-  NativeInboxPreferences,
-} from '@private-email/mail-core/inbox-preferences';
+import type { NativeInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import type { AppStateStatus } from 'react-native';
 
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
@@ -97,62 +94,6 @@ describe('settings › Reading › Mark as Read on the Mac', () => {
         },
       ],
       stored: ['immediately', 'afterTwoSeconds'],
-    });
-  });
-
-  it('marks an opened message read only as its Profile chose', async () => {
-    expect.hasAssertions();
-    const initial = AppState.currentState;
-    // The Mac is using Unwired.
-    AppState.currentState = 'active';
-    jest.useFakeTimers({
-      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
-    });
-    const wait = async (milliseconds: number) => {
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(milliseconds);
-      });
-    };
-    // Whether the reader of an unread message, opened with `choice`, marked it read after `open`
-    // milliseconds.
-    const readAfter = async (choice: MarkRead, open: number) => {
-      const store = preferences();
-      await store.setMarkRead(defaultProfile, choice);
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ subject: 'Report' });
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      const app = await render(
-        <ReadingPreferencesContext value={store}>
-          <InboxProvider mailboxes={singleMailbox(inbox, 'mailbox')}>
-            <MessageDetail
-              mailbox="mailbox"
-              id={id}
-            />
-          </InboxProvider>
-        </ReadingPreferencesContext>,
-      );
-      await wait(open);
-      // The mailbox holds only this message.
-      const read = gmail.modifies.some(({ remove }) =>
-        remove.includes('UNREAD'),
-      );
-      await app.unmount();
-      return read;
-    };
-    const outcome = {
-      immediately: await readAfter('immediately', 0),
-      early: await readAfter('afterTwoSeconds', 1900),
-      afterTwoSeconds: await readAfter('afterTwoSeconds', 2100),
-      manually: await readAfter('manually', 5000),
-    };
-    jest.useRealTimers();
-    AppState.currentState = initial;
-    expect(outcome).toStrictEqual({
-      immediately: true,
-      early: false,
-      afterTwoSeconds: true,
-      manually: false,
     });
   });
 

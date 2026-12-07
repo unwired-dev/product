@@ -12,7 +12,11 @@ import type {
   ReactElement,
   ReactNode,
 } from 'react';
-import type { TextInputInstance } from 'react-native';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  TextInputInstance,
+} from 'react-native';
 
 import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import { buttonStyle, controlSize, tint } from '@expo/ui/swift-ui/modifiers';
@@ -600,7 +604,6 @@ function statusOf(
     signIn,
   }: Readonly<{
     unread: number;
-    // An explicit online search that found a mail server unreachable.
     searchOffline: boolean;
     // The chosen connection while it waits for authorization, whose unread mail is unknown.
     waiting: Readonly<{ provider: MailProvider }> | undefined;
@@ -819,7 +822,7 @@ function EmptyInbox({
   );
 }
 
-// A mail server an explicit online search could not reach, which the subtitle reports as Offline.
+// A mail server the online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
   search.found?.failures.some(({ reason }) => reason === 'offline') === true;
 
@@ -1311,6 +1314,11 @@ export function Inbox({
     t(ipad && scope === undefined ? 'inbox.unifiedTitle' : 'inbox.title');
   // Set while the list is scrolled from its top, so synchronization keeps the reading position.
   const [keepPosition, setKeepPosition] = useState<typeof keepTopRow>();
+  const keepFrom = ({
+    nativeEvent,
+  }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setKeepPosition(nativeEvent.contentOffset.y > 0 ? keepTopRow : undefined);
+  };
   // Pulling down synchronizes the shown mailboxes' listed view after registration verifies, as Try
   // Again does. The control ignores further pulls until it settles, so they start no duplicate work.
   const [refreshing, setRefreshing] = useState(false);
@@ -1555,6 +1563,15 @@ export function Inbox({
       </InboxFooter>
     ),
   });
+  // Where scrolling stopped, which the throttled scroll events may have left unreported: it
+  // decides the kept row, and within the list's own 2 pt end threshold it shows older mail.
+  const settled = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    keepFrom(event);
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentSize.height - layoutMeasurement.height - contentOffset.y <= 2) {
+      onEndReached?.();
+    }
+  };
   return (
     // The surface fills the safe area's margins too, behind the status bar and home indicator.
     <View
@@ -1588,17 +1605,20 @@ export function Inbox({
             ref={list}
             accessibilityLabel={t('inbox.messages')}
             automaticallyAdjustKeyboardInsets
-            // One tap on a result or Search Mail Servers acts while the search field has focus (#2549).
+            // One tap on a result or a mail server search action acts while the search field has focus (#2549).
             keyboardShouldPersistTaps="handled"
             maintainVisibleContentPosition={keepPosition}
             onScrollBeginDrag={() => {
               motion.interrupt();
             }}
-            onScroll={({ nativeEvent }) => {
-              setKeepPosition(
-                nativeEvent.contentOffset.y > 0 ? keepTopRow : undefined,
-              );
-            }}
+            // Scroll events come at most every 50 ms, the list's own cell-update batching period,
+            // not every frame. A throttle can drop where scrolling stopped, so the end of a drag,
+            // a fling or a status bar tap reports it again (#3689).
+            scrollEventThrottle={50}
+            onScroll={keepFrom}
+            onScrollEndDrag={settled}
+            onMomentumScrollEnd={settled}
+            onScrollToTop={settled}
             contentContainerStyle={[
               styles.list,
               {

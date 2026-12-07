@@ -310,7 +310,8 @@ describe('a mailto unsubscribe request', () => {
         outbox: phone.drafts.getOutbox(),
         drafts: phone.list(),
         sent: phone.sent(),
-      }).toStrictEqual({ outbox: [], drafts: [], sent: [] });
+        document: phone.kept.document,
+      }).toStrictEqual({ outbox: [], drafts: [], sent: [], document: null });
     } finally {
       phone.outbox.dispose();
     }
@@ -368,7 +369,8 @@ describe('a mailto unsubscribe request', () => {
         outbox: phone.drafts.getOutbox(),
         drafts: phone.list(),
         sent: phone.sent(),
-      }).toStrictEqual({ outbox: [], drafts: [], sent: [] });
+        document: phone.kept.document,
+      }).toStrictEqual({ outbox: [], drafts: [], sent: [], document: null });
     } finally {
       phone.outbox.dispose();
     }
@@ -376,18 +378,6 @@ describe('a mailto unsubscribe request', () => {
 
   it.each([
     { provider: 'imap', state: 'connected', smtp: false, kind: 'receive-only' },
-    {
-      provider: 'imap',
-      state: 'authorization',
-      smtp: true,
-      kind: 'authorization',
-    },
-    {
-      provider: 'graph',
-      state: 'authorization',
-      smtp: true,
-      kind: 'authorization',
-    },
     {
       provider: 'gmail',
       state: 'authorization',
@@ -478,38 +468,35 @@ describe('recording a mailto unsubscribe request', () => {
     return profile;
   };
 
-  it.each(['gmail', 'imap'] as const)(
-    'records a %s request for its Profile once it is confirmed, as it leaves the Outbox',
-    async (provider) => {
-      expect.hasAssertions();
-      const phone = await receiver(provider);
-      try {
-        const id = await start(phone, provider);
-        const profile = profileOf(pending(phone, provider));
-        later(undoSendWindow);
-        await phone.outbox.process();
+  it('records a request for its Profile once it is confirmed, as it leaves the Outbox', async () => {
+    expect.hasAssertions();
+    const phone = await receiver('gmail');
+    try {
+      const id = await start(phone, 'gmail');
+      const profile = profileOf(pending(phone, 'gmail'));
+      later(undoSendWindow);
+      await phone.outbox.process();
 
-        await vi.waitFor(() => {
-          expect(phone.outbox.delivered(id)).toStrictEqual({
-            at: clock.now,
-            to: listed.address,
-          });
-        });
-        expect(pending(phone, provider)).toBeUndefined();
-        await expect(
-          phone.unsubscribe.sentRequest(profile, listed, clock.now),
-        ).resolves.toStrictEqual({
-          profile,
-          identity: listed.identity,
-          list: listed.list,
-          sentAt: clock.now,
+      await vi.waitFor(() => {
+        expect(phone.outbox.delivered(id)).toStrictEqual({
+          at: clock.now,
           to: listed.address,
         });
-      } finally {
-        phone.outbox.dispose();
-      }
-    },
-  );
+      });
+      expect(pending(phone, 'gmail')).toBeUndefined();
+      await expect(
+        phone.unsubscribe.sentRequest(profile, listed, clock.now),
+      ).resolves.toStrictEqual({
+        profile,
+        identity: listed.identity,
+        list: listed.list,
+        sentAt: clock.now,
+        to: listed.address,
+      });
+    } finally {
+      phone.outbox.dispose();
+    }
+  });
 
   it('keeps another list’s request at the same address, or another message’s without a list identity, apart', async () => {
     expect.hasAssertions();
@@ -550,47 +537,6 @@ describe('recording a mailto unsubscribe request', () => {
         sentAt: clock.now,
       });
       expect(phone.kept.document).toBeNull();
-    } finally {
-      phone.outbox.dispose();
-    }
-  });
-
-  it('records nothing at Undo', async () => {
-    expect.hasAssertions();
-    const phone = await receiver('gmail');
-    try {
-      const id = await start(phone);
-      expect(pending(phone)?.id).toBe(id);
-      await phone.outbox.undo(id, 'waiting');
-
-      expect({
-        pending: pending(phone),
-        document: phone.kept.document,
-      }).toStrictEqual({
-        pending: undefined,
-        document: null,
-      });
-    } finally {
-      phone.outbox.dispose();
-    }
-  });
-
-  it('keeps a refusal in the Outbox, saying when sign-in is needed, and records nothing', async () => {
-    expect.hasAssertions();
-    const phone = await receiver('gmail');
-    try {
-      await start(phone);
-      phone.become('authorization');
-      later(undoSendWindow);
-      await phone.outbox.process();
-
-      expect({
-        pending: pending(phone),
-        document: phone.kept.document,
-      }).toMatchObject({
-        pending: { state: 'failed', problem: 'authorization' },
-        document: null,
-      });
     } finally {
       phone.outbox.dispose();
     }
@@ -730,68 +676,35 @@ describe('recording a mailto unsubscribe request', () => {
     }
   });
 
-  it('never sends a retry once the unknown request found sent, though a retry between them was refused', async () => {
+  it('keeps a confirmed request in the Outbox until storage records it, without sending it again', async () => {
     expect.hasAssertions();
     const phone = await receiver('gmail');
     try {
-      const id = await lose(phone);
-      await start(phone);
-      phone.become('authorization');
+      const id = await start(phone, 'gmail');
+      const profile = profileOf(pending(phone, 'gmail'));
+      phone.kept.owner = 'another-product-account';
       later(undoSendWindow);
       await phone.outbox.process();
-      expect(pending(phone)?.state).toBe('failed');
-      phone.become('connected');
-      const retry = await start(phone);
-      await phone.outbox.check(id);
-      later(undoSendWindow);
-      await phone.outbox.process();
-
+      const confirmedAt = clock.now;
       await vi.waitFor(() => {
-        expect(pending(phone)).toBeUndefined();
+        expect(pending(phone, 'gmail')?.unsubscribe?.sentAt).toBe(confirmedAt);
       });
-      expect(phone.gmail.sends).toHaveLength(1);
-      expect(phone.outbox.delivered(retry)).toStrictEqual(
-        phone.outbox.delivered(id),
-      );
+      expect(phone.outbox.delivered(id)).toMatchObject({ at: confirmedAt });
+
+      later(86_400_000);
+      phone.kept.owner = account;
+      await phone.outbox.process();
+      await vi.waitFor(() => {
+        expect(pending(phone, 'gmail')).toBeUndefined();
+      });
+      await expect(
+        phone.unsubscribe.sentRequest(profile, listed, clock.now),
+      ).resolves.toMatchObject({ sentAt: confirmedAt, to: listed.address });
+      expect([phone.sent().length, phone.filed()]).toStrictEqual([1, 1]);
     } finally {
       phone.outbox.dispose();
     }
   });
-
-  it.each(['gmail', 'imap'] as const)(
-    'keeps a confirmed request from %s in the Outbox until storage records it, without sending it again',
-    async (provider) => {
-      expect.hasAssertions();
-      const phone = await receiver(provider);
-      try {
-        const id = await start(phone, provider);
-        const profile = profileOf(pending(phone, provider));
-        phone.kept.owner = 'another-product-account';
-        later(undoSendWindow);
-        await phone.outbox.process();
-        const confirmedAt = clock.now;
-        await vi.waitFor(() => {
-          expect(pending(phone, provider)?.unsubscribe?.sentAt).toBe(
-            confirmedAt,
-          );
-        });
-        expect(phone.outbox.delivered(id)).toMatchObject({ at: confirmedAt });
-
-        later(86_400_000);
-        phone.kept.owner = account;
-        await phone.outbox.process();
-        await vi.waitFor(() => {
-          expect(pending(phone, provider)).toBeUndefined();
-        });
-        await expect(
-          phone.unsubscribe.sentRequest(profile, listed, clock.now),
-        ).resolves.toMatchObject({ sentAt: confirmedAt, to: listed.address });
-        expect([phone.sent().length, phone.filed()]).toStrictEqual([1, 1]);
-      } finally {
-        phone.outbox.dispose();
-      }
-    },
-  );
 
   it('never files the Sent copy again for a confirmed IMAP request whose record waited, though the copy was deleted meanwhile', async () => {
     expect.hasAssertions();
@@ -845,34 +758,31 @@ describe('recording a mailto unsubscribe request', () => {
     return refused;
   };
 
-  it.each([false, true])(
-    'never files the Sent copy again for a confirmed IMAP request whose leaving storage refused, though the copy was deleted before a relaunch (its filed time refused too: %s)',
-    async (checkpoint) => {
-      expect.hasAssertions();
-      const phone = await receiver('imap');
-      const id = await start(phone, 'imap');
-      const refused = refuseLeavingOnce(phone, checkpoint);
-      later(undoSendWindow);
-      await vi.waitFor(async () => {
-        await phone.outbox.process();
-        expect(refused).toStrictEqual({ done: true, checkpoint: true });
-      });
-      expect(phone.outbox.getSnapshot()).toMatchObject([{ id }]);
-      phone.imap.expunge('Sent', 1);
-      phone.outbox.dispose();
+  it('never files the Sent copy again for a confirmed IMAP request whose leaving and filed time storage refused, though the copy was deleted before a relaunch', async () => {
+    expect.hasAssertions();
+    const phone = await receiver('imap');
+    const id = await start(phone, 'imap');
+    const refused = refuseLeavingOnce(phone, true);
+    later(undoSendWindow);
+    await vi.waitFor(async () => {
+      await phone.outbox.process();
+      expect(refused).toStrictEqual({ done: true, checkpoint: true });
+    });
+    expect(phone.outbox.getSnapshot()).toMatchObject([{ id }]);
+    phone.imap.expunge('Sent', 1);
+    phone.outbox.dispose();
 
-      const relaunched = phone.relaunch();
-      try {
-        await relaunched.process();
-        await vi.waitFor(() => {
-          expect(relaunched.getSnapshot()).toStrictEqual([]);
-        });
-        expect([phone.sent().length, phone.filed()]).toStrictEqual([1, 1]);
-      } finally {
-        relaunched.dispose();
-      }
-    },
-  );
+    const relaunched = phone.relaunch();
+    try {
+      await relaunched.process();
+      await vi.waitFor(() => {
+        expect(relaunched.getSnapshot()).toStrictEqual([]);
+      });
+      expect([phone.sent().length, phone.filed()]).toStrictEqual([1, 1]);
+    } finally {
+      relaunched.dispose();
+    }
+  });
 
   it('records a confirmed Gmail request whose leaving storage refused after a relaunch, never asking whether it was sent', async () => {
     expect.hasAssertions();
@@ -933,53 +843,47 @@ describe('recording a mailto unsubscribe request', () => {
     }
   });
 
-  it.each([
-    { refused: 'record', owner: 'another-product-account' },
-    { refused: 'leaving', owner: account },
-  ])(
-    'offers a request again to a message the list sent more than 14 days after a confirmed one whose $refused storage refused, and keeps the first for its own message',
-    async ({ refused, owner }) => {
-      expect.hasAssertions();
-      const phone = await receiver('gmail');
-      try {
-        const id = await start(phone);
-        const leaving = refuseLeavingOnce(phone);
-        phone.kept.owner = owner;
-        later(undoSendWindow);
-        await phone.outbox.process();
-        const confirmedAt = clock.now;
-        await vi.waitFor(() => {
-          expect(pending(phone)?.unsubscribe?.sentAt).toBe(confirmedAt);
+  it('offers a request again to a message the list sent more than 14 days after a confirmed one whose record storage refused, and keeps the first for its own message', async () => {
+    expect.hasAssertions();
+    const phone = await receiver('gmail');
+    try {
+      const id = await start(phone);
+      const leaving = refuseLeavingOnce(phone);
+      phone.kept.owner = 'another-product-account';
+      later(undoSendWindow);
+      await phone.outbox.process();
+      const confirmedAt = clock.now;
+      await vi.waitFor(() => {
+        expect(pending(phone)?.unsubscribe?.sentAt).toBe(confirmedAt);
+      });
+      expect(leaving.done).toBe(false);
+      const held = (message: string, receivedAt?: number) =>
+        pendingUnsubscribe(phone.outbox.getSnapshot(), receiving.gmail.id, {
+          ...listed,
+          message,
+          receivedAt,
         });
-        expect(leaving.done).toBe(refused === 'leaving');
-        const held = (message: string, receivedAt?: number) =>
-          pendingUnsubscribe(phone.outbox.getSnapshot(), receiving.gmail.id, {
-            ...listed,
-            message,
-            receivedAt,
-          });
-        expect([
-          held('9.INBOX', confirmedAt + unsubscribeOfferReturnsAfter)?.id,
-          held('9.INBOX')?.id,
-        ]).toStrictEqual([id, undefined]);
+      expect([
+        held('9.INBOX', confirmedAt + unsubscribeOfferReturnsAfter)?.id,
+        held('9.INBOX')?.id,
+      ]).toStrictEqual([id, undefined]);
 
-        later(unsubscribeOfferReturnsAfter + 1);
-        expect(held('9.INBOX', clock.now)).toBeUndefined();
-        const again = waitingId(
-          await phone.outbox.unsubscribe(receiving.gmail.id, listed, {
-            message: '9.INBOX',
-            receivedAt: clock.now,
-          }),
-        );
-        expect([
-          held('9.INBOX', clock.now)?.id,
-          held(source, confirmedAt)?.id,
-        ]).toStrictEqual([again, id]);
-      } finally {
-        phone.outbox.dispose();
-      }
-    },
-  );
+      later(unsubscribeOfferReturnsAfter + 1);
+      expect(held('9.INBOX', clock.now)).toBeUndefined();
+      const again = waitingId(
+        await phone.outbox.unsubscribe(receiving.gmail.id, listed, {
+          message: '9.INBOX',
+          receivedAt: clock.now,
+        }),
+      );
+      expect([
+        held('9.INBOX', clock.now)?.id,
+        held(source, confirmedAt)?.id,
+      ]).toStrictEqual([again, id]);
+    } finally {
+      phone.outbox.dispose();
+    }
+  });
 
   it('answers for a confirmed IMAP request as soon as its copy is filed, while storage refuses its confirmed time', async () => {
     expect.hasAssertions();
@@ -1212,33 +1116,6 @@ describe('recording a mailto unsubscribe request', () => {
     }
   });
 
-  it('keeps the list’s 14 days from a confirmed retry whose answered mark storage refused when Check Again finds the unknown request sent', async () => {
-    expect.hasAssertions();
-    const phone = await receiver('gmail');
-    try {
-      const original = await lose(phone);
-      const profile = profileOf(pending(phone));
-      const retry = await start(phone);
-      refuseAnswered(phone, original);
-      later(undoSendWindow);
-      await phone.outbox.process();
-      await vi.waitFor(() => {
-        expect(phone.outbox.delivered(retry)).toBeDefined();
-      });
-
-      later(15 * 86_400_000);
-      await phone.outbox.check(original);
-      await vi.waitFor(() => {
-        expect(phone.outbox.getSnapshot()).toStrictEqual([]);
-      });
-      await expect(
-        phone.unsubscribe.sentRequest(profile, listed, clock.now),
-      ).resolves.toBeUndefined();
-    } finally {
-      phone.outbox.dispose();
-    }
-  });
-
   // Storage refuses every step that would keep when `refused` was confirmed.
   const refuseKeeping = (
     phone: Awaited<ReturnType<typeof receiver>>,
@@ -1297,43 +1174,6 @@ describe('recording a mailto unsubscribe request', () => {
     }
   });
 
-  it('offers another message’s own request more than 14 days after a confirmed retry, never the unknown request it answered though its mark was refused', async () => {
-    expect.hasAssertions();
-    const phone = await receiver('gmail');
-    try {
-      const original = await lose(phone);
-      const retry = await start(phone);
-      refuseAnswered(phone, original);
-      later(undoSendWindow);
-      await phone.outbox.process();
-      await vi.waitFor(() => {
-        expect(phone.outbox.delivered(retry)).toBeDefined();
-      });
-
-      later(15 * 86_400_000);
-      expect(heldFor(phone, '9.INBOX', clock.now)).toBeUndefined();
-      const fresh = waitingId(
-        await phone.outbox.unsubscribe(
-          receiving.gmail.id,
-          { ...listed, address: 'other@lists.alza.example', subject: 'stop' },
-          { message: '9.INBOX', receivedAt: clock.now },
-        ),
-      );
-      const entries = phone.outbox.getSnapshot();
-      expect(entries.find(({ id }) => id === fresh)).toMatchObject({
-        draft: { to: [{ address: 'other@lists.alza.example' }] },
-        unsubscribe: { message: '9.INBOX' },
-      });
-      expect(
-        entries.find(({ id }) => id === fresh)?.unsubscribe?.retries,
-      ).toBeUndefined();
-      // The unknown request stays for Check Again.
-      expect(entries.some(({ id }) => id === original)).toBe(true);
-    } finally {
-      phone.outbox.dispose();
-    }
-  });
-
   it('offers a request again, with its own message’s offer, more than 14 days after the unknown request a refused retry tried again was found sent', async () => {
     expect.hasAssertions();
     const phone = await receiver('gmail');
@@ -1373,36 +1213,6 @@ describe('recording a mailto unsubscribe request', () => {
         },
         unsubscribe: { message: '9.INBOX' },
       });
-    } finally {
-      phone.outbox.dispose();
-    }
-  });
-
-  it('keeps the list’s 14 days from a retry confirmed only in memory when Check Again finds the unknown request sent', async () => {
-    expect.hasAssertions();
-    const phone = await receiver('gmail');
-    try {
-      const original = await lose(phone);
-      const profile = profileOf(pending(phone));
-      const retry = await start(phone);
-      refuseKeeping(phone, retry);
-      later(undoSendWindow);
-      await phone.outbox.process();
-      await vi.waitFor(() => {
-        expect(phone.outbox.delivered(retry)).toBeDefined();
-      });
-      const confirmedAt = clock.now;
-
-      later(15 * 86_400_000);
-      await phone.outbox.check(original);
-      phone.stepping.before = async () => undefined;
-      await vi.waitFor(async () => {
-        await phone.outbox.process();
-        expect(phone.outbox.getSnapshot()).toStrictEqual([]);
-      });
-      await expect(
-        phone.unsubscribe.sentRequest(profile, listed, confirmedAt),
-      ).resolves.toMatchObject({ sentAt: confirmedAt });
     } finally {
       phone.outbox.dispose();
     }

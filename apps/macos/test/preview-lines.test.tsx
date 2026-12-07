@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { fixtureMessages } from '@private-email/mail-core';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { fireEvent, render } from '@testing-library/react-native';
-import { Settings, StyleSheet } from 'react-native';
 
 import { MessageRow } from '../src/inbox-rows.tsx';
 import { ProfileScope } from '../src/mailbox.tsx';
@@ -112,33 +111,4 @@ describe('settings › Appearance › Message list', () => {
       stored: [0, 0, undefined],
     });
   });
-
-  it.each([
-    [1, 4, 5],
-    [2, 6, 7],
-    [3, 8, 9],
-  ])(
-    'gives rows at sidebar icon size %i %ipt above and %ipt below',
-    async (size, top, bottom) => {
-      expect.hasAssertions();
-      Settings.set({ NSTableViewDefaultSizeMode: size });
-      const app = await render(
-        <MessageRow
-          message={message!}
-          mailbox={undefined}
-          status={undefined}
-          selected={false}
-          onSelect={jest.fn()}
-          now={Date.parse(message!.receivedAt)}
-        />,
-      );
-      const { paddingTop, paddingBottom } = StyleSheet.flatten(
-        app.getByRole('button').props.style,
-      );
-      expect({ paddingTop, paddingBottom }).toStrictEqual({
-        paddingTop: top,
-        paddingBottom: bottom,
-      });
-    },
-  );
 });

@@ -210,6 +210,10 @@ export interface NativeGmailMailboxes {
     mailbox: Scope,
     ids: readonly string[],
   ) => Promise<unknown>;
+  readonly readMessageBodies: (
+    mailbox: Scope,
+    ids: readonly string[],
+  ) => Promise<unknown>;
   readonly retainMessageBodies: (
     mailbox: Scope & Readonly<{ revision: number }>,
     ids: readonly string[],
@@ -384,6 +388,8 @@ const bound = (
       native.commitMessageBody(scope(mailbox), id, admission),
     listMessageBodies: (mailbox, ids) =>
       native.listMessageBodies(scope(mailbox), ids),
+    readMessageBodies: (mailbox, ids) =>
+      native.readMessageBodies(scope(mailbox), ids),
     retainMessageBodies: (mailbox, ids, protectedIds) =>
       native.retainMessageBodies(
         { ...scope(mailbox), revision: mailbox.revision },
@@ -463,6 +469,7 @@ const boundImap = (
     openMessageBody: cache.openMessageBody,
     commitMessageBody: cache.commitMessageBody,
     listMessageBodies: cache.listMessageBodies,
+    readMessageBodies: cache.readMessageBodies,
     retainMessageBodies: cache.retainMessageBodies,
     saveAttachment: cache.saveAttachment,
     discardAttachment: cache.discardAttachment,
@@ -1311,6 +1318,21 @@ type BodyResult = Readonly<{
   message: Readonly<{ id: string }>;
 }>;
 
+const byMailbox = <R extends Readonly<{ mailbox: object }>>(
+  results: readonly R[],
+) => {
+  const groups = new Map<R['mailbox'], R[]>();
+  for (const result of results) {
+    const group = groups.get(result.mailbox);
+    if (group === undefined) {
+      groups.set(result.mailbox, [result]);
+    } else {
+      group.push(result);
+    }
+  }
+  return groups;
+};
+
 // Gmail message IDs are unique only within their mailbox.
 export const resultKey = ({
   mailbox,
@@ -1323,17 +1345,8 @@ export const resultKey = ({
 // Each connection answers from its own cache. Unknown answers remain absent, never unsaved. Each
 // store's `savedBodies` is its own host-facing run, so this only combines their answers.
 export async function savedMessageBodies(results: readonly BodyResult[]) {
-  const byMailbox = new Map<BodyResult['mailbox'], BodyResult[]>();
-  for (const result of results) {
-    const group = byMailbox.get(result.mailbox);
-    if (group === undefined) {
-      byMailbox.set(result.mailbox, [result]);
-    } else {
-      group.push(result);
-    }
-  }
   const answers = await Promise.all(
-    [...byMailbox].map(async ([{ inbox }, found]) => {
+    [...byMailbox(results)].map(async ([{ inbox }, found]) => {
       const ids = found.map(({ message }) => message.id);
       const saved =
         inbox.savedBodies === undefined
@@ -1348,6 +1361,46 @@ export async function savedMessageBodies(results: readonly BodyResult[]) {
     }),
   );
   return new Map(answers.flat());
+}
+
+// A listed message whose store can search its saved bodies. Preview stores have none to search.
+type BodySearch = Readonly<{
+  mailbox: Readonly<{
+    id: string;
+    inbox: Readonly<{
+      getSnapshot: () => Readonly<{ kind: string }>;
+      searchBodies?: (
+        ids: readonly string[],
+        words: readonly string[],
+      ) => Promise<ReadonlySet<string> | undefined>;
+    }>;
+  }>;
+  message: Readonly<{ id: string }>;
+}>;
+
+// The saved results of `query`: the `matched` entries, which `searchMessages` found by sender,
+// address or subject, and the other entries whose body saved on this device holds every word, in
+// the entries' order. Each connection reads only its own cache; one that cannot answer adds none.
+export async function savedBodyMatches<E extends BodySearch>(
+  entries: readonly E[],
+  matched: readonly E[],
+  query: string,
+): Promise<readonly E[]> {
+  const words = queryWords(query);
+  const metadata = new Set(matched);
+  const answers = await Promise.all(
+    [...byMailbox(entries.filter((entry) => !metadata.has(entry)))].map(
+      async ([{ inbox }, unmatched]) => {
+        const found = await inbox.searchBodies?.(
+          unmatched.map(({ message }) => message.id),
+          words,
+        );
+        return unmatched.filter(({ message }) => found?.has(message.id));
+      },
+    ),
+  );
+  const bodies = new Set(answers.flat());
+  return entries.filter((entry) => metadata.has(entry) || bodies.has(entry));
 }
 
 // One page of a provider's search: Gmail's, Microsoft Graph's, or an IMAP server's, which has no
@@ -1465,10 +1518,16 @@ export async function searchGmail<M extends Searchable>(
 const imapSearchScope = (folders: readonly ImapFolder[] | undefined) =>
   folders === undefined ? undefined : JSON.stringify(searchedFolders(folders));
 
+// How long the query must stay unchanged before the mail servers are asked, so typing asks nothing.
+const onlineSearchPause = 500;
+
 // One view's online search. This composes Promise-returning Inbox actions without another Effect
 // run. Replacing the view's query or scope replaces this store, so an old answer cannot reappear.
-// Only the scope's own ready mailboxes are asked. A result stays listed while its Inbox still
-// holds it, so one the provider confirmed deleted leaves the open search.
+// Only the scope's own ready mailboxes are asked, once the store has been listened to for the
+// pause and only while the field's latest text still matches, and it reads as searching from the
+// start, so nothing claims no matches meanwhile. A
+// result stays listed while its Inbox still holds it, so one the provider confirmed deleted leaves
+// the open search.
 export function createGmailSearch<
   M extends Readonly<{
     id: string;
@@ -1495,12 +1554,22 @@ export function createGmailSearch<
       mailbox.inbox.getSnapshot().kind === 'ready' &&
       mailbox.inbox.searchGmail !== undefined,
   );
+  const available = mailboxes.length > 0 && query !== '';
   const listeners = new Set<() => void>();
   let request = 0;
+  // Whether an answer is on its way.
+  let asking = false;
+  let pause: ReturnType<typeof setTimeout> | undefined = undefined;
+  // The field's latest text, and the store that replaced this one, which a keystroke still
+  // reaching this store also reaches.
+  let field = query;
+  let successor: Readonly<{ typed: (text: string) => void }> | undefined =
+    undefined;
+  const current = () => field.trim() === query;
   let state: Readonly<{
     searching: boolean;
     found?: OnlineSearch<M & Searchable>;
-  }> = { searching: false };
+  }> = { searching: available };
   const publish = (next: typeof state) => {
     state = next;
     for (const listener of listeners) {
@@ -1528,15 +1597,31 @@ export function createGmailSearch<
     }
   };
   let unwatch: (() => void) | undefined = undefined;
+  const wait = () => {
+    clearTimeout(pause);
+    pause = undefined;
+  };
+  // Asks only while the field's latest text still matches, so neither the pause, Try Again nor More
+  // asks for text the person has since changed.
   const run = async (previous?: OnlineSearch<M & Searchable>) => {
+    wait();
+    if (!current()) {
+      return;
+    }
     request += 1;
-    const asking = request;
+    const mine = request;
+    asking = true;
     publish({ searching: true, ...(previous && { found: previous }) });
     // A deletion confirmed while a page loads still drops its earlier result.
     const found = held(await searchGmail(mailboxes, query, previous));
-    if (asking === request) {
+    if (mine === request) {
+      asking = false;
       publish({ searching: false, found });
     }
+  };
+  const pauseThenAsk = () => {
+    clearTimeout(pause);
+    pause = setTimeout(() => void run(), onlineSearchPause);
   };
   return {
     getSnapshot: () => state,
@@ -1552,11 +1637,15 @@ export function createGmailSearch<
         // A deletion confirmed while nothing listened leaves too.
         prune();
       }
+      if (state.searching && !asking && pause === undefined) {
+        pauseThenAsk();
+      }
       return () => {
         listeners.delete(listener);
         if (listeners.size === 0) {
           unwatch?.();
           unwatch = undefined;
+          wait();
         }
       };
     },
@@ -1573,11 +1662,33 @@ export function createGmailSearch<
           folders[index] ===
             imapSearchScope(next[index]?.inbox.getSnapshot().folders),
       ),
-    available: mailboxes.length > 0 && query !== '',
+    available,
+    replaced: (next: readonly M[], text: string, view: ViewScope) => {
+      const store = createGmailSearch(next, text, view);
+      store.typed(field);
+      successor = store;
+      return store;
+    },
+    // Each keystroke settles the search at once, before React replaces this store: other text
+    // cancels the pause and drops an answer still on its way, and the same query, such as after a
+    // trailing space, starts the pause again.
+    typed: (text: string) => {
+      field = text;
+      successor?.typed(text);
+      if (!current()) {
+        wait();
+        request += 1;
+        asking = false;
+      } else if (state.searching && !asking && listeners.size > 0) {
+        pauseThenAsk();
+      }
+    },
     search: () => run(),
     more: () => (state.found === undefined ? undefined : run(state.found)),
     forget: () => {
+      wait();
       request += 1;
+      asking = false;
       publish({ searching: false });
     },
   };

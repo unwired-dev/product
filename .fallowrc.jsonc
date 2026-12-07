@@ -5,6 +5,8 @@
     "scripts/oxlint-effect-boundaries.mjs",
     // Imported by the ignored Oxlint configuration files.
     "scripts/oxlint-effect-policy.ts",
+    // Launched by apps/{mobile,macos}/scripts/build-native.zsh to fingerprint native build inputs.
+    "scripts/native-build-fingerprint.mjs",
     // The hosted native integration runner launches this protocol fixture.
     "native/private-inbox/integration/imap-server.mjs",
     "native/private-inbox/integration/smtp-server.mjs",

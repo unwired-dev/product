@@ -1,6 +1,7 @@
 import type { Translate } from '@private-email/localization';
 import type {
   CapturedDraftText,
+  DraftAssistanceState,
   DraftTextPurpose,
   NativeAssistance,
   SlashTool,
@@ -210,6 +211,7 @@ import {
   useDrafts,
   useDraftStore,
   useLeaveComposer,
+  useLeaveGuard,
   useMailTemplates,
   useOutbox,
   useProfile,
@@ -2489,7 +2491,7 @@ export function CapturedAssistance({
   translation,
   onApply,
   onClose,
-  onPending,
+  onState,
 }: {
   readonly captured: CapturedDraftText & {
     readonly target?: TranslationLanguage | undefined;
@@ -2498,7 +2500,7 @@ export function CapturedAssistance({
   readonly translation: NativeTranslation | undefined;
   readonly onApply: (text: string) => void;
   readonly onClose: () => void;
-  readonly onPending?: ((pending: boolean) => void) | undefined;
+  readonly onState?: ((kind: DraftAssistanceState['kind']) => void) | undefined;
 }) {
   if (captured.purpose === 'translate') {
     return translation === undefined || captured.target === undefined ? null : (
@@ -2521,7 +2523,7 @@ export function CapturedAssistance({
       input={captured.input}
       onApply={onApply}
       onClose={onClose}
-      onPending={onPending}
+      onState={onState}
     />
   );
 }
@@ -4238,6 +4240,8 @@ function Editor({
   const captureNow = useRef<typeof captured>(undefined);
   // The capture whose request is running or whose result waits to be used.
   const pendingNow = useRef<number>(undefined);
+  // Whether the captured Writing tools request is running, so Escape in the body cancels it.
+  const [assisting, setAssisting] = useState(false);
   // The text tool whose result a body edit dropped, until Rewrite Again or Close.
   const [dropped, setDropped] = useState<TextTool>();
   const assistanceEnabled = useMailAssistanceLifetime(
@@ -4662,12 +4666,9 @@ function Editor({
     selectionNow.current = result.selection ?? selectionNow.current;
     place(result.selection);
   };
+  // Also while paused: removing the review leaves the Draft and its Undo history alone.
   const closeCaptured = () => {
-    if (
-      !pausedNow.current &&
-      captured !== undefined &&
-      captureNow.current === captured
-    ) {
+    if (captured !== undefined && captureNow.current === captured) {
       captureNow.current = undefined;
       setCaptured(undefined);
     }
@@ -4915,25 +4916,24 @@ function Editor({
     offersReturn.current = false;
     return allowed;
   });
-  useLayoutEffect(() =>
-    navigation.register(async () => {
-      if (await close()) {
-        return true;
-      }
-      // Only an open question can still answer; a refused Close leaves at once.
-      if (
-        !asked.current ||
-        lifetime.current.finishing > 0 ||
-        !lifetime.current.mounted
-      ) {
-        return false;
-      }
-      // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Don’t Save or dismissal.
-      return new Promise<boolean>((resolve) => {
-        leaving.current = resolve;
-      });
-    }),
-  );
+  useLeaveGuard(async () => {
+    // fallow-ignore-next-line code-duplication -- iPhone and iPad's composer leaves the same way: the apps share no UI package.
+    if (await close()) {
+      return true;
+    }
+    // Only an open question can still answer; a refused Close leaves at once.
+    if (
+      !asked.current ||
+      lifetime.current.finishing > 0 ||
+      !lifetime.current.mounted
+    ) {
+      return false;
+    }
+    // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Don’t Save or dismissal.
+    return new Promise<boolean>((resolve) => {
+      leaving.current = resolve;
+    });
+  });
   useEffect(() => {
     if (open !== 'save' && lifetime.current.finishing === 0) {
       answerLeave(false);
@@ -5018,11 +5018,20 @@ function Editor({
     slashMenu.choosing,
     holdsListItems(textOf(draft.body), selection),
   );
-  const keys = bodyKeys([...recipientMenu.keys, ...slashMenu.keys], tabsIndent);
+  const menuKeys = [...recipientMenu.keys, ...slashMenu.keys];
+  // With no menu open, Escape cancels a running Writing tools request as its Cancel does.
+  const cancels = assisting && menuKeys.length === 0;
+  const cancelling = (event: KeyEvent['nativeEvent']) =>
+    cancels && event.key === 'Escape' && plainEvent(event);
+  const keys = bodyKeys(cancels ? closingKeys : menuKeys, tabsIndent);
   const toSignatureKeys = toSignature(keys, draft);
   const keyDown = ({ nativeEvent }: KeyEvent) => {
     deletion.current = undefined;
     if (pausedNow.current) {
+      return;
+    }
+    if (cancelling(nativeEvent)) {
+      closeCaptured();
       return;
     }
     recipientMenu.keyDown(nativeEvent, chooseRecipient);
@@ -5658,8 +5667,12 @@ function Editor({
                 applyCaptured(replacement);
               }}
               onClose={closeCaptured}
-              onPending={(pending) => {
-                pendingNow.current = pending ? captured.id : undefined;
+              onState={(request) => {
+                pendingNow.current =
+                  request === 'generating' || request === 'ready'
+                    ? captured.id
+                    : undefined;
+                setAssisting(request === 'generating');
               }}
             />
           </View>

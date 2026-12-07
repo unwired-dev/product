@@ -78,10 +78,11 @@ NSString *UnwiredWindowProfile(NSString *identifier)
   return identifier == nil ? nil : windowProfiles()[identifier];
 }
 
-// A restored window keeps its Profile even if it quits before its JavaScript reports one.
+// A restored window keeps its Profile even if it quits before its JavaScript reports one. A nil
+// Profile forgets the window's, as closing it does.
 void UnwiredRecordWindowProfile(NSString *identifier, NSString *profile)
 {
-  if (identifier != nil && profile != nil) windowProfiles()[identifier] = profile;
+  if (identifier != nil) windowProfiles()[identifier] = profile;
 }
 
 // The Inbox windows whose reader shows formatted mail, which View's zoom items zoom.
@@ -686,9 +687,14 @@ RCT_EXPORT_METHOD(exportMessagePDF:(NSString *)identifier html:(NSString *)html 
   }];
 }
 
-// Where the body shows a character, for a menu opened under it; null once it is gone.
+// Where the body shows a character, for a menu opened under it; null once it is gone. An index that
+// is NaN, negative or beyond NSUInteger is refused, since casting it is undefined behavior.
 RCT_EXPORT_METHOD(composerCharacterFrame:(NSString *)identifier index:(double)index resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 {
+  if (!(index >= 0 && index < (double)NSUIntegerMax)) {
+    reject(@"invalid-index", nil, nil);
+    return;
+  }
   resolve(UnwiredComposerCharacterFrame(identifier, (NSUInteger)index) ?: (id)kCFNull);
 }
 
@@ -713,8 +719,11 @@ RCT_EXPORT_METHOD(showInFinder:(NSString *)url)
 
 RCT_EXPORT_METHOD(setWindowProfile:(NSString *)identifier profile:(NSString *)profile)
 {
+  NSWindow *window = windowNamed(identifier);
+  // A report still queued when its window closed would keep the Profile closing forgot.
+  if (window.contentViewController == nil) return;
   windowProfiles()[identifier] = profile;
-  [windowNamed(identifier) invalidateRestorableState];
+  [window invalidateRestorableState];
 }
 
 // Show Sidebar / Hide Sidebar: AppKit animates the Inbox window's sidebar, unless Reduce Motion is on.

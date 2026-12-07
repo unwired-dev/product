@@ -153,6 +153,7 @@ import {
   createRemoteContentLoader,
   shownRemote,
 } from './remote-content-loader.ts';
+import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedSent } from './sent-history.ts';
 import { savedThreads, threadMail } from './thread-mail.ts';
@@ -215,6 +216,12 @@ export interface NativeGmailMailbox
   // Resolves `{ stored, excluded }`: which of these messages have a cached body or exclusion
   // marker, and which of those are only exclusion markers.
   readonly listMessageBodies: (
+    mailbox: Readonly<{ address: string; generation: string }>,
+    ids: readonly string[],
+  ) => Promise<unknown>;
+  // Resolves `{ documents }`, each cached body in `ids` order or null when absent, for search. It
+  // reads without marking bodies read for eviction and never discards an unreadable one.
+  readonly readMessageBodies: (
     mailbox: Readonly<{ address: string; generation: string }>,
     ids: readonly string[],
   ) => Promise<unknown>;
@@ -1706,6 +1713,8 @@ export function createInboxStore(
   }
   // Bodies opened in this Inbox, in the order they were requested.
   const bodies = new Map<string, MessageBodyState>();
+  // Saved bodies' searchable text, dropped with the Inbox.
+  const bodyTexts = savedBodyTexts((issue) => malformed(issue, 'failed'));
   const readers = new Map<string, number>();
   const legacyReaders = new Map<string, number>();
   const viewReaders = new Map<symbol, string>();
@@ -2516,7 +2525,10 @@ export function createInboxStore(
                   ),
                   Effect.tap(({ admitted }) =>
                     admitted
-                      ? shared.cache.changed.pipe(
+                      ? Effect.sync(() => {
+                          bodyTexts.drop(document.id);
+                        }).pipe(
+                          Effect.andThen(shared.cache.changed),
                           Effect.andThen(
                             keeping
                               ? keepHistoryBody(current.scope, savedDocument, {
@@ -3237,6 +3249,7 @@ export function createInboxStore(
     limitedBackfill = false;
     ownership += 1;
     owner += 1;
+    bodyTexts.forget();
     remoteContent.releaseAll();
     queued.length = 0;
     shown = undefined;
@@ -3278,10 +3291,12 @@ export function createInboxStore(
   // invalidated the latest one while mail was shown.
   let synchronizations = 0;
   let interrupted: number | undefined = undefined;
-  // Authentication and retry keep the shown mail; locked or unreadable storage hides it. A removed
-  // device's data is already gone, so its Inbox waits for the account page instead.
+  // Authentication and retry keep the shown mail; locked or unreadable storage hides it and drops
+  // the saved bodies' searchable text. A removed device's data is already gone, so its Inbox waits
+  // for the account page instead.
   const unavailable = (kind: SyncFailure['kind']) => {
     if (kind !== 'invalidated' || shown === undefined) {
+      bodyTexts.forget();
       publish({ kind: kind === 'locked' ? 'locked' : 'failed' });
       return;
     }
@@ -4071,6 +4086,38 @@ export function createInboxStore(
     },
     Effect.catchTag('SyncFailure', ({ diagnostic }) =>
       Effect.logError('Saved bodies could not be listed:', diagnostic).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
+
+  // Which of these listed messages have a saved body containing every one of `words`, read from
+  // this device's cache alone, like `savedBodies`. An answer for an Inbox that closed or changed
+  // owner meanwhile names none, and a failed read leaves it unknown.
+  const searchBodies = Effect.fnUntraced(
+    function* (ids: readonly string[], words: readonly string[]) {
+      const scope = opened;
+      const reading = owner;
+      const matching = bodyTexts.search();
+      const saved = yield* savedBodies(ids);
+      if (scope === undefined || saved === undefined || saved.size === 0) {
+        return saved;
+      }
+      const matched = yield* matching(
+        (chunk) =>
+          Effect.tryPromise({
+            try: () => native.readMessageBodies(scope, chunk),
+            catch: (cause) => rejected(cause, 'failed'),
+          }),
+        [...saved],
+        words,
+      );
+      return owner === reading && state.kind === 'ready'
+        ? matched
+        : new Set<string>();
+    },
+    Effect.catchTag('SyncFailure', ({ diagnostic }) =>
+      Effect.logError('Saved bodies could not be searched:', diagnostic).pipe(
         Effect.as(undefined),
       ),
     ),
@@ -4880,6 +4927,10 @@ export function createInboxStore(
     },
     // The listed messages whose bodies open from this device without Gmail; undefined when unknown.
     savedBodies: (ids: readonly string[]) => runLogged(savedBodies(ids)),
+    // The listed messages whose saved body contains every one of `words`, already folded;
+    // undefined when unknown.
+    searchBodies: (ids: readonly string[], words: readonly string[]) =>
+      runLogged(searchBodies(ids, words)),
     // The latest saved Sent message to exactly this address, without asking the provider; undefined
     // when the Inbox has no saved mail to read, or closed or changed meanwhile.
     latestSentTo: (address: string): Promise<LatestSent | undefined> =>

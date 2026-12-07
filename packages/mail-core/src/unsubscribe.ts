@@ -83,9 +83,10 @@ const urisOf = (header: string) => {
 const fieldsOf = (query: string) => {
   const fields: { subject?: string; body?: string } = {};
   for (const field of query.split('&')) {
-    const [name = '', value = ''] = field.split('=', 2);
+    // The value runs from the first `=` to the end; it may hold more, such as base64 padding.
+    const [name = '', ...value] = field.split('=');
     const key = decoded(name)?.toLowerCase();
-    const text = decoded(value);
+    const text = decoded(value.join('='));
     if (key === undefined || text === undefined) {
       return undefined;
     }

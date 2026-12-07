@@ -142,6 +142,10 @@ export function createSyntheticProductSyncBackend() {
     // Another device's write that lands just before this record's next write, or the next listing.
     beforePut: undefined as ((record: string) => void) | undefined,
     beforeList: undefined as (() => void) | undefined,
+    // Where a listing page says the listing goes on, in place of Convex's own answer.
+    listEnd: undefined as
+      | ((end: number) => { isDone: boolean; continueCursor: string })
+      | undefined,
     // The next initialization applies, but its reply is lost.
     loseInitializationReply: false,
     // A Trusted Device of the account approves each waiting device with the code it shows.

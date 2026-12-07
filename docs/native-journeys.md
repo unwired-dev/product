@@ -1142,7 +1142,8 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 With a message open, V opens the Command Palette at "Choose a folder" with
-keyboard focus; Escape goes back to "Type a command" and a second Escape closes
+keyboard focus and the Travel folder row drawn in its virtualized list
+([#3687](https://github.com/unwired-dev/product/issues/3687)); Escape goes back to "Type a command" and a second Escape closes
 it. Then v pressed in the search field types `v` there and opens no folder choice.
 
 ## Mac composer signature journey
@@ -1402,6 +1403,14 @@ with no Outbox row "Sending soon" and no **Undo**. The captures "Send menu with 
 "After Send Now" are named with the appearance. The dimmed state while a file is still being
 added is covered by Jest.
 
+`testRowMenu` runs on iPhone and iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testRowMenu` ([#3620](https://github.com/unwired-dev/product/issues/3620)). It
+connects the synthetic Gmail mailbox and long-presses Rowan Hale's row three times for **Pin**
+and three times for **Unpin**, alternating, then once for **Archive**. Each choice closes the
+menu while the list redraws the row, or removes it for **Archive**, and the app must keep
+running. The row's label shows "Pinned" after each **Pin** and drops it after each **Unpin**, and
+**Undo** returns the archived row. The capture "Row menu Pin" is named with the appearance.
+
 `testSelectMessages` runs on iPhone on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testSelectMessages`, once with `UNWIRED_APPEARANCE=light` and once with `dark`
 ([#3528](https://github.com/unwired-dev/product/issues/3528)); iPad skips it. It connects the
@@ -1626,8 +1635,12 @@ shows the passed-time message with **Set Reminder** dimmed ("Choose Date and
 Time, time has passed"), and Return sets the day after tomorrow, which the
 banner names ([#2979](https://github.com/unwired-dev/product/issues/2979)). On iPhone, with the
 keyboard up in **Subject**, **Remove Reminder** then takes the banner away and leaves the keyboard up
-([#3202](https://github.com/unwired-dev/product/issues/3202)). The journey fails later on iPhone
-([#2587](https://github.com/unwired-dev/product/issues/2587)).
+([#3202](https://github.com/unwired-dev/product/issues/3202)). After its relaunch the
+iPhone journey first finds the restored reader
+([#3406](https://github.com/unwired-dev/product/issues/3406)) and goes Back to the list. When a
+Draft's save fails, the composer scrolls back to its notice, whose **Try Again** saves and closes it
+([#3295](https://github.com/unwired-dev/product/issues/3295)). The iPhone journey passed in Light on
+7 December 2026.
 
 ## iPhone and iPad Gmail pause journey
 

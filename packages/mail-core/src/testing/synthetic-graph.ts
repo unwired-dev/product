@@ -282,12 +282,29 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
               ],
             }),
         },
+        // A search lists the message only when its sender, subject or preview has every word.
         {
           matches: (path) => path === '/v1.0/me/messages',
-          answer: () =>
-            reply(200, {
-              value: [{ ...listed(), parentFolderId: folderID(folder) }],
-            }),
+          answer: ({ item }) => {
+            const found = [
+              from.emailAddress.name,
+              from.emailAddress.address,
+              listed().subject,
+              listed().bodyPreview,
+            ]
+              .join(' ')
+              .toLowerCase();
+            const words =
+              item('$search')
+                ?.replaceAll('"', '')
+                .toLowerCase()
+                .split(/\s+/u) ?? [];
+            return reply(200, {
+              value: words.every((word) => found.includes(word))
+                ? [{ ...listed(), parentFolderId: folderID(folder) }]
+                : [],
+            });
+          },
         },
         {
           matches: (path) =>

@@ -147,12 +147,16 @@ private func pickedFile(_ url: URL, name: String? = nil, type declared: UTType? 
 
   private final class PhotoDelegate: NSObject, PHPickerViewControllerDelegate {
     let finish: @MainActor (Result<[[String: String]], any Error>) -> Void
+    // The pick's first callback answers it; a later one would copy the selection again.
+    private var answered = false
     init(finish: @escaping @MainActor (Result<[[String: String]], any Error>) -> Void) {
       self.finish = finish
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
       picker.dismiss(animated: true)
+      guard !answered else { return }
+      answered = true
       let finish = self.finish
       Task { @MainActor in
         var files: [[String: String]] = []
@@ -214,6 +218,8 @@ private func pickedFile(_ url: URL, name: String? = nil, type declared: UTType? 
 
   private final class DocumentDelegate: NSObject, UIDocumentPickerDelegate {
     let finish: @MainActor (Result<[[String: String]], any Error>) -> Void
+    // The pick's first callback answers it; a later one would move its files in again.
+    private var answered = false
     init(finish: @escaping @MainActor (Result<[[String: String]], any Error>) -> Void) {
       self.finish = finish
     }
@@ -221,6 +227,12 @@ private func pickedFile(_ url: URL, name: String? = nil, type declared: UTType? 
     func documentPicker(
       _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
     ) {
+      guard !answered else {
+        // The system's copies from a later callback are not kept.
+        for url in urls { try? FileManager.default.removeItem(at: url) }
+        return
+      }
+      answered = true
       MainActor.assumeIsolated {
         var files: [[String: String]] = []
         finish(
@@ -265,6 +277,8 @@ private func pickedFile(_ url: URL, name: String? = nil, type declared: UTType? 
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+      guard !answered else { return }
+      answered = true
       MainActor.assumeIsolated { finish(.success([])) }
     }
   }

@@ -22,18 +22,77 @@ if ! base=$(git rev-parse --verify --quiet "${1:-$(git merge-base HEAD origin/ma
   printf '\npre-handoff: FAIL: no comparison base (pass one or fetch origin/main)\n'
   exit 1
 fi
+logs=$(mktemp -d) || exit 2
 failed=()
+par_labels=()
+par_pids=()
+par_logs=()
+
+stop_parallel() {
+  local pid
+  for pid in ${par_pids[@]+"${par_pids[@]}"}; do
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  done
+  local deadline=$((SECONDS + 2))
+  for pid in ${par_pids[@]+"${par_pids[@]}"}; do
+    while kill -0 -- "-$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do
+      sleep 0.05
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  par_pids=()
+}
+
+cleanup() {
+  stop_parallel
+  rm -rf "$logs"
+}
+
+trap cleanup EXIT
+trap 'stop_parallel; exit 130' INT
+trap 'stop_parallel; exit 143' TERM
 
 step() {
   printf '\n==> %s\n' "$*"
   "$@" || failed+=("$*")
 }
 
-step bash scripts/check-workflow-permissions.sh
-step node scripts/check-changesets.mjs
-step node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs
-step pnpm test:native-runner
-step pnpm test:tooling
+# Run the independent script and contract suites concurrently in their own
+# process groups so interruption stops descendants cleanly, then replay logs
+# in deterministic order.
+run_parallel() {
+  local idx=${#par_labels[@]}
+  local log="$logs/step-$idx.log"
+  par_labels+=("$*")
+  par_logs+=("$log")
+  set -m
+  "$@" </dev/null >"$log" 2>&1 &
+  par_pids+=("$!")
+  set +m
+}
+
+wait_parallel() {
+  local idx
+  for ((idx = 0; idx < ${#par_pids[@]}; idx++)); do
+    local status=0
+    wait "${par_pids[$idx]}" || status=$?
+    printf '\n==> %s\n' "${par_labels[$idx]}"
+    cat "${par_logs[$idx]}"
+    if [ "$status" -ne 0 ]; then
+      failed+=("${par_labels[$idx]}")
+    fi
+  done
+  par_pids=()
+}
+
+run_parallel bash scripts/check-workflow-permissions.sh
+run_parallel node scripts/check-changesets.mjs
+run_parallel node --test scripts/check-changesets.test.mjs scripts/release.test.mjs scripts/auto-merge.test.mjs
+run_parallel pnpm test:native-runner
+run_parallel pnpm test:tooling
+wait_parallel
+
 step pnpm exec turbo run lint lint:boundaries format check-types test --continue=dependencies-successful \
   --filter=// \
   --filter=@private-email/mobile... \
@@ -46,7 +105,13 @@ head=$(git rev-parse --short HEAD)
 if [ ${#failed[@]} -eq 0 ]; then
   printf '\npre-handoff: PASS at %s (base %s)\n' "$head" "$(git rev-parse --short "$base")"
 else
-  printf '\npre-handoff: FAIL at %s (base %s): %s\n' "$head" "$(git rev-parse --short "$base")" \
-    "$(IFS=';'; printf '%s' "${failed[*]}")"
+  load_note=$(uptime 2>/dev/null | sed -n 's/.*load averages\{0,1\}: //p')
+  if [ -n "$load_note" ]; then
+    printf '\npre-handoff: FAIL at %s (base %s) [load %s]: %s\n' "$head" "$(git rev-parse --short "$base")" \
+      "$load_note" "$(IFS=';'; printf '%s' "${failed[*]}")"
+  else
+    printf '\npre-handoff: FAIL at %s (base %s): %s\n' "$head" "$(git rev-parse --short "$base")" \
+      "$(IFS=';'; printf '%s' "${failed[*]}")"
+  fi
   exit 1
 fi

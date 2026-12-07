@@ -22,6 +22,17 @@ const cases = [
   ["import 'effect/Effect';", true],
   ["import Default, * as Mixed from 'effect/Effect';", true],
   ["import { readFile } from 'node:fs';", false],
+  ["export { succeed } from 'effect/Effect';", true],
+  ["export type { Effect as EffectAlias } from 'effect/Effect';", true],
+  ["export * from 'effect/Effect';", true],
+  ["export * as ReExported from 'effect/Effect';", false],
+  ["export { Schema } from 'effect';", true],
+  ["export * from 'effect';", true],
+  ["export const loadBarrel = () => import('effect');", true],
+  ["export const loadModule = () => import('effect/Effect');", false],
+  ['export const loadTemplateBarrel = () => import(`effect`);', true],
+  ['export const loadTemplateModule = () => import(`effect/Effect`);', false],
+  ['export { readFile as read };', false],
 ];
 
 for (const config of [

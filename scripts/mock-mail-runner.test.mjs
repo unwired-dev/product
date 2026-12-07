@@ -432,6 +432,21 @@ if (command === 'swiftc') {
 if (command === 'getconf') console.log(base + '/');
 if (command === 'security') console.log('<?xml version="1.0"?><plist version="1.0"><dict><key>TeamIdentifier</key><array><string>SYNTHETIC</string></array><key>Entitlements</key><dict><key>com.apple.application-identifier</key><string>LEGACY1234.dev.unwired.mock.*</string></dict></dict></plist>');
 if (command === 'xcodebuild') {
+  if (args[0] === '-version') {
+    console.log('Xcode 27.0\\nBuild version 27A0');
+    process.exit(0);
+  }
+  if (args[0] === 'build-for-testing') {
+    fs.appendFileSync(path.join(base, 'build-calls'), 'build\\n');
+    // Compiling the probe must not hold the desktop journey lock.
+    const probe = spawnSync('zsh', ['-c', 'zmodload zsh/system; zsystem flock -t 0.1 -f fd "$1"', 'probe', path.join(base, 'unwired-mac-journey.lock')]);
+    fs.writeFileSync(path.join(base, 'build-lock-probe'), String(probe.status));
+    const ddIndex = args.indexOf('-derivedDataPath');
+    if (ddIndex !== -1) {
+      fs.mkdirSync(path.join(args[ddIndex + 1], 'Build/Products/Debug/WindowProbe-Runner.app'), { recursive: true });
+    }
+    process.exit(0);
+  }
   // Status 2: another process cannot take the journey lock while the test runs.
   const probe = spawnSync('zsh', ['-c', 'zmodload zsh/system; zsystem flock -t 0.1 -f fd "$1"', 'probe', path.join(base, 'unwired-mac-journey.lock')]);
   fs.writeFileSync(path.join(base, 'lock-probe'), String(probe.status));
@@ -469,6 +484,7 @@ if (command === 'xcodebuild') {
               RUBY: path.join(directory, 'bin/ruby'),
               UNWIRED_SIGNING_IDENTITY: 'Synthetic signer',
               UNWIRED_MOCK_PROFILE: path.join(directory, 'profile'),
+              UNWIRED_PROBE_CACHE_DIR: path.join(directory, 'probe-cache'),
             },
             contended,
           },
@@ -484,6 +500,12 @@ if (command === 'xcodebuild') {
           readFileSync(path.join(directory, 'lock-probe'), 'utf8'),
           '2',
         );
+        if (!contended) {
+          assert.equal(
+            readFileSync(path.join(directory, 'build-lock-probe'), 'utf8'),
+            '0',
+          );
+        }
         const artifacts = path.join(directory, 'artifacts/macos-inbox');
         const entries = readdirSync(artifacts);
         assert.equal(entries.length, 1);
@@ -542,6 +564,37 @@ if (command === 'xcodebuild') {
             hostLoad,
             /after testIndependentWindowsCloseReopenAndQuit/u,
           );
+        }
+        // On success outside CI, a repeat run reuses the cached WindowProbe build.
+        if (scenario === 'success') {
+          const second = await runMacRunner(
+            directory,
+            [
+              'zsh',
+              path.relative(directory, path.join(scripts, 'test-native.zsh')),
+              source,
+            ],
+            {
+              env: {
+                CI: '',
+                RUBY: path.join(directory, 'bin/ruby'),
+                UNWIRED_SIGNING_IDENTITY: 'Synthetic signer',
+                UNWIRED_MOCK_PROFILE: path.join(directory, 'profile'),
+                UNWIRED_PROBE_CACHE_DIR: path.join(directory, 'probe-cache'),
+              },
+              contended: false,
+            },
+          );
+          assert.equal(second.status, 0, second.stdout + second.stderr);
+          if (!process.env.CI) {
+            assert.match(second.stdout, /Reusing cached WindowProbe build/u);
+            assert.equal(
+              readFileSync(path.join(directory, 'build-calls'), 'utf8')
+                .trim()
+                .split('\n').length,
+              1,
+            );
+          }
         }
       } finally {
         rmSync(directory, { recursive: true, force: true });

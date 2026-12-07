@@ -180,10 +180,13 @@ bounds never evict downloaded history.
 
 When Move to lists only part of the mailbox's folders, each backfill run first
 walks every folder list page, nested folders included, saving its place after
-each page. Until that walk completes, including on later runs, the progress
-names no total and is not complete, and no folder leaves the history. Each walk
-step adds the folders found so far to the download as pending, so the progress
-never shows complete before they are downloaded.
+each page. A folder Graph lists again, a continuation leaving its folder list or
+naming a page the walk already read or queued, a folder past the first 10,000,
+or lists left after 20,000 pages end the walk cut short. Until a walk completes without being cut
+short, including on later runs, the progress names no total and is not
+complete, and no folder leaves the history before the current run's walk
+completes. Each walk step adds the folders found so far to the download as
+pending, so the progress never shows complete before they are downloaded.
 
 Changes made while the download runs are retained. Each synchronization keeps
 new, moved, deleted and read mail current in the downloaded history: a message
@@ -219,8 +222,9 @@ Inbox row actions: **Mark as Read** or **Mark as Unread**, **Archive**, **Delete
 (to Deleted Items), **Move to Spam** (to Junk Email), and **Move to** one of the
 mailbox's own folders under **Folders**, nested ones included. Each folder shows its
 path, such as **Inbox / Projects**, so folders with equal names stay apart. A mailbox
-lists up to 250 folders, stopping at each folder's first provider page, and says
-when some folders were left out. **Undo** moves a message back to
+lists up to 250 folders, stopping at each folder's first provider page and
+leaving out a folder listed again, and says when some folders were left out,
+counting a folder listed again as one. **Undo** moves a message back to
 the Inbox, or to Junk Email after **Not Spam** on the Mac. Opening an unread message, as its Mail Profile's **Mark as Read** setting says, sets its `isRead`, as
 [Organizing mail](gmail-inbox.md#organizing-mail) describes for every provider. A Microsoft message lives in one folder, so Gmail's labels and star are
 not offered for it. The row and reader [context menus](gmail-inbox.md#organizing-mail)

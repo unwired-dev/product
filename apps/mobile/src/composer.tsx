@@ -231,6 +231,7 @@ import { useLocalization } from './localization.ts';
 import {
   MailAssistanceProfileContext,
   useMailAssistanceLifetime,
+  useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { useAllMailboxes, useMailboxList } from './mailbox-state.ts';
 import {
@@ -238,6 +239,7 @@ import {
   useDrafts,
   useDraftStore,
   useLeaveComposer,
+  useLeaveGuard,
   useMailTemplates,
   useOutbox,
   useProfile,
@@ -5290,6 +5292,7 @@ function Editor({
   const lockedUnless = (available: boolean) => sending || !available;
   // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const outbox = useOutbox();
+  useReportDraftSender(history.present.connection);
   const draftReminder = useDraftReminder(
     history.present.id,
     history.present.connection,
@@ -6017,31 +6020,24 @@ function Editor({
       return false;
     });
   // Leaving for another destination asks the same question first.
-  const navigation = useComposerNavigation();
-  const presented = use(ComposerPresentedContext);
-  useLayoutEffect(() => {
-    if (!presented) {
-      return undefined;
+  useLeaveGuard(async () => {
+    asked.current = false;
+    if (await close()) {
+      return true;
     }
-    return navigation.register(async () => {
-      asked.current = false;
-      if (await close()) {
-        return true;
-      }
-      // Only an open question can still answer; a refused Close leaves at once.
-      if (
-        !asked.current ||
-        lifetime.current.finishing > 0 ||
-        !lifetime.current.mounted
-      ) {
-        return false;
-      }
-      // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
-      return new Promise<boolean>((resolve) => {
-        leaving.current = resolve;
-      });
+    // Only an open question can still answer; a refused Close leaves at once.
+    if (
+      !asked.current ||
+      lifetime.current.finishing > 0 ||
+      !lifetime.current.mounted
+    ) {
+      return false;
+    }
+    // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
+    return new Promise<boolean>((resolve) => {
+      leaving.current = resolve;
     });
-  });
+  }, use(ComposerPresentedContext));
   useEffect(() => {
     if (!asking && lifetime.current.finishing === 0) {
       answerLeave(false);
@@ -6156,6 +6152,13 @@ function Editor({
     blocked: blocked.blocked,
     saving: closing === 'saving',
   });
+  // A failed save or discard offers Try Again in the notice that heads the content. On iPhone the
+  // fields below the body can have scrolled it out of view, so it scrolls back into view (#3295).
+  useEffect(() => {
+    if (closing === 'blocked' || closing === 'discard-blocked') {
+      scrollRef.current?.scrollTo({ y: 0 });
+    }
+  }, [closing, scrollRef]);
 
   const sender = (
     <SendingMailbox
@@ -6971,13 +6974,10 @@ function ComposerFallback({
   const colors = usePalette();
   const { t } = useLocalization();
   const paletteHeader = usePaletteHeader();
-  const navigation = useComposerNavigation();
-  useLayoutEffect(() =>
-    navigation.register(() => {
-      onClose();
-      return Promise.resolve(true);
-    }),
-  );
+  useLeaveGuard(() => {
+    onClose();
+    return Promise.resolve(true);
+  });
   return (
     <SafeAreaView
       edges={{ top: true, bottom: true, left: true, right: true }}

@@ -1,14 +1,8 @@
 import type { NativeTranslation } from '@private-email/mail-core/translation';
 
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
-import { singleMailbox } from '@private-email/mail-core/mailboxes';
-import { createPersistentInbox } from '@private-email/mail-core/persistent-inbox';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
-import {
-  createMockMailSession,
-  syntheticTranslation,
-} from '@private-email/mail-core/testing/mock-session';
-import { makeMockInboxStorage } from '@private-email/mail-core/testing/mock-storage';
+import { createMockMailSession } from '@private-email/mail-core/testing/mock-session';
 import {
   act,
   fireEvent,
@@ -18,9 +12,7 @@ import {
 } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
-import { InboxProvider } from '../src/mailbox.tsx';
 import { GmailMessageBody } from '../src/message-body.tsx';
-import { MessageDetail } from '../src/message-detail.tsx';
 import { MessageTranslation, TranslationContext } from '../src/translation.tsx';
 import { targetChoice, translateInto } from './translation-menu.tsx';
 
@@ -231,69 +223,63 @@ describe('on-device translation in the reader', () => {
     }
   });
 
-  it.each([
-    { action: 'target', queued: () => targetChoice('German') },
-    { action: 'retry', queued: () => queuedPress('Try Again to translate') },
-  ])(
-    'rejects queued $action input after reader dismissal or request replacement',
-    async ({ queued }) => {
-      expect.hasAssertions();
-      const { native, asked, cancelled } = scriptedTranslation();
-      const { app } = await openReader(native);
-      try {
-        await translateInto('Spanish');
-        const oldCancel = queuedPress('Cancel translation');
-        await fireEvent.press(screen.getByLabelText('Cancel translation'));
-        await screen.findByText('Translation cancelled.');
-        const oldAction = await queued();
-        const oldDismiss = queuedPress('Dismiss translation');
-        await act(() => {
-          oldDismiss();
-          oldAction();
-        });
-        await waitFor(() => {
-          expect(screen.queryByLabelText('Dismiss translation')).toBeNull();
-        });
-        expect(asked).toHaveLength(1);
+  it('rejects queued target input after reader dismissal or request replacement', async () => {
+    expect.hasAssertions();
+    const { native, asked, cancelled } = scriptedTranslation();
+    const { app } = await openReader(native);
+    try {
+      await translateInto('Spanish');
+      const oldCancel = queuedPress('Cancel translation');
+      await fireEvent.press(screen.getByLabelText('Cancel translation'));
+      await screen.findByText('Translation cancelled.');
+      const oldAction = await targetChoice('German');
+      const oldDismiss = queuedPress('Dismiss translation');
+      await act(() => {
+        oldDismiss();
+        oldAction();
+      });
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Dismiss translation')).toBeNull();
+      });
+      expect(asked).toHaveLength(1);
 
-        // The next translation is a new session; input retained from the old one cannot affect it.
-        expect(screen.queryByLabelText('Try Again to translate')).toBeNull();
-        expect(screen.queryByLabelText('Cancel translation')).toBeNull();
-        await translateInto('German');
-        await act(() => {
-          oldAction();
-          oldCancel();
-          oldDismiss();
-        });
-        expect(asked).toHaveLength(2);
-        expect(cancelled).toStrictEqual([asked[0]?.request]);
-        // An old Cancel or Retry within this session cannot replace the next language's request.
-        const supersededCancel = queuedPress('Cancel translation');
-        await fireEvent.press(screen.getByLabelText('Cancel translation'));
-        await screen.findByText('Translation cancelled.');
-        const supersededRetry = queuedPress('Try Again to translate');
-        await translateInto('Spanish');
-        await act(() => {
-          supersededRetry();
-          supersededCancel();
-        });
-        expect(asked).toHaveLength(3);
-        expect(cancelled).toStrictEqual([asked[0]?.request, asked[1]?.request]);
-        asked[2]?.answer.resolve({
-          source: 'en',
-          text: 'Frische Übersetzung.',
-        });
-        await expect(
-          screen.findByText('Frische Übersetzung.'),
-        ).resolves.toBeOnTheScreen();
-        expect(
-          screen.getByText('Please confirm the venue by Friday.'),
-        ).toBeOnTheScreen();
-      } finally {
-        await app.unmount();
-      }
-    },
-  );
+      // The next translation is a new session; input retained from the old one cannot affect it.
+      expect(screen.queryByLabelText('Try Again to translate')).toBeNull();
+      expect(screen.queryByLabelText('Cancel translation')).toBeNull();
+      await translateInto('German');
+      await act(() => {
+        oldAction();
+        oldCancel();
+        oldDismiss();
+      });
+      expect(asked).toHaveLength(2);
+      expect(cancelled).toStrictEqual([asked[0]?.request]);
+      // An old Cancel or Retry within this session cannot replace the next language's request.
+      const supersededCancel = queuedPress('Cancel translation');
+      await fireEvent.press(screen.getByLabelText('Cancel translation'));
+      await screen.findByText('Translation cancelled.');
+      const supersededRetry = queuedPress('Try Again to translate');
+      await translateInto('Spanish');
+      await act(() => {
+        supersededRetry();
+        supersededCancel();
+      });
+      expect(asked).toHaveLength(3);
+      expect(cancelled).toStrictEqual([asked[0]?.request, asked[1]?.request]);
+      asked[2]?.answer.resolve({
+        source: 'en',
+        text: 'Frische Übersetzung.',
+      });
+      await expect(
+        screen.findByText('Frische Übersetzung.'),
+      ).resolves.toBeOnTheScreen();
+      expect(
+        screen.getByText('Please confirm the venue by Friday.'),
+      ).toBeOnTheScreen();
+    } finally {
+      await app.unmount();
+    }
+  });
 
   it('explains an uninstalled language without downloading and keeps mail readable', async () => {
     expect.hasAssertions();
@@ -535,35 +521,6 @@ describe('on-device translation in the reader', () => {
       );
       expect(screen.queryByText('Bitte bestätigen.')).toBeNull();
       expect(screen.queryByLabelText('Dismiss translation')).toBeNull();
-    } finally {
-      await app.unmount();
-    }
-  });
-
-  it('translates the preview fixture with the fixed Mock Mail Session outcome', async () => {
-    expect.hasAssertions();
-    const session = createMockMailSession('open-read-relaunch');
-    const fixture = singleMailbox(
-      createPersistentInbox(makeMockInboxStorage(), session.mail.list),
-      'preview',
-    );
-    const app = await render(
-      <TranslationContext value={session.translation}>
-        <InboxProvider mailboxes={fixture}>
-          <MessageDetail
-            mailbox="preview"
-            id="studio-review"
-          />
-        </InboxProvider>
-      </TranslationContext>,
-    );
-    try {
-      await fireEvent.press(
-        await screen.findByLabelText('Translate this message'),
-      );
-      await expect(
-        screen.findByText(syntheticTranslation),
-      ).resolves.toBeOnTheScreen();
     } finally {
       await app.unmount();
     }

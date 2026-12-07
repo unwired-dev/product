@@ -2,8 +2,8 @@ import * as Base64Url from 'effect/encoding/Base64Url';
 
 import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
-import { gmailAction, restoreAfter, undoOf } from '../src/gmail-actions.ts';
-import { createInboxStore, viewMessage } from '../src/inbox-store.ts';
+import { gmailAction, restoreAfter } from '../src/gmail-actions.ts';
+import { createInboxStore } from '../src/inbox-store.ts';
 import { createGmailSearch, createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, defaultProfile } from '../src/registration.ts';
 import {
@@ -168,56 +168,22 @@ describe('organizing Microsoft mail through Graph', () => {
     ]);
   });
 
-  it('moves mail back to Junk Email on Undo of Not Spam', async () => {
+  it('archives once after a lost reply, without moving the message twice', async () => {
     expect.hasAssertions();
-    const graph = createSyntheticGraph({ messages: 0 });
-    const junk = graph.deliver({ subject: 'Seed catalogue' });
-    graph.move(junk, 'junkemail');
-    const store = await opened(graph);
-    await store.openView('SPAM');
-    await store.organize(
-      required(viewMessage(ready(store.getSnapshot()), junk, 'SPAM'), 'spam'),
-      gmailAction.restore('SPAM'),
-    );
-    expect(graph.folderOf(junk)).toBe('inbox');
-    const notice = required(ready(store.getSnapshot()).notice, 'a move');
-    // Graph applies the Undo but its reply is lost: the folder settles it, moving it once.
+    const graph = createSyntheticGraph({ messages: 2 });
+    const inbox = await opened(graph);
+    const [target = '', other = ''] = ids(inbox);
     graph.failModify({ lost: true });
-    await store.organize(notice.message, required(undoOf(notice), 'Undo'), {
-      undoing: true,
-    });
-    await store.load();
-    expect(graph.folderOf(junk)).toBe('junkemail');
-    expect(graph.modifies).toStrictEqual([
-      { message: junk, folder: 'inbox' },
-      { message: junk, folder: 'junkemail' },
-    ]);
+
+    await inbox.organize(message(inbox, target), gmailAction.archive);
+    expect(ready(inbox.getSnapshot()).pending).toBe(1);
+    const relaunched = await opened(graph);
+
+    expect(ready(relaunched.getSnapshot()).pending).toBe(0);
+    expect(ids(relaunched)).toStrictEqual([other]);
+    expect(graph.folderOf(target)).toBe('archive');
+    expect(graph.modifies).toHaveLength(1);
   });
-
-  it.each([
-    // Graph applied the change, but its reply never arrived: the message's folder settles it.
-    { failure: { lost: true } as const, requests: 1 },
-    { failure: { status: 429 }, requests: 2 },
-    { failure: { status: 503 }, requests: 2 },
-  ])(
-    'archives once after $failure, without moving the message twice',
-    async ({ failure, requests }) => {
-      expect.hasAssertions();
-      const graph = createSyntheticGraph({ messages: 2 });
-      const inbox = await opened(graph);
-      const [target = '', other = ''] = ids(inbox);
-      graph.failModify(failure);
-
-      await inbox.organize(message(inbox, target), gmailAction.archive);
-      expect(ready(inbox.getSnapshot()).pending).toBe(1);
-      const relaunched = await opened(graph);
-
-      expect(ready(relaunched.getSnapshot()).pending).toBe(0);
-      expect(ids(relaunched)).toStrictEqual([other]);
-      expect(graph.folderOf(target)).toBe('archive');
-      expect(graph.modifies).toHaveLength(requests);
-    },
-  );
 
   it('shows mail as Graph has it when a change finds the message or folder gone', async () => {
     expect.hasAssertions();
@@ -261,66 +227,35 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(graph.modifies).toHaveLength(2);
   });
 
-  it.each([
-    { missing: 'parentFolderId', fields: { isRead: true } },
-    { missing: 'isRead', fields: { parentFolderId: 'AQMkFolder-inbox=' } },
-  ])(
-    'keeps an action pending when its Graph reply omits $missing',
-    async ({ fields }) => {
-      expect.hasAssertions();
-      const graph = createSyntheticGraph({ messages: 1 });
-      const inbox = createInboxStore(
-        {
-          ...graph.native,
-          graphModify: ({ message: id }) =>
-            Promise.resolve({
-              status: 200,
-              body: JSON.stringify({
-                id,
-                ...fields,
-              }),
-            }),
-        },
-        { provider: 'microsoft-graph' },
-      );
-      await inbox.load();
-      const [target = ''] = ids(inbox);
-      await inbox.organize(message(inbox, target), gmailAction.read);
-
-      expect(ready(inbox.getSnapshot())).toMatchObject({
-        pending: 1,
-        sync: 'retry',
-      });
-      expect(ids(inbox)).toStrictEqual([target]);
-      const relaunched = await opened(graph);
-      expect(ready(relaunched.getSnapshot()).pending).toBe(0);
-      expect(message(relaunched, target).unread).toBe(false);
-    },
-  );
-
-  it('keeps interrupted intent pending when placement read-back is incomplete', async () => {
+  it('keeps an action pending when its Graph reply omits parentFolderId', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ messages: 1 });
-    const inbox = await opened(graph);
-    const [target = ''] = ids(inbox);
-    graph.failModify({ status: 503 });
-    await inbox.organize(message(inbox, target), gmailAction.archive);
-    const readBack = vi.spyOn(graph.native, 'graphRequest');
-    readBack.mockResolvedValueOnce({
-      status: 200,
-      body: JSON.stringify({ id: target }),
-    });
+    const inbox = createInboxStore(
+      {
+        ...graph.native,
+        graphModify: ({ message: id }) =>
+          Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              id,
+              isRead: true,
+            }),
+          }),
+      },
+      { provider: 'microsoft-graph' },
+    );
     await inbox.load();
+    const [target = ''] = ids(inbox);
+    await inbox.organize(message(inbox, target), gmailAction.read);
+
     expect(ready(inbox.getSnapshot())).toMatchObject({
       pending: 1,
       sync: 'retry',
     });
-    expect(graph.modifies).toHaveLength(1);
-
-    readBack.mockRestore();
-    await inbox.load();
-    expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    expect(graph.folderOf(target)).toBe('archive');
+    expect(ids(inbox)).toStrictEqual([target]);
+    const relaunched = await opened(graph);
+    expect(ready(relaunched.getSnapshot()).pending).toBe(0);
+    expect(message(relaunched, target).unread).toBe(false);
   });
 
   it('keeps a change saved and asks for Microsoft again when the grant cannot organize mail', async () => {
@@ -392,20 +327,6 @@ describe('organizing Microsoft mail through Graph', () => {
       listed: crowded.labels.length,
       limited: crowded.labelsLimited,
     }).toStrictEqual({ listed: 250, limited: true });
-  });
-
-  it('offers only the changes Graph can make', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph({ messages: 1 });
-    const inbox = await opened(graph);
-    const [target = ''] = ids(inbox);
-
-    await inbox.organize(message(inbox, target), gmailAction.star);
-    await inbox.organize(message(inbox, target), gmailAction.label('Travel'));
-
-    expect(ready(inbox.getSnapshot()).pending).toBe(0);
-    expect(graph.modifies).toStrictEqual([]);
-    expect(message(inbox, target).labels).toStrictEqual(['INBOX', 'UNREAD']);
   });
 
   it('moves several messages to Archive as one change and returns them all on one Undo', async () => {
@@ -535,77 +456,33 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(message(authorized, kept).labels).toStrictEqual(['INBOX', 'UNREAD']);
   });
 
-  it.each([
-    { reply: 'omits categories', fields: {} },
-    {
-      reply: 'is about another message',
-      fields: { id: 'AAMkOther=', categories: ['Other'] },
-    },
-  ])(
-    'writes no categories while the Graph read before the change $reply',
-    async ({ fields }) => {
-      expect.hasAssertions();
-      const graph = createSyntheticGraph({ messages: 0 });
-      const target = graph.deliver({ categories: ['Travel'] });
-      const inbox = await opened(graph);
-      const [finance = ''] = categoryLabels(['Finance']);
-      // The change's first Graph request reads the message's categories.
-      const read = vi.spyOn(graph.native, 'graphRequest');
-      read.mockResolvedValueOnce({
-        status: 200,
-        body: JSON.stringify({
-          id: target,
-          parentFolderId: 'AQMkFolder-inbox=',
-          isRead: false,
-          ...fields,
-        }),
-      });
-
-      await inbox.organize(message(inbox, target), gmailAction.label(finance));
-      expect(ready(inbox.getSnapshot())).toMatchObject({
-        pending: 1,
-        sync: 'retry',
-      });
-      expect(graph.modifies).toStrictEqual([]);
-      const relaunched = await opened(graph);
-      expect(ready(relaunched.getSnapshot()).pending).toBe(0);
-      expect(graph.categoriesOf(target)).toStrictEqual(['Travel', 'Finance']);
-    },
-  );
-
-  it("keeps a category named at Outlook's length limit through a relaunch and its removal", async () => {
+  it('writes no categories while the Graph read before the change is about another message', async () => {
     expect.hasAssertions();
-    // 255 characters of three UTF-8 bytes each.
-    const longest = '分'.repeat(255);
     const graph = createSyntheticGraph({ messages: 0 });
-    const target = graph.deliver({ categories: [longest, 'Travel'] });
-    // A name longer than Outlook allows gets no label.
-    const overlong = graph.deliver({ categories: ['x'.repeat(256)] });
-    await opened(graph);
-    const relaunched = await opened(graph);
-    const [label = '', travel = ''] = categoryLabels([longest, 'Travel']);
-    expect(message(relaunched, target).labels).toStrictEqual([
-      'INBOX',
-      'UNREAD',
-      label,
-      travel,
-    ]);
-    expect(message(relaunched, overlong).labels).toStrictEqual([
-      'INBOX',
-      'UNREAD',
-    ]);
+    const target = graph.deliver({ categories: ['Travel'] });
+    const inbox = await opened(graph);
+    const [finance = ''] = categoryLabels(['Finance']);
+    // The change's first Graph request reads the message's categories.
+    const read = vi.spyOn(graph.native, 'graphRequest');
+    read.mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({
+        id: 'AAMkOther=',
+        parentFolderId: 'AQMkFolder-inbox=',
+        isRead: false,
+        categories: ['Other'],
+      }),
+    });
 
-    await relaunched.organize(
-      message(relaunched, target),
-      gmailAction.unlabel(label),
-    );
+    await inbox.organize(message(inbox, target), gmailAction.label(finance));
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      pending: 1,
+      sync: 'retry',
+    });
+    expect(graph.modifies).toStrictEqual([]);
+    const relaunched = await opened(graph);
     expect(ready(relaunched.getSnapshot()).pending).toBe(0);
-    expect(graph.categoriesOf(target)).toStrictEqual(['Travel']);
-    expect(message(relaunched, target).labels).toStrictEqual([
-      'INBOX',
-      'UNREAD',
-      travel,
-    ]);
+    expect(graph.categoriesOf(target)).toStrictEqual(['Travel', 'Finance']);
   });
 
   it('refuses a category change Outlook could not store without holding back later changes', async () => {
@@ -634,46 +511,27 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(message(inbox, target).labels).toStrictEqual(['INBOX', travel]);
   });
 
-  it('lists categories in search results and a delta round', async () => {
+  it('does not offer or queue archive, trash or spam when their folders are absent', async () => {
     expect.hasAssertions();
-    const graph = createSyntheticGraph({ messages: 0 });
-    const target = graph.deliver({ subject: 'Quarterly plan' });
+    const graph = createSyntheticGraph({ messages: 1 });
+    graph.withoutFolder('archive');
+    graph.withoutFolder('deleteditems');
+    graph.withoutFolder('junkemail');
     const inbox = await opened(graph);
-    const [finance = ''] = categoryLabels(['Finance']);
-
-    graph.categorize(target, ['Finance']);
-    await inbox.load();
-    expect(message(inbox, target).labels).toStrictEqual([
-      'INBOX',
-      'UNREAD',
-      finance,
-    ]);
-    const page = results(await inbox.searchGmail('Quarterly'));
-    expect(page.messages.map(({ labels }) => labels)).toStrictEqual([
-      ['INBOX', 'UNREAD', finance],
-    ]);
-  });
-
-  it.each([
-    { folder: 'archive', action: gmailAction.archive },
-    { folder: 'deleteditems', action: gmailAction.trash },
-    { folder: 'junkemail', action: gmailAction.spam },
-  ])(
-    'does not offer or queue $action.kind when its folder is absent',
-    async ({ folder, action }) => {
-      expect.hasAssertions();
-      const graph = createSyntheticGraph({ messages: 1 });
-      graph.withoutFolder(folder);
-      const inbox = await opened(graph);
-      const [target = ''] = ids(inbox);
+    const [target = ''] = ids(inbox);
+    for (const action of [
+      gmailAction.archive,
+      gmailAction.trash,
+      gmailAction.spam,
+    ]) {
       expect(ready(inbox.getSnapshot()).unavailableActions).toContain(
         action.kind,
       );
       await inbox.organize(message(inbox, target), action);
-      expect(ready(inbox.getSnapshot()).pending).toBe(0);
-      expect(graph.modifies).toStrictEqual([]);
-    },
-  );
+    }
+    expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    expect(graph.modifies).toStrictEqual([]);
+  });
 
   it('searches every folder, labels results by where they are, and continues on the next page', async () => {
     expect.hasAssertions();

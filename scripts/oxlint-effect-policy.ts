@@ -1,4 +1,6 @@
-import type { DummyRuleMap } from 'oxlint';
+import { fileURLToPath } from 'node:url';
+
+import type { DummyRuleMap, OxlintConfig } from 'oxlint';
 
 import * as EffectPresets from '@effect/tsgo/oxlint-presets';
 
@@ -48,4 +50,25 @@ export const boundaryRules: DummyRuleMap = {
   'effect-boundaries/no-json-parse': 'deny',
   'effect-boundaries/no-object-typeof-guard': 'deny',
   'effecttsgo/extends-native-error': 'deny',
+};
+
+const plugin = (name: string): string =>
+  fileURLToPath(new URL(`oxlint-${name}.mjs`, import.meta.url));
+
+// The Effect plugins, preset and rules every Oxlint config in the repository applies.
+export const effectConfig: OxlintConfig = {
+  jsPlugins: [
+    { name: 'effect-imports', specifier: plugin('effect-imports') },
+    { name: 'effect-boundaries', specifier: plugin('effect-boundaries') },
+  ],
+  extends: [EffectPresets.recommended],
+  rules: {
+    'effect-imports/namespace-imports': 'deny',
+    'import/no-namespace': ['warn', { ignore: ['effect/**', '@effect/**'] }],
+    ...effectRules,
+    ...boundaryRules,
+    'eslint/one-var': 'allow',
+    // Function declarations are hoisted.
+    'eslint/no-use-before-define': ['deny', { functions: false }],
+  },
 };

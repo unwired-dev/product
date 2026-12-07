@@ -64,7 +64,13 @@ results for changed details on Mac, and on iPhone and iPad.
 - **Suggest Reply** appears only in a Reply or Reply All Draft that has its quoted
   message. It writes one complete reply that keeps the points already written.
 - Choosing either action is the request: it captures the text and opens a review
-  panel with progress and **Cancel**. Nothing runs before that.
+  panel with progress and **Cancel**. Nothing runs before that. On the Mac the running
+  card is the result's on-device card, as the W4a frames draw it
+  ([#3280](https://github.com/unwired-dev/product/issues/3280)): the tool's marker, a 16pt
+  activity indicator with "Rewriting on this Mac…" for **Rewrite**, **Expand Text**,
+  **Shorten Text**, **Make More Friendly** and **Make More Neutral** ("Writing on this
+  device…" for the other tools), and **Cancel** alone. Cancel or Escape stops the request
+  and closes the card; the Draft is unchanged and has no Undo entry.
 - A rewrite, like every text tool, reads only the captured authored text. A reply suggestion reads only
   the authored body, the display names of the To and Cc recipients and the Draft's
   already-local quoted message. It never reads recipient address fields, Bcc, the

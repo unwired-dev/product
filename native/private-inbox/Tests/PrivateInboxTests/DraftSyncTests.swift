@@ -1,4 +1,3 @@
-// swiftlint:disable function_body_length
 // One journey keeps both devices' records, chunks and rejected tampering together.
 import Foundation
 import Testing

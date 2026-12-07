@@ -32,7 +32,6 @@ import {
   hasNoMail,
   listLoading,
   spansMailboxes,
-  searchMessages,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
@@ -98,6 +97,7 @@ import {
   useProfile,
   useReloadMailboxes,
   useSavedBodies,
+  useSavedResults,
 } from './mailbox.tsx';
 import { MovingRow, useRowMotion } from './organize-motion.tsx';
 import {
@@ -170,8 +170,8 @@ interface InboxProps {
   // The mailbox or folder the list shows; every mailbox of the Profile without one.
   readonly view?: MailboxView;
   readonly onView?: (view: MailboxView) => void;
-  // Each new value clears the search, as when View in Outbox shows the Outbox.
-  readonly searchEnded?: object | undefined;
+  // Set to the function that clears the search, which the reader's View in Outbox calls.
+  readonly endSearchRef?: RefObject<(() => void) | undefined>;
   // A control in the window controls' row above the title, such as the window's sidebar toggle.
   readonly leading?: ReactNode;
   // Whether the window's sidebar shows, which reports Gmail's pause in the Sync Status Capsule's
@@ -383,8 +383,8 @@ const savedStatus = (t: Translate, saved: boolean | undefined) => {
   return saved ? t('search.saved') : t('search.download');
 };
 
-// Gmail's own search, asked for explicitly below the results saved on this device, which it never
-// replaces. Each mailbox that Gmail could not search says why.
+// Gmail's own search, asked once typing pauses, below the results saved on this device, which it
+// never replaces. Each mailbox that Gmail could not search says why.
 // A mail server search that failed, left IMAP folders out or has another page has not answered
 // whether nothing matches.
 const searchIncomplete = (search: ReturnType<typeof useGmailSearch>) =>
@@ -392,6 +392,18 @@ const searchIncomplete = (search: ReturnType<typeof useGmailSearch>) =>
   (search.found.failures.length > 0 ||
     search.found.limited.length > 0 ||
     search.found.next.size > 0);
+
+// No Results claims nothing matches once neither saved mail nor a complete mail server answer does.
+const claimsNoResults = (
+  ready: boolean,
+  results: readonly unknown[] | undefined,
+  search: ReturnType<typeof useGmailSearch>,
+) =>
+  ready &&
+  results?.length === 0 &&
+  !search.searching &&
+  !search.found?.results.length &&
+  !searchIncomplete(search);
 
 function OnlineResults({
   search,
@@ -403,20 +415,8 @@ function OnlineResults({
   const colors = usePalette();
   const { t } = useLocalization();
   const { found, searching } = search;
-  if (!search.available) {
+  if (!search.available || (found === undefined && !searching)) {
     return null;
-  }
-  if (found === undefined && !searching) {
-    return (
-      <View style={styles.noticeAction}>
-        <Action
-          label={t('search.online', { query })}
-          onPress={() => {
-            void search.search();
-          }}
-        />
-      </View>
-    );
   }
   return (
     <View>
@@ -592,7 +592,6 @@ function statusOf(
     signIn,
   }: Readonly<{
     unread: number;
-    // An explicit online search that found a mail server unreachable.
     searchOffline: boolean;
     // The chosen connection while it waits for authorization, whose unread mail is unknown.
     waiting: Readonly<{ provider: MailProvider }> | undefined;
@@ -641,19 +640,33 @@ function statusOf(
     : t('inbox.statusUpdated', { status, updated });
 }
 
-// Section data lets the native list virtualize online pages together with saved rows.
+// fallow-ignore-start code-duplication -- iPhone and iPad list mail server answers by the same rule in their own inbox.tsx: the apps share no UI package.
+type OnlineSections<T> = Readonly<{
+  found?:
+    | Readonly<{
+        results: readonly T[];
+        failures: readonly unknown[];
+        limited: readonly unknown[];
+      }>
+    | undefined;
+}>;
+
+// Section data lets the native list virtualize online pages together with saved rows. The section
+// and its heading hold mail server rows and the connections it could not search; Searching and No
+// Results stand alone beneath the saved results, as the frames draw them.
 const searchSections = <T,>(
   saved: ReadonlyArray<Readonly<{ key: string; data: readonly T[] }>>,
-  online: Readonly<{
-    searching: boolean;
-    found?: Readonly<{ results: readonly T[] }> | undefined;
-  }>,
+  { found }: OnlineSections<T>,
 ) => [
   ...saved,
-  ...(online.found === undefined && !online.searching
-    ? []
-    : [{ key: 'gmail', data: online.found?.results ?? [] }]),
+  ...(found !== undefined &&
+  (found.results.length > 0 ||
+    found.failures.length > 0 ||
+    found.limited.length > 0)
+    ? [{ key: 'gmail', data: found.results }]
+    : []),
 ];
+// fallow-ignore-end code-duplication
 
 // The Outbox view lists the Outbox alone. Otherwise Drafts come before received mail, and a search
 // lists matching messages alone.
@@ -668,10 +681,7 @@ function inboxSections<M>({
   outbox: readonly OutboxSnapshotEntry[] | undefined;
   drafts: readonly Draft[];
   messages: ReadonlyArray<Readonly<{ key: string; data: readonly M[] }>>;
-  online: Readonly<{
-    searching: boolean;
-    found?: Readonly<{ results: readonly M[] }> | undefined;
-  }>;
+  online: OnlineSections<M>;
   searching: boolean;
 }>) {
   if (outbox !== undefined) {
@@ -693,7 +703,7 @@ function inboxSections<M>({
   ];
 }
 
-// A mail server an explicit online search could not reach, which the subtitle reports as Offline.
+// A mail server the online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
   search.found?.failures.some(({ reason }) => reason === 'offline') === true;
 
@@ -754,12 +764,7 @@ function NoResults({
   query: string;
 }>) {
   const { t } = useLocalization();
-  const shown =
-    ready &&
-    results?.length === 0 &&
-    !search.searching &&
-    !search.found?.results.length &&
-    !searchIncomplete(search);
+  const shown = claimsNoResults(ready, results, search);
   const title = t('search.noResults');
   useOutcomeAnnouncement(shown ? title : undefined, true);
   return shown ? (
@@ -856,10 +861,13 @@ function ListFooter({
         query={query}
       />
       {!searching && syncing ? <SkeletonRows /> : null}
-      <OnlineResults
-        query={query}
-        search={search}
-      />
+      {/* No Results alone says that the mail servers found nothing, as the frames draw it. */}
+      {claimsNoResults(ready && !unlisted, results, search) ? null : (
+        <OnlineResults
+          query={query}
+          search={search}
+        />
+      )}
       {searching ? null : <FolderFooter {...folder} />}
       <Text style={[styles.footer, { color: colors.textSecondary }]}>
         {gmail ? t('inbox.footerConnected') : t('inbox.footer')}
@@ -1038,7 +1046,7 @@ export function Inbox({
   composing,
   view = allInboxes,
   onView = keepView,
-  searchEnded,
+  endSearchRef,
   leading,
   sidebarShown = false,
   reader,
@@ -1101,11 +1109,6 @@ export function Inbox({
   const gmail = account !== undefined;
   const spans = spansMailboxes(view);
   const [query, setQuery] = useState('');
-  const [ended, setEnded] = useState(searchEnded);
-  if (ended !== searchEnded) {
-    setEnded(searchEnded);
-    setQuery('');
-  }
   // Set while the list is scrolled from its top, so synchronization keeps the reading position.
   const [keepPosition, setKeepPosition] = useState<typeof keepTopRow>();
   // Typing stays responsive while the list catches up with the latest query.
@@ -1151,16 +1154,22 @@ export function Inbox({
     return listedIn === inboxFolder ? {} : { folder: listedIn };
   };
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
-  const results = useMemo(
-    () => (searched === '' ? undefined : searchMessages(listed, searched)),
-    [listed, searched],
-  );
+  const { results, bodiesSearched } = useSavedResults(listed, searched);
   // Asked again when a result is opened or the reader closes, since opening saves the body.
   const saved = useSavedBodies(
     results,
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
   const online = useGmailSearch(shown, searched, scoped);
+  const endSearch = () => {
+    online.typed('');
+    setQuery('');
+  };
+  useEffect(() => {
+    if (endSearchRef !== undefined) {
+      endSearchRef.current = endSearch;
+    }
+  });
   const messages = results ?? listed;
   const now = useNow();
   const dated = useMemo(
@@ -1180,7 +1189,7 @@ export function Inbox({
     listed: outboxView !== undefined,
     // View in Outbox ends a search, which would list mail instead.
     onView: () => {
-      setQuery('');
+      endSearch();
       onView({ outbox: true });
     },
   });
@@ -1817,7 +1826,8 @@ export function Inbox({
                 })}
                 empty={emptyDetail(t, view, emptyScope)}
                 ready={ready}
-                unlisted={unlisted}
+                // No Results waits for the saved bodies' answer too.
+                unlisted={unlisted || !bodiesSearched}
                 scope={emptyScope}
                 syncing={syncing}
                 query={searched}
@@ -1935,7 +1945,10 @@ export function Inbox({
         hidden={composeSearch.hidden}
         search={search}
         onCompose={onCompose}
-        onQuery={setQuery}
+        onQuery={(text) => {
+          online.typed(text);
+          setQuery(text);
+        }}
         query={query}
         ready={ready}
         scope={scope}
