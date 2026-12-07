@@ -465,8 +465,8 @@ const hiddenLabels = new Set(['SPAM', 'TRASH']);
 // A message held for the reader, with the observation of it that it shows.
 type Held = Readonly<{ message: GmailMessage; at: number }>;
 // What a message went through while a provider read was under way: the labels a settled change
-// confirmed, or none once the provider no longer had it; or the labels it had when a change was
-// made to it here.
+// confirmed, or none once the provider no longer had it; or, when a change was made to it here,
+// the labels its provider last confirmed.
 type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
 
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
@@ -4507,10 +4507,19 @@ export function createInboxStore(
       pending: { action, message, ...(quiet ? { quiet: true as const } : {}) },
       ...(label === undefined ? {} : { label }),
     }));
-    queued.push(...requests);
+    // The labels each message had before every change not yet settled, as its provider last
+    // confirmed them.
+    const unsettled = [
+      ...(shown.document?.pending ?? []),
+      ...queued.map((item) => item.pending),
+    ];
     for (const { message } of changes) {
-      logged(madeResults, message.id, message.labels);
+      const earliest = unsettled.find(
+        (change) => change.message.id === message.id,
+      );
+      logged(madeResults, message.id, (earliest?.message ?? message).labels);
     }
+    queued.push(...requests);
     // Every chosen outcome is announced; only a removal from the Inbox offers Undo.
     if (!quiet) {
       notice = {
