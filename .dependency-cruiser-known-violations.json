@@ -394,5 +394,16 @@
       "severity": "error",
       "name": "tests-through-entrypoints"
     }
+  },
+  {
+    "type": "dependency",
+    "from": "packages/draft-editor/test/editor.test.ts",
+    "to": "packages/draft-editor/src/editor.ts",
+    "unresolvedTo": "../src/editor.ts",
+    "dependencyTypes": ["local", "import"],
+    "rule": {
+      "severity": "error",
+      "name": "tests-through-entrypoints"
+    }
   }
 ]
