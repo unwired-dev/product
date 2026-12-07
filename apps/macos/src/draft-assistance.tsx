@@ -516,8 +516,8 @@ export function DraftAssistance({
   const close = closeVerb(purpose, state, running);
   // A checked result, a clarification's Close and a running request's Cancel are push buttons, as
   // their frames draw them: the accent tint marks Keep Original when details differ and the rewrite
-  // when none do. Neither answers Return, which stays with the Draft body (#1900); Escape presses
-  // Cancel.
+  // when none do. Neither answers Return or Escape, which stay with the Draft body (#1900): its
+  // Escape closes an open menu first, then cancels the request.
   const push = check !== undefined || pushedVerbs.has(close);
   const control = ({
     main = false,
@@ -531,7 +531,6 @@ export function DraftAssistance({
     push ? (
       <Button
         fill={main ? 'accent' : 'quiet'}
-        isCancel={running}
         {...props}
       />
     ) : (

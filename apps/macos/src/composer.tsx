@@ -4665,12 +4665,9 @@ function Editor({
     selectionNow.current = result.selection ?? selectionNow.current;
     place(result.selection);
   };
+  // Also while paused: removing the review leaves the Draft and its Undo history alone.
   const closeCaptured = () => {
-    if (
-      !pausedNow.current &&
-      captured !== undefined &&
-      captureNow.current === captured
-    ) {
+    if (captured !== undefined && captureNow.current === captured) {
       captureNow.current = undefined;
       setCaptured(undefined);
     }

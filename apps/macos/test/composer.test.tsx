@@ -7224,6 +7224,28 @@ describe('composing Drafts', () => {
     expect(cancelled.at(-1)).toBe(asked[3]?.request);
     expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
     expect(body()).toHaveTextContent('Hi Maya,  Best, Alex', { exact: true });
+
+    // Cancel closes the card even while a Save that then fails is still storing the Draft.
+    await writingTool('Generate a Draft…');
+    await fireEvent.changeText(prompt(), description);
+    await press('Generate a draft from this description');
+    storage.hold();
+    storage.setLocked(true);
+    try {
+      await saveAndClose();
+      await press('Cancel writing help');
+      expect(cancelled.at(-1)).toBe(asked[4]?.request);
+      expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
+    } finally {
+      storage.release();
+    }
+    await expect(
+      screen.findByText(
+        'This Draft could not be saved, so it stays open. Try again, or discard it.',
+      ),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Cancel writing help')).toBeNull();
+    expect(body()).toHaveTextContent('Hi Maya,  Best, Alex', { exact: true });
   });
 
   it('rewrites the body or a selection and applies it only after review as one undoable edit', async () => {
