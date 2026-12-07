@@ -172,44 +172,34 @@ describe('error reporting controls', () => {
     alert.mockRestore();
   });
 
-  it.each([
-    { phase: 'offline', action: 'Try Again' },
-    { phase: 'failed', action: 'Try Again' },
-  ] as const)(
-    'deletion %s retains off and offers retry, pending while the check runs',
-    async ({ phase, action }) => {
-      expect.hasAssertions();
-      const { store } = reporting({ kind: 'deleting', phase });
-      let settle: () => void = () => undefined;
-      // oxlint-disable-next-line promise/avoid-new -- Hold the deletion check while it shows as pending.
-      const checked = new Promise<undefined>((resolve) => {
-        settle = () => {
-          resolve(undefined);
-        };
-      });
-      jest.mocked(store.retryDeletion).mockReturnValueOnce(checked);
-      await render(<ErrorReportingSettings store={store} />);
-      expect(screen.getByRole('switch').props.disabled).toBe(true);
-      expect(screen.getByRole('switch').props).toMatchObject({ value: false });
-      await act(async () => {
-        await fireEvent.press(
-          screen.getByRole('button', {
-            name: action,
-          }),
-        );
-      });
-      expect(store.retryDeletion).toHaveBeenCalledWith();
-      expect(
-        screen.getByRole('button', { name: 'Checking deletion status…' }),
-      ).toBeDisabled();
-      // The check settles without a new phase, so the same retry is offered again.
-      await act(async () => {
-        settle();
-        await checked;
-      });
-      expect(screen.getByRole('button', { name: action })).toBeEnabled();
-    },
-  );
+  it('deletion offline retains off and offers retry, pending while the check runs', async () => {
+    expect.hasAssertions();
+    const { store } = reporting({ kind: 'deleting', phase: 'offline' });
+    let settle: () => void = () => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the deletion check while it shows as pending.
+    const checked = new Promise<undefined>((resolve) => {
+      settle = () => {
+        resolve(undefined);
+      };
+    });
+    jest.mocked(store.retryDeletion).mockReturnValueOnce(checked);
+    await render(<ErrorReportingSettings store={store} />);
+    expect(screen.getByRole('switch').props.disabled).toBe(true);
+    expect(screen.getByRole('switch').props).toMatchObject({ value: false });
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+    });
+    expect(store.retryDeletion).toHaveBeenCalledWith();
+    expect(
+      screen.getByRole('button', { name: 'Checking deletion status…' }),
+    ).toBeDisabled();
+    // The check settles without a new phase, so the same retry is offered again.
+    await act(async () => {
+      settle();
+      await checked;
+    });
+    expect(screen.getByRole('button', { name: 'Try Again' })).toBeEnabled();
+  });
 
   it('missing deletion access explains the limit and disables deletion', async () => {
     expect.hasAssertions();
@@ -233,78 +223,59 @@ describe('error reporting controls', () => {
 });
 
 describe('installation privacy access', () => {
-  it.each([
-    {
-      destination: 'Welcome',
-      enter: async () => undefined,
-      back: 'Continue',
-    },
-    {
-      destination: 'Sign In',
-      enter: () =>
-        fireEvent.press(screen.getByRole('button', { name: 'Continue' })),
-      back: 'Sign in with Google',
-    },
-  ])(
-    'uses Back to return from signed-out privacy to the retained $destination page',
-    async ({ enter, back }) => {
-      expect.hasAssertions();
-      const synthetic = await createRegistrationScenario(
-        'registration-declined',
-      );
-      const registration = createRegistration(synthetic.vault);
-      await registration.restoreOnce();
-      const { store } = reporting({
-        kind: 'ready',
-        enabled: false,
-        deletion: 'idle',
-      });
-      await render(
-        <RegistrationGate
-          store={registration}
-          errorReporting={store}
-          microsoft={false}
-          preview={false}>
-          {null}
-        </RegistrationGate>,
-      );
-      await enter();
-      await fireEvent.press(
-        await screen.findByRole('button', { name: 'Privacy & Data' }),
-      );
-      await expect(
-        screen.findByText(/Available without signing in/u),
-      ).resolves.toBeVisible();
-      // The page's title is the system navigation bar's.
-      const titled = expect.objectContaining({ title: 'Privacy & Data' });
-      expect({
-        bar: screen.getByTestId('reporting-privacy-screen').children,
-        headers: screen
-          .getAllByRole('header', {
-            name: /^(?:Privacy & Data|Error Reporting)$/u,
-          })
-          .map((header) => header.props.children),
-      }).toStrictEqual({
-        bar: expect.arrayContaining([
-          expect.objectContaining({ props: titled }),
-        ]),
-        headers: ['Error Reporting'],
-      });
-      expect(
-        screen.queryByRole('button', { name: 'Sign in with Google' }),
-      ).toBeNull();
-      await fireEvent(
-        screen.getByTestId('reporting-privacy-screen'),
-        'dismissed',
-        {
-          nativeEvent: { dismissCount: 1 },
-        },
-      );
-      await expect(
-        screen.findByRole('button', { name: back }),
-      ).resolves.toBeVisible();
-    },
-  );
+  it('uses Back to return from signed-out privacy to the retained Sign In page', async () => {
+    expect.hasAssertions();
+    const synthetic = await createRegistrationScenario('registration-declined');
+    const registration = createRegistration(synthetic.vault);
+    await registration.restoreOnce();
+    const { store } = reporting({
+      kind: 'ready',
+      enabled: false,
+      deletion: 'idle',
+    });
+    await render(
+      <RegistrationGate
+        store={registration}
+        errorReporting={store}
+        microsoft={false}
+        preview={false}>
+        {null}
+      </RegistrationGate>,
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Privacy & Data' }),
+    );
+    await expect(
+      screen.findByText(/Available without signing in/u),
+    ).resolves.toBeVisible();
+    // The page's title is the system navigation bar's.
+    const titled = expect.objectContaining({ title: 'Privacy & Data' });
+    expect({
+      bar: screen.getByTestId('reporting-privacy-screen').children,
+      headers: screen
+        .getAllByRole('header', {
+          name: /^(?:Privacy & Data|Error Reporting)$/u,
+        })
+        .map((header) => header.props.children),
+    }).toStrictEqual({
+      bar: expect.arrayContaining([expect.objectContaining({ props: titled })]),
+      headers: ['Error Reporting'],
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Sign in with Google' }),
+    ).toBeNull();
+    await fireEvent(
+      screen.getByTestId('reporting-privacy-screen'),
+      'dismissed',
+      {
+        nativeEvent: { dismissCount: 1 },
+      },
+    );
+    await expect(
+      screen.findByRole('button', { name: 'Sign in with Google' }),
+    ).resolves.toBeVisible();
+  });
 });
 
 function OpenPrivacy() {

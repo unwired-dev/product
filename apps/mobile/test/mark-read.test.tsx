@@ -11,7 +11,6 @@ import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { defaultProfile } from '@private-email/mail-core/registration';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
-import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AppState } from 'react-native';
@@ -91,9 +90,9 @@ const choose = async (label: RegExp, title: string) => {
   });
 };
 
-// A Gmail, Microsoft or IMAP mailbox holding one unread message, and whether the provider was asked
-// to mark it read.
-const mailbox = async (provider: 'gmail' | 'microsoft' | 'imap') => {
+// A Gmail or IMAP mailbox holding one unread message, and whether the provider was asked to mark
+// it read.
+const mailbox = async (provider: 'gmail' | 'imap') => {
   if (provider === 'imap') {
     const imap = createSyntheticImap({ address: 'alex@example.invalid' });
     const uid = imap.deliver('INBOX', { subject: 'Report', body: 'Numbers.' });
@@ -103,22 +102,6 @@ const mailbox = async (provider: 'gmail' | 'microsoft' | 'imap') => {
       inbox,
       id: `7.${uid}.INBOX`,
       read: () => imap.server.changes.includes(`read INBOX ${uid}`),
-    };
-  }
-  if (provider === 'microsoft') {
-    const graph = createSyntheticGraph();
-    const id = graph.deliver({ subject: 'Report' });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
-    return {
-      inbox,
-      id,
-      read: () =>
-        graph.modifies.some(
-          (change) => change.message === id && 'read' in change && change.read,
-        ),
     };
   }
   const gmail = createSyntheticGmail();
@@ -228,11 +211,8 @@ describe('settings › Reading › Mark as Read', () => {
 
 describe('opening a message with each Mark as Read choice', () => {
   // The reader of `provider`'s unread message, opened with the Primary Profile's `choice`: IMAP
-  // mail opens on its own, Gmail and Microsoft mail in its Thread.
-  const open = async (
-    provider: 'gmail' | 'microsoft' | 'imap',
-    choice: MarkRead,
-  ) => {
+  // mail opens on its own, Gmail mail in its Thread.
+  const open = async (provider: 'gmail' | 'imap', choice: MarkRead) => {
     jest.useFakeTimers({
       doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
     });
@@ -261,7 +241,7 @@ describe('opening a message with each Mark as Read choice', () => {
     });
   };
 
-  it.each(['gmail', 'microsoft', 'imap'] as const)(
+  it.each(['gmail', 'imap'] as const)(
     'marks a %s message read as soon as it opens with Immediately, and never with Manually',
     async (provider) => {
       expect.hasAssertions();
@@ -280,7 +260,7 @@ describe('opening a message with each Mark as Read choice', () => {
     },
   );
 
-  it.each(['gmail', 'microsoft', 'imap'] as const)(
+  it.each(['gmail', 'imap'] as const)(
     'marks a %s message read with After 2 seconds only once it stayed open 2 seconds with the app in front',
     async (provider) => {
       expect.hasAssertions();

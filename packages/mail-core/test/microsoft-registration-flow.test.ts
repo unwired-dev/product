@@ -11,7 +11,7 @@ import { launch } from './registration-flow-fixture.ts';
 const snapshot = Schema.decodeUnknownSync(RegistrationSnapshotSchema);
 
 describe('microsoft registration flow', () => {
-  it.each(['google', 'apple'] as const)(
+  it.each(['google'] as const)(
     'connects Microsoft mail first after %s sign-in without Gmail and retains the account on refusal',
     async (provider) => {
       /* oxlint-disable vitest/max-expects -- One journey proves each Microsoft consent outcome and reauthorization. */

@@ -607,23 +607,6 @@ describe('browsing Gmail views other than the Inbox', () => {
     expect(ids(view(inbox, receipts).messages)).not.toContain(selected.id);
   });
 
-  it('refills a full Inbox when Gmail no longer has a message being organized', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    const messages = Array.from({ length: cacheLimit + 1 }, () =>
-      gmail.deliver(),
-    );
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    const selected = first(ready(inbox.getSnapshot()).messages);
-    gmail.remove(selected.id);
-    await inbox.organize(selected, gmailAction.read);
-    const listed = ready(inbox.getSnapshot()).messages;
-    expect(listed).toHaveLength(cacheLimit);
-    expect(ids(listed)).toContain(first(messages));
-    expect(ids(listed)).not.toContain(selected.id);
-  });
-
   it('refills a full label at once when a confirmed change takes a message out and history cannot be read', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

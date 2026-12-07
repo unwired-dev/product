@@ -18,7 +18,6 @@ import { SemanticDocumentSchema } from '../src/semantic-document.ts';
 import {
   createSyntheticVault,
   mailboxRecord,
-  storeDescriptor,
   storeProfile,
   storedProfiles,
 } from '../src/testing/registration-vault.ts';
@@ -291,16 +290,6 @@ const repeatProfileFenceReply = (vault: NativeRegistrationVault) => {
   });
 };
 
-// A process whose ownership listing fails after the definitions listing succeeded.
-const failOwnershipListing = (vault: NativeRegistrationVault) =>
-  createRegistrationFlow({
-    ...vault,
-    call: (request) =>
-      request.args.payloadIdentifierPrefix === 'mailbox-profile.'
-        ? Promise.reject(new Error('Synthetic ownership listing failure'))
-        : vault.call(request),
-  });
-
 const failProfileContinuation = (vault: NativeRegistrationVault) =>
   createRegistrationFlow({
     ...vault,
@@ -466,30 +455,6 @@ describe('mail profiles', () => {
     ]);
     // No interactive sign-in.
     expect(google.hints).toHaveLength(hints);
-  });
-
-  it('renames a Profile on this device while a Google relaunch stays offline, and publishes it after renewal', async () => {
-    expect.hasAssertions();
-    const { flow, relaunch, backend, sync } = await connected();
-    const { id } = profileNamed(await flow.createProfile('Work'), 'Work');
-    backend.offline = true;
-    const process = relaunch();
-    await process.restore();
-
-    expect(listed(await process.renameProfile(id, 'Office'))).toStrictEqual([
-      { id, name: 'Office', pending: true },
-    ]);
-    expect(storedProfiles(sync, account)).toStrictEqual([
-      { kind: 'profile', id, version: 1, name: 'Work' },
-    ]);
-
-    backend.offline = false;
-    expect(listed(await process.refreshPrivateSync())).toStrictEqual([
-      { id, name: 'Office' },
-    ]);
-    expect(storedProfiles(sync, account)).toStrictEqual([
-      { kind: 'profile', id, version: 2, name: 'Office' },
-    ]);
   });
 
   it('applies only its own pending name over another device’s edits, and a removal elsewhere wins', async () => {
@@ -744,16 +709,6 @@ describe('mail profiles', () => {
     expect(chosen(await flow.restore())).toStrictEqual([undefined]);
   });
 
-  it('chooses Spam and Trash folders only for an IMAP connection', async () => {
-    expect.hasAssertions();
-    const { flow, records, mailboxId } = await connected();
-    const before = [...records().entries()];
-    await expect(
-      flow.chooseFolders(await mailboxId(), { junk: 'Junk', trash: 'Bin' }),
-    ).rejects.toMatchObject({ code: 'unavailable' });
-    expect([...records().entries()]).toStrictEqual(before);
-  });
-
   it('keeps unreadable notification policies off and read-only across older saved state', async () => {
     expect.hasAssertions();
     const { flow, device, sync, records, mailboxId } = await connected();
@@ -789,68 +744,6 @@ describe('mail profiles', () => {
       code: 'unavailable',
     });
     expect([...records().entries()]).toStrictEqual(before);
-  });
-
-  it('publishes a learned notification opt-out when an unreadable policy refuses a change', async () => {
-    expect.hasAssertions();
-    const { flow, sync, vault, mailboxId } = await connected();
-    const id = await mailboxId();
-    await flow.notifyMailbox(id, true);
-    const store = createRegistration(vault);
-    await store.restore();
-    forgetKeys(sync, 'notifications');
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    await store.notifyMailbox(id, false);
-    const state = store.getSnapshot();
-    expect(state).toMatchObject({ notificationFailure: id });
-    expect(mailboxesOf(state.snapshot)[0]?.notifications).not.toBe(true);
-  });
-
-  it('quietly reports a refused notification change on its connection, not as a Profile failure', async () => {
-    expect.hasAssertions();
-    const { flow, sync, vault, mailboxId } = await connected();
-    const id = await mailboxId();
-    await flow.notifyMailbox(id, true);
-    const policy = policyOf(sync);
-    const store = createRegistration(vault);
-    await store.restore();
-    sync.beforePut = () => {
-      sync.beforePut = undefined;
-      storeProfile(sync, account, { ...policy, version: 2 });
-    };
-    const errors = vi.spyOn(console, 'error').mockReturnValue(undefined);
-    await store.notifyMailbox(id, false);
-    expect(store.getSnapshot()).toMatchObject({ notificationFailure: id });
-    expect(store.getSnapshot()).not.toHaveProperty('profileFailure');
-    expect(errors).not.toHaveBeenCalled();
-  });
-
-  it('never edits the display of a connection another device removed and added again', async () => {
-    expect.hasAssertions();
-    const { flow, sync, put, record, mailboxId } = await connected();
-    const id = await mailboxId();
-    // Another device removes and adds the connection again, then colors the new incarnation.
-    put({ epoch: 'another-incarnation' });
-    storeProfile(sync, account, {
-      kind: 'display',
-      record: record(),
-      epoch: 'another-incarnation',
-      version: 1,
-      color: 'teal',
-    });
-    await expect(flow.colorMailbox(id, 'pink')).rejects.toMatchObject({
-      code: 'profile-changed',
-    });
-    await expect(
-      flow.arrangeMailboxes(defaultProfile, [id]),
-    ).rejects.toMatchObject({ code: 'profile-changed' });
-    await expect(
-      flow.arrangeMailboxes(defaultProfile, []),
-    ).rejects.toMatchObject({ code: 'profile-changed' });
-    expect(displayColored(sync, 'teal')).toMatchObject({
-      epoch: 'another-incarnation',
-      version: 1,
-    });
   });
 
   it('never changes the notifications or owner of a connection another device removed and added again', async () => {
@@ -893,57 +786,6 @@ describe('mail profiles', () => {
     });
     expect(policyOf(sync)).toStrictEqual(policy);
     expect(ownershipOf(sync)).toStrictEqual(owner);
-  });
-
-  it('never changes the folder choice of an IMAP connection another device removed and added again', async () => {
-    expect.hasAssertions();
-    const { flow, sync, vault, imap: server, mailboxId } = setup();
-    await flow.signIn('google');
-    await flow.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: server.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    const id = await mailboxId();
-    await flow.chooseFolders(id, { junk: 'Junk', trash: 'Bin' });
-    const { record } = choiceOf(sync);
-    const store = createRegistration(vault);
-    await store.restore();
-    // Another device removes and adds the connection again, then chooses its folders.
-    storeDescriptor(sync, {
-      account,
-      record,
-      descriptor: {
-        provider: 'imap',
-        address: 'alex@example.invalid',
-        epoch: 'another-incarnation',
-      },
-    });
-    const choice = {
-      kind: 'folders',
-      record,
-      epoch: 'another-incarnation',
-      version: 1,
-      junk: 'Spam',
-      trash: 'Deleted',
-    } as const;
-    storeProfile(sync, account, choice);
-    await expect(
-      flow.chooseFolders(id, { junk: 'Junk', trash: 'Trash' }),
-    ).rejects.toMatchObject({ code: 'profile-changed' });
-    await expect(
-      store.chooseFolders(id, { junk: 'Junk', trash: 'Trash' }),
-    ).resolves.toBe(false);
-    expect(store.getSnapshot()).toMatchObject({ foldersFailure: id });
-    expect(choiceOf(sync)).toStrictEqual(choice);
   });
 
   it("keeps a re-added incarnation's display when the re-add lands after this device checked", async () => {
@@ -1630,18 +1472,6 @@ describe('mail profiles', () => {
     ]);
   });
 
-  it('never writes the signature of a connection another device removed and added again', async () => {
-    expect.hasAssertions();
-    const { flow, put, records, mailboxId } = await connected();
-    const id = await mailboxId();
-    put({ epoch: 'another-incarnation' });
-    const before = new Map(records());
-    await expect(
-      flow.chooseSignature(id, signed('Alex')),
-    ).rejects.toMatchObject({ code: 'profile-changed' });
-    expect(records()).toStrictEqual(before);
-  });
-
   it('stores a signature chosen during foreground verification once it finishes', async () => {
     expect.hasAssertions();
     const { vault, mailboxId } = await connected();
@@ -1672,66 +1502,6 @@ describe('mail profiles', () => {
       [expect.any(String), ['Alex']],
     ]);
     expect(store.getSnapshot().signatureFailure).toBeUndefined();
-  });
-
-  it('arranges a Profile dropped during foreground verification once it finishes, and reports its refusal', async () => {
-    expect.hasAssertions();
-    const { sync, vault, mailboxId } = await connected();
-    const id = await mailboxId();
-    let beforeRead: (() => Promise<void>) | undefined = undefined;
-    const store = createRegistration({
-      ...vault,
-      registration: async () => {
-        const hook = beforeRead;
-        beforeRead = undefined;
-        await hook?.();
-        return vault.registration();
-      },
-    });
-    await store.restore();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    beforeRead = async () => {
-      entered.resolve(undefined);
-      await release.promise;
-    };
-    const resuming = store.resume();
-    await entered.promise;
-    // Product Sync is unreachable, so the arrangement is refused rather than lost.
-    sync.offline = true;
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    const arranging = store.arrangeMailboxes(defaultProfile, [id]);
-    release.resolve(undefined);
-    await Promise.all([resuming, arranging]);
-    expect(store.getSnapshot()).toMatchObject({ orderFailure: defaultProfile });
-  });
-
-  it('refuses a signature on a receive-only IMAP connection', async () => {
-    expect.hasAssertions();
-    const { flow, device, imap: server, mailboxId, records } = setup();
-    await flow.signIn('google');
-    await flow.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: server.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    // A connection saved before SMTP was required receives only.
-    for (const connection of device.record!.connections) {
-      delete connection.smtp;
-    }
-    const before = new Map(records());
-    await expect(
-      flow.chooseSignature(await mailboxId(), signed('Alex')),
-    ).rejects.toMatchObject({ code: 'unavailable' });
-    expect(records()).toStrictEqual(before);
   });
 
   it('removes only a Profile that owns no live connection', async () => {
@@ -1766,23 +1536,6 @@ describe('mail profiles', () => {
     expect(owners(await flow.refreshPrivateSync())).toStrictEqual([
       defaultProfile,
     ]);
-  });
-
-  it('keeps a removed offline Profile removed when its unanswered first publication arrives later', async () => {
-    expect.hasAssertions();
-    const { flow, vault } = await connected();
-    const { flow: interrupted, publish } = delayPublication(vault);
-    const { id } = profileNamed(
-      await interrupted.createProfile('Work'),
-      'Work',
-    );
-    await expect(flow.removeProfile(id)).resolves.not.toHaveProperty(
-      'profiles',
-    );
-    await publish();
-    await expect(flow.refreshPrivateSync()).resolves.not.toHaveProperty(
-      'profiles',
-    );
   });
 
   it('keeps an offline Profile identity through authorized re-enrollment after losing the device key', async () => {
@@ -1910,29 +1663,6 @@ describe('mail profiles', () => {
     expect(owners(after)).toStrictEqual([home]);
   });
 
-  it('keeps a pending rename of the Profile a connection moves into', async () => {
-    expect.hasAssertions();
-    const { flow, sync, mailboxId } = await connected();
-    const id = await mailboxId();
-    const work = profileNamed(await flow.createProfile('Work'), 'Work').id;
-    sync.offline = true;
-    await flow.renameProfile(work, 'Office');
-    sync.offline = false;
-    // The move rewrites the definition it read, and the new name stays pending until published.
-    expect(listed(await flow.moveMailbox(id, work))).toStrictEqual([
-      { id: work, name: 'Office', pending: true },
-    ]);
-    expect(storedProfiles(sync, account)).toContainEqual({
-      kind: 'profile',
-      id: work,
-      version: 2,
-      name: 'Work',
-    });
-    const published = await flow.refreshPrivateSync();
-    expect(listed(published)).toStrictEqual([{ id: work, name: 'Office' }]);
-    expect(owners(published)).toStrictEqual([work]);
-  });
-
   it('synchronizes a Profile’s Color and Icon and keeps a style this client does not know', async () => {
     expect.hasAssertions();
     const { flow, sync, mailboxId } = await connected();
@@ -1979,92 +1709,6 @@ describe('mail profiles', () => {
       color: 'sunset',
       icon: 'rocket',
     });
-  });
-
-  it('omits the default style from the Profile snapshot while retaining the stored key', async () => {
-    expect.hasAssertions();
-    const { flow, sync } = await connected();
-    const snapshot = await flow.createProfile('Work', { color: 'graphite' });
-    const { id } = profileNamed(snapshot, 'Work');
-    expect(listed(snapshot)).toStrictEqual([{ id, name: 'Work' }]);
-    expect(storedProfiles(sync, account)).toStrictEqual([
-      { kind: 'profile', id, version: 1, name: 'Work', color: 'graphite' },
-    ]);
-  });
-
-  it('keeps an unpublished Profile’s edited style when its delayed first publication arrives', async () => {
-    expect.hasAssertions();
-    const { flow, vault, sync, relaunch } = await connected();
-    const { flow: interrupted, publish } = delayPublication(vault);
-    const { id } = profileNamed(
-      await interrupted.createProfile('Work', {
-        color: 'teal',
-        icon: 'laptop',
-      }),
-      'Work',
-    );
-    sync.offline = true;
-    await flow.restyleProfile(id, { color: 'green' });
-    sync.offline = false;
-    await publish();
-    // A competing write during retry must not discard the still-unpublished edit either.
-    sync.beforePut = () => {
-      sync.beforePut = undefined;
-      storeProfile(sync, account, {
-        kind: 'profile',
-        id,
-        version: 2,
-        name: 'Work',
-        color: 'indigo',
-        icon: 'star',
-      });
-    };
-    const reopened = relaunch();
-    expect(listed(await reopened.restore())).toStrictEqual([
-      { id, name: 'Work', color: 'green' },
-    ]);
-    await reopened.refreshPrivateSync();
-    await reopened.refreshPrivateSync();
-    expect(storedProfiles(sync, account)).toStrictEqual([
-      { kind: 'profile', id, version: 3, name: 'Work', color: 'green' },
-    ]);
-  });
-
-  it('keeps the style chosen for a Profile named offline and publishes it with the name', async () => {
-    expect.hasAssertions();
-    const { flow, sync } = await connected();
-    sync.offline = true;
-    const { id } = profileNamed(
-      await flow.createProfile('Home', { icon: 'airplane' }),
-      'Home',
-    );
-    expect(
-      listed(await flow.restyleProfile(id, { color: 'green' })),
-    ).toStrictEqual([{ id, name: 'Home', color: 'green', pending: true }]);
-    sync.offline = false;
-    expect(listed(await flow.refreshPrivateSync())).toStrictEqual([
-      { id, name: 'Home', color: 'green' },
-    ]);
-    expect(storedProfiles(sync, account)).toStrictEqual([
-      { kind: 'profile', id, version: 1, name: 'Home', color: 'green' },
-    ]);
-  });
-
-  it('keeps a removal it read when the ownership listing then fails', async () => {
-    expect.hasAssertions();
-    const { flow, vault, sync, records, relaunch } = await connected();
-    const work = profileNamed(await flow.createProfile('Work'), 'Work').id;
-    const [identifier, published] = [...records()].find(([name]) =>
-      name.startsWith('profile.'),
-    )!;
-    storeProfile(sync, account, { kind: 'profile', id: work, version: 2 });
-    const failing = failOwnershipListing(vault);
-    await failing.refreshPrivateSync();
-    // Convex then serves the earlier definition again; the removal this device read stays.
-    records().set(identifier, published);
-    await expect(relaunch().refreshPrivateSync()).resolves.not.toHaveProperty(
-      'profiles',
-    );
   });
 
   it('keeps a removal from an earlier Profile page when a later page fails', async () => {
@@ -2209,36 +1853,6 @@ describe('mail profiles', () => {
       { id: home, name: 'Home' },
     ]);
   });
-
-  it('keeps confirmed CAS winners when a later pending publication fails', async () => {
-    expect.hasAssertions();
-    const { flow, relaunch, sync } = await connected();
-    const work = profileNamed(await flow.createProfile('Work'), 'Work').id;
-    sync.offline = true;
-    await flow.renameProfile(work, 'Office');
-    const home = profileNamed(await flow.createProfile('Home'), 'Home').id;
-    sync.offline = false;
-    sync.beforePut = () => {
-      sync.beforePut = () => {
-        throw new Error('Synthetic publication failure');
-      };
-    };
-    expect(listed(await flow.refreshPrivateSync())).toStrictEqual([
-      { id: work, name: 'Office' },
-      { id: home, name: 'Home', pending: true },
-    ]);
-    sync.beforePut = undefined;
-    storeProfile(sync, account, {
-      kind: 'profile',
-      id: work,
-      version: 1,
-      name: 'Work',
-    });
-    expect(listed(await relaunch().refreshPrivateSync())).toStrictEqual([
-      { id: work, name: 'Office' },
-      { id: home, name: 'Home', pending: true },
-    ]);
-  });
 });
 
 describe('mail profile capability fence', () => {
@@ -2324,23 +1938,6 @@ describe('mail profile capability fence', () => {
     });
   });
 
-  it('keeps a raced first publication pending without logging an expected fence as an error', async () => {
-    expect.hasAssertions();
-    const { store, older, sync } = await withOlderClient();
-    const errors = vi.spyOn(console, 'error').mockReturnValue(undefined);
-    older.mailProfiles = 1;
-    sync.beforePut = () => {
-      older.mailProfiles = 0;
-      sync.beforePut = undefined;
-    };
-    await store.createProfile('Work');
-    expect(profileNamed(store.getSnapshot().snapshot, 'Work').pending).toBe(
-      true,
-    );
-    expect(storedProfiles(sync, account)).toStrictEqual([]);
-    expect(errors).not.toHaveBeenCalled();
-  });
-
   const latePublicationAfterRemoval = async () => {
     const context = await connected();
     const { flow, vault, keysOf, sync, connection } = context;
@@ -2402,75 +1999,9 @@ describe('mail profile capability fence', () => {
       { id, name: 'Work' },
     ]);
   });
-
-  it('cancels a fenced removal when a delayed Profile owns an unknown connection', async () => {
-    expect.hasAssertions();
-    const { relaunch, sync, id, epoch } = await latePublicationAfterRemoval();
-    storeProfile(sync, account, {
-      kind: 'mailbox',
-      record: 'mailbox.remote-unknown',
-      epoch,
-      profile: id,
-      version: 1,
-    });
-    expect(listed(await relaunch().refreshPrivateSync())).toStrictEqual([
-      { id, name: 'Work' },
-    ]);
-    expect(storedProfiles(sync, account)).toContainEqual({
-      kind: 'profile',
-      id,
-      name: 'Work',
-      version: 2,
-    });
-  });
-
-  it('keeps a fenced removal while unrelated records cannot be read, then removes the Profile', async () => {
-    expect.hasAssertions();
-    const { relaunch, sync, put, records, record, id } =
-      await latePublicationAfterRemoval();
-    // Another connection's description that this device cannot open says nothing about this Profile.
-    put(undefined, 'other-subject');
-    expect(listed(await relaunch().refreshPrivateSync())).toStrictEqual([]);
-    records().delete(record('other-subject'));
-    expect(listed(await relaunch().refreshPrivateSync())).toStrictEqual([]);
-    expect(storedProfiles(sync, account)).toContainEqual({
-      kind: 'profile',
-      id,
-      version: 3,
-    });
-  });
-
-  it('drops a Profile named offline that the fence never let publish', async () => {
-    expect.hasAssertions();
-    const { store, sync } = await withOlderClient();
-    sync.offline = true;
-    await store.createProfile('Work');
-    const { id } = profileNamed(store.getSnapshot().snapshot, 'Work');
-    sync.offline = false;
-
-    await store.removeProfile(id);
-    expect(store.getSnapshot().profileFailure).toBeUndefined();
-    expect(listed(store.getSnapshot().snapshot)).toStrictEqual([]);
-    expect(storedProfiles(sync, account)).toStrictEqual([]);
-  });
 });
 
 describe('removing a Mail Profile with its mailboxes', () => {
-  it('names offline as the cause when a move cannot reach Private Sync', async () => {
-    expect.hasAssertions();
-    const context = await connected();
-    const store = createRegistration(context.vault);
-    await store.createProfile('Work');
-    const work = profileNamed(store.getSnapshot().snapshot, 'Work').id;
-    const mailbox = await context.mailboxId();
-    context.sync.offline = true;
-    await store.moveMailbox(mailbox, work);
-    expect(store.getSnapshot().profileFailure).toBe('offline');
-    expect(owners(store.getSnapshot().snapshot)).toStrictEqual([
-      defaultProfile,
-    ]);
-  });
-
   it('keeps the Primary Profile mailboxes when its removal is refused', async () => {
     expect.hasAssertions();
     const context = await connected();

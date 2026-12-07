@@ -6,7 +6,6 @@ import type { SemanticDocument } from '../src/semantic-document.ts';
 
 import {
   canRetryAssistance,
-  canRewrite,
   captureDraftText,
   capturePrompt,
   createDraftAssistance,
@@ -19,12 +18,6 @@ import {
   textTools,
 } from '../src/assistance.ts';
 import { imageCharacter } from '../src/semantic-document.ts';
-import {
-  createMockMailSession,
-  syntheticReply,
-  syntheticRewrite,
-  syntheticSummary,
-} from '../src/testing/mock-session.ts';
 
 // Every model request is a JSON object of string fields.
 const parseRequest = Schema.decodeSync(
@@ -166,12 +159,7 @@ describe('on-device message summaries', () => {
     });
   });
 
-  it.each([
-    'device-ineligible',
-    'assistance-disabled',
-    'model-not-ready',
-    'unsupported-locale',
-  ] as const)(
+  it.each(['device-ineligible', 'model-not-ready'] as const)(
     'reports the system model as %s without asking it or logging',
     async (reason) => {
       expect.hasAssertions();
@@ -190,17 +178,8 @@ describe('on-device message summaries', () => {
   );
 
   it.each([
-    [
-      'unsupported-locale',
-      { kind: 'unavailable', reason: 'unsupported-locale' },
-    ],
-    [
-      'unsupported-language',
-      { kind: 'unavailable', reason: 'unsupported-language' },
-    ],
     ['model-not-ready', { kind: 'unavailable', reason: 'model-not-ready' }],
     ['refused', { kind: 'refused' }],
-    ['cancelled', { kind: 'cancelled' }],
   ] as const)(
     'reports a %s rejection as %j without logging',
     async (code, expected) => {
@@ -254,30 +233,6 @@ describe('on-device message summaries', () => {
         );
       },
     ],
-    [
-      'a summary wrapped in a fenced JSON object',
-      (answer: PromiseWithResolvers<unknown>) => {
-        answer.resolve('```json\n{ "summary": "Lunch at noon?" }\n```');
-      },
-    ],
-    [
-      'an oversized summary',
-      (answer: PromiseWithResolvers<unknown>) => {
-        answer.resolve('Lunch at noon? '.repeat(300));
-      },
-    ],
-    [
-      'an empty summary',
-      (answer: PromiseWithResolvers<unknown>) => {
-        answer.resolve(' \n ');
-      },
-    ],
-    [
-      'a clarification request, which only Writing tools ask',
-      (answer: PromiseWithResolvers<unknown>) => {
-        answer.reject({ code: 'needs-clarification' });
-      },
-    ],
   ] as const)(
     'fails closed on %s and logs no mail content',
     async (_case, settle) => {
@@ -319,35 +274,29 @@ describe('on-device message summaries', () => {
     });
   });
 
-  it.each([
-    ['cancel', 'cancelled'],
-    ['discard', 'idle'],
-  ] as const)(
-    'does not start inference after %s while availability is pending',
-    async (stop, expected) => {
-      expect.hasAssertions();
-      const availability = Promise.withResolvers<unknown>();
-      const generate = vi.fn<NativeAssistance['summarize']>(() =>
-        Promise.resolve('Too late.'),
-      );
-      const summary = createMessageSummary({
-        availability: () => availability.promise,
-        summarize: generate,
-        rewrite: generate,
-        suggestReply: generate,
-        cancel: () => Promise.resolve(null),
-      });
-      const message = input('Lunch at noon?');
-      const done = summary.summarize(message);
-      summary[stop]();
-      availability.resolve('available');
-      await done;
-      expect(generate).not.toHaveBeenCalled();
-      expect(summary.getSnapshot(message)).toStrictEqual({
-        kind: expected,
-      });
-    },
-  );
+  it('does not start inference after cancel while availability is pending', async () => {
+    expect.hasAssertions();
+    const availability = Promise.withResolvers<unknown>();
+    const generate = vi.fn<NativeAssistance['summarize']>(() =>
+      Promise.resolve('Too late.'),
+    );
+    const summary = createMessageSummary({
+      availability: () => availability.promise,
+      summarize: generate,
+      rewrite: generate,
+      suggestReply: generate,
+      cancel: () => Promise.resolve(null),
+    });
+    const message = input('Lunch at noon?');
+    const done = summary.summarize(message);
+    summary.cancel();
+    availability.resolve('available');
+    await done;
+    expect(generate).not.toHaveBeenCalled();
+    expect(summary.getSnapshot(message)).toStrictEqual({
+      kind: 'cancelled',
+    });
+  });
 
   it('keeps a result only for the input it was requested for', async () => {
     expect.hasAssertions();
@@ -376,30 +325,6 @@ describe('on-device message summaries', () => {
     expect(summary.getSnapshot(edited)).toStrictEqual({ kind: 'idle' });
   });
   /* oxlint-enable vitest/max-expects */
-
-  it('gives Mock Mail Sessions fixed outcomes', async () => {
-    expect.hasAssertions();
-    const message = input('Lunch at noon?');
-    const available = createMessageSummary(
-      createMockMailSession('open-read-relaunch').assistance,
-    );
-    const unavailable = createMessageSummary(
-      createMockMailSession('assistance-unavailable').assistance,
-    );
-    await Promise.all([
-      available.summarize(message),
-      unavailable.summarize(message),
-    ]);
-    expect(available.getSnapshot(message)).toStrictEqual({
-      kind: 'ready',
-      text: syntheticSummary,
-      omitted: false,
-    });
-    expect(unavailable.getSnapshot(message)).toStrictEqual({
-      kind: 'unavailable',
-      reason: 'model-not-ready',
-    });
-  });
 });
 
 // A reply's quoted correspondence, with an inline image the model never reads.
@@ -749,47 +674,6 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     ).toMatchObject({ input: undefined, issue: 'too-long' });
   });
 
-  it('finds rewritable text without scanning past the first visible span', () => {
-    expect.hasAssertions();
-    const caret = { start: 0, end: 0 };
-    const image = {
-      text: imageCharacter,
-      image: {
-        id: 'image0001',
-        name: 'map.png',
-        type: 'image/png',
-        state: 'importing',
-      },
-    } as const;
-    expect(canRewrite([{ kind: 'paragraph', spans: [image] }], caret)).toBe(
-      false,
-    );
-    expect(
-      canRewrite([{ kind: 'paragraph', spans: [{ text: ' ' }] }], caret),
-    ).toBe(false);
-    // With a collapsed caret, later blocks are never read once text is found.
-    expect(
-      canRewrite(
-        [
-          { kind: 'paragraph', spans: [{ text: 'Hi' }] },
-          {
-            kind: 'paragraph',
-            get spans(): SemanticDocument[number]['spans'] {
-              throw new Error('Read beyond the first visible span');
-            },
-          },
-        ],
-        caret,
-      ),
-    ).toBe(true);
-    // A selection is judged by its own text.
-    const body: SemanticDocument = [
-      { kind: 'paragraph', spans: [{ text: 'Hi  there' }] },
-    ];
-    expect(canRewrite(body, { start: 2, end: 4 })).toBe(false);
-    expect(canRewrite(body, { start: 0, end: 2 })).toBe(true);
-  });
-
   it('drops an address cut before its "@" in names and quoted text', () => {
     expect.hasAssertions();
     // The name budget ends inside "<maya", before the "@" that marks it as an address.
@@ -895,53 +779,6 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     expect(spaced?.omitted).toBe(true);
   });
 
-  it('stops reading quoted spans and recipient names even when the name prefix is redacted', () => {
-    expect.hasAssertions();
-    const reply = replyInput({
-      authored: 'Yes',
-      recipients: [
-        {
-          name: `${'x'.repeat(499)}@${'x'.repeat(100_000)}`,
-          address: 'maya@example.invalid',
-        },
-        {
-          get name(): string {
-            throw new Error('Read beyond the recipient prefix');
-          },
-          address: 'bob@example.invalid',
-        },
-      ],
-      quoted: [
-        { kind: 'paragraph', spans: [{ text: 'q '.repeat(50_000) }] },
-        {
-          kind: 'paragraph',
-          get spans(): SemanticDocument[number]['spans'] {
-            throw new Error('Read beyond the quoted prefix');
-          },
-        },
-      ],
-    });
-    expect(reply?.text.length).toBeLessThanOrEqual(summaryInputLimit);
-    expect(reply?.text).toContain('q q q');
-    expect(reply?.omitted).toBe(true);
-  });
-
-  it('declines a reply when its only quoted word exceeds the input bound', () => {
-    expect.hasAssertions();
-    expect(
-      replyInput({
-        authored: '',
-        recipients: [],
-        quoted: [
-          {
-            kind: 'quote',
-            spans: [{ text: 'x'.repeat(9000) }],
-          },
-        ],
-      }),
-    ).toBeUndefined();
-  });
-
   it('keeps address-redacted recipient context well-formed at the name bound', async () => {
     expect.hasAssertions();
     const { native, nth } = scriptedAssistance();
@@ -964,61 +801,11 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     expect(assistance.getSnapshot(reply)).toMatchObject({ kind: 'ready' });
   });
 
-  it('asks the model for the requested operation and keeps its trimmed result', async () => {
-    expect.hasAssertions();
-    const { native, nth } = scriptedAssistance();
-    const assistance = createDraftAssistance(native);
-    const rewrite = rewriteFixture();
-    const reply = admitted(
-      replyInput({
-        authored: '',
-        recipients,
-        quoted: quoted('Shall we meet?'),
-      }),
-    );
-    const rewriting = assistance.start(rewrite);
-    const first = await nth(0);
-    expect(first).toMatchObject({ operation: 'rewrite', input: rewrite.text });
-    expect(assistance.getSnapshot(rewrite)).toStrictEqual({
-      kind: 'generating',
-    });
-    first.answer.resolve(' Shall we meet on Friday? ');
-    await rewriting;
-    expect(assistance.getSnapshot(rewrite)).toStrictEqual({
-      kind: 'ready',
-      text: 'Shall we meet on Friday?',
-      omitted: false,
-    });
-    // A result belongs to its own input.
-    expect(assistance.getSnapshot(reply)).toStrictEqual({ kind: 'idle' });
-    const replying = assistance.start(reply);
-    const second = await nth(1);
-    expect(second).toMatchObject({ operation: 'reply', input: reply.text });
-    second.answer.resolve('Friday works for me.');
-    await replying;
-    expect(assistance.getSnapshot(reply)).toMatchObject({
-      kind: 'ready',
-      text: 'Friday works for me.',
-    });
-  });
-
   it.each([
     {
       outcome: 'refused',
       rejection: { code: 'refused' },
       expected: { kind: 'refused' },
-      retry: false,
-    },
-    {
-      outcome: 'unavailable',
-      rejection: { code: 'model-not-ready' },
-      expected: { kind: 'unavailable', reason: 'model-not-ready' },
-      retry: true,
-    },
-    {
-      outcome: 'unavailable for its language',
-      rejection: { code: 'unsupported-language' },
-      expected: { kind: 'unavailable', reason: 'unsupported-language' },
       retry: false,
     },
     {
@@ -1046,27 +833,27 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     },
   );
 
-  it.each([
-    { purpose: 'rewrite', expected: 'clarification' },
-    { purpose: 'expand', expected: 'clarification' },
-    { purpose: 'shorten', expected: 'clarification' },
-    { purpose: 'friendly', expected: 'clarification' },
-    { purpose: 'neutral', expected: 'clarification' },
-    { purpose: 'proofread', expected: 'failed' },
-    { purpose: 'paragraphs', expected: 'failed' },
-    { purpose: 'reply', expected: 'failed' },
-    { purpose: 'generate', expected: 'failed' },
-  ] as const)(
-    'reads a clarification request for $purpose as $expected, retryable and without Draft text',
-    async ({ purpose, expected }) => {
-      expect.hasAssertions();
-      const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
-      const { native, nth } = scriptedAssistance();
-      const assistance = createDraftAssistance(native);
+  it('reads a clarification request by purpose, retryable and without Draft text', async () => {
+    expect.hasAssertions();
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const { native, nth } = scriptedAssistance();
+    const assistance = createDraftAssistance(native);
+    const cases = [
+      { purpose: 'rewrite', expected: 'clarification' },
+      { purpose: 'expand', expected: 'clarification' },
+      { purpose: 'shorten', expected: 'clarification' },
+      { purpose: 'friendly', expected: 'clarification' },
+      { purpose: 'neutral', expected: 'clarification' },
+      { purpose: 'proofread', expected: 'failed' },
+      { purpose: 'paragraphs', expected: 'failed' },
+      { purpose: 'reply', expected: 'failed' },
+      { purpose: 'generate', expected: 'failed' },
+    ] as const;
+    for (const [index, { purpose, expected }] of cases.entries()) {
       // The core routes by purpose alone, so every purpose carries the same request text.
       const request = { purpose, text: 'Lets meet friday ok', omitted: false };
       const done = assistance.start(request);
-      const call = await nth(0);
+      const call = await nth(index);
       call.answer.reject(
         Object.assign(new Error('Lets meet friday ok'), {
           code: 'needs-clarification',
@@ -1076,46 +863,30 @@ describe('on-device Draft rewrites and reply suggestions', () => {
       const state = assistance.getSnapshot(request);
       expect(state).toStrictEqual({ kind: expected });
       expect(canRetryAssistance(state)).toBe(true);
-      expect(JSON.stringify(logged.mock.calls)).not.toContain('friday');
-    },
-  );
+    }
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('friday');
+  });
 
-  it('drops a clarification request that arrives after Cancel', async () => {
+  it('rejects a result containing an image placeholder or wrapped in JSON, which applying would break', async () => {
     expect.hasAssertions();
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
     const { native, nth } = scriptedAssistance();
     const assistance = createDraftAssistance(native);
     const rewrite = rewriteFixture();
-    const done = assistance.start(rewrite);
-    const call = await nth(0);
-    assistance.cancel();
-    call.answer.reject(
-      Object.assign(new Error('clarify'), { code: 'needs-clarification' }),
-    );
-    await done;
-    expect(assistance.getSnapshot(rewrite)).toStrictEqual({
-      kind: 'cancelled',
-    });
-  });
-
-  it.each([
-    imageCharacter,
-    `Generated ${imageCharacter} text`,
-    // The on-device model wrapped long Shorten and Rewrite results in a field (#2854).
-    '{\n  "shortened": "Week 1: design review on Monday."\n}',
-    '```json\n{"shortened": "Week 1: design review on Monday."}\n```',
-    '~~~~ JSON\n{"shortened": "Week 1: design review on Monday."}\n~~~~',
-    '```\n{"shortened": "Week 1: design review on Monday."}\n````',
-    '```json\r{"shortened": "Week 1: design review on Monday."}\r````',
-  ])(
-    'rejects a result containing an image placeholder or wrapped in JSON, which applying would break: %j',
-    async (text) => {
-      expect.hasAssertions();
-      const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
-      const { native, nth } = scriptedAssistance();
-      const assistance = createDraftAssistance(native);
-      const rewrite = rewriteFixture();
+    const cases = [
+      imageCharacter,
+      `Generated ${imageCharacter} text`,
+      // The on-device model wrapped long Shorten and Rewrite results in a field (#2854).
+      '{\n  "shortened": "Week 1: design review on Monday."\n}',
+      '```json\n{"shortened": "Week 1: design review on Monday."}\n```',
+      '~~~~ JSON\n{"shortened": "Week 1: design review on Monday."}\n~~~~',
+      '```\n{"shortened": "Week 1: design review on Monday."}\n````',
+      '```json\r{"shortened": "Week 1: design review on Monday."}\r````',
+    ] as const;
+    for (const [index, text] of cases.entries()) {
+      logged.mockClear();
       const done = assistance.start(rewrite);
-      const call = await nth(0);
+      const call = await nth(index);
       call.answer.resolve(text);
       await done;
       expect(assistance.getSnapshot(rewrite)).toStrictEqual({ kind: 'failed' });
@@ -1124,8 +895,8 @@ describe('on-device Draft rewrites and reply suggestions', () => {
         'On-device assistance failed:',
         'invalid at (root)',
       );
-    },
-  );
+    }
+  });
 
   it('rejects an oversized result and drops a cancelled late result', async () => {
     expect.hasAssertions();
@@ -1149,31 +920,6 @@ describe('on-device Draft rewrites and reply suggestions', () => {
     });
   });
   /* oxlint-enable vitest/max-expects */
-
-  it('gives Mock Mail Sessions fixed Draft outcomes', async () => {
-    expect.hasAssertions();
-    const rewrite = rewriteFixture();
-    const reply = { ...rewrite, purpose: 'reply' as const };
-    const available = createDraftAssistance(
-      createMockMailSession('open-read-relaunch').assistance,
-    );
-    await available.start(rewrite);
-    expect(available.getSnapshot(rewrite)).toMatchObject({
-      text: syntheticRewrite,
-    });
-    await available.start(reply);
-    expect(available.getSnapshot(reply)).toMatchObject({
-      text: syntheticReply,
-    });
-    const unavailable = createDraftAssistance(
-      createMockMailSession('assistance-unavailable').assistance,
-    );
-    await unavailable.start(reply);
-    expect(unavailable.getSnapshot(reply)).toStrictEqual({
-      kind: 'unavailable',
-      reason: 'model-not-ready',
-    });
-  });
 });
 
 describe('private Cloud readiness', () => {

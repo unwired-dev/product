@@ -238,6 +238,7 @@ import {
   useDrafts,
   useDraftStore,
   useLeaveComposer,
+  useLeaveGuard,
   useMailTemplates,
   useOutbox,
   useProfile,
@@ -6017,31 +6018,24 @@ function Editor({
       return false;
     });
   // Leaving for another destination asks the same question first.
-  const navigation = useComposerNavigation();
-  const presented = use(ComposerPresentedContext);
-  useLayoutEffect(() => {
-    if (!presented) {
-      return undefined;
+  useLeaveGuard(async () => {
+    asked.current = false;
+    if (await close()) {
+      return true;
     }
-    return navigation.register(async () => {
-      asked.current = false;
-      if (await close()) {
-        return true;
-      }
-      // Only an open question can still answer; a refused Close leaves at once.
-      if (
-        !asked.current ||
-        lifetime.current.finishing > 0 ||
-        !lifetime.current.mounted
-      ) {
-        return false;
-      }
-      // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
-      return new Promise<boolean>((resolve) => {
-        leaving.current = resolve;
-      });
+    // Only an open question can still answer; a refused Close leaves at once.
+    if (
+      !asked.current ||
+      lifetime.current.finishing > 0 ||
+      !lifetime.current.mounted
+    ) {
+      return false;
+    }
+    // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
+    return new Promise<boolean>((resolve) => {
+      leaving.current = resolve;
     });
-  });
+  }, use(ComposerPresentedContext));
   useEffect(() => {
     if (!asking && lifetime.current.finishing === 0) {
       answerLeave(false);
@@ -6978,13 +6972,10 @@ function ComposerFallback({
   const colors = usePalette();
   const { t } = useLocalization();
   const paletteHeader = usePaletteHeader();
-  const navigation = useComposerNavigation();
-  useLayoutEffect(() =>
-    navigation.register(() => {
-      onClose();
-      return Promise.resolve(true);
-    }),
-  );
+  useLeaveGuard(() => {
+    onClose();
+    return Promise.resolve(true);
+  });
   return (
     <SafeAreaView
       edges={{ top: true, bottom: true, left: true, right: true }}

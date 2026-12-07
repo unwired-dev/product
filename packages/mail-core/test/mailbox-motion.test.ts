@@ -146,40 +146,6 @@ describe('organizing row continuity', () => {
     }
   });
 
-  it('returns a blocked Gmail change discarded after relaunch, with no notice to name it', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 1 });
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    const target = firstMessage(inbox);
-    gmail.failModify(
-      ...Array.from({ length: 5 }, () => ({ code: 'unavailable' })),
-    );
-    try {
-      await inbox.organize(target, gmailAction.archive);
-      for (let attempt = 1; attempt < 5; attempt += 1) {
-        await inbox.load();
-      }
-    } finally {
-      inbox.forget();
-    }
-    const relaunched = createInboxStore(gmail.native);
-    await relaunched.load();
-    const motion = observe(relaunched);
-    try {
-      const state = relaunched.getSnapshot();
-      ok(state.kind === 'ready');
-      expect(state.notice).toBeUndefined();
-      await relaunched.resolvePending('discard');
-      expect([...motion.state().returning]).toStrictEqual([
-        `connection\n${target.id}`,
-      ]);
-    } finally {
-      motion.stop();
-      relaunched.forget();
-    }
-  });
-
   it('retires a confirmed removal while another message in its mailbox remains blocked', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

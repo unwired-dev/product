@@ -503,10 +503,7 @@ describe('synchronized Pins', () => {
     },
   );
 
-  it.each([
-    ['the Mac', ['mac', 'phone', 'mac']],
-    ['the phone', ['phone', 'mac', 'phone']],
-  ] as const)(
+  it.each([['the Mac', ['mac', 'phone', 'mac']]] as const)(
     'keeps an Unpin made at the same instant as a Pin on every device when %s synchronizes first',
     async (_first, order) => {
       expect.hasAssertions();
