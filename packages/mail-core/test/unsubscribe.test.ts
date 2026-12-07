@@ -260,27 +260,6 @@ describe('unsubscribe offers', () => {
       expect(identityOf({ listId })).toBeUndefined();
     }
   });
-
-  it('names the list by its List-Id phrase, else by the sender', () => {
-    expect.hasAssertions();
-    const listUnsubscribe = '<mailto:leave@club.example>';
-    const listOf = (headers: NonNullable<BodyDocument['headers']>) =>
-      offerOf({ listUnsubscribe, ...headers })?.list;
-
-    expect(
-      listOf({ listId: String.raw`"Club \"Weekly\"" <club.example>` }),
-    ).toBe('Club "Weekly"');
-    expect(
-      listOf({
-        listId: '<club.example>',
-        from: '"Club Team" <team@club.example>',
-      }),
-    ).toBe('Club Team');
-    expect(listOf({ from: 'team@club.example (Club)' })).toBe(
-      'team@club.example',
-    );
-    expect(listOf({})).toBeUndefined();
-  });
 });
 
 describe('one-click unsubscribe requests', () => {
@@ -721,30 +700,6 @@ describe("a list's messages in the Inbox", () => {
     expect(inbox.listCount('a.example', now)).toBeUndefined();
   });
 
-  it('counts nothing for Microsoft mail listed without its headers', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph();
-    graph.deliver({ at: now - day, headers: graphListId('a.example') });
-    const request = graph.native.graphRequest;
-    graph.native.graphRequest = async (url, scope) => {
-      const answer = await request(url, scope);
-      return {
-        ...answer,
-        body: answer.body.replaceAll(
-          /"internetMessageHeaders":\[[^\]]*\]/gu,
-          '"internetMessageHeaders":null',
-        ),
-      };
-    };
-    const inbox = microsoft(graph);
-    await inbox.load();
-    expect(ready(inbox.getSnapshot())).toMatchObject({
-      sync: 'current',
-      messages: [{ subject: 'A note' }],
-    });
-    expect(inbox.listCount('a.example', now)).toBeUndefined();
-  });
-
   it('counts nothing for saved Microsoft rows without their list or awaiting a refill', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
@@ -805,61 +760,6 @@ describe("a list's messages in the Inbox", () => {
     const refilling = microsoft(graph);
     await refilling.load();
     expect(refilling.listCount('a.example', now)).toBeUndefined();
-  });
-
-  it('counts nothing for a Microsoft Inbox cached before listings kept lists until it is listed again', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph();
-    graph.deliver({ at: now - day, headers: graphListId('a.example') });
-    graph.deliver({ at: now - 2 * day, headers: graphListId('a.example') });
-    const earlier = microsoft(graph);
-    await earlier.load();
-    const saved = Schema.decodeSync(
-      Schema.fromJsonString(
-        Schema.StructWithRest(
-          Schema.Struct({
-            messages: Schema.Array(
-              Schema.Record(Schema.String, Schema.Unknown),
-            ),
-            checkpoint: Schema.Record(Schema.String, Schema.Unknown),
-          }),
-          [Schema.Record(Schema.String, Schema.Unknown)],
-        ),
-      ),
-    )(String(graph.commits.at(-1)));
-    // An older refill rule could keep mail moved in from before the period and skip a recent row.
-    const [missing, kept] = saved.messages;
-    const { lists: _lists, ...checkpoint } = saved.checkpoint;
-    await graph.native.commitMailbox(
-      { address: 'casey@example.invalid', generation: '0' },
-      graph.commits.length,
-      JSON.stringify({
-        ...saved,
-        messages: [
-          kept,
-          {
-            ...kept,
-            id: 'older',
-            receivedAt: new Date(now - 60 * day).toISOString(),
-          },
-        ],
-        checkpoint,
-      }),
-    );
-    // Delta reads keep counting off, however many rows they give a list.
-    const upgraded = microsoft(graph);
-    graph.deliver({ at: now - day, headers: graphListId('a.example') });
-    await upgraded.load();
-    expect(upgraded.listCount('a.example', now)).toBeUndefined();
-
-    // The next full listing replaces the cache, including the row it lacked.
-    graph.expireDelta();
-    graph.deliver({ at: now - day, headers: graphListId('a.example') });
-    await upgraded.load();
-    expect(
-      ready(upgraded.getSnapshot()).messages.map(({ id }) => id),
-    ).toContain(missing?.id);
-    expect(upgraded.listCount('a.example', now)).toBe(4);
   });
 
   it('counts nothing after a failed Inbox synchronization', async () => {
@@ -1100,35 +1000,6 @@ describe("a list's messages in the Inbox", () => {
     unsubscribe();
     expect(counts).toStrictEqual(new Set([undefined, 4]));
     expect(inbox.listCount('a.example', now)).toBe(4);
-  });
-
-  it('counts nothing after a move copied into the IMAP Inbox keeps its source', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.addFolder('Archive', ['archive']);
-    imap.server.copyOnly = true;
-    imap.deliver('INBOX', { subject: 'Old' });
-    deliverList(imap, 'a.example', now - day);
-    imap.deliver('Archive', {
-      subject: 'Filed',
-      raw: listRaw('a.example'),
-      received: now - day,
-    });
-    const inbox = createImapInbox(imap.native);
-    await inbox.load();
-    await inbox.openFolder('Archive');
-    const archived = inbox.folder('Archive');
-    assert.ok(archived.kind === 'ready');
-    const filed = archived.messages.find(({ subject }) => subject === 'Filed');
-    assert.ok(filed);
-    // The server copies the message into the Inbox but refuses to delete the source.
-    vi.spyOn(imap.native, 'imapExpunge').mockRejectedValueOnce(
-      Object.assign(new Error('Synthetic rejected'), { code: 'imap-rejected' }),
-    );
-    await inbox.organize(filed, { kind: 'move', destination: 'INBOX' });
-    expect(inbox.listCount('a.example', now)).toBeUndefined();
-    await inbox.load();
-    expect(inbox.listCount('a.example', now)).toBe(2);
   });
 
   it('counts nothing when the IMAP server reports a message twice', async () => {

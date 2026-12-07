@@ -1499,9 +1499,37 @@ const replacementsOf = ({ doc }: EditorState | Transaction): number[] => {
   return Array.isArray(revisions) ? revisions.map(Number) : [];
 };
 
-const { draftEditor, ReactNativeWebView } = globalThis;
-const element = document.querySelector('#editor');
-if (draftEditor !== undefined && element !== null) {
+// Removes every use of asset `id`: its Inline Images, from the last, and its Attachment.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is mutable by design.
+function removeAsset(tr: Transaction, id: string) {
+  const positions: number[] = [];
+  tr.doc.descendants((node, position) => {
+    if (node.type.name === 'inlineImage' && node.attrs.id === id) {
+      positions.push(position);
+    }
+  });
+  for (const position of positions.toReversed()) {
+    tr.delete(position, position + 1);
+  }
+  const attachments = attachmentsOf(tr);
+  if (attachments.includes(id)) {
+    tr.setDocAttribute(
+      'attachments',
+      attachments.filter((each) => each !== id),
+    );
+  }
+  return positions.length > 0;
+}
+
+export function mountEditor(): (() => void) | undefined {
+  const { draftEditor, ReactNativeWebView } = globalThis;
+  const element = document.querySelector('#editor');
+  if (draftEditor === undefined || element === null) {
+    return undefined;
+  }
+  assets.clear();
+  previews.clear();
+  menuOpen = false;
   learn(draftEditor.attachments);
   // A table cell holds no Inline Image.
   for (const part of draftEditor.document) {
@@ -1661,27 +1689,6 @@ if (draftEditor !== undefined && element !== null) {
       tr.setSelection(textAt(tr.doc, selection.start, selection.end)),
     );
   };
-  // Removes every use of asset `id`: its Inline Images, from the last, and its Attachment.
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ProseMirror's transaction is mutable by design.
-  const remove = (tr: Transaction, id: string) => {
-    const positions: number[] = [];
-    tr.doc.descendants((node, position) => {
-      if (node.type.name === 'inlineImage' && node.attrs.id === id) {
-        positions.push(position);
-      }
-    });
-    for (const position of positions.toReversed()) {
-      tr.delete(position, position + 1);
-    }
-    const attachments = attachmentsOf(tr);
-    if (attachments.includes(id)) {
-      tr.setDocAttribute(
-        'attachments',
-        attachments.filter((each) => each !== id),
-      );
-    }
-    return positions.length > 0;
-  };
   // An Inline Image becomes an Attachment; an image Attachment goes inline at the selection,
   // which no table may be part of.
   const convert = (id: string) => {
@@ -1694,10 +1701,10 @@ if (draftEditor !== undefined && element !== null) {
       if (!image.type.startsWith('image/') || selectsTable(tr)) {
         return;
       }
-      remove(tr, id);
+      removeAsset(tr, id);
       deleteSelected(tr);
       tr.replaceSelectionWith(editor.schema.node('inlineImage', { id }), false);
-    } else if (remove(tr, id)) {
+    } else if (removeAsset(tr, id)) {
       tr.setDocAttribute('attachments', [...attachmentsOf(tr), id]);
     }
     editor.view.dispatch(tr);
@@ -1782,7 +1789,7 @@ if (draftEditor !== undefined && element !== null) {
       add(command);
     } else if (command.type === 'remove') {
       const { tr } = editor.state;
-      remove(tr, command.id);
+      removeAsset(tr, command.id);
       editor.view.dispatch(tr);
     } else if (command.type === 'convert') {
       convert(command.id);
@@ -1825,4 +1832,11 @@ if (draftEditor !== undefined && element !== null) {
   globalThis.addEventListener('resize', follow);
   // The host offers its controls once the page reports, so no command arrives before this.
   post(editor, editor.state.tr);
+  return () => {
+    globalThis.removeEventListener('scroll', follow);
+    globalThis.removeEventListener('resize', follow);
+    editor.destroy();
+  };
 }
+
+mountEditor();

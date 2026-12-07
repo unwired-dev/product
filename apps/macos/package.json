@@ -14,7 +14,7 @@
     "native:pods": "cd macos && pod install",
     "qualify:assistance": "zsh scripts/qualify-assistance.zsh",
     "qualify:error-reporting": "zsh scripts/qualify-error-reporting.zsh",
-    "test": "jest --runInBand",
+    "test": "jest --maxWorkers=50%",
     "test:native": "zsh scripts/test-native.zsh",
     "verify:bundle": "node scripts/verify-bundle.ts && node scripts/verify-native.ts"
   },

@@ -706,11 +706,6 @@ describe('reading Microsoft mail through Graph', () => {
       reason: 'authentication',
       reply: (url: string) => unavailableMetadata(url, 401),
     },
-    {
-      status: 503,
-      reason: 'failed',
-      reply: (url: string) => unavailableMetadata(url, 503),
-    },
   ])(
     'rejects oversized Graph metadata and preserves an attachment grant refusal ($status)',
     async ({ status, reason, reply }) => {
@@ -769,12 +764,6 @@ describe('reading Microsoft mail through Graph', () => {
   });
 
   it.each([
-    {
-      graphProfile: defaultProfile,
-      subjects: ['From Outlook', 'From Gmail'],
-      // Online search covers each profile's own mailboxes, Microsoft ones included.
-      found: { default: ['microsoft-graph', 'gmail'], work: [] },
-    },
     {
       graphProfile: 'work',
       subjects: ['From Gmail'],

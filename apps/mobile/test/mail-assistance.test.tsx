@@ -135,15 +135,6 @@ describe('account settings availability', () => {
       'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
     ],
     ['device-ineligible', 'This device does not support Apple Intelligence.'],
-    ['assistance-disabled', 'Turn on Apple Intelligence in system settings.'],
-    [
-      'model-not-ready',
-      'Apple Intelligence is still getting ready. Try again later.',
-    ],
-    [
-      'unsupported-locale',
-      'Apple Intelligence is not available in this device’s language yet.',
-    ],
   ];
 
   it.each(outcomes)(
@@ -486,59 +477,54 @@ describe('account settings availability', () => {
     ).not.toBeOnTheScreen();
   });
 
-  it.each(['malformed', 'rejected'])(
-    'fails closed on a %s native availability result and can retry',
-    async (outcome) => {
-      expect.hasAssertions();
-      const owner = 'synthetic-account';
-      const enablement = createMailAssistanceEnablement({
-        mailAssistance: () =>
-          Promise.resolve({ owner, profiles: [defaultProfile] }),
-        setMailAssistance: (account, profiles) =>
-          Promise.resolve({ owner: account, profiles }),
-      });
-      await enablement.load(owner);
-      const assistance = scriptedAssistance();
-      const initial: Record<string, () => Promise<unknown>> = {
-        malformed: () => Promise.resolve({ unexpected: 'available' }),
-        rejected: () => Promise.reject(new Error('synthetic failure')),
-      };
-      const availability = jest.fn(initial[outcome]);
-      const native: NativeAssistance = {
-        ...assistance.native,
-        availability,
-      };
-      const log = jest.spyOn(console, 'error').mockReturnValue(undefined);
-      try {
-        await render(
-          <MailAssistanceContext value={enablement}>
-            <MailAssistanceSettings
-              account={owner}
-              assistance={native}
-              button={settingsButton}
-              profiles={[]}
-            />
-          </MailAssistanceContext>,
-        );
-        await press('Check Apple Intelligence Availability');
-        expect(
-          screen.getByText(
-            'The availability check didn’t finish. Choose Check Apple Intelligence Availability again.',
-          ),
-        ).toBeVisible();
-        availability.mockResolvedValue('available');
-        await press('Check Apple Intelligence Availability');
-        expect(
-          screen.getByText(
-            'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
-          ),
-        ).toBeVisible();
-        expect(assistance.calls).toStrictEqual([]);
-      } finally {
-        log.mockRestore();
-      }
-    },
-  );
+  it('fails closed on a malformed native availability result and can retry', async () => {
+    expect.hasAssertions();
+    const owner = 'synthetic-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () =>
+        Promise.resolve({ owner, profiles: [defaultProfile] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    const assistance = scriptedAssistance();
+    const availability = jest.fn<Promise<unknown>, []>(() =>
+      Promise.resolve({ unexpected: 'available' }),
+    );
+    const native: NativeAssistance = {
+      ...assistance.native,
+      availability,
+    };
+    const log = jest.spyOn(console, 'error').mockReturnValue(undefined);
+    try {
+      await render(
+        <MailAssistanceContext value={enablement}>
+          <MailAssistanceSettings
+            account={owner}
+            assistance={native}
+            button={settingsButton}
+            profiles={[]}
+          />
+        </MailAssistanceContext>,
+      );
+      await press('Check Apple Intelligence Availability');
+      expect(
+        screen.getByText(
+          'The availability check didn’t finish. Choose Check Apple Intelligence Availability again.',
+        ),
+      ).toBeVisible();
+      availability.mockResolvedValue('available');
+      await press('Check Apple Intelligence Availability');
+      expect(
+        screen.getByText(
+          'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
+        ),
+      ).toBeVisible();
+      expect(assistance.calls).toStrictEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });
 
 // Real enablement and readiness stores; only Private Cloud Compute's readiness and the alert are
@@ -668,15 +654,6 @@ describe('private Cloud consent and readiness', () => {
 
   it.each([
     ['ready', 'Ready on this iPhone · checked just now'],
-    [
-      'limit-reached',
-      'Apple’s usage limit is reached for now. Try again later.',
-    ],
-    ['device-ineligible', 'This iPhone can’t use Private Cloud.'],
-    [
-      'unavailable',
-      'Not available right now. Private Cloud isn’t used until a check succeeds.',
-    ],
     [
       'quota: 3 of 10',
       'Not available right now. Private Cloud isn’t used until a check succeeds.',

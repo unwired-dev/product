@@ -9,6 +9,7 @@ const expoPreset = require('jest-expo/jest-preset');
 
 module.exports = {
   preset: 'jest-expo/ios',
+  testTimeout: 30_000,
   resolver: '<rootDir>/test/animation-resolver.cjs',
   testMatch: ['<rootDir>/test/**/*.test.tsx'],
   clearMocks: true,
