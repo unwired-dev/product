@@ -424,7 +424,8 @@ export function createWindowBar() {
       if (
         content === null
           ? bar === null
-          : bar?.content === content &&
+          : bar !== null &&
+            bar.content === content &&
             bar.hidden === hidden &&
             bar.notice === notice
       ) {
