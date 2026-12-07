@@ -45,6 +45,7 @@ import {
 } from 'react';
 import {
   Animated,
+  FlatList,
   Platform,
   Pressable,
   ScrollView,
@@ -656,6 +657,12 @@ function paletteFrame(
   };
 }
 
+// A folder choice mounts only the rows near its visible part, as an account can have hundreds of
+// folders and each row hosts a system button: the first 20 fill the sheet or popover with 44pt
+// rows, and scrolling mounts those within two screens of the visible ones.
+const choiceWindow = { initialNumToRender: 20, windowSize: 5 } as const;
+const choiceKey = ({ id }: CommandChoice) => id;
+
 // The first command or choice that can run, which Return runs.
 const firstEnabled = <T extends Readonly<{ disabled?: string | undefined }>>(
   items: readonly T[],
@@ -810,6 +817,19 @@ function Palette({
     choosing === undefined
       ? t('commands.placeholder')
       : t('commands.chooseFolder');
+  // The choice Return chooses, highlighted.
+  const current = choices === undefined ? undefined : firstEnabled(choices)?.id;
+  const scrolling = {
+    // The sheet can reach below the software keyboard; the commands it covers scroll above it.
+    automaticallyAdjustKeyboardInsets: true,
+    contentContainerStyle: styles.list,
+    keyboardShouldPersistTaps: 'handled',
+  } as const;
+  const empty = (
+    <Text style={[styles.empty, { color: colors.textSecondary }]}>
+      {t('commands.empty')}
+    </Text>
+  );
   return (
     <Animated.View
       // Assistive controls stay within the palette while it is open.
@@ -936,29 +956,36 @@ function Palette({
             setPanel(event.nativeEvent.layout);
           }}
           style={frame.panel}>
-          <ScrollView
-            // The sheet can reach below the software keyboard; the commands it covers scroll above it.
-            automaticallyAdjustKeyboardInsets
-            contentContainerStyle={styles.list}
-            keyboardShouldPersistTaps="handled">
-            {choices === undefined ? (
+          {choices === undefined ? (
+            <ScrollView {...scrolling}>
               <CommandList
                 commands={listed}
                 onRun={run}
                 subject={subject}
               />
-            ) : (
-              <ChoiceList
-                choices={choices}
-                onChoose={choose}
-              />
-            )}
-            {(choices ?? listed).length === 0 ? (
-              <Text style={[styles.empty, { color: colors.textSecondary }]}>
-                {t('commands.empty')}
-              </Text>
-            ) : null}
-          </ScrollView>
+              {listed.length === 0 ? empty : null}
+            </ScrollView>
+          ) : (
+            <FlatList
+              {...scrolling}
+              {...choiceWindow}
+              data={choices}
+              keyExtractor={choiceKey}
+              ListEmptyComponent={empty}
+              renderItem={({ item: choice }) => (
+                <CommandRow
+                  detail={choice.disabled}
+                  disabled={choice.disabled !== undefined}
+                  highlighted={choice.id === current}
+                  icon={choice.icon ?? 'folder'}
+                  onPress={() => {
+                    choose(choice);
+                  }}
+                  title={choice.title}
+                />
+              )}
+            />
+          )}
         </View>
       </Animated.View>
     </Animated.View>
@@ -993,30 +1020,6 @@ function PanelGlass({
       <Glass cornerRadius={radius.window} />
     </Animated.View>
   );
-}
-
-// The choices of the command being completed, the one Return chooses highlighted.
-function ChoiceList({
-  choices,
-  onChoose,
-}: {
-  readonly choices: readonly CommandChoice[];
-  readonly onChoose: (choice: CommandChoice) => void;
-}) {
-  const current = firstEnabled(choices)?.id;
-  return choices.map((choice) => (
-    <CommandRow
-      detail={choice.disabled}
-      disabled={choice.disabled !== undefined}
-      highlighted={choice.id === current}
-      icon={choice.icon ?? 'folder'}
-      key={choice.id}
-      onPress={() => {
-        onChoose(choice);
-      }}
-      title={choice.title}
-    />
-  ));
 }
 
 // The matching commands under their section headers, the one Return runs highlighted.
