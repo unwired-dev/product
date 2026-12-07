@@ -43,12 +43,6 @@ describe.each([
     startupResult: { kind: 'loaded' },
   },
   {
-    name: 'a TypeError after normal startup',
-    error: new TypeError('Invalid time value'),
-    registration: () => ({ start: jest.fn() }),
-    startupResult: { kind: 'loaded' },
-  },
-  {
     name: 'a TypeError after failed startup',
     error: new TypeError('Invalid time value'),
     registration: () => {

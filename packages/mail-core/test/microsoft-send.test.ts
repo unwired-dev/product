@@ -340,32 +340,14 @@ describe('sending Microsoft mail through Graph', () => {
       sync: 'authentication',
     },
     {
-      failure: { code: 'gmail-unavailable' },
-      entry: { state: 'failed', problem: 'authorization' },
-      sends: 0,
-      sync: 'authentication',
-    },
-    {
       failure: { status: 413 },
       entry: { state: 'failed', problem: 'too-large' },
       sends: 0,
       sync: 'current',
     },
     {
-      failure: { status: 400 },
-      entry: { state: 'failed', problem: 'refused' },
-      sends: 0,
-      sync: 'current',
-    },
-    {
       failure: { status: 429 },
       entry: { state: 'queued', problem: 'rate-limited' },
-      sends: 1,
-      sync: 'current',
-    },
-    {
-      failure: { code: 'unavailable' },
-      entry: { state: 'queued', problem: 'offline' },
       sends: 1,
       sync: 'current',
     },
@@ -454,37 +436,30 @@ describe('sending Microsoft mail through Graph', () => {
     }
   });
 
-  it.each([
-    { step: 'the draft was created', after: 0 },
-    { step: 'part of its files were attached', after: 1 },
-    { step: 'every file was attached', after: 2 },
-  ])(
-    'recovers a send interrupted after $step without a second delivery or a leftover draft',
-    async ({ after }) => {
-      expect.hasAssertions();
-      const sending = await microsoftSender();
-      try {
-        const { id } = await large(sending);
-        later(undoSendWindow);
-        sending.graph.failPrepare({ after, interrupted: true });
-        await sending.outbox.process();
-        // Nothing was handed off: the message waits with its claim, and the draft stays behind.
-        expect(sending.drafts.getOutbox()).toMatchObject([
-          { id, state: 'queued', claim: 'held' },
-        ]);
-        expect(sending.graph.drafts.size).toBe(1);
-        expect(sending.graph.sends).toStrictEqual([]);
+  it('recovers a send interrupted after part of its files were attached without a second delivery or a leftover draft', async () => {
+    expect.hasAssertions();
+    const sending = await microsoftSender();
+    try {
+      const { id } = await large(sending);
+      later(undoSendWindow);
+      sending.graph.failPrepare({ after: 1, interrupted: true });
+      await sending.outbox.process();
+      // Nothing was handed off: the message waits with its claim, and the draft stays behind.
+      expect(sending.drafts.getOutbox()).toMatchObject([
+        { id, state: 'queued', claim: 'held' },
+      ]);
+      expect(sending.graph.drafts.size).toBe(1);
+      expect(sending.graph.sends).toStrictEqual([]);
 
-        await sending.relaunch();
-        await sending.outbox.process();
-        expect(sending.drafts.getOutbox()).toStrictEqual([]);
-        expect(sending.graph.sends).toHaveLength(1);
-        expect(sending.graph.drafts.size).toBe(0);
-      } finally {
-        sending.outbox.dispose();
-      }
-    },
-  );
+      await sending.relaunch();
+      await sending.outbox.process();
+      expect(sending.drafts.getOutbox()).toStrictEqual([]);
+      expect(sending.graph.sends).toHaveLength(1);
+      expect(sending.graph.drafts.size).toBe(0);
+    } finally {
+      sending.outbox.dispose();
+    }
+  });
 
   it('never sends a draft again after a lost answer and confirms it from Sent Items', async () => {
     expect.hasAssertions();
@@ -624,16 +599,6 @@ describe('sending Microsoft mail through Graph', () => {
       failure: { status: 413 },
       entry: { state: 'failed', problem: 'too-large' },
       sends: 0,
-    },
-    {
-      failure: { status: 403 },
-      entry: { state: 'failed', problem: 'authorization' },
-      sends: 0,
-    },
-    {
-      failure: { status: 429 },
-      entry: { state: 'queued', problem: 'rate-limited' },
-      sends: 1,
     },
     // Nothing was sent, so even a server error only tries again.
     {

@@ -55,6 +55,10 @@ export const unreadable = (error: Schema.SchemaError) =>
 // This device's access to the Product Account has ended; it keeps none of its data.
 export const endsAccess: ReadonlySet<Code> = new Set(['revoked', 'deleted']);
 
+const NullableRegistrationRecordSchema = Schema.NullOr(
+  RegistrationRecordSchema,
+);
+
 // The native vault's operations as Effects: each result is decoded, and each rejection keeps its
 // fixed code.
 export function nativeSteps(vault: NativeRegistrationVault) {
@@ -75,10 +79,7 @@ export function nativeSteps(vault: NativeRegistrationVault) {
   });
   const step = (operation: () => Promise<unknown>) =>
     native(operation, Schema.Null).pipe(Effect.asVoid);
-  const record = native(
-    vault.registration,
-    Schema.NullOr(RegistrationRecordSchema),
-  );
+  const record = native(vault.registration, NullableRegistrationRecordSchema);
   const saved = record.pipe(
     Effect.filterOrFail(Predicate.isNotNull, () => rejected('unavailable')),
   );

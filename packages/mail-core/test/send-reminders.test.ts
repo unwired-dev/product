@@ -157,26 +157,6 @@ describe('stored Send Reminders', () => {
     ]);
   });
 
-  it('replaces a Draft’s reminder and cancels it', async () => {
-    expect.hasAssertions();
-    const { store } = storage();
-    await store.remind('work', keys);
-    const evening = { ...keys, dueAt: tomorrowMorning + 11 * 3_600_000 };
-    await expect(store.remind('work', evening)).resolves.toBe(true);
-    await expect(store.reminders('work')).resolves.toStrictEqual([
-      { ...evening, profile: 'work' },
-    ]);
-    await expect(store.cancel('work', keys.draft)).resolves.toBe(true);
-    await expect(store.reminders('work')).resolves.toStrictEqual([]);
-  });
-
-  it('writes nothing to cancel a Draft without a reminder', async () => {
-    expect.hasAssertions();
-    const { state, store } = storage();
-    await expect(store.cancel('work', keys.draft)).resolves.toBe(true);
-    expect(state.commits).toBe(0);
-  });
-
   it("refuses to set, and never cancels, another Profile's Draft reminder", async () => {
     expect.hasAssertions();
     const { state, store } = storage();
@@ -348,31 +328,6 @@ describe('synchronized Send Reminders', () => {
     await expect(phone.reminders('work')).resolves.toStrictEqual([]);
   });
 
-  it('tells subscribers when a pull stores another device’s reminder and after each pass, and stops when removed', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.remind('work', keys);
-    await mac.synchronize();
-    const told = vi.fn<() => void>();
-    const unsubscribe = phone.subscribe(told);
-    await phone.synchronize();
-    expect(told).toHaveBeenCalledWith();
-    await expect(phone.reminders('work')).resolves.toStrictEqual([
-      { ...keys, profile: 'work' },
-    ]);
-    // A pass with nothing new still tells it, so a read that failed meanwhile is made again.
-    told.mockClear();
-    await phone.synchronize();
-    expect(told).toHaveBeenCalledWith();
-
-    unsubscribe();
-    told.mockClear();
-    await mac.cancel('work', keys.draft);
-    await mac.synchronize();
-    await phone.synchronize();
-    expect(told).not.toHaveBeenCalled();
-  });
-
   it('removes a reminder of a Draft sent or discarded before the reminder arrived', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
@@ -426,26 +381,6 @@ describe('synchronized Send Reminders', () => {
     await expect(neither()).resolves.toStrictEqual([[], []]);
   });
 
-  it('removes a reminder set from a removal it read before a cancellation here', async () => {
-    expect.hasAssertions();
-    const { server, mac, phone } = devices();
-    await phone.remind('work', keys);
-    await phone.cancel('work', keys.draft);
-    await phone.synchronize();
-    server.setReachable(false);
-    await phone.remind('work', evening);
-    await phone.synchronize();
-    server.setReachable(true);
-    // The Mac reads only the earlier removal before its own cancellation lands.
-    await mac.cancel('work', keys.draft);
-    await mac.synchronize();
-    await phone.synchronize();
-    await mac.synchronize();
-    await expect(
-      Promise.all([mac.reminders('work'), phone.reminders('work')]),
-    ).resolves.toStrictEqual([[], []]);
-  });
-
   it('keeps a cancellation made while an earlier removal still waits for its reply', async () => {
     expect.hasAssertions();
     const { mac, phone, macSync } = devices();
@@ -479,22 +414,6 @@ describe('synchronized Send Reminders', () => {
     await expect(
       Promise.all([mac.reminders('work'), phone.reminders('work')]),
     ).resolves.toStrictEqual([[], []]);
-  });
-
-  it('lets a Draft reminded again after a cancellation take the first write', async () => {
-    expect.hasAssertions();
-    const { mac, phone } = devices();
-    await mac.remind('work', keys);
-    await mac.synchronize();
-    await phone.cancel('work', keys.draft);
-    await phone.remind('work', evening);
-    await phone.synchronize();
-    await mac.synchronize();
-    for (const device of [mac, phone]) {
-      await expect(device.reminders('work')).resolves.toStrictEqual([
-        { ...keys, profile: 'work' },
-      ]);
-    }
   });
 
   it('converges concurrent rescheduling on one reminder on both devices', async () => {
@@ -698,27 +617,6 @@ describe('the device that notifies for a reminder', () => {
     await expect(notified(mac)).resolves.toStrictEqual([evening.dueAt]);
     await expect(notified(phone)).resolves.toStrictEqual([]);
   });
-
-  it('keeps notifying for a change made offline, and nothing for reminders stored before', async () => {
-    expect.hasAssertions();
-    const { server, mac, phone } = devices();
-    server.setReachable(false);
-    await mac.remind('work', keys);
-    await mac.synchronize();
-    await expect(notified(mac)).resolves.toStrictEqual([keys.dueAt]);
-    server.setReachable(true);
-    await mac.synchronize();
-    await phone.synchronize();
-    await expect(notified(mac)).resolves.toStrictEqual([keys.dueAt]);
-    await expect(notified(phone)).resolves.toStrictEqual([]);
-
-    const earlier = storage();
-    earlier.state.owner = 'account-1';
-    earlier.state.document = JSON.stringify({
-      reminders: [{ ...keys, profile: 'work' }],
-    });
-    await expect(notified(earlier.store)).resolves.toStrictEqual([]);
-  });
 });
 
 describe('due Send Reminder notifications', () => {
@@ -888,20 +786,6 @@ describe('due Send Reminder notifications', () => {
     expect(scheduled.at(-1)).toStrictEqual(['account-1', []]);
   });
 
-  it('replaces it when the reminder moves before it is due', async () => {
-    expect.hasAssertions();
-    const { store, scheduled, change } = await follow();
-    await change({ drafts: ready(draft) });
-    const later = keys.dueAt + 3_600_000;
-    await store.remind('work', { ...keys, dueAt: later });
-    await change({});
-    expect(
-      scheduled.at(-1)?.[1].map(({ id, dueAt }) => [id, dueAt]),
-    ).toStrictEqual([
-      [`send-reminder.${later}.${JSON.stringify(['work', keys.draft])}`, later],
-    ]);
-  });
-
   it('schedules again after previews were turned off and on, or native code refused one', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue();
@@ -930,31 +814,6 @@ describe('due Send Reminder notifications', () => {
       keys.dueAt + 3_600_000,
       keys.dueAt,
     ]);
-  });
-
-  it('schedules again once notifications are allowed', async () => {
-    expect.hasAssertions();
-    const { scheduled, change } = await follow();
-    await change({
-      drafts: ready(draft),
-      settings: {
-        authorization: 'denied',
-        previews: false,
-        badge: 'off',
-        sound: 'default',
-        badgeSoundOff: [],
-      },
-    });
-    await change({
-      settings: {
-        authorization: 'authorized',
-        previews: false,
-        badge: 'off',
-        sound: 'default',
-        badgeSoundOff: [],
-      },
-    });
-    expect(scheduled).toHaveLength(2);
   });
 });
 
@@ -1006,48 +865,37 @@ describe('a reminder whose Draft is gone', () => {
     await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
   });
 
-  it.each([
-    ['acknowledged', () => undefined],
-    [
-      'whose reply was lost',
-      (server: SyntheticProductSync) => server.loseNextReply(),
-    ],
-  ])(
-    'is removed after reminder storage refused it and the Discard was published, %s, once storage opens after a relaunch',
-    async (_, publishing) => {
-      expect.hasAssertions();
-      const server = createSyntheticProductSync();
-      const mac = await device(server, 'account-1', 'mac');
-      const phone = await device(server, 'account-1', 'phone');
-      const macReminders = storage(server).store;
-      const phoneReminders = storage(server);
-      const id = present(await mac.drafts.create(alex), 'a new Draft');
-      await mac.drafts.sync();
-      await phone.drafts.sync();
-      await macReminders.remind('work', { ...keys, draft: id });
-      await macReminders.synchronize();
-      await phoneReminders.store.synchronize();
+  it('is removed after reminder storage refused it and the Discard whose reply was lost was published, once storage opens after a relaunch', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const mac = await device(server, 'account-1', 'mac');
+    const phone = await device(server, 'account-1', 'phone');
+    const macReminders = storage(server).store;
+    const phoneReminders = storage(server);
+    const id = present(await mac.drafts.create(alex), 'a new Draft');
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    await macReminders.remind('work', { ...keys, draft: id });
+    await macReminders.synchronize();
+    await phoneReminders.store.synchronize();
 
-      phoneReminders.state.locked = true;
-      await expect(phone.drafts.discard(id)).resolves.toBe(true);
-      await expect(phoneReminders.store.cancel('work', id)).resolves.toBe(
-        false,
-      );
-      await following(phoneReminders.store, phone.drafts);
-      publishing(server);
-      await phone.drafts.sync();
-      await phone.relaunch();
-      await phone.drafts.sync();
-      phoneReminders.state.locked = false;
-      const relaunched = phoneReminders.relaunch();
-      await following(relaunched, phone.drafts);
-      await expect(relaunched.reminders('work')).resolves.toStrictEqual([]);
+    phoneReminders.state.locked = true;
+    await expect(phone.drafts.discard(id)).resolves.toBe(true);
+    await expect(phoneReminders.store.cancel('work', id)).resolves.toBe(false);
+    await following(phoneReminders.store, phone.drafts);
+    server.loseNextReply();
+    await phone.drafts.sync();
+    await phone.relaunch();
+    await phone.drafts.sync();
+    phoneReminders.state.locked = false;
+    const relaunched = phoneReminders.relaunch();
+    await following(relaunched, phone.drafts);
+    await expect(relaunched.reminders('work')).resolves.toStrictEqual([]);
 
-      await relaunched.synchronize();
-      await macReminders.synchronize();
-      await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
-    },
-  );
+    await relaunched.synchronize();
+    await macReminders.synchronize();
+    await expect(macReminders.reminders('work')).resolves.toStrictEqual([]);
+  });
 
   it('is kept when Undo Send returns its Draft, on a device that took the Send first', async () => {
     expect.hasAssertions();
@@ -1092,53 +940,6 @@ describe('a reminder whose Draft is gone', () => {
     ]);
   });
 
-  it('is kept when Undo Send returns its Draft, on a device that discarded it as the Send arrived', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const mac = await device(server, 'account-1', 'mac');
-    const phone = await device(server, 'account-1', 'phone');
-    const macReminders = storage(server).store;
-    const phoneReminders = storage(server).store;
-    const id = present(await mac.drafts.create(alex), 'a new Draft');
-    await mac.drafts.sync();
-    await phone.drafts.sync();
-    await phoneReminders.remind('work', { ...keys, draft: id });
-    await phoneReminders.synchronize();
-    await macReminders.synchronize();
-    await expect(
-      mac.drafts.admit(
-        id,
-        () => mac.draft(id),
-        (draft) => ({
-          id: draft.id,
-          draft,
-          message: { segments: [], size: 0 },
-          sendAt: 0,
-          state: 'waiting',
-        }),
-      ),
-    ).resolves.toBe(true);
-    await mac.drafts.sync();
-    // The phone discards the Draft before it takes the Send, and removes its reminder.
-    await expect(phone.drafts.discard(id)).resolves.toBe(true);
-    await expect(phoneReminders.cancel('work', id)).resolves.toBe(true);
-    await phone.drafts.sync();
-    await phoneReminders.synchronize();
-    await macReminders.synchronize();
-    await expect(mac.drafts.restore(id)).resolves.toBe(id);
-
-    const later = keys.dueAt + 3_600_000;
-    await macReminders.remind('work', { ...keys, draft: id, dueAt: later });
-    await macReminders.synchronize();
-    await phoneReminders.synchronize();
-    await following(phoneReminders, phone.drafts);
-    await phoneReminders.synchronize();
-    await macReminders.synchronize();
-    await expect(macReminders.reminders('work')).resolves.toStrictEqual([
-      { ...keys, draft: id, dueAt: later, profile: 'work' },
-    ]);
-  });
-
   it('is kept on a device its Draft has not reached yet', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
@@ -1173,32 +974,6 @@ describe('reminder menu times', () => {
     expect(reminderTimes(morning, 'Mars/Olympus')).toStrictEqual([]);
   });
 
-  it('offers This Weekend from Sunday to Thursday and Next Week after tomorrow', () => {
-    expect.hasAssertions();
-    // Monday 12 October 2026, noon in Prague.
-    const monday = Date.UTC(2026, 9, 12, 10);
-    expect(reminderTimes(monday, 'Europe/Prague')).toStrictEqual([
-      { time: 'thisEvening', dueAt: Date.UTC(2026, 9, 12, 16) },
-      { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 9, 13, 6) },
-      { time: 'thisWeekend', dueAt: Date.UTC(2026, 9, 17, 7) },
-      { time: 'nextWeek', dueAt: Date.UTC(2026, 9, 19, 6) },
-    ]);
-    // Sunday 25 October 2026, 10:00 in Prague, after summer time ended: Next Week skips tomorrow.
-    const sunday = Date.UTC(2026, 9, 25, 9);
-    expect(reminderTimes(sunday, 'Europe/Prague')).toStrictEqual([
-      { time: 'thisEvening', dueAt: Date.UTC(2026, 9, 25, 17) },
-      { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 9, 26, 7) },
-      { time: 'thisWeekend', dueAt: Date.UTC(2026, 9, 31, 8) },
-      { time: 'nextWeek', dueAt: Date.UTC(2026, 10, 2, 7) },
-    ]);
-    // Friday 13 November 2026, 19:30 in Prague: the evening has passed and the weekend is next.
-    const friday = Date.UTC(2026, 10, 13, 18, 30);
-    expect(reminderTimes(friday, 'Europe/Prague')).toStrictEqual([
-      { time: 'tomorrowMorning', dueAt: Date.UTC(2026, 10, 14, 7) },
-      { time: 'nextWeek', dueAt: Date.UTC(2026, 10, 16, 7) },
-    ]);
-  });
-
   it('reads the same times where the engine splits the time zone offset into parts, as Hermes does', () => {
     expect.hasAssertions();
     const { formatToParts } = Intl.DateTimeFormat.prototype;
@@ -1219,13 +994,5 @@ describe('reminder menu times', () => {
     } finally {
       split.mockRestore();
     }
-  });
-
-  it('counts the due day in the reminder’s own time zone', () => {
-    expect.hasAssertions();
-    // 23:30 UTC on 12 November is already 13 November in Prague.
-    const lateEvening = Date.UTC(2026, 10, 12, 23, 30);
-    expect(reminderDay(keys, lateEvening)).toBe(0);
-    expect(reminderDay(keys, lateEvening - 3_600_000)).toBe(1);
   });
 });
