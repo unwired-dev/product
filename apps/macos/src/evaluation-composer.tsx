@@ -57,6 +57,7 @@ import {
   textOf,
   withText,
 } from '@private-email/mail-core/semantic-document';
+import { palette } from '@private-email/mail-core/theme';
 import {
   use,
   useCallback,
@@ -147,6 +148,10 @@ const styles = StyleSheet.create({
   // The regular composer's minimum body height.
   body: { flex: 1, minHeight: 160 },
 });
+
+// The body as the current composer draws it: Reading Body's 22pt lines at 15pt, 32pt in, in the
+// primary text colour, with no space between paragraphs beyond their lines.
+const pageStyle = `document.documentElement.style.cssText = '--draft-inset-top: ${s.body.paddingTop}px; --draft-inset-x: ${s.body.paddingHorizontal}px; --draft-font-size: ${s.body.fontSize}px; --draft-line-height: calc(${s.body.lineHeight} / ${s.body.fontSize}); --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})';`;
 
 // The Slash Command Menu and the Body Recipient Shortcut's Recipient Suggestions, as in the current
 // composer: their rows follow the body and selection the page reports, they hang from the line the
@@ -932,7 +937,7 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; true;`,
+      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle} true;`,
   );
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
