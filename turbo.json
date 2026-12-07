@@ -2,25 +2,6 @@
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
   "agentGuidance": false,
-  "globalEnv": [
-    "APPLE_BUNDLE_ID",
-    "APPLE_PRODUCT_CLIENT_IDS",
-    "APNS_KEY_ID",
-    "APNS_PRIVATE_KEY",
-    "APNS_TEAM_ID",
-    "APNS_TOPIC",
-    "GMAIL_OAUTH_CLIENT_ID",
-    "GMAIL_PUSH_VERIFICATION_TOKEN",
-    "GMAIL_ROUTING_KEY",
-    "GMAIL_ROUTING_KEY_VERSION",
-    "GMAIL_IDENTITY_BINDING_KEY",
-    "GMAIL_ROUTING_PREVIOUS_KEY",
-    "GMAIL_ROUTING_PREVIOUS_KEY_VERSION",
-    "GOOGLE_PRODUCT_CLIENT_IDS",
-    "UNWIRED_GOOGLE_CLIENT_ID",
-    "UNWIRED_MICROSOFT_CLIENT_ID",
-    "UNWIRED_CONVEX_URL"
-  ],
   "tasks": {
     "//#lint": {},
     "//#lint:boundaries": {},
@@ -32,9 +13,50 @@
       "cache": false
     },
     "check-types": {
-      "dependsOn": ["^check-types"]
+      "dependsOn": ["^check-types"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tsconfig.effect.json"]
+    },
+    "@private-email/mail-core#check-types": {
+      "dependsOn": ["^check-types"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.effect.json",
+        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
+      ]
+    },
+    "@private-email/mobile#check-types": {
+      "dependsOn": ["^check-types"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.effect.json",
+        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
+      ]
     },
     "test": {},
+    "@private-email/mail-core#test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
+      ]
+    },
+    "@private-email/convex#test": {
+      "env": [
+        "APPLE_BUNDLE_ID",
+        "APPLE_PRODUCT_CLIENT_IDS",
+        "APNS_KEY_ID",
+        "APNS_PRIVATE_KEY",
+        "APNS_TEAM_ID",
+        "APNS_TOPIC",
+        "GMAIL_OAUTH_CLIENT_ID",
+        "GMAIL_PUSH_VERIFICATION_TOKEN",
+        "GMAIL_ROUTING_KEY",
+        "GMAIL_ROUTING_KEY_VERSION",
+        "GMAIL_IDENTITY_BINDING_KEY",
+        "GMAIL_ROUTING_PREVIOUS_KEY",
+        "GMAIL_ROUTING_PREVIOUS_KEY_VERSION",
+        "GOOGLE_PRODUCT_CLIENT_IDS"
+      ]
+    },
     "dev": {
       "cache": false,
       "persistent": true,
@@ -44,6 +66,16 @@
     "build": {
       "dependsOn": ["^build"],
       "env": ["UNWIRED_MOCK_SCENARIO"],
+      "cache": false
+    },
+    "@private-email/mobile#build": {
+      "dependsOn": ["^build"],
+      "env": [
+        "UNWIRED_MOCK_SCENARIO",
+        "UNWIRED_CONVEX_URL",
+        "UNWIRED_GOOGLE_CLIENT_ID",
+        "UNWIRED_MICROSOFT_CLIENT_ID"
+      ],
       "cache": false
     },
     "verify:bundle": {
@@ -77,15 +109,5 @@
       "cache": false,
       "passThroughEnv": ["*"]
     }
-  },
-  "globalDependencies": [
-    "oxlint.config.ts",
-    "oxfmt.config.ts",
-    "tsconfig.effect.json",
-    "scripts/oxlint-effect-imports.mjs",
-    "scripts/oxlint-effect-boundaries.mjs",
-    "scripts/oxlint-effect-policy.ts",
-    "scripts/mock-mail-build.cjs",
-    "scripts/mock-mail-scenarios.json"
-  ]
+  }
 }

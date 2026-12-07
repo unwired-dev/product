@@ -1055,6 +1055,12 @@ final class InboxTests: XCTestCase {
     // Setup is confirmed, so relaunch opens the unified Inbox from the encrypted Microsoft cache.
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCTAssertTrue(app.staticTexts["All Inboxes"].firstMatch.waitForExistence(timeout: 20))
+    } else {
+      // #3406: iPhone restores the reader the scene showed over the list (#3407).
+      XCTAssertTrue(jordanHeader.waitForExistence(timeout: 20))
+      app.navigationBars.buttons.matching(
+        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+      ).firstMatch.tap()
     }
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
     jordan.tap()
@@ -1123,7 +1129,8 @@ final class InboxTests: XCTestCase {
     kept.lifetime = .keepAlways
     add(kept)
     post(".draft-saves-restore")
-    composer.buttons["Try Again"].tap()
+    // A system button: XCUITest finds it from the app, not from the composer's view (#3295).
+    app.buttons["Try Again"].tap()
     waitUntil { !composer.exists }
     XCTAssertTrue(reader.waitForExistence(timeout: 10))
     waitUntil { back.isHittable }
@@ -1165,7 +1172,7 @@ final class InboxTests: XCTestCase {
     moveMailbox("casey@example.invalid", from: "Primary Profile", to: "Work", primary, app)
     XCTAssertTrue(rowan.waitForExistence(timeout: 20))
     XCTAssertTrue(jordan.waitForNonExistence(timeout: 10))
-    searchProfile(finding: rowan, not: jordan, app)
+    searchProfile(finding: rowan, not: jordan, gmail: true, app)
     switchProfile(to: "Work", from: primary, app)
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
     XCTAssertFalse(rowan.exists)
@@ -1338,7 +1345,8 @@ final class InboxTests: XCTestCase {
   // Search across the window's Profile finds its own message and not the other Profile's, whose
   // subjects both match the query.
   private func searchProfile(
-    finding own: XCUIElement, not other: XCUIElement, _ app: XCUIApplication
+    finding own: XCUIElement, not other: XCUIElement, gmail: Bool = false,
+    _ app: XCUIApplication
   ) {
     let search = app.searchFields.firstMatch
     XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -1350,27 +1358,11 @@ final class InboxTests: XCTestCase {
         .firstMatch.waitForExistence(timeout: 10))
     XCTAssertTrue(own.waitForExistence(timeout: 10))
     XCTAssertFalse(other.exists)
-    // #3169: Search Mail Servers is a system button; a short drag of the list from it starts
-    // nothing. The drag passes the list's pan threshold but ends inside the button's 44 pt target,
-    // so it is released on the button whether or not the list moved.
-    let servers = app.buttons["Search Mail Servers for “plan”"]
-    XCTAssertTrue(servers.waitForExistence(timeout: 10))
-    XCTAssertTrue(servers.isHittable)
-    let start = servers.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    start.press(
-      forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -20)),
-      withVelocity: .slow, thenHoldForDuration: 0.5)
-    XCTAssertFalse(
-      servers.waitForNonExistence(timeout: 3), "A drag from Search Mail Servers started the search")
-    if !app.keyboards.firstMatch.exists {
-      search.tap()
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    // #3432: once typing pauses the mail servers are asked unprompted; Gmail's first answer has
+    // another page.
+    if gmail {
+      XCTAssertTrue(app.buttons["More from Mail Servers"].waitForExistence(timeout: 15))
     }
-    // #2549: while the field has focus, one tap on Search Mail Servers starts the server search.
-    XCTAssertTrue(servers.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.keyboards.firstMatch.exists)
-    servers.tap()
-    XCTAssertTrue(servers.waitForNonExistence(timeout: 10))
     closeSearch(app).tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
   }
@@ -3732,7 +3724,6 @@ final class InboxTests: XCTestCase {
   // #1928: an IMAP server that marks no Spam or Trash folder leaves its connection out of All Mail
   // until the person chooses both, from the All Mail notice or Settings › Email Accounts. The
   // runner's appearance names each capture for comparison with the Light and Dark frames.
-  // swiftlint:disable:next function_body_length
   private func imapFoldersJourney(_ app: XCUIApplication) throws {
     let phone = UIDevice.current.userInterfaceIdiom == .phone
     let address = "pat@example.invalid"
@@ -4702,7 +4693,6 @@ final class InboxTests: XCTestCase {
         "elementType": issue.element?.elementType.rawValue ?? -1,
         "label": issue.element?.label ?? "", "knownGap": gap ?? "",
       ]
-      // swiftlint:disable:next force_try
       let data = try! JSONSerialization.data(withJSONObject: line, options: .sortedKeys)
       print("ACCESSIBILITY " + String(decoding: data, as: UTF8.self))
       return gap != nil
@@ -4887,8 +4877,9 @@ final class InboxTests: XCTestCase {
       }
       XCTAssertTrue(jordan.waitForExistence(timeout: 30))
     }
-    // #2784: Search's No Results and Searching, as #2090's frames draw them, clear of the field
-    // and the keyboard. The Mock Mail Session holds the mail server search, so Searching stays.
+    // #2784: Search's Searching and No Results, as #2090's frames draw them, clear of the field
+    // and the keyboard. The Mock Mail Session holds the mail server search, asked once typing
+    // pauses, for 30 seconds, then finds nothing.
     // iPad's frames draw Search after editing ends, with the keyboard hidden and the field at the
     // bottom; above the keyboard the field covers No Results (#3516), which this does not check.
     func search() {
@@ -4917,17 +4908,8 @@ final class InboxTests: XCTestCase {
           XCTAssertLessThanOrEqual(element.frame.maxY, keyboard.frame.minY + 1, "\(element)")
         }
       }
-      let servers = app.buttons["Auf Mail-Servern nach „zzqx“ suchen"]
-      let detail = text(
-        pad
-          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
-          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
-      assertLaidOut([noResults, detail, servers, field])
-      [noResults, detail, servers, field].forEach(clearOfKeyboard)
       // In landscape, an app screenshot draws the portrait buffer; the screen's is upright.
       let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
-      attachScreen("Search No Results", of: screen, to: self)
-      servers.tap()
       // Searching is one progress element that reads its text.
       let searching = header(
         "\(pad ? "Alle Postfächer" : "Alle Posteingänge") wird durchsucht …", in: app)
@@ -4936,6 +4918,14 @@ final class InboxTests: XCTestCase {
       assertLaidOut([searching, field])
       clearOfKeyboard(searching)
       attachScreen("Search Searching", of: screen, to: self)
+      XCTAssertTrue(noResults.waitForExistence(timeout: 45))
+      let detail = text(
+        pad
+          ? "Prüfe die Schreibweise oder suche nach weniger Wörtern."
+          : "Keine auf diesem Gerät gespeicherte E-Mail passt zu „zzqx“.", in: app)
+      assertLaidOut([noResults, detail, field])
+      [noResults, detail, field].forEach(clearOfKeyboard)
+      attachScreen("Search No Results", of: screen, to: self)
     }
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.
@@ -5711,6 +5701,46 @@ final class InboxTests: XCTestCase {
     revealSwitcher(app, app.buttons["All Inboxes"])
     XCTAssertTrue(app.buttons["Outbox"].waitForNonExistence(timeout: 30))
     attachScreen("After Send Now", of: app, to: self)
+  }
+
+  // #3620: a long press on an Inbox row opens its menu. Pin, Unpin and Archive close the menu while
+  // the list redraws the row, or removes it, and the app keeps running; Undo returns the row.
+  func testRowMenu() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let garden = NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
+    let row = app.buttons.matching(garden).firstMatch
+    let pinned = app.buttons.matching(NSCompoundPredicate(andPredicateWithSubpredicates: [
+      garden, NSPredicate(format: "label ENDSWITH %@", ". Pinned"),
+    ])).firstMatch
+    let choose = { (name: String) in
+      XCTAssertTrue(row.waitForExistence(timeout: 30))
+      row.press(forDuration: 1.2)
+      let item = app.buttons[name].firstMatch
+      XCTAssertTrue(item.waitForExistence(timeout: 10), "The row menu lacks \(name)")
+      item.tap()
+      XCTAssertTrue(item.waitForNonExistence(timeout: 10))
+      XCTAssertEqual(app.state, .runningForeground, "\(name) ended the app")
+    }
+    // The menu's dismissal races the list's redraw, so the journey pins and unpins three times.
+    for round in 0..<3 {
+      choose("Pin")
+      XCTAssertTrue(pinned.waitForExistence(timeout: 15))
+      if round == 0 { attachScreen("Row menu Pin", of: app, to: self) }
+      choose("Unpin")
+      XCTAssertTrue(pinned.waitForNonExistence(timeout: 15))
+    }
+    choose("Archive")
+    XCTAssertTrue(row.waitForNonExistence(timeout: 15))
+    XCTAssertEqual(app.state, .runningForeground)
+    app.buttons["Undo"].firstMatch.tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
   }
 
   // #3528: iPhone's Inbox More (…) offers Select Messages; Select All, the count and Done take the

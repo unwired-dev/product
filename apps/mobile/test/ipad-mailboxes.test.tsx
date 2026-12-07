@@ -350,11 +350,6 @@ describe('iPad Mailboxes', () => {
     const field = screen.getByLabelText('Search senders and subjects');
     await fireEvent(field, 'focus');
     await fireEvent.changeText(field, 'Shown');
-    await fireEvent.press(
-      await screen.findByRole('button', {
-        name: 'Search Mail Servers for “Shown”',
-      }),
-    );
     await expect(
       screen.findByText('Searching alex@example.invalid…'),
     ).resolves.toBeVisible();

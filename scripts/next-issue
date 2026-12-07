@@ -1,88 +1,447 @@
-#!/usr/bin/env bash
-# Usage: scripts/next-issue [--limit <n>]
-# Ranks this repository's open `ready-for-agent` issues for implement-issue and
-# never writes to GitHub. It drops pull requests, issues labelled `in progress`,
-# `ready-for-human`, `ready-for-test`, `human needed` or `wontfix`, and issues an
-# open PR closes by its closing references (a `Refs` mention keeps a parent
-# eligible). The more urgent of the org's native Priority field and a
-# `priority: <option>` label ranks first, unprioritized last, then oldest, then
-# lowest number. It walks that order through each issue's native blocked_by
-# dependencies, skipping any with an open blocker, until <n> (default 5)
-# candidates remain. Prints {repo, control, candidates, skipped} as JSON on
-# stdout and a summary on stderr. When every issue reads unprioritized, the
-# control requires one of the 100 most recently updated issues to read a
-# priority. Exits 1 when a read fails, a priority label names no Priority
-# option or the control reads unset (priority unknown), and 2 on bad usage.
-set -euo pipefail
+#!/usr/bin/env node
+// Usage: scripts/next-issue [--limit <n>]
+// Ranks this repository's open `ready-for-agent` issues for implement-issue and
+// never writes to GitHub. It drops pull requests, issues labelled `in progress`,
+// `ready-for-human`, `ready-for-test`, `human needed` or `wontfix`, and issues an
+// open PR closes by its closing references (a `Refs` mention keeps a parent
+// eligible). The more urgent of the org's native Priority field and a
+// `priority: <option>` label ranks first, unprioritized last, then oldest, then
+// lowest number. It walks that order through each issue's native blocked_by
+// dependencies, skipping any with an open blocker, until <n> (default 5)
+// candidates remain. Prints {repo, control, candidates, skipped} as JSON on
+// stdout and a summary on stderr. When every issue reads unprioritized, the
+// control requires one of the 100 most recently updated issues to read a
+// priority. Exits 1 when a read fails, a priority label names no Priority
+// option or the control reads unset (priority unknown), and 2 on bad usage.
+import { execFile } from 'node:child_process';
+import { argv, env, exit, stderr, stdout } from 'node:process';
+import { promisify } from 'node:util';
 
-limit=5
-while [[ $# -gt 0 ]]; do
-  case $1 in
-    --limit) limit=${2:?--limit needs a value}; shift ;;
-    *) sed -n '2s/^# //p' "$0" >&2; exit 2 ;;
-  esac
-  shift
-done
-[[ $limit =~ ^[1-9][0-9]*$ ]] || { echo "next-issue: --limit must be a positive whole number" >&2; exit 2; }
+import * as Schema from 'effect/Schema';
 
-fail() {
-  echo "next-issue: $*" >&2
-  exit 1
+const execFileAsync = promisify(execFile);
+const writeStderrAsync = promisify(stderr.write.bind(stderr));
+let fatalExitPromise = null;
+
+async function exitWithStderr(text, code) {
+  if (fatalExitPromise) {
+    await fatalExitPromise;
+    return;
+  }
+  fatalExitPromise = (async () => {
+    if (text.length > 0) {
+      await writeStderrAsync(text);
+    }
+    exit(code);
+  })();
+  await fatalExitPromise;
 }
 
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-fields=$(gh api "orgs/${repo%/*}/issue-fields")
-field=$(jq -c 'first(.[] | select(.name == "Priority")) | {id, options: [.options[] | {id, name, rank: .priority}]}' <<<"$fields")
-[[ -n $field ]] || fail "${repo%/*} has no native Priority issue field"
+const EXCLUDED_LABELS = new Set([
+  'in progress',
+  'ready-for-human',
+  'ready-for-test',
+  'human needed',
+  'wontfix',
+]);
 
-# The most urgent of an issue's Priority field value and priority labels.
-priority='def priority($field): .number as $n | [
-    (.issue_field_values[]? | select(.issue_field_id == $field.id) | .value as $v
-      | $field.options[] | select(.id == $v) | {name, rank, source: "field"}),
-    (.labels[].name | select(test("^priority\\b"; "i")) as $label
-      | first($field.options[] | select("priority: \(.name)" | ascii_downcase == ($label | ascii_downcase)) | {name, rank, source: "label"})
-        // error("label `\($label)` on #\($n) names no Priority option"))
-  ] | min_by(.rank) // {name: null, rank: null, source: "unset"};'
+const FieldOptionSchema = Schema.Struct({
+  id: Schema.Union([Schema.Number, Schema.String]),
+  name: Schema.String,
+  priority: Schema.Number,
+});
 
-issues=$(gh api --paginate --slurp "repos/$repo/issues?state=open&labels=ready-for-agent&per_page=100")
-prs=$(gh pr list --repo "$repo" --state open --limit 1000 --json number,closingIssuesReferences)
-ranked=$(jq -c --argjson field "$field" --argjson prs "$prs" "$priority"'
-  [.[][] | select(.pull_request == null and any(.labels[]; .name == "ready-for-agent"))
-    | select(all(.labels[]; .name | IN("in progress", "ready-for-human", "ready-for-test", "human needed", "wontfix") | not))
-    | .html_url as $url
-    | {number, title, url, created_at, priority: priority($field),
-       blocked_by: (.issue_dependencies_summary.total_blocked_by // null),
-       open_prs: [$prs[] | select(any(.closingIssuesReferences[]; .url == $url)) | .number]}]
-  | sort_by(.priority.rank // 1e9, .created_at, .number)' <<<"$issues") || exit 1
+const OrgFieldSchema = Schema.Struct({
+  id: Schema.Union([Schema.Number, Schema.String]),
+  name: Schema.String,
+  options: Schema.optionalKey(Schema.Array(FieldOptionSchema)),
+});
+const OrgFieldsSchema = Schema.Array(OrgFieldSchema);
 
-control=null
-if jq -e 'length > 0 and all(.[]; .priority.source == "unset")' <<<"$ranked" >/dev/null; then
-  recent=$(gh api "repos/$repo/issues?state=all&sort=updated&per_page=100")
-  control=$(jq -c --argjson field "$field" "$priority"'
-    first(.[] | {number, priority: priority($field)} | select(.priority.source != "unset")) // empty' <<<"$recent") || exit 1
-  [[ -n $control ]] || fail "every issue reads unprioritized, so do the 100 most recently updated; treat priority as unknown"
-fi
+const IssueLabelSchema = Schema.Struct({
+  name: Schema.String,
+});
 
-results='' found=0
-while IFS= read -r issue && ((found < limit)); do
-  blockers='[]'
-  if jq -e '.open_prs == [] and .blocked_by != 0' <<<"$issue" >/dev/null; then
-    blockers=$(gh api --paginate --slurp "repos/$repo/issues/$(jq .number <<<"$issue")/dependencies/blocked_by?per_page=100" |
-      jq -c '[.[][] | {issue: "\(.repository_url | sub(".*/repos/"; ""))#\(.number)", state, state_reason}]')
-  fi
-  result=$(jq -c --argjson blockers "$blockers" '
-    if .open_prs != [] then {skipped: {number, reason: "open PR #\(.open_prs | map(tostring) | join(", #"))"}}
-    elif any($blockers[]; .state == "open") then
-      {skipped: {number, reason: "open blocker \([$blockers[] | select(.state == "open") | .issue] | join(", "))"}}
-    else {candidate: {number, title, url, created_at, priority: .priority.name, priority_source: .priority.source, blockers: $blockers}}
-    end' <<<"$issue")
-  results+=$result$'\n'
-  [[ $result != '{"candidate"'* ]] || found=$((found + 1))
-done < <(jq -c '.[]' <<<"$ranked")
+const IssueFieldValueSchema = Schema.Struct({
+  issue_field_id: Schema.Union([Schema.Number, Schema.String]),
+  value: Schema.Unknown,
+});
 
-output=$(jq -cs --arg repo "$repo" --argjson control "$control" '
-  {repo: $repo, control: $control, candidates: [.[].candidate // empty], skipped: [.[].skipped // empty]}' <<<"$results")
-echo "$output"
-jq -r '(.control // empty | "control: #\(.number) reads \(.priority.name) (\(.priority.source))"),
-  (.candidates[] | "#\(.number) \(.priority // "unprioritized") (\(.priority_source)) \(.created_at[:10]) \(.title)"),
-  (.skipped[] | "skipped #\(.number): \(.reason)")' <<<"$output" >&2
+const IssueSchema = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  html_url: Schema.String,
+  created_at: Schema.String,
+  pull_request: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
+  labels: Schema.Array(IssueLabelSchema),
+  issue_field_values: Schema.optionalKey(Schema.Array(IssueFieldValueSchema)),
+  issue_dependencies_summary: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        total_blocked_by: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+      }),
+    ),
+  ),
+});
+
+const PaginatedIssuesSchema = Schema.Array(Schema.Array(IssueSchema));
+const RecentIssuesSchema = Schema.Array(IssueSchema);
+
+const PrListSchema = Schema.Array(
+  Schema.Struct({
+    number: Schema.Number,
+    closingIssuesReferences: Schema.Array(
+      Schema.Struct({
+        url: Schema.String,
+      }),
+    ),
+  }),
+);
+
+const BlockerSchema = Schema.Struct({
+  number: Schema.Number,
+  state: Schema.Literals(['open', 'closed']),
+  state_reason: Schema.NullOr(Schema.String),
+  repository_url: Schema.String,
+});
+const PaginatedBlockersSchema = Schema.Array(Schema.Array(BlockerSchema));
+
+async function usage() {
+  await exitWithStderr('Usage: scripts/next-issue [--limit <n>]\n', 2);
+}
+
+async function fail(message, code = 1) {
+  await exitWithStderr(`next-issue: ${message}\n`, code);
+}
+
+let limitRaw = '5';
+for (let index = 2; index < argv.length; index += 1) {
+  const arg = argv[index];
+  if (arg === '--limit') {
+    const next = argv[index + 1];
+    if (next === undefined || next === '') {
+      // Match bash `${2:?--limit needs a value}` status 1 parity.
+      await fail('--limit needs a value', 1);
+    }
+    limitRaw = next;
+    index += 1;
+  } else {
+    await usage();
+  }
+}
+
+if (!/^[1-9][0-9]*$/u.test(limitRaw)) {
+  await fail('--limit must be a positive whole number', 2);
+}
+const limit = Number(limitRaw);
+
+const concurrencyRaw = env.NEXT_ISSUE_CONCURRENCY ?? '8';
+if (!/^[1-9][0-9]*$/u.test(concurrencyRaw)) {
+  await fail('NEXT_ISSUE_CONCURRENCY must be a positive whole number', 2);
+}
+const concurrency = Number(concurrencyRaw);
+
+async function gh(args) {
+  try {
+    const { stdout: text } = await execFileAsync('gh', args, {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return text;
+  } catch (error) {
+    const errStderr =
+      error instanceof Error &&
+      'stderr' in error &&
+      typeof error.stderr === 'string'
+        ? error.stderr
+        : '';
+    const hasNumericExit =
+      error instanceof Error &&
+      'code' in error &&
+      typeof error.code === 'number' &&
+      error.code > 0;
+    if (hasNumericExit) {
+      await exitWithStderr(errStderr, error.code);
+    }
+    const fallback =
+      errStderr.length > 0
+        ? errStderr
+        : `next-issue: gh ${args.join(' ')} failed: ${error instanceof Error ? error.message : String(error)}\n`;
+    await exitWithStderr(fallback, 1);
+  }
+}
+
+async function ghDecode(args, schema, label) {
+  const text = await gh(args);
+  try {
+    return Schema.decodeSync(Schema.fromJsonString(schema))(text);
+  } catch (error) {
+    await fail(
+      `invalid ${label} response: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+async function computePriority(issue, field) {
+  const matches = [];
+  for (const fieldValue of issue.issue_field_values ?? []) {
+    if (fieldValue.issue_field_id === field.id) {
+      const option = field.options.find(
+        (candidate) => candidate.id === fieldValue.value,
+      );
+      if (option) {
+        matches.push({ name: option.name, rank: option.rank, source: 'field' });
+      }
+    }
+  }
+  for (const labelObj of issue.labels) {
+    const label = labelObj.name;
+    if (/^priority\b/iu.test(label)) {
+      const lower = label.toLowerCase();
+      const option = field.options.find(
+        (candidate) => `priority: ${candidate.name}`.toLowerCase() === lower,
+      );
+      if (!option) {
+        await fail(
+          `label \`${label}\` on #${issue.number} names no Priority option`,
+        );
+      }
+      matches.push({ name: option.name, rank: option.rank, source: 'label' });
+    }
+  }
+  if (matches.length === 0) {
+    return { name: null, rank: null, source: 'unset' };
+  }
+  let best = matches[0];
+  for (let index = 1; index < matches.length; index += 1) {
+    if (matches[index].rank < best.rank) {
+      best = matches[index];
+    }
+  }
+  return best;
+}
+
+async function fetchBlockers(repo, issueNumber) {
+  const pages = await ghDecode(
+    [
+      'api',
+      '--paginate',
+      '--slurp',
+      `repos/${repo}/issues/${issueNumber}/dependencies/blocked_by?per_page=100`,
+    ],
+    PaginatedBlockersSchema,
+    `blocked_by for #${issueNumber}`,
+  );
+  return pages.flat().map((entry) => ({
+    issue: `${entry.repository_url.replace(/^.*\/repos\//u, '')}#${entry.number}`,
+    state: entry.state,
+    state_reason: entry.state_reason,
+  }));
+}
+
+const repo = (
+  await gh(['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'])
+).trim();
+if (!repo.includes('/')) {
+  await fail(`invalid repository name: ${repo}`);
+}
+const owner = repo.split('/')[0];
+
+const [fieldsRaw, issuesPages, prs] = await Promise.all([
+  ghDecode(['api', `orgs/${owner}/issue-fields`], OrgFieldsSchema, 'issue-fields'),
+  ghDecode(
+    [
+      'api',
+      '--paginate',
+      '--slurp',
+      `repos/${repo}/issues?state=open&labels=ready-for-agent&per_page=100`,
+    ],
+    PaginatedIssuesSchema,
+    'issues list',
+  ),
+  ghDecode(
+    [
+      'pr',
+      'list',
+      '--repo',
+      repo,
+      '--state',
+      'open',
+      '--limit',
+      '1000',
+      '--json',
+      'number,closingIssuesReferences',
+    ],
+    PrListSchema,
+    'open PR list',
+  ),
+]);
+
+const priorityFieldRaw = fieldsRaw.find((entry) => entry.name === 'Priority');
+if (!priorityFieldRaw || !priorityFieldRaw.options) {
+  await fail(`${owner} has no native Priority issue field`);
+}
+const field = {
+  id: priorityFieldRaw.id,
+  options: priorityFieldRaw.options.map((option) => ({
+    id: option.id,
+    name: option.name,
+    rank: option.priority,
+  })),
+};
+
+const openPrsByIssueUrl = new Map();
+for (const pr of prs) {
+  for (const ref of pr.closingIssuesReferences) {
+    const existing = openPrsByIssueUrl.get(ref.url);
+    if (existing) {
+      if (!existing.includes(pr.number)) {
+        existing.push(pr.number);
+      }
+    } else {
+      openPrsByIssueUrl.set(ref.url, [pr.number]);
+    }
+  }
+}
+
+const eligibleIssues = issuesPages.flat().filter((issue) => {
+  if (issue.pull_request != null) {
+    return false;
+  }
+  const names = issue.labels.map((label) => label.name);
+  if (!names.includes('ready-for-agent')) {
+    return false;
+  }
+  return names.every((name) => !EXCLUDED_LABELS.has(name));
+});
+
+const ranked = [];
+for (const issue of eligibleIssues) {
+  ranked.push({
+    number: issue.number,
+    title: issue.title,
+    url: issue.html_url,
+    created_at: issue.created_at,
+    priority: await computePriority(issue, field),
+    blocked_by: issue.issue_dependencies_summary?.total_blocked_by ?? null,
+    open_prs: openPrsByIssueUrl.get(issue.html_url) ?? [],
+  });
+}
+ranked.sort((left, right) => {
+  const leftRank = left.priority.rank ?? 1e9;
+  const rightRank = right.priority.rank ?? 1e9;
+  if (leftRank !== rightRank) {
+    return leftRank - rightRank;
+  }
+  if (left.created_at !== right.created_at) {
+    return left.created_at < right.created_at ? -1 : 1;
+  }
+  return left.number - right.number;
+});
+
+let control = null;
+if (
+  ranked.length > 0 &&
+  ranked.every((issue) => issue.priority.source === 'unset')
+) {
+  const recent = await ghDecode(
+    ['api', `repos/${repo}/issues?state=all&sort=updated&per_page=100`],
+    RecentIssuesSchema,
+    'recent issues',
+  );
+  for (const entry of recent) {
+    const priority = await computePriority(entry, field);
+    if (priority.source !== 'unset') {
+      control = { number: entry.number, priority };
+      break;
+    }
+  }
+  if (!control) {
+    await fail(
+      'every issue reads unprioritized, so do the 100 most recently updated; treat priority as unknown',
+    );
+  }
+}
+
+// Walk ranked issues using bounded parallel lookahead: if `remaining` candidates
+// are still needed, at least the next `remaining` non-open-PR issues must be
+// inspected before `limit` can be reached, so fetching their blockers in parallel
+// never performs extra dependency reads past the limit.
+const candidates = [];
+const skipped = [];
+let cursor = 0;
+
+while (candidates.length < limit && cursor < ranked.length) {
+  const remaining = limit - candidates.length;
+  const batch = [];
+  let nonOpenPrCount = 0;
+  let fetchCount = 0;
+  while (
+    cursor < ranked.length &&
+    nonOpenPrCount < remaining &&
+    fetchCount < concurrency
+  ) {
+    const issue = ranked[cursor];
+    cursor += 1;
+    const needsFetch = issue.open_prs.length === 0 && issue.blocked_by !== 0;
+    batch.push({ issue, needsFetch });
+    if (issue.open_prs.length === 0) {
+      nonOpenPrCount += 1;
+    }
+    if (needsFetch) {
+      fetchCount += 1;
+    }
+  }
+
+  const blockerResults = await Promise.all(
+    batch.map(({ issue, needsFetch }) =>
+      needsFetch ? fetchBlockers(repo, issue.number) : Promise.resolve([]),
+    ),
+  );
+
+  for (let index = 0; index < batch.length; index += 1) {
+    const { issue } = batch[index];
+    const blockers = blockerResults[index];
+    if (issue.open_prs.length > 0) {
+      skipped.push({
+        number: issue.number,
+        reason: `open PR #${issue.open_prs.join(', #')}`,
+      });
+    } else {
+      const openBlockers = blockers.filter((entry) => entry.state === 'open');
+      if (openBlockers.length > 0) {
+        skipped.push({
+          number: issue.number,
+          reason: `open blocker ${openBlockers.map((entry) => entry.issue).join(', ')}`,
+        });
+      } else {
+        candidates.push({
+          number: issue.number,
+          title: issue.title,
+          url: issue.url,
+          created_at: issue.created_at,
+          priority: issue.priority.name,
+          priority_source: issue.priority.source,
+          blockers,
+        });
+      }
+    }
+  }
+}
+
+const output = { repo, control, candidates, skipped };
+stdout.write(`${JSON.stringify(output)}\n`);
+
+if (control) {
+  stderr.write(
+    `control: #${control.number} reads ${control.priority.name} (${control.priority.source})\n`,
+  );
+}
+for (const candidate of candidates) {
+  stderr.write(
+    `#${candidate.number} ${candidate.priority ?? 'unprioritized'} (${candidate.priority_source}) ${candidate.created_at.slice(0, 10)} ${candidate.title}\n`,
+  );
+}
+for (const entry of skipped) {
+  stderr.write(`skipped #${entry.number}: ${entry.reason}\n`);
+}

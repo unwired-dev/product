@@ -717,7 +717,8 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
             : reply(200, encoded(file)).pipe(Effect.flatMap(served));
         },
         // The Inbox and search list the Inbox messages, the first two then the rest on a second
-        // page; another view lists its messages as Gmail does, Spam and Trash only with
+        // page, and a search that matches none of their senders, subjects and snippets lists
+        // nothing; another view lists its messages as Gmail does, Spam and Trash only with
         // includeSpamTrash and every other message without a label.
         messages: ({ item }) => {
           if (item('labelIds') !== 'INBOX' && item('q') === undefined) {
@@ -745,17 +746,31 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
               ? historyPage(listed, item('pageToken'))
               : reply(200, { messages: listed });
           }
-          const listed = Object.entries(messages)
-            .filter(([, message]) => message.labelIds?.includes('INBOX'))
-            .map(([id]) => ({ id, threadId: threadOf(id) }));
+          const inbox = Object.entries(messages).filter(([, message]) =>
+            message.labelIds?.includes('INBOX'),
+          );
+          const query = item('q')?.toLowerCase();
+          const listed = (
+            query === undefined ||
+            inbox.some(([, { from, subject, snippet }]) =>
+              [from, subject, snippet].some((field) =>
+                field?.toLowerCase().includes(query),
+              ),
+            )
+              ? inbox
+              : []
+          ).map(([id]) => ({ id, threadId: threadOf(id) }));
           const page = reply(
             200,
             item('pageToken') === '2'
               ? { messages: listed.slice(2) }
-              : { messages: listed.slice(0, 2), nextPageToken: '2' },
+              : {
+                  messages: listed.slice(0, 2),
+                  ...(listed.length > 2 ? { nextPageToken: '2' } : {}),
+                },
           );
           // `registration-performance` holds the German strings journeys' search for 30 seconds,
-          // so they capture Searching.
+          // so they capture Searching before No Results.
           return scenario === 'registration-performance' && item('q') === 'zzqx'
             ? Effect.delay(page, '30 seconds')
             : page;

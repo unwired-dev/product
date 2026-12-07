@@ -363,6 +363,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
   labelStyle: (style) => ({ $type: 'labelStyle', style }),
   labelsHidden: () => ({ $type: 'labelsHidden' }),
   disabled: (disabled) => ({ $type: 'disabled', disabled }),
+  opacity: (value) => ({ $type: 'opacity', value }),
   environment: (key, value) => ({ $type: 'environment', key, value }),
   fixedSize: (params) => ({ $type: 'fixedSize', ...params }),
   font: (params) => ({ $type: 'font', ...params }),

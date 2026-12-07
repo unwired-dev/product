@@ -202,6 +202,9 @@ each banner [counts](unsubscribe.md#counting-the-lists-messages) one message
 ([#3555](https://github.com/unwired-dev/product/issues/3555)). Its synthetic Microsoft Inbox
 lists Field Notes' newsletter the same way, so a Microsoft mailbox connected by hand
 shows the count too ([#3581](https://github.com/unwired-dev/product/issues/3581)).
+That newsletter carries the Outlook categories Newsletters and Reading, which its row
+shows before the preview unless the Mac's Preview lines setting is None
+([#3608](https://github.com/unwired-dev/product/issues/3608)).
 Every mock build's one-click request answers
 with the last segment of its URL (`sent`, `failed` or `uncertain`), and `failed`
 for any other URL, without reaching a server.
@@ -268,18 +271,19 @@ native projects; it is retained as an Xcode build setting for packaged bundles.
 Use task-owned DerivedData and at least 6 GiB free space:
 
 ```sh
-UNWIRED_MOCK_SCENARIO=open-read-relaunch mise exec -- pnpm --filter @private-email/mobile native:generate --no-install
-cd apps/mobile/ios
-pod install
-cd ../../..
-xcodebuild build -workspace apps/mobile/ios/UnwiredMail.xcworkspace \
-  -scheme UnwiredMail -configuration Release -sdk iphonesimulator \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath artifacts/mock-mail/DerivedData \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- ARCHS=arm64
+UNWIRED_MOCK_SCENARIO=open-read-relaunch \
+mise exec -- pnpm --filter @private-email/mobile native:build
 mise exec -- pnpm --filter @private-email/mobile test:native \
-  "$PWD/artifacts/mock-mail/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
+  "$PWD/artifacts/expo-bootstrap/DerivedData/Build/Products/Release-iphonesimulator/UnwiredMail.app"
 ```
+
+`native:build` runs `native:generate --no-install`, retries `pod install` up to
+three times, holds the per-user native build lock outside CI, reuses the
+generated workspace and `Pods/` when native inputs are unchanged
+(`UNWIRED_FORCE_REGENERATE=1` forces regeneration), and prints `Built app: <path>`.
+Pass `UNWIRED_APPEARANCE=light,dark` (or `both`) to `test:native` to run both
+appearances on one settled simulator with a fresh disposable bundle ID per
+appearance so iOS Keychain state never carries across appearances.
 
 The runner copies the marked app, assigns a random `dev.unwired.mock.<run>`
 bundle identifier and ad-hoc signs the copy. The original app is unchanged.

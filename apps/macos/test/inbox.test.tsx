@@ -119,12 +119,12 @@ describe('message list', () => {
         screen.getByLabelText('Search senders and subjects'),
         'zagreb',
       );
-      expect(
-        screen.queryByRole('button', { name: /Flight to Zagreb/u }),
-      ).toBeNull();
+      // The saved row, not the mail servers' copy that the search may already list.
+      const saved = 'Unread. Maya Chen. Flight to Zagreb. Attachment';
+      expect(screen.queryByRole('button', { name: saved })).toBeNull();
       await app.rerender(show({ unified: 'SENT' }));
       await expect(
-        screen.findByRole('button', { name: /Flight to Zagreb/u }),
+        screen.findByRole('button', { name: saved }),
       ).resolves.toBeVisible();
       expect(
         screen.queryByRole('button', { name: /Lunch in Split/u }),
@@ -248,11 +248,6 @@ describe('message list', () => {
       await fireEvent.changeText(
         await screen.findByLabelText('Search senders and subjects'),
         'Saved',
-      );
-      await fireEvent.press(
-        await screen.findByRole('button', {
-          name: 'Search Mail Servers for “Saved”',
-        }),
       );
       await screen.findByRole('button', { name: /\. Saved in archive/u });
       // Next Message goes on from the server copy clicked, not from its saved copy above.

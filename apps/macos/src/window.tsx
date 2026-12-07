@@ -593,10 +593,10 @@ function WindowContents({
   const barOffset = useMemo(() => createBarOffset(), []);
   const [toolbarWidth, setToolbarWidth] = useState(0);
   // Set each time View in Outbox shows the Outbox, which ends a search that would hide it.
-  const [outboxShown, setOutboxShown] = useState<object>();
+  const endSearchRef = useRef<() => void>(undefined);
   const showOutbox = useCallback(() => {
     setView({ outbox: true });
-    setOutboxShown({});
+    endSearchRef.current?.();
   }, [setView]);
   // AppKit owns the sidebar's collapse, including by window resizing; the toggle follows it.
   const [collapsed, setCollapsed] = useState(false);
@@ -864,7 +864,7 @@ function WindowContents({
                   }}
                   onView={setView}
                   view={view}
-                  searchEnded={outboxShown}
+                  endSearchRef={endSearchRef}
                 />
               </BarOffsetContext>
             </View>

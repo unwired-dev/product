@@ -1076,14 +1076,13 @@ describe('product registration', () => {
       ),
     ).toHaveLength(1);
 
-    // The server searches the Inbox and the other folders when asked.
+    // The server searches the Inbox and the other folders once typing pauses.
     await act(async () => {
       await fireEvent.changeText(
         await screen.findByLabelText('Search senders and subjects'),
         'invoice',
       );
     });
-    await press('Search Mail Servers for “invoice”');
     await expect(
       screen.findByRole('header', { name: 'From mail servers' }),
     ).resolves.toBeVisible();

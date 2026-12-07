@@ -607,7 +607,7 @@ extension RegistrationStore {
     // Closing answers the caller at once and cancels the command, which closes its transport.
     let value: Value = try await withCheckedThrowingContinuation {
       (continuation: CheckedContinuation<Value, any Error>) in
-      let reply = ImapReply<Value>(continuation)
+      let reply = SingleReply<Value>(continuation)
       let command = Task { @MainActor in
         do {
           let value = try await work(session)
@@ -695,16 +695,6 @@ extension RegistrationStore {
     self.generation = generation
     self.subject = subject
     self.session = session
-  }
-}
-
-// A command's caller, answered once: by the command, or by its session closing first.
-@MainActor private final class ImapReply<Value: Sendable> {
-  private var continuation: CheckedContinuation<Value, any Error>?
-  init(_ continuation: CheckedContinuation<Value, any Error>) { self.continuation = continuation }
-  func resume(_ result: Result<Value, any Error>) {
-    continuation?.resume(with: result)
-    continuation = nil
   }
 }
 

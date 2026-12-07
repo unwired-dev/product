@@ -38,6 +38,7 @@ import {
   frame,
   labelStyle,
   onAppear,
+  opacity,
   padding,
   presentationDetents,
   shapes,
@@ -395,6 +396,14 @@ const headings = [
   ],
   ['paragraph', 'drafts.blocks.body', { fontSize: 15 }],
 ] as const;
+// The frame fits each mark's symbol to 20pt: Bold's mark is 13×16pt, Underline's 12×16pt and
+// Strikethrough's 14×14pt.
+const panelMarkSizes = {
+  bold: 23,
+  italic: 23,
+  underline: 19,
+  strikethrough: 18,
+} as const;
 const markGroups = {
   marks: markControls.slice(0, 4),
   code: markControls.slice(4),
@@ -867,12 +876,15 @@ export function FormatPanel({
             disabled={disabled || !undo}
             icon="arrow.uturn.backward"
             label={t('drafts.undo')}
+            // The frame fits each symbol to 20pt, so Undo and Redo draw smaller than Close.
+            size={17}
             onPress={onUndo}
           />
           <ToolbarButton
             disabled={disabled || !redo}
             icon="arrow.clockwise"
             label={t('drafts.redo')}
+            size={16}
             onPress={onRedo}
           />
           <View style={[styles.formatClose, rowFill]}>
@@ -931,8 +943,7 @@ export function FormatPanel({
                     ) : (
                       <SFSymbol
                         name={markIcons[mark]}
-                        // The frame draws Bold's mark 13×16pt.
-                        size={23}
+                        size={panelMarkSizes[mark]}
                         color={color}
                       />
                     )
@@ -947,6 +958,7 @@ export function FormatPanel({
                     disabled={disabled}
                     link={link}
                     popover={false}
+                    size={16}
                     onChange={onLink}
                   />
                 </View>
@@ -1034,11 +1046,14 @@ export function LinkEditor({
   popover,
   renderMenu,
   onChange,
+  size = 20,
 }: {
   readonly state: LinkEditorState;
   readonly link: Link | undefined;
   readonly disabled: boolean;
   readonly popover: boolean;
+  // The symbol's point size outside a popover's scaled toolbar.
+  readonly size?: number;
   readonly renderMenu?: (item: MenuSection['items'][number]) => ReactElement;
   readonly onChange: (link: Link, text: string, href?: string) => void;
 }) {
@@ -1095,6 +1110,7 @@ export function LinkEditor({
   // oxlint-disable-next-line react/refs, react-hooks-js/refs -- Expo onAppear only stores this callback; SwiftUI invokes it after presentation, never during render.
   const appearance = onAppear(focusDestination);
   const label = t(link?.href === '' ? 'drafts.link.add' : 'drafts.link.edit');
+  const off = disabled || link === undefined;
   const open = () => {
     if (link !== undefined) {
       setEditing(link);
@@ -1111,10 +1127,12 @@ export function LinkEditor({
         modifiers={[
           labelStyle('iconOnly'),
           buttonStyle('plain'),
-          font({ size: popover ? scaledToolbar.symbol : 20 }),
+          font({ size: popover ? scaledToolbar.symbol : size }),
           foregroundStyle(colors.textPrimary),
           frame({ minWidth: 44, minHeight: 44 }),
-          inactive(disabled || link === undefined),
+          inactive(off),
+          // The system dims a disabled button to half; the format controls dim to 35%.
+          opacity(off ? 0.7 : 1),
         ]}
         systemImage="link"
         onPress={open}
@@ -1125,7 +1143,7 @@ export function LinkEditor({
           key: 'link',
           title: label,
           symbol: 'link',
-          disabled: disabled || link === undefined,
+          disabled: off,
           run: open,
         })}
       </RNHostView>

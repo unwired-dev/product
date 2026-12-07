@@ -12,6 +12,12 @@ export const styles = StyleSheet.create({
   assistance: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl },
   // The reader's content gap already separates the body from the message header.
   body: { gap: spacing.l },
+  // Show and Hide Quoted Text: Footnote Emphasized, as the approved Thread frame draws it (#3619).
+  quotedToggle: { ...textStyles.footnote, fontWeight: '600' },
+  // The frame draws its text 10pt below the body: the 44pt target starts at the body's end, its
+  // label 10pt down.
+  quoted: { marginTop: -spacing.l },
+  quotedTarget: { justifyContent: 'flex-start', paddingTop: 10 },
   paragraph: { ...textStyles.reading.body },
   secondary: { ...textStyles.subheadline },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl },

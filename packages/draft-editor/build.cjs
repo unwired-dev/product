@@ -17,7 +17,7 @@ const style = `
 :root { color-scheme: light dark; }
 html, body { margin: 0; min-height: 100%; background: transparent; }
 body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
-.ProseMirror { display: var(--draft-display, block); flex-direction: column; justify-content: flex-end; min-height: 100vh; box-sizing: border-box; padding: var(--draft-inset-top, 12px) var(--draft-inset-x, 16px); line-height: var(--draft-line-height, normal); color: var(--draft-text, CanvasText); caret-color: var(--draft-caret, auto); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ProseMirror { display: var(--draft-display, block); flex-direction: column; justify-content: flex-end; min-height: 100vh; box-sizing: border-box; padding: var(--draft-inset-top, 12px) var(--draft-inset-x, 16px); font-size: var(--draft-font-size, 1em); line-height: var(--draft-line-height, normal); color: var(--draft-text, CanvasText); caret-color: var(--draft-caret, auto); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ProseMirror::after { content: ''; flex: 1 0 0; max-height: var(--draft-end-space, 0px); pointer-events: none; }
 .ProseMirror p { margin: 0 0 var(--draft-paragraph-gap, 0.75em); }
 .ProseMirror h1, .ProseMirror h2, .ProseMirror h3 { margin: 0 0 0.5em; line-height: 1.25; }
@@ -25,6 +25,7 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 .ProseMirror h2 { font-size: 1.35em; }
 .ProseMirror h3 { font-size: 1.15em; }
 .ProseMirror ul, .ProseMirror ol { margin: 0 0 0.75em; padding-left: 1.5em; }
+.ProseMirror p + :is(ul, ol) { margin-top: 4px; }
 .ProseMirror li p, .ProseMirror blockquote p { margin: 0; }
 .ProseMirror li[data-indent="1"] { margin-left: 1.5em; }
 .ProseMirror li[data-indent="2"] { margin-left: 3em; }
@@ -32,14 +33,15 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 .ProseMirror > :not(ul, ol), .ProseMirror :is(td, th) > :not(ul, ol), .ProseMirror ul > li { counter-set: level0 0 level1 0 level2 0; }
 .ProseMirror ul > li[data-indent="1"] { counter-set: level1 0 level2 0; }
 .ProseMirror ul > li[data-indent="2"] { counter-set: level2 0; }
-.ProseMirror ol > li { position: relative; list-style: none; counter-increment: level0; counter-set: level1 0 level2 0; }
+.ProseMirror li { position: relative; list-style: none; }
+.ProseMirror ul > li::before { position: absolute; right: 100%; padding-right: 0.55em; content: "•"; }
+.ProseMirror ol > li { counter-increment: level0; counter-set: level1 0 level2 0; }
 .ProseMirror ol > li[data-indent="1"] { counter-increment: level1; counter-set: level2 0; }
 .ProseMirror ol > li[data-indent="2"] { counter-increment: level2; counter-set: none; }
 .ProseMirror ol > li::before { position: absolute; right: 100%; padding-right: 0.4em; content: counter(level0) "."; }
 .ProseMirror ol > li[data-indent="1"]::before { content: counter(level1) "."; }
 .ProseMirror ol > li[data-indent="2"]::before { content: counter(level2) "."; }
-.ProseMirror li:has(> [style*="text-align"]) { list-style: none; }
-.ProseMirror ol > li:has(> [style*="text-align"])::before { content: none; }
+.ProseMirror :is(ul, ol) > li:has(> [style*="text-align"])::before { content: none; }
 .ProseMirror ul > li > [style*="text-align"]::before { content: "• "; }
 .ProseMirror ol > li > [style*="text-align"]::before { content: counter(level0) ". "; }
 .ProseMirror ol > li[data-indent="1"] > [style*="text-align"]::before { content: counter(level1) ". "; }

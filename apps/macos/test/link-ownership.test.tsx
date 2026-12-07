@@ -7,7 +7,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useLayoutEffect } from 'react';
 import { Linking, View } from 'react-native';
 
-import { MessageBody, LinkConfirmationProvider } from '../src/message-body.tsx';
+import {
+  MessageBody,
+  LinkConfirmationProvider,
+  openLink,
+} from '../src/message-body.tsx';
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 
 // Capture the application callback through the same composite-fiber boundary as fireEvent.
@@ -370,6 +374,36 @@ describe('message link ownership at commit', () => {
     } finally {
       await app.unmount();
       copy.mockRestore();
+      open.mockRestore();
+    }
+  });
+});
+
+// #3628: the system receives web, mail and telephone addresses only, whatever reaches the sink.
+describe('opening a link', () => {
+  it('hands the system web, mail and telephone addresses and nothing else', async () => {
+    expect.hasAssertions();
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    try {
+      for (const href of [
+        'https://garden.invalid/plan',
+        'http://garden.invalid/',
+        'mailto:ana@example.invalid',
+        'tel:+420123456789',
+        'file:///etc/hosts',
+        'shareddocuments:///Downloads/notes.txt',
+        'data:text/html,hello',
+        'x-apple.systempreferences:com.apple.preference.security',
+      ]) {
+        await openLink(href);
+      }
+      expect(open.mock.calls).toStrictEqual([
+        ['https://garden.invalid/plan'],
+        ['http://garden.invalid/'],
+        ['mailto:ana@example.invalid'],
+        ['tel:+420123456789'],
+      ]);
+    } finally {
       open.mockRestore();
     }
   });

@@ -56,8 +56,13 @@ iPhone's body, and a resize between the layouts restyles the open page. Its text
 caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
 an empty line and the caret sit on three consecutive lines, as the
 [#2071 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2216-14274)
-draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). The Mac
-page keeps its own body styling.
+draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). On the
+Mac the body is drawn as the current composer's: 32pt in, in Reading Body's 22pt
+lines at 15pt, in `text/primary`, with no space between paragraphs beyond their
+lines. On every host a bullet is the body font's `•` and a list follows a
+paragraph 4pt below it, as the
+[#1679 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=1233-105578)
+draw them ([#3266](https://github.com/unwired-dev/product/issues/3266)).
 
 On iPad, **From** sits beside **Send**. They wrap together below the title,
 command input and expand control when the reading pane is narrow.

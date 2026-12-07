@@ -28,6 +28,20 @@ final class UnwiredAssistance: NSObject {
 
   @objc static func requiresMainQueueSetup() -> Bool { false }
 
+  // Runs `work` as the request's task, cancelling an earlier one under the same id. An ended task
+  // removes only its own entry, so a newer task with that id stays cancellable.
+  @MainActor private static func start(
+    _ request: String, _ work: @escaping @MainActor () async -> Void
+  ) {
+    tasks[request]?.cancel()
+    let task = Task { @MainActor in await work() }
+    tasks[request] = task
+    Task { @MainActor in
+      await task.value
+      if tasks[request] == task { tasks[request] = nil }
+    }
+  }
+
   // What one model operation asks for, and its output bound. Writing tools that edit authored
   // text share the rewrite instructions and differ only in what they change.
   private enum Operation: String {
@@ -299,9 +313,7 @@ final class UnwiredAssistance: NSObject {
         reject(reason, "On-device assistance is unavailable.", nil)
         return
       }
-      tasks[request]?.cancel()
-      tasks[request] = Task { @MainActor in
-        defer { tasks[request] = nil }
+      start(request) {
         do {
           try Task.checkCancellation()
           let text = try await generate(operation, input)
@@ -426,9 +438,7 @@ final class UnwiredAssistance: NSObject {
   ) {
     // Preserve the serial bridge's call order when registering and cancelling requests.
     DispatchQueue.main.async {
-      Self.tasks[request]?.cancel()
-      Self.tasks[request] = Task { @MainActor in
-        defer { Self.tasks[request] = nil }
+      Self.start(request) {
         do {
           try Task.checkCancellation()
           let result = try await Self.translation(input, to: Locale.Language(identifier: target))

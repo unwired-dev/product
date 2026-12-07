@@ -106,7 +106,8 @@ const performance = new Map(
 
 // The `registration-unsubscribe` mailbox adds Field Notes' newsletter with a one-click unsubscribe
 // offer, received a day before `now`, so its banner counts the list's one message (#3581). The
-// mock native request answers with the URL's last segment, sent.
+// mock native request answers with the URL's last segment, sent. Its Outlook categories show on its
+// row (#3608).
 const newsletter = (now: number) => {
   const id = 'AAMkAGI2-synthetic-newsletter=';
   return [
@@ -120,6 +121,7 @@ const newsletter = (now: number) => {
         bodyPreview: 'The latest from Field Notes.',
         isRead: true,
         hasAttachments: false,
+        categories: ['Newsletters', 'Reading'],
         from: {
           emailAddress: {
             name: 'Field Notes',
@@ -147,6 +149,11 @@ const headersOf = (found: Extra | undefined) =>
   found !== undefined && 'internetMessageHeaders' in found.listed
     ? { internetMessageHeaders: found.listed.internetMessageHeaders }
     : {};
+// An added message's Outlook categories, which only the newsletter has.
+const categoriesOf = (found: Extra | undefined) =>
+  found !== undefined && 'categories' in found.listed
+    ? found.listed.categories
+    : [];
 type Extra =
   | ReturnType<typeof newsletter>[1]
   | (typeof performance extends Map<string, infer V> ? V : never);
@@ -172,8 +179,8 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
         id,
         parentFolderId: folderID('inbox'),
         isRead: extraRead.get(id) ?? true,
-        // Graph always reports a placement's categories; these messages have none.
-        categories: [],
+        // Graph always reports a placement's categories.
+        categories: categoriesOf(extra.get(id)),
       });
       const extraListed = () =>
         [...extra.values()].map(({ listed: item }) => ({
@@ -275,12 +282,29 @@ export class SyntheticMicrosoft extends Context.Service<SyntheticMicrosoft>()(
               ],
             }),
         },
+        // A search lists the message only when its sender, subject or preview has every word.
         {
           matches: (path) => path === '/v1.0/me/messages',
-          answer: () =>
-            reply(200, {
-              value: [{ ...listed(), parentFolderId: folderID(folder) }],
-            }),
+          answer: ({ item }) => {
+            const found = [
+              from.emailAddress.name,
+              from.emailAddress.address,
+              listed().subject,
+              listed().bodyPreview,
+            ]
+              .join(' ')
+              .toLowerCase();
+            const words =
+              item('$search')
+                ?.replaceAll('"', '')
+                .toLowerCase()
+                .split(/\s+/u) ?? [];
+            return reply(200, {
+              value: words.every((word) => found.includes(word))
+                ? [{ ...listed(), parentFolderId: folderID(folder) }]
+                : [],
+            });
+          },
         },
         {
           matches: (path) =>

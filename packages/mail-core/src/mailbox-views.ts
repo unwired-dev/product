@@ -33,6 +33,7 @@ import {
 } from './gmail-actions.ts';
 import { imapHoldsAll, imapOwnFolder, imapRoleFolder } from './imap-actions.ts';
 import { imapFolderFailed, imapFolderName, inboxFolder } from './imap-inbox.ts';
+import { outlookCategoryNames } from './microsoft-graph.ts';
 
 // The mailboxes owned by exactly `profile`, in the order the connections were added.
 export const profileMailboxes = <L extends Readonly<{ profile: string }>>(
@@ -643,8 +644,19 @@ export const unifiedRow = (t: Translate, role: UnifiedRole) => ({
   icon: gmailViewSymbol(role),
 });
 
+// A row's label followed by its Outlook categories, when it has any.
+const categorized = (
+  t: Translate,
+  row: string,
+  categories: readonly string[],
+) =>
+  categories.length === 0
+    ? row
+    : t('inbox.rowCategories', { row, categories: categories.join(', ') });
+
 // A Message Row's VoiceOver label: whether it is unread, its sender and subject, whether it has an
-// attachment, and whether it is pinned, which mailbox it is in and its saved-body status.
+// attachment, its Outlook categories, and whether it is pinned, which mailbox it is in and its
+// saved-body status.
 export const messageRowLabel = (
   t: Translate,
   message: Readonly<{
@@ -652,6 +664,7 @@ export const messageRowLabel = (
     sender: string;
     subject: string;
     attachment?: true | undefined;
+    labels?: readonly string[];
   }>,
   {
     pinned,
@@ -671,14 +684,32 @@ export const messageRowLabel = (
     ]
       .filter((part) => part !== undefined)
       .join('_'),
-    row: t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
-      ...(message.attachment ? { context: 'attachment' } : {}),
-      sender: message.sender,
-      subject: message.subject,
-    }),
+    row: categorized(
+      t,
+      t(message.unread ? 'inbox.unreadRow' : 'inbox.row', {
+        ...(message.attachment ? { context: 'attachment' } : {}),
+        sender: message.sender,
+        subject: message.subject,
+      }),
+      outlookCategoryNames(message.labels ?? []),
+    ),
     mailbox,
     status,
   });
+
+// A Message Row's preview line: a Microsoft message's Outlook categories, then its preview.
+export const messageRowPreview = (
+  t: Translate,
+  message: Readonly<{ preview: string; labels?: readonly string[] }>,
+) => {
+  const categories = outlookCategoryNames(message.labels ?? []).join(' · ');
+  if (categories === '') {
+    return message.preview;
+  }
+  return message.preview === ''
+    ? categories
+    : t('inbox.categoriesPreview', { categories, preview: message.preview });
+};
 
 const imapRoles = {
   SENT: 'sent',
