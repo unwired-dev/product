@@ -132,7 +132,7 @@ describe('searching saved bodies', () => {
     expect.hasAssertions();
     const { gmail, inbox, lunch } = await savedGmail();
     const read = gmail.native.readMessageBodies;
-    const held = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<undefined>();
     vi.spyOn(gmail.native, 'readMessageBodies').mockImplementation(
       async (...args) => {
         await held.promise;
@@ -148,7 +148,7 @@ describe('searching saved bodies', () => {
     });
     gmail.failOpen('locked');
     await inbox.load();
-    held.resolve();
+    held.resolve(undefined);
 
     await expect(searching).resolves.toStrictEqual(new Set());
   });
