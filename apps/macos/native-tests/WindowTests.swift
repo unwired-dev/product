@@ -191,8 +191,8 @@ final class WindowTests: XCTestCase {
     let choice = window.textFields["Choose a folder"]
     XCTAssertTrue(choice.waitForExistence(timeout: 10))
     waitForFocus(choice)
-    // #3687: the folder rows come from a list that mounts only the rows near its visible part.
-    let travel = window.descendants(matching: .any)["command-list"].buttons["Travel"]
+    // #3687: the folder rows draw in a scroll view that mounts only the rows near its visible part.
+    let travel = window.scrollViews.buttons["Travel"]
     XCTAssertTrue(travel.waitForExistence(timeout: 10))
     XCTAssertTrue(travel.isHittable)
     let shot = XCTAttachment(screenshot: window.screenshot())
