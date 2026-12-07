@@ -86,6 +86,7 @@ import {
   labelsOf,
   offeredViews,
   relabel,
+  resultView,
   undoOf,
 } from './gmail-actions.ts';
 import { createHistoryReveals } from './gmail-history-reveals.ts';
@@ -598,6 +599,26 @@ const organized = (
     newestFirst,
   );
 };
+
+// Online results with the changes made here not yet settled, as the rows they are listed in show.
+const organizedResults = (
+  found: readonly GmailMessage[],
+  pending: readonly PendingAction[],
+) =>
+  found.map((message) => {
+    const changes = pending.filter(
+      (change) => change.message.id === message.id,
+    );
+    return changes.length === 0 || !canOrganize(message)
+      ? message
+      : withLabels(
+          message,
+          changes.reduce(
+            (labels, { action }) => relabel(labels, action),
+            labelsOf(message),
+          ),
+        );
+  });
 
 // Every message the document keeps, once, whether in the Inbox or in other views.
 const cachedMessages = (document: MailboxDocument) => [
@@ -1662,11 +1683,12 @@ export function createInboxStore(
       changes,
     );
     const listed = listedLabels(document);
-    claim(messages);
+    const results = organizedResults([...found.values()], changes);
+    claim([...messages, ...results]);
     return {
       kind: 'ready',
       messages,
-      ...(found.size === 0 ? {} : { found: [...found.values()] }),
+      ...(found.size === 0 ? {} : { found: results }),
       ...renderedViews(document, changes),
       ...shownHistory(document),
       ...(document?.synchronizedAt === undefined
@@ -3524,6 +3546,26 @@ export function createInboxStore(
   const providerRequested = (labels: readonly string[], action: GmailAction) =>
     requestedLabels(labels, action) && providerReader.applied(labels, action);
 
+  // An online result follows its settled change: the confirmed labels replace its own, and one the
+  // change took out of the view it was found in, or that the provider no longer has, leaves.
+  const settledResult = (
+    document: MailboxDocument,
+    head: PendingAction,
+    labels: readonly string[] | undefined,
+  ) => {
+    const result = found.get(head.message.id);
+    if (labels !== undefined && result !== undefined) {
+      found.set(result.id, withLabels(result, labels));
+    }
+    if (
+      result !== undefined &&
+      (labels === undefined || !inView(resultView(result, provider), labels))
+    ) {
+      found.delete(result.id);
+    }
+    return settleObserved(document, head, labels);
+  };
+
   // A refused change leaves the queue once Gmail's current labels for its message are read.
   const settleRefusal = Effect.fnUntraced(function* (
     current: Readonly<{ cache: Cache; document: MailboxDocument }>,
@@ -3535,7 +3577,7 @@ export function createInboxStore(
     }
     const startedFor = ownership;
     const observed = yield* providerLabels(current.cache, head.message);
-    const next = settleObserved(
+    const next = settledResult(
       current.document,
       head,
       Option.getOrUndefined(observed),
@@ -3593,7 +3635,7 @@ export function createInboxStore(
         });
         return yield* settleRefusal(refused, refusedHead);
       }
-      const next = settled(prepared.document, outcome.value);
+      const next = settledResult(prepared.document, attempted, outcome.value);
       const done = yield* commitOver(prepared.cache, prepared.document, next);
       return done;
     }).pipe(
@@ -3620,7 +3662,7 @@ export function createInboxStore(
     ) {
       return Option.none<{ cache: Cache; document: MailboxDocument }>();
     }
-    const next = settleObserved(
+    const next = settledResult(
       current.document,
       head,
       Option.getOrUndefined(observed),
@@ -4011,7 +4053,7 @@ export function createInboxStore(
       };
     }
     const observed = yield* providerReader.readLabels(cache, head.message);
-    return settleObserved(document, head, Option.getOrUndefined(observed));
+    return settledResult(document, head, Option.getOrUndefined(observed));
   });
 
   const resolvePending = (

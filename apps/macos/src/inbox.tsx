@@ -16,6 +16,7 @@ import {
   leavesView,
   paletteOnly,
   quickActions,
+  resultView,
 } from '@private-email/mail-core/gmail-actions';
 import { imapQuickActions } from '@private-email/mail-core/imap-actions';
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
@@ -1519,10 +1520,12 @@ export function Inbox({
   const { title, subtitle: heading } = outboxView ?? listHeading;
   // While selecting, the subtitle counts the selection.
   const subtitle = selection.subtitle(heading);
-  // A listed message's actions at its provider; one that takes the open message away closes it.
+  // A listed message's actions at its provider, or a mail server result's at the place it is in;
+  // one that takes the open message away closes it.
   const rowActions = (
     mailbox: InboxMailbox,
     message: Message | GmailMessage | ImapMessage,
+    result = false,
   ): readonly RowAction[] => {
     const { state, inbox } = mailbox;
     const listedIn = folderOf(mailbox.id, message.id);
@@ -1565,18 +1568,20 @@ export function Inbox({
         ...quickActions(t, message, {
           provider: mailbox.provider ?? 'gmail',
           unavailableActions: state.unavailableActions,
-          view: listedIn,
+          view: result ? resultView(message, mailbox.provider) : listedIn,
         }).map(({ name, label, action }) => ({
           name,
           label,
           run: () => {
             leaving(
               leavesView(
-                gmailViewName(
-                  state,
-                  selected?.folder ?? inboxFolder,
-                  mailbox.provider,
-                ),
+                result
+                  ? resultView(message, mailbox.provider)
+                  : gmailViewName(
+                      state,
+                      selected?.folder ?? inboxFolder,
+                      mailbox.provider,
+                    ),
                 message.labels ?? [],
                 action,
               ),
@@ -1876,20 +1881,11 @@ export function Inbox({
                   }
                   message={item.message}
                   pinned={pinned(item.mailbox.id, item.message)}
-                  actions={
-                    // A server result offers only Pin, which needs no provider access.
-                    section.key === 'gmail'
-                      ? [
-                          pinAction(
-                            item.mailbox.id,
-                            item.message,
-                            pinned(item.mailbox.id, item.message),
-                          ),
-                        ]
-                      : rowActions(item.mailbox, item.message).filter(
-                          ({ name }) => !paletteOnly(name),
-                        )
-                  }
+                  actions={rowActions(
+                    item.mailbox,
+                    item.message,
+                    section.key === 'gmail',
+                  ).filter(({ name }) => !paletteOnly(name))}
                   // The next day's divider follows a day's last row.
                   beforeDivider={
                     index === section.data.length - 1 &&

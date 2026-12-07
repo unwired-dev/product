@@ -5,7 +5,7 @@ import type { GmailInboxState } from '../src/inbox-store.ts';
 import type { Mailbox, NativeGmailMailboxes } from '../src/mailboxes.ts';
 import type { MailboxConnection } from '../src/registration.ts';
 
-import { gmailAction } from '../src/gmail-actions.ts';
+import { allMail, gmailAction, resultView } from '../src/gmail-actions.ts';
 import {
   createGmailSearch,
   createMailboxes,
@@ -803,6 +803,45 @@ describe('mailbox connections and the unified Inbox', () => {
     // The synthetic mailbox pages by offset, so the deletion moved its last match onto the shown page.
     expect(paged).toStrictEqual(ids(after).filter((id) => id !== fromOther));
     expect(onlineAnswer(online.getSnapshot().found).next.size).toBe(0);
+    stop();
+  });
+
+  it('organizes a result outside the Inbox from the open search, showing the change at once, and drops one sent to Trash', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    const starred = gmail.alex.deliver({ subject: 'Invoice kept', at: at(2) });
+    const trashed = gmail.alex.deliver({ subject: 'Invoice old', at: at(1) });
+    gmail.alex.archive(starred);
+    gmail.alex.archive(trashed);
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    expect(ready(inbox.getSnapshot()).messages).toStrictEqual([]);
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    await online.search();
+    const result = (id: string) =>
+      onlineAnswer(online.getSnapshot().found).results.find(
+        ({ message }) => message.id === id,
+      )?.message;
+    const archived = result(starred);
+    expect(archived && resultView(archived)).toBe(allMail);
+
+    // The row shows the star at once, and keeps it once Gmail confirms it.
+    const starring = inbox.organize(archived!, gmailAction.star);
+    expect(result(starred)?.labels).toContain('STARRED');
+    await starring;
+    expect(gmail.alex.labelsOf(starred)).toContain('STARRED');
+    expect(result(starred)?.labels).toContain('STARRED');
+
+    // A result sent to Trash leaves the open search once Gmail confirms it; the other stays.
+    await inbox.organize(result(trashed)!, gmailAction.trash);
+    expect(gmail.alex.labelsOf(trashed)).toContain('TRASH');
+    expect(
+      onlineAnswer(online.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      ),
+    ).toStrictEqual([starred]);
     stop();
   });
 

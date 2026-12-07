@@ -1431,6 +1431,22 @@ describe('product registration', () => {
       'search Projects',
       'search Clients/Acme',
     ]);
+    // The result offers its folder's actions, and Mark as Read reaches the server there.
+    const filed = screen.getByRole('button', { name: /Filed invoice/u });
+    expect(filed).toHaveProp('accessibilityActions', [
+      { name: 'pin', label: 'Pin' },
+      { name: 'read', label: 'Mark as Read' },
+      { name: 'archive', label: 'Archive' },
+      { name: 'trash', label: 'Delete' },
+    ]);
+    await act(async () => {
+      await fireEvent(filed, 'accessibilityAction', {
+        nativeEvent: { actionName: 'read' },
+      });
+    });
+    await waitFor(() => {
+      expect(imap.server.changes.at(-1)).toMatch(/^read Projects \d+$/u);
+    });
   });
   /* oxlint-enable vitest/max-expects */
 
@@ -2662,6 +2678,10 @@ describe('product registration', () => {
     await expect(
       screen.findByRole('header', { name: 'Studio archive' }),
     ).resolves.toBeVisible();
+    // Opening it marks it read, as opening listed mail does.
+    await waitFor(() => {
+      expect(gmail.alex.labelsOf(archived)).not.toContain('UNREAD');
+    });
     await waitFor(() => {
       expect(
         gmail.alex.requests
@@ -2691,13 +2711,14 @@ describe('product registration', () => {
         'other@example.invalid: The mail server could not be reached. Mail saved on this device is still shown.',
       ),
     ).resolves.toBeVisible();
+    // The read Studio archive is no longer counted among the unread rows.
     await waitFor(() => {
-      expect(rows()).toHaveLength(3);
+      expect(rows()).toHaveLength(2);
     });
     // Asking again searches every mailbox afresh.
     await press('Try Again');
     await waitFor(() => {
-      expect(rows()).toHaveLength(4);
+      expect(rows()).toHaveLength(3);
     });
     expect(screen.queryByText(/Gmail could not be reached/u)).toBeNull();
 

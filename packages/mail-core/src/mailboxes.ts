@@ -1518,8 +1518,8 @@ const onlineSearchPause = 500;
 // Only the scope's own ready mailboxes are asked, once the store has been listened to for the
 // pause and only while the field's latest text still matches, and it reads as searching from the
 // start, so nothing claims no matches meanwhile. A
-// result stays listed while its Inbox still holds it, so one the provider confirmed deleted leaves
-// the open search.
+// result stays listed while its Inbox still holds it, so one the provider confirmed deleted, or a
+// change made here moved away, leaves the open search; it shows the changes made to it here.
 export function createGmailSearch<
   M extends Readonly<{
     id: string;
@@ -1529,7 +1529,7 @@ export function createGmailSearch<
       getSnapshot: () => Readonly<{
         kind: string;
         folders?: readonly ImapFolder[];
-        found?: ReadonlyArray<Readonly<{ id: string }>>;
+        found?: ReadonlyArray<GmailMessage | ImapMessage>;
       }>;
       subscribe: (listener: () => void) => () => void;
       searchGmail?: Searchable['inbox']['searchGmail'];
@@ -1568,17 +1568,25 @@ export function createGmailSearch<
       listener();
     }
   };
+  // Each result as its Inbox now holds it, with the changes made to it here.
   const held = (found: OnlineSearch<M & Searchable>) => {
-    const ids = new Map(
+    const current = new Map(
       mailboxes.map(({ id, inbox }) => [
         id,
-        new Set(inbox.getSnapshot().found?.map((message) => message.id)),
+        new Map(
+          inbox.getSnapshot().found?.map((message) => [message.id, message]),
+        ),
       ]),
     );
-    const results = found.results.filter(({ mailbox, message }) =>
-      ids.get(mailbox.id)?.has(message.id),
-    );
-    return results.length === found.results.length
+    const results = found.results.flatMap((result) => {
+      const message = current.get(result.mailbox.id)?.get(result.message.id);
+      if (message === undefined) {
+        return [];
+      }
+      return message === result.message ? [result] : [{ ...result, message }];
+    });
+    return results.length === found.results.length &&
+      results.every((result, index) => result === found.results[index])
       ? found
       : { ...found, results };
   };

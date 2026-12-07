@@ -3868,14 +3868,20 @@ describe('product registration', () => {
     await expect(
       screen.findByRole('header', { name: 'Studio archive' }),
     ).resolves.toBeVisible();
-    // Its More menu offers only Print…, Export as PDF… and Message Zoom…, dimmed for plain text.
+    // Its More menu offers All Mail's organizing actions, and Message Zoom… dimmed for plain text.
     await press('More');
     expect(menuItems()).toMatchObject([
       { title: 'Print…', disabled: false },
       { title: 'Export as PDF…', disabled: false },
+      { title: 'Move to Spam' },
+      { title: 'Labels' },
       { title: 'Message Zoom…', disabled: true },
     ]);
     await dismissMenu();
+    // Opening it marks it read, as opening listed mail does.
+    await waitFor(() => {
+      expect(gmail.alex.labelsOf(archived)).not.toContain('UNREAD');
+    });
     await waitFor(() => {
       expect(
         gmail.alex.requests
@@ -3905,15 +3911,16 @@ describe('product registration', () => {
         'other@example.invalid: The mail server could not be reached. Mail saved on this device is still shown.',
       ),
     ).resolves.toBeVisible();
+    // The read Studio archive is no longer counted among the unread rows.
     await waitFor(() => {
-      expect(rows()).toHaveLength(3);
+      expect(rows()).toHaveLength(2);
     });
     // The header reports the unreachable server instead of a result count.
     expect(screen.getByText(/ · Offline$/u)).toBeVisible();
     // Asking again searches every mailbox afresh.
     await press('Try Again');
     await waitFor(() => {
-      expect(rows()).toHaveLength(4);
+      expect(rows()).toHaveLength(3);
     });
     expect(screen.queryByText(/Gmail could not be reached/u)).toBeNull();
     expect(screen.queryByText(/ · Offline$/u)).toBeNull();

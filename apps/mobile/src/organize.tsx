@@ -47,6 +47,7 @@ import {
   gmailAction,
   leavesView,
   quickActions,
+  resultView,
 } from '@private-email/mail-core/gmail-actions';
 import {
   imapMoveTargets,
@@ -1461,17 +1462,22 @@ function GmailMessageActions({
     return null;
   }
   // A label or folder the provider removed falls back to the Inbox, as the list does.
-  const view = gmailViewName(state, opened, provider);
-  const message = viewMessage(state, id, view);
+  const listedIn = gmailViewName(state, opened, provider);
+  const listed = viewMessage(state, id, listedIn);
+  // A mail server result the view does not list offers the actions of the place it is in.
+  const shown = shownMessage(state, id, listed);
+  const message =
+    shown !== undefined && 'threadId' in shown ? shown : undefined;
   if (message === undefined || !canOrganize(message) || !state.organize) {
     return (
       <RespondAndPin
-        message={shownMessage(state, id, message)}
+        message={shown}
         onPanel={setPanel}>
         {children}
       </RespondAndPin>
     );
   }
+  const view = listed === undefined ? resultView(message, provider) : listedIn;
   const act = (action: GmailAction) => {
     void store.organize(message, action);
     if (leavesView(view, message.labels ?? [], action)) {

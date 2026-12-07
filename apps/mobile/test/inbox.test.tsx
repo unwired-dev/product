@@ -1544,10 +1544,28 @@ describe('connected Gmail Inbox', () => {
         expect(
           screen.getByRole('button', { name: /Studio archive/u }),
         ).toBeVisible();
-        // A server result offers Pin alone, which needs no Gmail access.
-        expect(
-          screen.getByRole('button', { name: /Studio archive/u }),
-        ).toHaveProp('accessibilityActions', [{ name: 'pin', label: 'Pin' }]);
+        // A server result outside the Inbox offers All Mail's actions: no Archive.
+        const row = screen.getByRole('button', { name: /Studio archive/u });
+        expect(row).toHaveProp('accessibilityActions', [
+          { name: 'pin', label: 'Pin' },
+          { name: 'read', label: 'Mark as Read' },
+          { name: 'trash', label: 'Delete' },
+          { name: 'spam', label: 'Move to Spam' },
+        ]);
+        // Delete reaches Gmail, and the deleted result leaves the search.
+        await act(async () => {
+          await fireEvent(row, 'accessibilityAction', {
+            nativeEvent: { actionName: 'trash' },
+          });
+        });
+        await waitFor(() => {
+          expect(gmail.labelsOf(archived)).toContain('TRASH');
+        });
+        await waitFor(() => {
+          expect(
+            screen.queryByRole('button', { name: /Studio archive/u }),
+          ).toBeNull();
+        });
       } finally {
         platform.restore();
       }
@@ -3046,15 +3064,17 @@ describe('connected Gmail Inbox', () => {
       'Move to Inbox',
     );
 
-    // A cached label-only message found online still has no Inbox organizing actions; More
-    // offers only Pin and Message Zoom…, which need no Gmail access.
+    // A cached label-only message found online offers All Mail's organizing actions, without
+    // Archive; opening it marked it read.
     await fireEvent.changeText(field, 'Flight');
     await fireEvent.press(
       await screen.findByRole('button', { name: /Flight to Zagreb/u }),
     );
     expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
     expect(menuSections(screen.getByLabelText('More'))).toStrictEqual([
-      ['Pin'],
+      ['Pin', 'Mark as Unread', 'Move to Spam', 'Move to…'],
+      ['Labels'],
+      ['Delete'],
       ['Message Zoom…'],
     ]);
   });

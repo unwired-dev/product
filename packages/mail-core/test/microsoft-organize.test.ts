@@ -2,7 +2,12 @@ import * as Base64Url from 'effect/encoding/Base64Url';
 
 import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
-import { gmailAction, restoreAfter, undoOf } from '../src/gmail-actions.ts';
+import {
+  gmailAction,
+  restoreAfter,
+  resultView,
+  undoOf,
+} from '../src/gmail-actions.ts';
 import { createInboxStore, viewMessage } from '../src/inbox-store.ts';
 import { createGmailSearch, createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, defaultProfile } from '../src/registration.ts';
@@ -708,6 +713,28 @@ describe('organizing Microsoft mail through Graph', () => {
       inbox.searchGmail('quarterly', 'https://example.invalid/me/messages'),
     ).resolves.toStrictEqual({ kind: 'unavailable', reason: 'failed' });
     expect(graph.requests).toHaveLength(before);
+  });
+
+  it('organizes a result outside the Inbox as its folder does, and drops it from the results once deleted', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const archived = graph.deliver({ subject: 'Quarterly review' });
+    const inbox = await opened(graph);
+    await inbox.organize(message(inbox, archived), gmailAction.archive);
+    const [found] = results(await inbox.searchGmail('quarterly')).messages;
+    const result = required(found, 'the archived result');
+    const view = resultView(result, 'microsoft-graph');
+    expect(view).toBe('ARCHIVE');
+    const held = () =>
+      ready(inbox.getSnapshot()).found?.find(({ id }) => id === archived);
+
+    await inbox.organize(result, gmailAction.read);
+    expect(held()?.labels).toStrictEqual(['ARCHIVE']);
+    await inbox.organize(
+      required(held(), 'the read result'),
+      gmailAction.trash,
+    );
+    expect(held()).toBeUndefined();
   });
 
   it('sends each change only to the connection that showed the message', async () => {
