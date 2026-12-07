@@ -5273,3 +5273,31 @@ describe('pinning', () => {
     }
   });
 });
+
+describe('window bar', () => {
+  // Bars, reader toasts and selection panes set their value on every render (#3660).
+  it('notifies its subscribers only when the bar, reader notice or selection changes', () => {
+    const windowBar = createWindowBar();
+    const listener = jest.fn();
+    windowBar.subscribe(listener);
+    const content = <View testID="search" />;
+    const toast = <View testID="saved" />;
+    windowBar.show(null);
+    windowBar.showReaderNotice(null);
+    windowBar.showSelection(null);
+    expect(listener).not.toHaveBeenCalled();
+    windowBar.show(content);
+    windowBar.show(content);
+    windowBar.showReaderNotice(toast);
+    windowBar.showReaderNotice(toast);
+    windowBar.showSelection(toast);
+    windowBar.showSelection(toast);
+    expect(listener).toHaveBeenCalledTimes(3);
+    windowBar.show(content, true);
+    windowBar.show(content, true, toast);
+    windowBar.show(null);
+    windowBar.show(null);
+    expect(listener).toHaveBeenCalledTimes(6);
+    expect(windowBar.bar()).toBeNull();
+  });
+});

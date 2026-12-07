@@ -418,8 +418,18 @@ export function createWindowBar() {
       listener();
     }
   };
+  // Each setter notifies only when its value changes, since callers set it on every render.
   return {
     show: (content: ReactNode, hidden = false, notice: ReactNode = null) => {
+      if (
+        content === null
+          ? bar === null
+          : bar?.content === content &&
+            bar.hidden === hidden &&
+            bar.notice === notice
+      ) {
+        return;
+      }
       bar = content === null ? null : { content, hidden, notice };
       changed();
     },
@@ -436,12 +446,16 @@ export function createWindowBar() {
       };
     },
     showReaderNotice: (next: ReactNode) => {
-      readerNotice = next;
-      changed();
+      if (next !== readerNotice) {
+        readerNotice = next;
+        changed();
+      }
     },
     showSelection: (next: ReactNode) => {
-      selection = next;
-      changed();
+      if (next !== selection) {
+        selection = next;
+        changed();
+      }
     },
     bar: () => bar,
     lift: () => lift,
