@@ -264,17 +264,41 @@ const walkedPage = (
       };
 };
 
+// A query part decoded, or as sent when it does not decode.
+const queryPart = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
 // A folder list page whichever form its URL takes: the folder whose folders it lists, none for the
-// top level, and the page as that folder and its sorted query.
+// top level, and the page as that folder and its query, each parameter split at its first `=`,
+// decoded and sorted. The bundled URL parsers cut values at a second `=`, so they are not used.
 const listPage = (link: string) => {
-  const url = new URL(link);
+  const at = link.indexOf('?');
+  const path = at === -1 ? link : link.slice(0, at);
   const { plain, quoted } =
     /mail[Ff]olders(?:\/(?<plain>[\w=-]+)|\('(?<quoted>[\w=-]+)'\))?/u.exec(
-      url.pathname,
+      path,
     )?.groups ?? {};
   const list = plain ?? quoted ?? '';
-  url.searchParams.sort();
-  return { list, page: `${list}?${url.searchParams.toString()}` };
+  const query = (at === -1 ? '' : link.slice(at + 1))
+    .split('&')
+    .filter((part) => part !== '')
+    .map((part) => {
+      const equals = part.indexOf('=');
+      return JSON.stringify(
+        equals === -1
+          ? [queryPart(part)]
+          : [
+              queryPart(part.slice(0, equals)),
+              queryPart(part.slice(equals + 1)),
+            ],
+      );
+    });
+  return { list, page: `${list}?${Arr.sort(query, Order.String).join('&')}` };
 };
 
 // Whether a continuation leaves its folder list or names a page of it the walk read or will read:
