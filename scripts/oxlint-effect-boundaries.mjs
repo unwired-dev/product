@@ -61,7 +61,9 @@ export default {
             }
           },
           SwitchStatement(node) {
-            if (!isTypeof(node.discriminant)) return;
+            if (!isTypeof(node.discriminant)) {
+              return;
+            }
             for (const switchCase of node.cases) {
               if (isObjectLiteral(switchCase.test)) {
                 context.report({ node: switchCase, messageId: 'guard' });
@@ -94,6 +96,12 @@ export default {
             }
           },
           AssignmentExpression(node) {
+            if (destructuresParse(node.left, node.right)) {
+              context.report({ node, messageId: 'parse' });
+            }
+          },
+          // A destructured parameter defaulting to JSON.
+          AssignmentPattern(node) {
             if (destructuresParse(node.left, node.right)) {
               context.report({ node, messageId: 'parse' });
             }

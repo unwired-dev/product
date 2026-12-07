@@ -35,6 +35,7 @@ const cases = [
   ],
   ['export const { parse: n } = JSON;', 'parse'],
   ['let o: unknown; ({ parse: o } = globalThis.JSON);', 'parse'],
+  ["export const s = ({ parse } = JSON): unknown => parse('{}');", 'parse'],
   [
     'export const p = (value: { JSON: { parse: () => 1 } }) => value.JSON.parse();',
     null,
