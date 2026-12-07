@@ -1610,6 +1610,30 @@ describe('connected Gmail Inbox', () => {
     expect(screen.queryByText(/^Mail servers found no mail/u)).toBeNull();
   });
 
+  it('lists saved mail whose saved body holds every word of the query', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({
+      subject: 'Lunch',
+      content: { text: 'We met at the Café on Friday.' },
+    });
+    gmail.deliver({ subject: 'Not saved', content: { text: 'Café' } });
+    // Its body was saved on this device by an earlier open.
+    const earlier = createInboxStore(gmail.native);
+    await earlier.load();
+    await earlier.readMessage(lunch);
+    earlier.forget();
+    await renderConnected(savedOnly(gmail.native));
+    await screen.findByRole('button', { name: /Not saved/u });
+    const field = screen.getByLabelText('Search senders and subjects');
+    await fireEvent(field, 'focus');
+    await fireEvent.changeText(field, 'friday cafe');
+    await expect(
+      screen.findByRole('button', { name: /Lunch/u }),
+    ).resolves.toBeVisible();
+    expect(screen.queryByRole('button', { name: /Not saved/u })).toBeNull();
+  });
+
   it('shows Searching and an empty mail server answer without the From mail servers heading', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
