@@ -1,5 +1,12 @@
 const subpath = /^@?effect\//u;
 
+// A string literal, or a template literal without substitutions.
+function staticString(node) {
+  return node.type === 'TemplateLiteral' && node.expressions.length === 0
+    ? node.quasis[0].value.cooked
+    : node.value;
+}
+
 function isNamespaceImport(node) {
   return (
     node.specifiers.length === 1 &&
@@ -35,7 +42,7 @@ export default {
           },
           // A dynamic import of a subpath resolves to its namespace already.
           ImportExpression(node) {
-            if (node.source.value === 'effect') {
+            if (staticString(node.source) === 'effect') {
               context.report({ node, messageId: 'barrel' });
             }
           },

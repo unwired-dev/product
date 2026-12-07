@@ -30,6 +30,8 @@ const cases = [
   ["export * from 'effect';", true],
   ["export const loadBarrel = () => import('effect');", true],
   ["export const loadModule = () => import('effect/Effect');", false],
+  ['export const loadTemplateBarrel = () => import(`effect`);', true],
+  ['export const loadTemplateModule = () => import(`effect/Effect`);', false],
   ['export { readFile as read };', false],
 ];
 
