@@ -339,6 +339,19 @@ const inboxListsItself = (url: URL, page: FolderPage): FolderPage =>
     ? { value: [{ id: inboxId, displayName: 'Inbox', childFolderCount: 1 }] }
     : page;
 
+// The one-page folder list continues to an empty page ending it.
+const continuedRoot = (url: URL, page: FolderPage): FolderPage => {
+  if (parentOf(url) !== undefined) {
+    return page;
+  }
+  if (url.searchParams.has('then')) {
+    return { value: [] };
+  }
+  const then = new URL(url);
+  then.searchParams.set('then', '1');
+  return { ...page, '@odata.nextLink': then.toString() };
+};
+
 // The folder list's second page is first an empty page continuing to the page Graph would send.
 const emptyFirst = (url: URL, page: FolderPage): FolderPage => {
   if (
@@ -373,7 +386,7 @@ const endlessFolders =
     };
   };
 
-// The folder list's second page continues with itself; Graph's own reply follows a later visit.
+// The folder list's second page continues with itself, then ends the list on a later visit.
 const repeatingPage = () => {
   let visits = 0;
   return (url: URL, page: FolderPage): FolderPage => {
@@ -381,7 +394,9 @@ const repeatingPage = () => {
       return page;
     }
     visits += 1;
-    return visits > 1 ? page : { ...page, '@odata.nextLink': url.toString() };
+    return visits > 1
+      ? { value: [] }
+      : { ...page, '@odata.nextLink': url.toString() };
   };
 };
 
@@ -691,6 +706,39 @@ describe('microsoft historical metadata backfill', () => {
     },
   );
 
+  it('keeps every downloaded folder until a new folder walk completes', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    let rewrite = continuedRoot;
+    const native = rewritingFolders(graph, (url, page) => rewrite(url, page));
+    // A completed walk, then a folder Move to lists in full once the list fits one page.
+    const walked = createInbox(native);
+    await walked.load();
+    await backfilled(walked);
+    walked.forget();
+    const receipts = graph.createFolder('Receipts', 'inbox');
+    const ids = delivered(graph, 1, receipts);
+    rewrite = (_, page) => page;
+    const listed = createInbox(native);
+    await listed.load();
+    await vi.waitFor(async () => {
+      await expect(downloaded(graph)).resolves.toContainEqual([receipts, ids]);
+    });
+    listed.forget();
+
+    // The earlier walk's folders do not decide what the history keeps when a new walk is due.
+    rewrite = inboxListsItself;
+    const again = createInbox(native);
+    await again.load();
+    await vi.waitFor(async () => {
+      await expect(inventoryOf(graph)).resolves.toMatchObject({
+        partial: true,
+      });
+    });
+    const kept = await downloaded(graph);
+    expect(kept.get(receipts)).toStrictEqual(ids);
+  });
+
   it('follows an empty folder list page that continues', async () => {
     expect.hasAssertions();
     const graph = createGraph(2);
@@ -706,7 +754,7 @@ describe('microsoft historical metadata backfill', () => {
 
   // Requests for the second page and for its first empty page.
   it.each([
-    { name: 'the page', back: 'page', requests: [2, 1] },
+    { name: 'the page', back: 'page', requests: [1, 1] },
     { name: 'an empty page', back: 'empty', requests: [1, 1] },
   ] as const)(
     'stops walking folders when a continuation leads back to $name',

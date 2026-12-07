@@ -216,20 +216,20 @@ const inventoryLimit = 10_000;
 const inventoryPages = 20_000;
 
 // The inventory after a walk's page: the walk goes on while it has lists to read, or ends with what
-// it found. It is `partial` when cut short by a folder or an empty page listed again, a folder past
+// it found. It is `partial` when cut short by a folder or a page listed again, a folder past
 // `inventoryLimit` or lists left after `inventoryPages` pages.
 const walkedPage = (
   walk: GraphInventory['walk'],
   {
     pending,
     fresh,
-    empty,
+    links,
     roles,
     repeated,
   }: Readonly<{
     pending: readonly string[];
     fresh: readonly string[];
-    empty: readonly string[];
+    links: readonly string[];
     roles: FolderRoles;
     repeated: boolean;
   }>,
@@ -258,7 +258,7 @@ const walkedPage = (
             ...(walk?.wellKnown ?? []),
             ...fresh.filter((id) => roles.has(id)),
           ],
-          ...(empty.length > 0 ? { empty } : {}),
+          ...(links.length > 0 ? { links } : {}),
           pages,
         },
       };
@@ -1164,8 +1164,8 @@ export function createGraphReader(
   const walked = '#folders';
   // One folder list page of the inventory's walk, which begins anew once per backfill run. Its new
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
-  // has none. A folder listed again, such as one listed as its own descendant, or an empty page
-  // continuing to one read since a page last listed a folder, a folder past `inventoryLimit`, or
+  // has none. A folder listed again, such as one listed as its own descendant, a continuation
+  // naming its own page or one the walk followed, a folder past `inventoryLimit`, or
   // lists left after `inventoryPages` pages end the walk cut short: it is saved `partial`, so no
   // folder leaves the history. The well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
@@ -1188,8 +1188,11 @@ export function createGraphReader(
       new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]),
     );
     const next = page['@odata.nextLink'];
-    // The empty pages read since the last page listing a folder.
-    const empty = page.value.length === 0 ? [...(walk?.empty ?? []), url] : [];
+    // The continuations the walk followed, so one naming a page already read ends it.
+    const links = [
+      ...(walk?.links ?? []),
+      ...(next === undefined ? [] : [next]),
+    ];
     const lists = [
       ...pending,
       ...(next === undefined ? [] : [next]),
@@ -1207,11 +1210,12 @@ export function createGraphReader(
     const after = walkedPage(walk, {
       pending: lists,
       fresh: fresh.map(({ id }) => id),
-      empty,
+      links,
       roles,
       repeated:
         fresh.length < page.value.length ||
-        (next !== undefined && empty.includes(next)),
+        (next !== undefined &&
+          (next === url || (walk?.links ?? []).includes(next))),
     });
     if (after.walk === undefined) {
       done.add(walked);
@@ -1351,7 +1355,7 @@ export function createGraphReader(
     const { done } = options;
     const saved = document.graphHistory;
     const inventory = saved?.inventory;
-    const folders = keptFolders(document);
+    const folders = keptFolders(document, done.has(walked));
     const updated = (next: readonly GraphFolderHistory[]) =>
       withFolders(saved, next);
     const listed = new Set(folders.map(({ folder }) => folder));
