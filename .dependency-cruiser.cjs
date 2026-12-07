@@ -13,6 +13,16 @@ const path = require('node:path');
 const PACKAGES_ROOT = 'packages';
 
 const R = PACKAGES_ROOT;
+/**
+ * Every path an `exports` value names, however its conditions nest.
+ *
+ * @param {unknown} value A package.json `exports` value or condition.
+ * @returns {string[]} The paths it names.
+ */
+const targets = (value) =>
+  typeof value === 'string'
+    ? [value]
+    : Object.values(value ?? {}).flatMap(targets);
 /** Every package's entry points, as anchored regex alternatives. */
 const ENTRY_POINTS = fs
   .readdirSync(path.join(__dirname, R))
@@ -21,9 +31,7 @@ const ENTRY_POINTS = fs
     if (!fs.existsSync(manifest)) {
       return [];
     }
-    // shortcut: assumes string-valued `exports` entries; add condition handling if a package adopts them.
-    const exports = require(manifest).exports ?? {};
-    return Object.values(exports).map((target) =>
+    return targets(require(manifest).exports).map((target) =>
       path.posix
         .join(R, name, target)
         .replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`),
