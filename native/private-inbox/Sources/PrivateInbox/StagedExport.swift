@@ -12,8 +12,16 @@ func stageExport(_ data: Data, named name: String, under root: URL) throws -> UR
     at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
   let file = folder.appendingPathComponent(safe)
   do {
-    try data.write(to: file, options: [.withoutOverwriting, .completeFileProtection])
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    // Created 0600 and empty, so the contents are never readable by anyone else.
+    let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    #if os(iOS)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+    #endif
+    try handle.write(contentsOf: data)
+    try handle.close()
   } catch {
     try? FileManager.default.removeItem(at: folder)
     throw error

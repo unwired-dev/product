@@ -2939,9 +2939,10 @@ extension UnwiredRegistration {
       }
       do {
         guard let rendered, rendered.isFileURL else { throw RegistrationError.unavailable }
-        // As on the Mac: a subject such as "Contract.docx" keeps its own ending before the PDF's,
-        // and a name holds at most 255 bytes. `stageExport` replaces slashes and colons.
-        var title = name
+        // As on the Mac: a file name cannot hold a slash or a colon, and a subject such as
+        // "Contract.docx" keeps its own ending before the PDF's. A name holds at most 255 bytes.
+        var title = name.components(separatedBy: CharacterSet(charactersIn: "/:"))
+          .joined(separator: "-")
         let pdfEnding =
           (title as NSString).pathExtension.caseInsensitiveCompare("pdf") == .orderedSame
         if !pdfEnding || title.utf8.count > 255 {
