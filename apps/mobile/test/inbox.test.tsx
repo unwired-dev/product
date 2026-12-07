@@ -5297,3 +5297,35 @@ describe('pinning', () => {
     }
   });
 });
+
+describe('window bar', () => {
+  // Bars, reader toasts and selection panes set their value on every render (#3660).
+  it('notifies its subscribers only when the bar, reader notice or selection changes', () => {
+    expect.hasAssertions();
+    const windowBar = createWindowBar();
+    const listener = jest.fn();
+    windowBar.subscribe(listener);
+    const content = <View testID="search" />;
+    const toast = <View testID="saved" />;
+    // Each setter is given a value twice; only the first call that changes it notifies.
+    const notifications = (set: () => void) => {
+      listener.mockClear();
+      set();
+      set();
+      return listener.mock.calls.length;
+    };
+    expect([
+      notifications(() => windowBar.show(null)),
+      notifications(() => windowBar.showReaderNotice(null)),
+      notifications(() => windowBar.showSelection(null)),
+      notifications(() => windowBar.show(content)),
+      notifications(() => windowBar.show(content, true)),
+      notifications(() => windowBar.show(content, true, toast)),
+      notifications(() => windowBar.showReaderNotice(toast)),
+      notifications(() => windowBar.showSelection(toast)),
+      notifications(() => windowBar.show(null)),
+      notifications(() => windowBar.showReaderNotice(null)),
+      notifications(() => windowBar.showSelection(null)),
+    ]).toStrictEqual([0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+  });
+});
