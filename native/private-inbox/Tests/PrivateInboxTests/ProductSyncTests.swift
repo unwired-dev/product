@@ -1,4 +1,3 @@
-// swiftlint:disable file_length function_body_length
 // Integrated security journeys keep their setup, rejected transitions and final outcomes together.
 import CryptoKit
 import Foundation

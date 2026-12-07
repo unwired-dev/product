@@ -32,8 +32,7 @@ reviews:
     - path: '**/*.swift'
       instructions: |
         Prioritize functional correctness, data protection, and Apple platform
-        behavior over style already enforced by swift-format and SwiftLint.
-        Check actor isolation, cancellation, lifecycle transitions, persistence,
+        behavior over style. Check actor isolation, cancellation, lifecycle transitions, persistence,
         retry and offline behavior, and Keychain accessibility. Flag credentials,
         tokens, mail content, or decrypted Private Sync data that can be logged,
         persisted outside approved device-local storage, or cross a documented
@@ -114,8 +113,7 @@ reviews:
       enabled: true
       timeout_ms: 900000
     swiftlint:
-      enabled: true
-      config_file: '.swiftlint.yml'
+      enabled: false
     oxc:
       enabled: true
     actionlint:

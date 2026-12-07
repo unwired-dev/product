@@ -1,4 +1,3 @@
-// swiftlint:disable function_body_length
 // One journey keeps the assembled upload, its refusals and its unknown outcome together.
 import Foundation
 import Testing
