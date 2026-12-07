@@ -295,6 +295,50 @@ const refusingTotals = (
       : graph.native.graphRequest(url, owner),
 });
 
+// Graph's folder list replies as `rewrite` changes them; other replies are Graph's own.
+const rewritingFolders = (
+  graph: Graph,
+  rewrite: (url: string, reply: FolderPage) => FolderPage,
+): Graph['native'] => ({
+  ...graph.native,
+  graphRequest: async (url, owner) => {
+    const reply = await graph.native.graphRequest(url, owner);
+    return /mailFolders(?:\/[^/?]+\/childFolders)?\?/u.test(url)
+      ? { ...reply, body: JSON.stringify(rewrite(url, folderPage(reply.body))) }
+      : reply;
+  },
+});
+const folderPage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      value: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          displayName: Schema.String,
+          childFolderCount: Schema.Number,
+        }),
+      ),
+      '@odata.nextLink': Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+type FolderPage = ReturnType<typeof folderPage>;
+const savedInventory = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      graphHistory: Schema.optionalKey(
+        Schema.Struct({
+          inventory: Schema.optionalKey(
+            Schema.Struct({
+              found: Schema.optionalKey(Schema.Array(Schema.String)),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+);
+
 describe('microsoft historical metadata backfill', () => {
   it('downloads each folder after the Inbox is usable and reports progress', async () => {
     expect.hasAssertions();
@@ -514,6 +558,90 @@ describe('microsoft historical metadata backfill', () => {
     expect(saved.get(last)).toStrictEqual(sorted(lastIds));
     expect(saved.get(nested)).toStrictEqual(sorted(nestedIds));
     // Hundreds of folder steps each commit; natively they take most of backfilled's wait.
+  }, 90_000);
+
+  it('finishes walking folders that Graph lists again', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    const projects = graph.createFolder('Projects');
+    const nested = graph.createFolder('Nested', projects);
+    const receipts = graph.createFolder('Receipts', 'inbox');
+    const ids = [projects, nested, receipts].map((folder) =>
+      delivered(graph, 1, folder),
+    );
+    let first: string | undefined = undefined;
+    const native = rewritingFolders(graph, (url, page) => {
+      // Projects and the Inbox each list themselves among their own folders.
+      const parent = /mailFolders\/(?<id>[^/]+)\/childFolders/u.exec(url)
+        ?.groups?.id;
+      const own = [projects, 'AQMkFolder-inbox='].find((id) => id === parent);
+      const listed =
+        own === undefined
+          ? page
+          : {
+              ...page,
+              value: [
+                ...page.value,
+                { id: own, displayName: 'Again', childFolderCount: 1 },
+              ],
+            };
+      // The last page of the folder list continues with its first continuation again.
+      first ??= page['@odata.nextLink'];
+      return parent === undefined && listed['@odata.nextLink'] === undefined
+        ? {
+            ...listed,
+            ...(first === undefined ? {} : { '@odata.nextLink': first }),
+          }
+        : listed;
+    });
+    const inbox = createInbox(native);
+    await inbox.load();
+    await backfilled(inbox);
+    // Move to reads each list's first page: the Inbox's folder, not the Inbox again.
+    expect(
+      ready(inbox.getSnapshot()).labels?.map(({ name }) => name),
+    ).toStrictEqual(['Inbox / Receipts']);
+    const folders = await downloaded(graph);
+    expect(
+      [projects, nested, receipts].map((id) => folders.get(id)),
+    ).toStrictEqual(ids);
+  });
+
+  it('stops walking folders at ten thousand', async () => {
+    expect.hasAssertions();
+    const graph = createGraph(2);
+    // Every page of the folder list names 100 new folders and continues.
+    const native = rewritingFolders(graph, (url, page) => {
+      if (url.includes('/childFolders')) {
+        return page;
+      }
+      const next = new URL(url);
+      const skip = Number(next.searchParams.get('$skip') ?? 0);
+      next.searchParams.set('$skip', String(skip + 100));
+      return {
+        value: Array.from({ length: 100 }, (_, index) => ({
+          id: `endless-${skip + index}`,
+          displayName: `Folder ${skip + index}`,
+          childFolderCount: 0,
+        })),
+        '@odata.nextLink': next.toString(),
+      };
+    });
+    const inbox = createInbox(native);
+    await inbox.load();
+    const found = async () => {
+      const { document } = await graph.native.openMailbox();
+      return savedInventory(document ?? '{}').graphHistory?.inventory?.found;
+    };
+    await vi.waitFor(
+      async () => {
+        expect(await found()).toBeDefined();
+      },
+      { timeout: 60_000 },
+    );
+    const walked = (await found()) ?? [];
+    expect(walked).toHaveLength(10_000);
+    expect(walked.at(-1)).toBe('endless-9999');
   }, 90_000);
 
   it('stays incomplete when refreshing a known folder inventory is paused', async () => {

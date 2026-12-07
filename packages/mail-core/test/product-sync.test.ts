@@ -353,6 +353,37 @@ describe('product sync', () => {
     expect(sync.listedPages).toBe(11);
   });
 
+  it('stops listing when Convex repeats a cursor or never finishes', async () => {
+    expect.hasAssertions();
+    const { flow, sync, put } = setup();
+    await flow.signIn('google');
+    for (let index = 0; index < 250; index += 1) {
+      put({ address: `m${index}@example.invalid` }, `subject-${index}`);
+    }
+    const listed = async () => {
+      sync.listedPages = 0;
+      const result = await flow.signIn('google');
+      return { result, pages: sync.listedPages };
+    };
+    const { result: whole } = await listed();
+
+    // The second page names the cursor the first one did: the listing stops there, and sign-in
+    // keeps what this device already had.
+    sync.listEnd = (end) => ({
+      isDone: false,
+      continueCursor: String(Math.min(end, 100)),
+    });
+    await expect(listed()).resolves.toStrictEqual({ result: whole, pages: 2 });
+
+    // Every page names a new cursor and none ends the listing.
+    let cursors = 0;
+    sync.listEnd = () => ({ isDone: false, continueCursor: `c${++cursors}` });
+    await expect(listed()).resolves.toStrictEqual({
+      result: whole,
+      pages: 1000,
+    });
+  });
+
   // Replaces ProductSyncTests.writesSealedAtAnOvertakenEpochAreSealedAgainAfterAdoptingIt.
   it('seals a write again at the newest epoch after a removal overtakes it', async () => {
     expect.hasAssertions();

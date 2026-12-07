@@ -211,6 +211,8 @@ type PendingChange = Pick<PendingAction, 'action' | 'message'>;
 
 // The most folders Move to lists for one mailbox.
 const folderLimit = 250;
+// The most folders a mailbox's folder inventory walk finds.
+const inventoryLimit = 10_000;
 
 // The new Inbox mail one delta page brought: unread and not already cached, so an update to a
 // listed message is not. A full cache has dropped its oldest messages, so an uncached one no newer
@@ -770,6 +772,8 @@ export function createGraphReader(
       path: readonly string[];
       inbox: boolean;
     }> = [{ url: graphFolders, path: [], inbox: false }];
+    // A folder listed again, such as one Graph lists as its own folder, is left out.
+    const found = new Set<string>();
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       if (listed.length >= folderLimit) {
         limited = true;
@@ -778,6 +782,10 @@ export function createGraphReader(
       const page = yield* graphGet(scope)(next.url, decodeGraphFolders);
       limited ||= page['@odata.nextLink'] !== undefined;
       for (const { id, displayName, childFolderCount = 0 } of page.value) {
+        if (found.has(id)) {
+          continue;
+        }
+        found.add(id);
         const path = [...next.path, displayName];
         if (!roles.has(id)) {
           listed.push({
@@ -1093,15 +1101,19 @@ export function createGraphReader(
   // Names the backfill run whose folder walk completed, beside the folder IDs in `done`; no folder
   // ID holds `#`.
   const walked = '#folders';
-  // One folder list page of the inventory's walk, which begins anew once per backfill run. Its own
+  // One folder list page of the inventory's walk, which begins anew once per backfill run. Its new
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
-  // has none. The well-known folders stay out.
+  // has none. Graph lists each folder once, so a folder listed again adds no list and a page with
+  // no new folder ends its list: a folder listed as its own descendant, or a continuation naming
+  // pages already read, cannot keep the walk going. The walk ends at `inventoryLimit` folders. The
+  // well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
     scope: MailboxScope,
     inventory: GraphInventory | undefined,
     done: Set<string>,
   ) {
-    const [url = graphFolders, ...pending] = inventory?.walk?.pending ?? [];
+    const walk = inventory?.walk;
+    const [url = graphFolders, ...pending] = walk?.pending ?? [];
     const roles = yield* folderRoles(scope);
     const page = yield* graphGet(scope)(url, decodeGraphFolders).pipe(
       Effect.catchTag('GmailNotFound', () =>
@@ -1110,11 +1122,17 @@ export function createGraphReader(
         }),
       ),
     );
+    const listed = new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]);
+    const fresh = page.value.filter(({ id }) => {
+      const isNew = !listed.has(id);
+      listed.add(id);
+      return isNew;
+    });
     const next = page['@odata.nextLink'];
     const lists = [
       ...pending,
-      ...(next === undefined ? [] : [next]),
-      ...page.value.flatMap(({ id, childFolderCount = 0 }) =>
+      ...(next === undefined || fresh.length === 0 ? [] : [next]),
+      ...fresh.flatMap(({ id, childFolderCount = 0 }) =>
         childFolderCount > 0 ? [graphChildFolders(id)] : [],
       ),
     ];
@@ -1125,15 +1143,21 @@ export function createGraphReader(
         diagnostic: 'folder page without link',
       });
     }
-    const seen = [
-      ...(inventory?.walk?.seen ?? []),
-      ...page.value.flatMap(({ id }) => (roles.has(id) ? [] : [id])),
-    ];
-    if (lists.length === 0) {
+    const ids = (wellKnown: boolean) =>
+      fresh.flatMap(({ id }) => (roles.has(id) === wellKnown ? [id] : []));
+    const seen = [...(walk?.seen ?? []), ...ids(false)];
+    if (lists.length === 0 || seen.length >= inventoryLimit) {
       done.add(walked);
-      return { found: seen };
+      return { found: seen.slice(0, inventoryLimit) };
     }
-    return { ...inventory, walk: { pending: lists, seen } };
+    return {
+      ...inventory,
+      walk: {
+        pending: lists,
+        seen,
+        wellKnown: [...(walk?.wellKnown ?? []), ...ids(true)],
+      },
+    };
   });
 
   // A new folder's total, then its round while it has no link or the round has not ended in this
