@@ -477,9 +477,10 @@ const resumeRevocation = Effect.fnUntraced(function* (
 
 export const resumeProductAccountRevocation = internalAction({
   args: { requestId: v.id('productAccountDeletionRequests') },
-  handler: async (ctx, args): Promise<void> =>
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> =>
     runConvexProgram(
-      resumeRevocation(ctx, args, randomUUID()),
+      resumeRevocation(ctx, args, randomUUID()).pipe(Effect.as(null)),
       thrownDeletionError,
     ),
 });

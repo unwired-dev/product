@@ -533,6 +533,14 @@ describe('anonymous error reporting HTTP capability', () => {
         ctx.db.query('errorReportingInstallations').first(),
       ),
     ).resolves.toMatchObject({ state: { kind: 'complete' } });
+    // convex-test records a failed scheduled run without throwing, so check that none failed.
+    await expect(
+      t.backend.run(async (ctx) =>
+        (await ctx.db.system.query('_scheduled_functions').collect())
+          .filter((run) => run.state.kind === 'failed')
+          .map((run) => run.name),
+      ),
+    ).resolves.toStrictEqual([]);
   });
 
   it('bounds requests and fails closed without server configuration', async () => {

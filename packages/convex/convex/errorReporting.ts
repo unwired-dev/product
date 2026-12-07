@@ -358,12 +358,14 @@ export const pollDeletion = internalAction({
     attempt: v.optional(v.number()),
     verifying: v.optional(v.boolean()),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     await progressDeletion(ctx, args.installationId, args.verifying);
     await ctx.runMutation(
       internal.errorReportingState.rescheduleDeletion,
       args,
     );
+    return null;
   },
 });
 
@@ -546,6 +548,7 @@ function serviceHealthBody(key: string): string {
 // Independent service health has no installation, account, token or foreign error fields.
 export const captureServiceHealth = internalAction({
   args: {},
+  returns: v.null(),
   handler: async () =>
     runConvexProgram(
       Effect.gen(function* () {
@@ -555,7 +558,7 @@ export const captureServiceHealth = internalAction({
           headers: { 'content-type': 'application/json' },
           body: serviceHealthBody(key),
         });
-      }).pipe(Effect.ignore),
+      }).pipe(Effect.ignore, Effect.as(null)),
       () => new Error('Reporting unavailable'),
     ),
 });

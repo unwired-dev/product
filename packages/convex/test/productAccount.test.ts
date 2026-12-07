@@ -3170,7 +3170,7 @@ describe('gmail operational connection registration', () => {
   });
 
   it('resumes a previously attempted Apple revocation without a client after Apple is unavailable', async () => {
-    expect.assertions(3);
+    expect.assertions(4);
     vi.useFakeTimers();
     try {
       const t = convexTest(schema, modules);
@@ -3220,6 +3220,14 @@ describe('gmail operational connection registration', () => {
       await expect(
         t.run(async (ctx) =>
           ctx.db.query('productAccountDeletionRequests').collect(),
+        ),
+      ).resolves.toStrictEqual([]);
+      // convex-test records a failed scheduled run without throwing, so check that none failed.
+      await expect(
+        t.run(async (ctx) =>
+          (await ctx.db.system.query('_scheduled_functions').collect())
+            .filter((run) => run.state.kind === 'failed')
+            .map((run) => run.name),
         ),
       ).resolves.toStrictEqual([]);
     } finally {
