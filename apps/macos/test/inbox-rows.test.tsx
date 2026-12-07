@@ -1,7 +1,7 @@
 import { fixtureMessages } from '@private-email/mail-core';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { MessageRow } from '../src/inbox-rows.tsx';
 
@@ -47,6 +47,56 @@ describe('inbox rows on Mac', () => {
       ).toHaveLength(paperclips);
     },
   );
+});
+
+// The Inbox hands each row new handlers on every render; a row that does not draw again for them
+// must still run the newest.
+describe('mac row handlers', () => {
+  it('runs the Inbox’s latest click, menu and accessibility handlers after it renders again', async () => {
+    expect.hasAssertions();
+    const row = (onSelect: () => void, archive: () => void) => (
+      <MessageRow
+        message={message!}
+        mailbox={undefined}
+        status={undefined}
+        selected={false}
+        onSelect={onSelect}
+        actions={[{ name: 'archive', label: 'Archive', run: archive }]}
+        now={Date.parse(message!.receivedAt)}
+      />
+    );
+    const [firstSelect, firstArchive, select, archive] = [
+      jest.fn(),
+      jest.fn(),
+      jest.fn(),
+      jest.fn(),
+    ];
+    const app = await render(row(firstSelect, firstArchive));
+    await app.rerender(row(select, archive));
+    const button = screen.getByRole('button', {
+      name: 'Unread. Maya Chen. A little more room to think',
+    });
+    await fireEvent.press(button, { nativeEvent: {} });
+    await fireEvent(button, 'accessibilityAction', {
+      nativeEvent: { actionName: 'archive' },
+    });
+    let menu = button.parent;
+    while (menu !== null && menu.type !== 'UnwiredContextMenu') {
+      menu = menu.parent;
+    }
+    const sections: ReadonlyArray<{
+      items: ReadonlyArray<{ id: string; title: string }>;
+    }> = menu?.props.sections ?? [];
+    const archiveItem = sections
+      .flatMap((section) => section.items)
+      .find((item) => item.title === 'Archive');
+    await fireEvent(menu!, 'select', { nativeEvent: { id: archiveItem?.id } });
+    expect({
+      select: select.mock.calls,
+      archive: archive.mock.calls.length,
+      earlier: [firstSelect, firstArchive].map((fn) => fn.mock.calls.length),
+    }).toStrictEqual({ select: [[false]], archive: 2, earlier: [0, 0] });
+  });
 });
 
 // The messages a loaded Inbox lists.

@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 
 import { fixtureMessages } from '@private-email/mail-core';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
-import { fireEvent, render } from '@testing-library/react-native';
-import { Settings, StyleSheet } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { DeviceEventEmitter, StyleSheet } from 'react-native';
 
 import { MessageRow } from '../src/inbox-rows.tsx';
 import { ProfileScope } from '../src/mailbox.tsx';
@@ -118,10 +118,9 @@ describe('settings › Appearance › Message list', () => {
     [2, 6, 7],
     [3, 8, 9],
   ])(
-    'gives rows at sidebar icon size %i %ipt above and %ipt below',
+    'gives rows at sidebar icon size %i %ipt above and %ipt below, once macOS reports it',
     async (size, top, bottom) => {
       expect.hasAssertions();
-      Settings.set({ NSTableViewDefaultSizeMode: size });
       const app = await render(
         <MessageRow
           message={message!}
@@ -132,6 +131,11 @@ describe('settings › Appearance › Message list', () => {
           now={Date.parse(message!.receivedAt)}
         />,
       );
+      await act(() => {
+        DeviceEventEmitter.emit('settingsUpdated', {
+          NSTableViewDefaultSizeMode: size,
+        });
+      });
       const { paddingTop, paddingBottom } = StyleSheet.flatten(
         app.getByRole('button').props.style,
       );
