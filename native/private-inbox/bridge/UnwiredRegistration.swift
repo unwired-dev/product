@@ -2411,6 +2411,18 @@ extension UnwiredRegistration {
     }
   }
 
+  @objc(readMessageBodies:ids:resolver:rejecter:)
+  func readMessageBodies(
+    _ scope: [String: Any], ids: [String], resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("readMessageBodies", resolve, reject: reject) {
+      let (connection, address, generation) = try Self.scope(scope)
+      return try await $0.readMessageBodies(
+        connection: connection, address: address, generation: generation, ids: ids)
+    }
+  }
+
   @objc(commitMessageBody:id:admission:resolver:rejecter:)
   func commitMessageBody(
     _ scope: [String: Any], id: String, admission: [String: Any],

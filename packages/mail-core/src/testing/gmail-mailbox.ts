@@ -877,6 +877,14 @@ export function createSyntheticGmail({
       }
       return Promise.resolve({ admitted: true });
     },
+    readMessageBodies: (owner, ids) =>
+      current(owner)
+        ? Promise.resolve({
+            documents: ids.map(
+              (id) => bodies.get(bodyKey(owner.address, id)) ?? null,
+            ),
+          })
+        : rejection('mailbox-invalidated'),
     listMessageBodies: (owner, ids) => {
       if (!current(owner)) {
         return rejection('mailbox-invalidated');
