@@ -2312,6 +2312,39 @@ describe('storing Drafts', () => {
     expect(unsigned.signature).toBeUndefined();
   });
 
+  it('does not start a stale New Message when replacement Drafts are still opening', async () => {
+    expect.hasAssertions();
+    const session = account(connected('account-a'));
+    const storage = createSyntheticDrafts(session.productAccount);
+    const opening = Promise.withResolvers<undefined>();
+    let held: Promise<undefined> | undefined = undefined;
+    const drafts = createDrafts(
+      {
+        ...storage.native,
+        openDrafts: async () => {
+          await held;
+          return storage.native.openDrafts();
+        },
+      },
+      session.registration,
+    );
+    await drafts.load();
+    held = opening.promise;
+    const navigation = createComposerNavigation();
+    navigation.register(async () => {
+      session.change(connected('account-b', [other]));
+      return true;
+    });
+    await expect(navigation.create(drafts, other)).resolves.toBeUndefined();
+    expect(drafts.getSnapshot()).toStrictEqual({ kind: 'loading' });
+    opening.resolve(undefined);
+    await drafts.load();
+    expect(ready(drafts.getSnapshot()).drafts).toStrictEqual([]);
+    const reopened = createDrafts(storage.native, session.registration);
+    await reopened.load();
+    expect(ready(reopened.getSnapshot()).drafts).toStrictEqual([]);
+  });
+
   it('keeps a Draft whose sending mailbox was removed, without substituting another sender', async () => {
     expect.hasAssertions();
     const session = account(connected('account-a'));

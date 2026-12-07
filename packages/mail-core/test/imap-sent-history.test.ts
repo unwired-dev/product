@@ -363,9 +363,13 @@ describe('the latest saved IMAP Sent message to an address', () => {
     ).resolves.toStrictEqual([none, found(me, sentOn(3))]);
   });
 
-  it('answers nothing while no folder is uniquely marked Sent', async () => {
+  it.each([
+    ['no folder is marked Sent', [], []],
+    ['two folders are marked Sent', ['sent'], ['sent']],
+  ])('answers nothing while %s', async (_, roles, others) => {
     expect.hasAssertions();
-    const imap = createServer([]);
+    const imap = createServer(roles);
+    imap.addFolder('Outgoing', others);
     filed(imap, day(1));
     const inbox = await synchronized(imap.native);
     await expect(inbox.latestSentTo(maya)).resolves.toBeUndefined();

@@ -204,13 +204,14 @@ export function createSyntheticGraph({
     readonly conversation?: string;
   } = {}) => {
     nextId += 1;
+    const received = new Date(at);
     // Graph IDs are long URL-safe base64 text.
     const id = `AAMkAGI2-${String(nextId).padStart(4, '0')}_x=`;
     messages.set(id, {
       id,
       conversationId: conversation ?? `conversation-${nextId}`,
-      receivedDateTime: new Date(at).toISOString().replace('.000Z', 'Z'),
-      receivedAt: at,
+      receivedDateTime: received.toISOString().replace('.000Z', 'Z'),
+      receivedAt: received.getTime(),
       subject,
       bodyPreview: preview,
       from,

@@ -175,6 +175,44 @@ describe('synchronizing Drafts through Product Sync', () => {
     ).resolves.toStrictEqual({ kind: 'verified' });
   });
 
+  it('automatically publishes a received attachment after its slow import finishes', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const mac = await device(server);
+    const id = present(await phone.drafts.create(alex), 'a new Draft');
+    await phone.drafts.sync();
+    phone.storage.addFile('file:///received.pdf', 'received bytes');
+    phone.storage.holdImports();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await phone.drafts.attach(id, [
+        {
+          name: 'received.pdf',
+          type: 'application/pdf',
+          source: { kind: 'file', uri: 'file:///received.pdf' },
+        },
+      ]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await phone.drafts.sync();
+      await mac.drafts.sync();
+      expect(assetsOf(mac.draft(id))[0]).toMatchObject({ state: 'importing' });
+
+      phone.storage.releaseImports();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(assetsOf(phone.draft(id))[0]).toMatchObject({ state: 'complete' });
+      // No edit or activation follows the import: its completion schedules publication.
+      await vi.advanceTimersByTimeAsync(60_000);
+      await mac.drafts.sync();
+      expect(assetsOf(mac.draft(id))[0]).toMatchObject({
+        state: 'complete',
+        size: 14,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('forgets the account when a lazy asset download discovers it was revoked', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
@@ -588,6 +626,68 @@ describe('synchronizing Drafts through Product Sync', () => {
     expect(mac.list()).toHaveLength(phone.list().length);
   });
 
+  it('keeps ambiguous shortened copies recoverable without binding an editor to another removed Draft', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const mac = await device(server);
+    const root = present(await phone.drafts.create(alex), 'a Draft');
+    const draft = phone.draft(root);
+    const ids = [1, 2].map(
+      (suffix) => `${root}${'-conflict-1'.repeat(8)}-conflict-${suffix}`,
+    );
+    for (const id of ids) {
+      expect(id.length).toBeGreaterThan(100);
+      expect(id.length).toBeLessThanOrEqual(200);
+    }
+    // Two already-stored long siblings have the same authored content and shortened base.
+    const stored = present(phone.storage.stored(), 'the stored document');
+    await phone.storage.native.commitDrafts('account-a', stored.revision, {
+      document: JSON.stringify({
+        version: 1,
+        drafts: ids.map((id) => ({ ...draft, id, conflict: true })),
+      }),
+      keep: [],
+    });
+    await phone.relaunch();
+    await phone.drafts.sync();
+    await mac.drafts.sync();
+    const moves: string[] = [];
+    for (const id of ids) {
+      await phone.drafts.discard(id);
+      await mac.drafts.update(
+        write(mac.draft(id), 'Identical'),
+        mac.draft(id),
+        (copy) => {
+          moves.push(copy);
+        },
+      );
+    }
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    await mac.drafts.sync();
+    expect(moves).toStrictEqual([]);
+    expect(mac.list()).toHaveLength(2);
+    for (const id of ids) {
+      expect(mac.list().map((copy) => copy.id)).not.toContain(id);
+    }
+    for (const copy of mac.list()) {
+      expect(copy.body).toStrictEqual(write(draft, 'Identical').body);
+    }
+    expect(mac.list().map(({ body }) => body)).toStrictEqual(
+      phone.list().map(({ body }) => body),
+    );
+    await mac.relaunch();
+    expect(mac.list()).toHaveLength(2);
+    for (const copy of mac.list()) {
+      await mac.drafts.discard(copy.id);
+    }
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    expect(mac.list()).toStrictEqual([]);
+    expect(phone.list()).toStrictEqual([]);
+  });
+
   it('refuses tampered, moved, replayed and foreign records without changing local Drafts', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
@@ -774,6 +874,45 @@ describe('synchronizing Drafts through Product Sync', () => {
     const mac = await device(server);
     await mac.drafts.sync();
     expect(mac.draft(id).body).toStrictEqual(phone.draft(id).body);
+  });
+
+  it('retains earlier committed publications when a later Draft interrupts the pass', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const first = present(await phone.drafts.create(alex), 'a Draft');
+    const second = present(await phone.drafts.create(alex), 'another Draft');
+    await phone.drafts.sync();
+    await phone.drafts.update(
+      { ...phone.draft(first), subject: 'First edit' },
+      phone.draft(first),
+    );
+    await phone.drafts.update(
+      { ...phone.draft(second), subject: 'Second edit' },
+      phone.draft(second),
+    );
+    const native = present(phone.storage.sync, 'sync boundary');
+    const push = native.pushDraft;
+    vi.spyOn(native, 'pushDraft')
+      .mockImplementationOnce(async (...args) => {
+        const result = await push(...args);
+        await phone.drafts.update(
+          { ...phone.draft(first), subject: 'Later first edit' },
+          phone.draft(first),
+        );
+        return result;
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Unavailable'), { code: 'unavailable' }),
+      );
+    await phone.drafts.sync();
+    await phone.relaunch();
+    await phone.drafts.sync();
+    const mac = await device(server);
+    await mac.drafts.sync();
+    expect(mac.list()).toHaveLength(2);
+    expect(mac.draft(first).subject).toBe('Later first edit');
+    expect(mac.draft(second).subject).toBe('Second edit');
   });
 
   it('keeps a Draft under the same record when its connection moves to another Mail Profile', async () => {

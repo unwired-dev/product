@@ -2260,6 +2260,8 @@ describe('rich-reader review regressions', () => {
     const utf8 = Buffer.from('Café €');
     const gmail = createSyntheticGmail();
     const cases = [
+      ['text/html; xcharset=windows-1252; charset=utf-8', utf8, 'Café €'],
+      ['text/html; note="charset=windows-1252"; charset=utf-8', utf8, 'Café €'],
       [
         String.raw`text/html; ChArSeT="utf\-8"; charset=windows-1252`,
         utf8,

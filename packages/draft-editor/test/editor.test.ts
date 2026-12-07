@@ -2167,6 +2167,40 @@ describe('tables in the Tiptap page', () => {
     expect(selected(page)).toBe('2 Dec');
   });
 
+  it('keeps cell text when Return or text input meets a selected table or cells', async () => {
+    expect.hasAssertions();
+    const table = shaped([[{}, {}]]);
+    const page = await open([table, paragraph('after')]);
+    const { editor } = page;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)),
+    );
+    press(page, 'Enter');
+    const afterNode = bodyOf(page)?.filter(({ kind }) => kind === 'table');
+    const { state, view } = editor;
+    view.dispatch(
+      state.tr.setSelection(
+        CellSelection.create(
+          state.doc,
+          nth(cellsOf(editor), 0) - 2,
+          nth(cellsOf(editor), 1) - 2,
+        ),
+      ),
+    );
+    const input = new InputEvent('beforeinput', {
+      inputType: 'insertText',
+      data: 'X',
+      cancelable: true,
+    });
+    const uncancelled = view.dom.dispatchEvent(input);
+    press(page, 'Enter');
+    expect([
+      afterNode,
+      uncancelled,
+      textblocks(editor).map(({ text }) => text),
+    ]).toStrictEqual([[table], true, ['', '00', '01', '', 'after']]);
+  });
+
   it('deletes a table inside a selection and never joins text across it', async () => {
     expect.hasAssertions();
     const table = shaped([[{}, {}]]);

@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
 import { MessageBody } from '../src/message-body.tsx';
-import { TranslationContext } from '../src/translation.tsx';
+import { MessageTranslation, TranslationContext } from '../src/translation.tsx';
 import { chooseMenuItem, dismissMenu, menuItems } from './native-menu.ts';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's host adapter boundary.
@@ -312,6 +312,34 @@ describe('on-device translation in the reader', () => {
         screen.findByText('Please confirm the venue by Friday.'),
       ).resolves.toBeOnTheScreen();
       expect(screen.queryByText('Mittagessen am Dienstag?')).toBeNull();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('forgets a translation when the same message text belongs to another mailbox store', async () => {
+    expect.hasAssertions();
+    const { native, asked, cancelled } = scriptedTranslation();
+    const translated = (source: object) => (
+      <TranslationContext value={native}>
+        <MessageTranslation
+          source={source}
+          id="message"
+          body="Hola"
+        />
+      </TranslationContext>
+    );
+    const app = await render(translated({}));
+    try {
+      await fireEvent.press(screen.getByLabelText('Translate this message'));
+      await screen.findByLabelText('Cancel translation');
+      await app.rerender(translated({}));
+      expect(cancelled).toStrictEqual([asked[0]?.request]);
+      asked[0]?.answer.resolve({ source: 'es', text: 'Hello' });
+      await expect(
+        screen.findByLabelText('Translate this message'),
+      ).resolves.toBeOnTheScreen();
+      expect(screen.queryByText('Hello')).toBeNull();
     } finally {
       await app.unmount();
     }

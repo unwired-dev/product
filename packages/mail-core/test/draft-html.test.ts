@@ -403,6 +403,29 @@ describe('a Semantic Message Document from Draft HTML', () => {
     });
   });
 
+  it('refuses adjacent ordered-list restarts that the document would renumber', () => {
+    expect.hasAssertions();
+    expect(
+      documentFromHtml(
+        '<ol><li>one</li></ol><div><ol><li>one again</li></ol></div>',
+      ),
+    ).toStrictEqual({ unsupported: ['ol'] });
+    expect(documentFromHtml('<ol><li>one</li></ol><ol></ol>')).toStrictEqual({
+      document: [{ kind: 'numbered', spans: [{ text: 'one' }] }],
+    });
+    expect(
+      documentFromHtml(
+        '<ol><li>one</li></ol><p><br></p><ol><li>one again</li></ol>',
+      ),
+    ).toStrictEqual({
+      document: [
+        { kind: 'numbered', spans: [{ text: 'one' }] },
+        { kind: 'paragraph', spans: [] },
+        { kind: 'numbered', spans: [{ text: 'one again' }] },
+      ],
+    });
+  });
+
   it('takes the intrinsic presentation of links, code and headings as outgoing mail sends them', async () => {
     expect.hasAssertions();
     const link = 'https://example.invalid';

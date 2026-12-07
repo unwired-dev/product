@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
-import { ScrollView, StyleSheet } from 'react-native';
+import { Dimensions, ScrollView, StyleSheet } from 'react-native';
 
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
 import { errorReporting } from '../src/host.ts';
@@ -580,6 +580,40 @@ describe('thread view', () => {
     } finally {
       capture.mockRestore();
       logged.mockRestore();
+    }
+  });
+
+  it('keeps Back and the cached unread count on a landscape iPhone', async () => {
+    expect.hasAssertions();
+    const window = Dimensions.get('window');
+    // At the default text size: Jest's window reports an accessibility size, which wraps the subject.
+    Dimensions.set({
+      window: { ...window, width: 844, height: 390, fontScale: 1 },
+    });
+    try {
+      const { native, middle } = threadMailbox();
+      const store = createInboxStore(native);
+      await render(
+        <InboxProvider mailboxes={singleMailbox(store, alex)}>
+          <ThreadView
+            id={middle}
+            mailbox={alex}
+          />
+        </InboxProvider>,
+      );
+      await act(store.load);
+      await expect(
+        screen.findByRole('header', { name: 'Re: Planning' }),
+      ).resolves.toBeVisible();
+      expect(screen.getByText('3 Messages')).toBeVisible();
+      // Every delivered message but the opened one is unread, including the one outside the
+      // Thread. The reader names and badges the system Back.
+      expect(screen.getByTestId('system-back').props).toMatchObject({
+        backLabel: 'Back, 3 unread',
+        backCount: '3',
+      });
+    } finally {
+      Dimensions.set({ window });
     }
   });
 });

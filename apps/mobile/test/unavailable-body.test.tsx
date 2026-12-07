@@ -82,10 +82,12 @@ describe('unavailable message body', () => {
     }
   });
 
-  it('announces a Thread message’s failure once as it scrolls away and back, and again after Try Again', async () => {
+  it('announces a Thread message’s failure once as it scrolls away and back, announces a new failure reason, and repeats after Try Again', async () => {
     expect.hasAssertions();
     const sentence =
       'It’s still in Gmail. Check your connection, then try again.';
+    const permission =
+      'Gmail needs your permission again to download this message.';
     const announce = jest.mocked(
       AccessibilityInfo.announceForAccessibilityWithOptions,
     );
@@ -95,7 +97,7 @@ describe('unavailable message body', () => {
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     const offline = () => {
-      gmail.fail({ code: 'unavailable' }, { code: 'unavailable' });
+      gmail.fail({ code: 'unavailable' });
     };
     const announced = new Map<string, string>();
     const body = (
@@ -112,23 +114,26 @@ describe('unavailable message body', () => {
     offline();
     const app = await render(thread(body));
     try {
-      await expect(
-        screen.findByRole('alert', { name: sentence }),
-      ).resolves.toBeOnTheScreen();
+      await screen.findByRole('alert', { name: sentence });
       offline();
       await app.rerender(thread(null));
       await app.rerender(thread(body));
-      await expect(
-        screen.findByRole('alert', { name: sentence }),
-      ).resolves.toBeOnTheScreen();
+      await screen.findByRole('alert', { name: sentence });
       expect(announce.mock.calls).toStrictEqual([[sentence, { queue: true }]]);
-      offline();
-      await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
-      await expect(
-        screen.findByRole('alert', { name: sentence }),
-      ).resolves.toBeOnTheScreen();
+      gmail.fail({ status: 401 });
+      await app.rerender(thread(null));
+      await app.rerender(thread(body));
+      await screen.findByRole('alert', { name: permission });
       expect(announce.mock.calls).toStrictEqual([
         [sentence, { queue: true }],
+        [permission, { queue: true }],
+      ]);
+      offline();
+      await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+      await screen.findByRole('alert', { name: sentence });
+      expect(announce.mock.calls).toStrictEqual([
+        [sentence, { queue: true }],
+        [permission, { queue: true }],
         [sentence, { queue: true }],
       ]);
     } finally {

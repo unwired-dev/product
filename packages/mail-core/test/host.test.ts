@@ -600,6 +600,35 @@ describe('the host assembly', () => {
     expect(notified).toHaveLength(1);
   });
 
+  it('posts nothing that was pending when a newer read of the Inbox preferences fails', async () => {
+    expect.hasAssertions();
+    const { host, gmail, notified, preferenceStorage, settingsGate } =
+      syntheticHost(undefined, true);
+    await host.registration.register('google');
+    await host.registration.addMailbox();
+    await host.gmailMailboxes.load();
+    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
+    await host.registration.notifyMailbox(connection, true);
+    await host.notifications.request();
+
+    // Read while its preferences can be, it waits for the notification settings.
+    const settings = Promise.withResolvers<undefined>();
+    const reading = Promise.withResolvers<undefined>();
+    settingsGate.held = settings.promise;
+    settingsGate.started = () => {
+      reading.resolve(undefined);
+    };
+    gmail.deliver({ subject: 'Pending' });
+    const loading = host.gmailMailboxes.load();
+    await reading.promise;
+    preferenceStorage.locked = true;
+    await host.inboxPreferences.load();
+    settingsGate.held = undefined;
+    settings.resolve(undefined);
+    await loading;
+    expect(notified).toStrictEqual([]);
+  });
+
   it('mutes a connection another Trusted Device hid while its next new mail waited to post', async () => {
     expect.hasAssertions();
     const { host, native, gmail, notified, settingsGate } = syntheticHost(

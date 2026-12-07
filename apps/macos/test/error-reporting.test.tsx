@@ -6,6 +6,8 @@ import type {
 import { createRegistration } from '@private-email/mail-core/registration';
 import { createRegistrationScenario } from '@private-email/mail-core/testing/registration-scenarios';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
 
 import { ErrorReportingSettings } from '../src/error-reporting.tsx';
 import { RegistrationGate, SettingsGate } from '../src/registration-gate.tsx';
@@ -89,6 +91,60 @@ describe('error reporting controls', () => {
       enabled: false,
       disabled: false,
     });
+  });
+
+  it.each([
+    { phase: 'offline', action: 'Try Again' },
+    { phase: 'failed', action: 'Try Again' },
+  ] as const)(
+    'deletion %s retains off and offers retry, pending while the check runs',
+    async ({ phase, action }) => {
+      expect.hasAssertions();
+      const { store } = reporting({ kind: 'deleting', phase });
+      const gate = Deferred.makeUnsafe<undefined>();
+      const checked = Effect.runPromise(Deferred.await(gate));
+      jest.mocked(store.retryDeletion).mockReturnValueOnce(checked);
+      await render(<ErrorReportingSettings store={store} />);
+      expect(screen.getByRole('switch').props.disabled).toBe(true);
+      expect(screen.getByRole('switch').props).toMatchObject({ value: false });
+      await act(async () => {
+        await fireEvent.press(
+          screen.getByRole('button', {
+            name: action,
+          }),
+        );
+      });
+      expect(store.retryDeletion).toHaveBeenCalledWith();
+      expect(
+        screen.getByRole('button', { name: 'Checking deletion status…' }),
+      ).toBeDisabled();
+      // The check settles without a new phase, so the same retry is offered again.
+      await act(async () => {
+        Effect.runSync(Deferred.succeed(gate, undefined));
+        await checked;
+      });
+      expect(screen.getByRole('button', { name: action })).toBeEnabled();
+    },
+  );
+
+  it('missing deletion access explains the limit and disables deletion', async () => {
+    expect.hasAssertions();
+    const { store } = reporting({
+      kind: 'ready',
+      enabled: true,
+      deletion: 'missing',
+    });
+    await render(<ErrorReportingSettings store={store} />);
+    await expect(
+      screen.findByText(/Signing in won’t restore access/u),
+    ).resolves.toBeVisible();
+    const deletion = screen.getByRole('button', {
+      name: 'Delete My Error Reports',
+    });
+    expect(deletion.props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(deletion);
+    expect(store.deleteReports).not.toHaveBeenCalled();
+    expect(screen.getByRole('switch').props).toMatchObject({ disabled: false });
   });
 });
 

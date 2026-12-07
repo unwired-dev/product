@@ -717,7 +717,7 @@ describe('sending a Draft', () => {
     const native: NativeAssistance = {
       availability: () => Promise.resolve('available'),
       summarize: () => Promise.reject(new Error('unused')),
-      rewrite: () => Promise.resolve('Reviewed text'),
+      rewrite: () => Promise.reject(new Error('unused')),
       suggestReply: () => Promise.resolve('Reviewed text'),
       cancel: () => Promise.resolve(null),
     };

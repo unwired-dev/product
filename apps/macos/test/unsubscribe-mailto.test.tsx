@@ -13,7 +13,13 @@ import {
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { createUnsubscribe } from '@private-email/mail-core/unsubscribe';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
 
 import type { SettingsDestination } from '../src/settings.tsx';
 
@@ -205,6 +211,15 @@ async function device({ smtp = true, listed = true, sentFirst = false } = {}) {
   return { imap, outbox, opened, signIns, deliver, recorded, open, close };
 }
 
+// The one entry the Outbox or SMTP mock holds.
+const waiting = <E,>(entries: readonly E[]) => {
+  const [entry] = entries;
+  if (entry === undefined) {
+    throw new Error('Expected a recorded entry');
+  }
+  return entry;
+};
+
 const press = async (name: string) => {
   const button = await screen.findByRole('button', { name });
   await act(async () => {
@@ -277,6 +292,33 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     });
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('updates an open reader from unknown to confirmed when Check Again finds the request in Sent', async () => {
+    expect.hasAssertions();
+    const mail = await device();
+    await confirm();
+    mail.imap.smtp.lost = true;
+    await mail.deliver();
+    await expect(
+      screen.findByRole('button', { name: 'Try Again' }),
+    ).resolves.toBeOnTheScreen();
+    const entry = waiting(mail.outbox.getSnapshot());
+    const accepted = waiting(mail.imap.smtp.accepted);
+    mail.imap.deliver('Sent', {
+      subject: 'unsubscribe',
+      raw: accepted.raw,
+    });
+    await act(async () => {
+      await mail.outbox.check(entry.id);
+    });
+    await waitFor(() => {
+      expect(mail.outbox.getSnapshot()).toStrictEqual([]);
+    });
+    await expect(
+      screen.findByText('Unsubscribe request sent'),
+    ).resolves.toBeOnTheScreen();
+    expect(mail.imap.smtp.accepted).toHaveLength(1);
+  });
 
   it('says why a receive-only mailbox cannot send, and never uses another address', async () => {
     expect.hasAssertions();

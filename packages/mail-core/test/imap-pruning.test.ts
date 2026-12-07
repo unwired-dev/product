@@ -147,31 +147,49 @@ describe('imap body-cache pruning', () => {
     pruning.mockRestore();
   });
 
-  it('recovers access when pruning a selected folder rejects with mailbox-revoked', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    imap.addFolder('Archive');
-    imap.deliver('Archive', { subject: 'Cached archive' });
-    let removed = 0;
-    const inbox = createImapInbox(imap.native, {
-      removed: () => {
-        removed += 1;
-      },
-    });
-    await inbox.load();
-    await inbox.openFolder('Archive');
-    const message = firstMessage(inbox.folder('Archive'));
-    const release = inbox.retainMessage(message.id);
-    await inbox.readMessage(message.id);
-    const pruning = vi
-      .spyOn(imap.native, 'retainMessageBodies')
-      .mockRejectedValueOnce({ code: 'mailbox-revoked' });
-    await inbox.openFolder('Archive');
-    expect(inbox.getSnapshot()).toMatchObject({ kind: 'failed' });
-    expect(inbox.folder('Archive')).toMatchObject({ kind: 'failed' });
-    expect(inbox.messageBody(message.id)?.kind).toBeUndefined();
-    expect(removed).toBe(1);
-    pruning.mockRestore();
-    release();
-  });
+  it.each([
+    {
+      code: 'locked',
+      state: { kind: 'locked' },
+      folder: { kind: 'failed' },
+      body: undefined,
+      removals: 0,
+    },
+    {
+      code: 'mailbox-revoked',
+      state: { kind: 'failed' },
+      folder: { kind: 'failed' },
+      body: undefined,
+      removals: 1,
+    },
+  ])(
+    'recovers access when pruning a selected folder rejects with $code',
+    async ({ code, state, folder, body, removals }) => {
+      expect.hasAssertions();
+      const imap = createSyntheticImap();
+      imap.addFolder('Archive');
+      imap.deliver('Archive', { subject: 'Cached archive' });
+      let removed = 0;
+      const inbox = createImapInbox(imap.native, {
+        removed: () => {
+          removed += 1;
+        },
+      });
+      await inbox.load();
+      await inbox.openFolder('Archive');
+      const message = firstMessage(inbox.folder('Archive'));
+      const release = inbox.retainMessage(message.id);
+      await inbox.readMessage(message.id);
+      const pruning = vi
+        .spyOn(imap.native, 'retainMessageBodies')
+        .mockRejectedValueOnce({ code });
+      await inbox.openFolder('Archive');
+      expect(inbox.getSnapshot()).toMatchObject(state);
+      expect(inbox.folder('Archive')).toMatchObject(folder);
+      expect(inbox.messageBody(message.id)?.kind).toBe(body);
+      expect(removed).toBe(removals);
+      pruning.mockRestore();
+      release();
+    },
+  );
 });

@@ -1411,4 +1411,40 @@ describe('iPad reader', () => {
       ).not.toBeOnTheScreen();
     });
   });
+
+  it('asks again about a Draft its route reopens as it closes', async () => {
+    expect.hasAssertions();
+    let leaveComposer: ReturnType<typeof useLeaveComposer> = () =>
+      Promise.resolve(true);
+    await replyFromReader(true, {
+      onLeave: (leave) => {
+        leaveComposer = leave;
+      },
+      reopen: true,
+    });
+    const edit = async (text: string) => {
+      await fireEvent.changeText(
+        screen.getByLabelText('Message body', { includeHiddenElements: true }),
+        text,
+      );
+    };
+    await edit('Friday works.');
+    await act(() => {
+      void leaveComposer();
+    });
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Save Draft' }),
+    );
+    await edit('Saturday works.');
+    let left: boolean | undefined = undefined;
+    await act(() => {
+      void (async () => {
+        left = await leaveComposer();
+      })();
+    });
+    await expect(
+      screen.findByRole('button', { name: 'Save Draft' }),
+    ).resolves.toBeOnTheScreen();
+    expect(left).toBeUndefined();
+  });
 });
