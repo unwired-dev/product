@@ -1,6 +1,7 @@
 import type { Translate } from '@private-email/localization';
 import type {
   CapturedDraftText,
+  DraftAssistanceState,
   DraftTextPurpose,
   NativeAssistance,
   SlashTool,
@@ -2489,8 +2490,7 @@ export function CapturedAssistance({
   translation,
   onApply,
   onClose,
-  onPending,
-  onRunning,
+  onState,
 }: {
   readonly captured: CapturedDraftText & {
     readonly target?: TranslationLanguage | undefined;
@@ -2499,8 +2499,7 @@ export function CapturedAssistance({
   readonly translation: NativeTranslation | undefined;
   readonly onApply: (text: string) => void;
   readonly onClose: () => void;
-  readonly onPending?: ((pending: boolean) => void) | undefined;
-  readonly onRunning?: ((running: boolean) => void) | undefined;
+  readonly onState?: ((kind: DraftAssistanceState['kind']) => void) | undefined;
 }) {
   if (captured.purpose === 'translate') {
     return translation === undefined || captured.target === undefined ? null : (
@@ -2523,8 +2522,7 @@ export function CapturedAssistance({
       input={captured.input}
       onApply={onApply}
       onClose={onClose}
-      onPending={onPending}
-      onRunning={onRunning}
+      onState={onState}
     />
   );
 }
@@ -5672,10 +5670,13 @@ function Editor({
                 applyCaptured(replacement);
               }}
               onClose={closeCaptured}
-              onPending={(pending) => {
-                pendingNow.current = pending ? captured.id : undefined;
+              onState={(request) => {
+                pendingNow.current =
+                  request === 'generating' || request === 'ready'
+                    ? captured.id
+                    : undefined;
+                setAssisting(request === 'generating');
               }}
-              onRunning={setAssisting}
             />
           </View>
         )}

@@ -1003,7 +1003,6 @@
     "progress": "Writing",
     "generating": "Writing on this device…",
     "rewriting_mac": "Rewriting on this Mac…",
-    "cancel": "Cancel",
     "cancelLabel": "Cancel writing help",
     "retryLabel": "Try Again to get writing help",
     "rewriteTitle": "Rewrite",
