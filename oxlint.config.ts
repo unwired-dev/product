@@ -23,6 +23,9 @@ export default buildOxlintConfig({
       // The Expo and animation skill bundles are pinned upstream code, not application code.
       '.agents/skills/expo-*/**',
     ],
+    rules: {
+      'unicorn/max-nested-calls': 'allow',
+    },
     overrides: [
       ...convexRecommended.map(({ files, rules }) => ({
         files,

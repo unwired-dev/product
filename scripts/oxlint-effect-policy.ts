@@ -67,7 +67,6 @@ export const effectConfig: OxlintConfig = {
     'import/no-namespace': ['warn', { ignore: ['effect/**', '@effect/**'] }],
     ...effectRules,
     ...boundaryRules,
-    'unicorn/max-nested-calls': 'allow',
     'eslint/one-var': 'allow',
     // Function declarations are hoisted.
     'eslint/no-use-before-define': ['deny', { functions: false }],
