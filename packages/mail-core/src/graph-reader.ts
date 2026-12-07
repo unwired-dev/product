@@ -211,8 +211,61 @@ type PendingChange = Pick<PendingAction, 'action' | 'message'>;
 
 // The most folders Move to lists for one mailbox.
 const folderLimit = 250;
-// The most folders a mailbox's folder inventory walk finds.
+// The most folders a mailbox's folder inventory walk finds, and the most folder list pages it reads.
 const inventoryLimit = 10_000;
+const inventoryPages = 20_000;
+
+// The inventory after a walk's page: the walk goes on while it has lists to read, or ends with what
+// it found, `partial` when cut short by a continuation naming its own page or by a limit.
+const walkedPage = (
+  walk: GraphInventory['walk'],
+  {
+    pending,
+    fresh,
+    roles,
+    stagnant,
+  }: Readonly<{
+    pending: readonly string[];
+    fresh: readonly string[];
+    roles: FolderRoles;
+    stagnant: boolean;
+  }>,
+): GraphInventory => {
+  const seen = [
+    ...new Set([
+      ...(walk?.seen ?? []),
+      ...fresh.filter((id) => !roles.has(id)),
+    ]),
+  ];
+  const pages = (walk?.pages ?? 0) + 1;
+  if (stagnant || pages >= inventoryPages || seen.length >= inventoryLimit) {
+    return { found: seen, partial: true };
+  }
+  return pending.length === 0
+    ? { found: seen }
+    : {
+        walk: {
+          pending,
+          seen,
+          wellKnown: [
+            ...(walk?.wellKnown ?? []),
+            ...fresh.filter((id) => roles.has(id)),
+          ],
+          pages,
+        },
+      };
+};
+
+// The folders not yet in `found`, each once; they join `found`.
+const newFolders = <Folder extends Readonly<{ id: string }>>(
+  folders: readonly Folder[],
+  found: Set<string>,
+) =>
+  folders.filter(({ id }) => {
+    const isNew = !found.has(id);
+    found.add(id);
+    return isNew;
+  });
 
 // The new Inbox mail one delta page brought: unread and not already cached, so an update to a
 // listed message is not. A full cache has dropped its oldest messages, so an uncached one no newer
@@ -781,11 +834,10 @@ export function createGraphReader(
       }
       const page = yield* graphGet(scope)(next.url, decodeGraphFolders);
       limited ||= page['@odata.nextLink'] !== undefined;
-      for (const { id, displayName, childFolderCount = 0 } of page.value) {
-        if (found.has(id)) {
-          continue;
-        }
-        found.add(id);
+      for (const { id, displayName, childFolderCount = 0 } of newFolders(
+        page.value,
+        found,
+      )) {
         const path = [...next.path, displayName];
         if (!roles.has(id)) {
           listed.push({
@@ -1103,9 +1155,9 @@ export function createGraphReader(
   const walked = '#folders';
   // One folder list page of the inventory's walk, which begins anew once per backfill run. Its new
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
-  // has none. Graph lists each folder once, so a folder listed again adds no list and a page with
-  // no new folder ends its list: a folder listed as its own descendant, or a continuation naming
-  // pages already read, cannot keep the walk going. The walk ends at `inventoryLimit` folders. The
+  // has none. A folder listed again, such as one listed as its own descendant, adds no list. A
+  // continuation naming its own page, or a walk past `inventoryPages` pages or `inventoryLimit`
+  // folders, ends the walk cut short: it is saved `partial`, so no folder leaves the history. The
   // well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
     scope: MailboxScope,
@@ -1122,16 +1174,14 @@ export function createGraphReader(
         }),
       ),
     );
-    const listed = new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]);
-    const fresh = page.value.filter(({ id }) => {
-      const isNew = !listed.has(id);
-      listed.add(id);
-      return isNew;
-    });
+    const fresh = newFolders(
+      page.value,
+      new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]),
+    );
     const next = page['@odata.nextLink'];
     const lists = [
       ...pending,
-      ...(next === undefined || fresh.length === 0 ? [] : [next]),
+      ...(next === undefined ? [] : [next]),
       ...fresh.flatMap(({ id, childFolderCount = 0 }) =>
         childFolderCount > 0 ? [graphChildFolders(id)] : [],
       ),
@@ -1143,21 +1193,17 @@ export function createGraphReader(
         diagnostic: 'folder page without link',
       });
     }
-    const ids = (wellKnown: boolean) =>
-      fresh.flatMap(({ id }) => (roles.has(id) === wellKnown ? [id] : []));
-    const seen = [...(walk?.seen ?? []), ...ids(false)];
-    if (lists.length === 0 || seen.length >= inventoryLimit) {
+    const after = walkedPage(walk, {
+      pending: lists,
+      fresh: fresh.map(({ id }) => id),
+      roles,
+      stagnant: next === url,
+    });
+    if (after.walk === undefined) {
       done.add(walked);
-      return { found: seen.slice(0, inventoryLimit) };
+      return after;
     }
-    return {
-      ...inventory,
-      walk: {
-        pending: lists,
-        seen,
-        wellKnown: [...(walk?.wellKnown ?? []), ...ids(true)],
-      },
-    };
+    return { ...inventory, ...after };
   });
 
   // A new folder's total, then its round while it has no link or the round has not ended in this

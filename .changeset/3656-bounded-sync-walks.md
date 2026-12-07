@@ -3,6 +3,6 @@
 ---
 
 Private Sync stops a listing whose reply repeats a cursor or runs past 1,000 pages,
-and Microsoft folder walks finish when Graph lists a folder again, as its own
-folder or through a repeated continuation; the history's folder walk stops at
-10,000 folders (#3656).
+and Microsoft folder walks skip a folder Graph lists again. The history's folder
+walk ends cut short on a continuation naming its own page or past 20,000 pages or
+10,000 folders, and then keeps every downloaded folder (#3656).

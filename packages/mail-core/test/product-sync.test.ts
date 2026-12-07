@@ -368,16 +368,18 @@ describe('product sync', () => {
     const { result: whole } = await listed();
 
     // The second page names the cursor the first one did: the listing stops there, and sign-in
-    // keeps what this device already had.
+    // keeps what this device already had. Each fixture ends one page past where the listing stops.
     sync.listEnd = (end) => ({
-      isDone: false,
+      isDone: sync.listedPages > 2,
       continueCursor: String(Math.min(end, 100)),
     });
     await expect(listed()).resolves.toStrictEqual({ result: whole, pages: 2 });
 
-    // Every page names a new cursor and none ends the listing.
-    let cursors = 0;
-    sync.listEnd = () => ({ isDone: false, continueCursor: `c${++cursors}` });
+    // Every page names a new cursor until the one after the listing's last.
+    sync.listEnd = () => ({
+      isDone: sync.listedPages > 1000,
+      continueCursor: `c${sync.listedPages}`,
+    });
     await expect(listed()).resolves.toStrictEqual({
       result: whole,
       pages: 1000,
