@@ -6746,6 +6746,8 @@ function Editor({
               <TextInput
                 ref={bodyInput}
                 accessibilityLabel={t('drafts.body')}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft is typed at once; the body comes first here (#3748).
+                autoFocus
                 editable={!sending}
                 accessibilityState={{ disabled: sending }}
                 multiline
