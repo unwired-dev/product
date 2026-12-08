@@ -350,6 +350,11 @@ Each Mail Profile's reading preferences, today when opening a message marks it r
 ([#2829](https://github.com/unwired-dev/product/issues/2829)), synchronize the same way
 as their own sealed `profile-reading-preferences.` record, ADR 0019's
 `mail-workflow-preferences:reading`, kept on the device in `reading-preferences.enc`.
+Each Mail Profile's compose preferences, today the addresses its Recent Recipient
+Suggestions leave out ([#1733](https://github.com/unwired-dev/product/issues/1733)),
+synchronize the same way as their own sealed `profile-compose-preferences.` record, ADR
+0019's `mail-workflow-preferences:compose`, kept on the device in
+`compose-preferences.enc`; the addresses travel only inside the sealed payload.
 Each Mailbox Connection's [Pins](gmail-inbox.md#pins)
 ([#3548](https://github.com/unwired-dev/product/issues/3548)) synchronize as one sealed
 `mailbox-pins.` record under an identifier derived from the connection's, holding each

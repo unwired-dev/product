@@ -77,6 +77,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
     "dev.unwired.private-inbox.inbox-preferences.v1".utf8)
   private let readingPreferencesAssociatedData = Data(
     "dev.unwired.private-inbox.reading-preferences.v1".utf8)
+  private let composePreferencesAssociatedData = Data(
+    "dev.unwired.private-inbox.compose-preferences.v1".utf8)
   private let pinsAssociatedData = Data("dev.unwired.private-inbox.pins.v1".utf8)
   private let unsubscribeRequestsAssociatedData = Data(
     "dev.unwired.private-inbox.unsubscribe-requests.v1".utf8)
@@ -325,8 +327,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
     for name in [
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
       "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
-      "reading-preferences.enc", "pins.enc", "unsubscribe-requests.enc", "window-places.enc",
-      "mailbox.enc", "mailboxes", "bodies",
+      "reading-preferences.enc", "compose-preferences.enc", "pins.enc",
+      "unsubscribe-requests.enc", "window-places.enc", "mailbox.enc", "mailboxes", "bodies",
     ] {
       guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
       else { throw PrivateInboxError.unavailable }
@@ -468,6 +470,20 @@ public final class PrivateInboxStore: @unchecked Sendable {
   {
     try commitDocument(
       "reading-preferences.enc", authenticating: readingPreferencesAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // The Product Account's compose preferences, kept like its reading preferences.
+  func openComposePreferenceDocument(owner: String) throws -> (revision: Int, document: String?) {
+    try openDocument(
+      "compose-preferences.enc", authenticating: composePreferencesAssociatedData, owner: owner)
+  }
+
+  func commitComposePreferenceDocument(owner: String, expectedRevision: Int, document: String)
+    throws -> Int
+  {
+    try commitDocument(
+      "compose-preferences.enc", authenticating: composePreferencesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -771,8 +787,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
         [
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
           "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
-          "inbox-preferences.enc", "reading-preferences.enc", "pins.enc",
-          "unsubscribe-requests.enc", "window-places.enc",
+          "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
+          "pins.enc", "unsubscribe-requests.enc", "window-places.enc",
         ].map { directory.appendingPathComponent($0) } + [attachments])
     }
   }

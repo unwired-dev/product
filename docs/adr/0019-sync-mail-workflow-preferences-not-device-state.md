@@ -34,3 +34,34 @@ is the default. This is device-local presentation state under the boundary
 above, separate from synchronized Inbox presentation preferences. The product
 owner confirmed this scope on
 [PR #814](https://github.com/unwired-dev/product/pull/814).
+
+## Amendment — 2026-12-08: Hidden Recipient Suggestions
+
+The first field of `mail-workflow-preferences:compose` to ship is the set of
+addresses a Mail Profile's Recent Recipient Suggestions leave out (**Don’t Suggest
+This Address**, [#1733](https://github.com/unwired-dev/product/issues/1733)). It is
+a workflow choice, so it synchronizes: one encrypted Private Sync record per Mail
+Profile, kept on the device in its own encrypted file and merged field by field as
+the Inbox and reading preferences are. Each address is its own timestamped field,
+keyed by its lowercase address inside the sealed payload, never in a record
+identifier or a diagnostic. Showing an address again writes `false` rather than
+removing the field, so a device that has not yet heard of that cannot hide it
+again. The record uses the same envelope schema version (1) as the other
+preference records; the compose fields listed above join it as they ship.
+
+A hidden address returns once Send, Send Now or a typed notification reply admits
+a Draft to the Outbox with it in To, Cc or Bcc, on any device; an Undo Send does
+not hide it again. The device suggests those recipients again at once, also
+offline, by writing `false` over every hide it has stored before that admission,
+in storage's order rather than by clock, stamped with the admission time or just
+after that hide when the hide's stamp is at or after it. Once it has pulled the
+Profile's latest record it does the same, stamped with the admission time, for a
+hide another device made before the admission; if storage refuses the first write,
+which is reported like any refused choice, only this second rule applies. A hide
+made here since is stamped after each admission it follows, so it stands whatever
+the clock says, and ordinary sends write nothing. As for every preference, choices
+that two devices make before either hears of the other's go by their stamps. A
+hide another device publishes after the admitting device's pull stands once that
+device completes a pass without conflict for the Profile. Recipients waiting for
+that pull are held in memory for the account that sent, so a relaunch before it
+forgets them. Contacts suggestions and the address book are never changed.

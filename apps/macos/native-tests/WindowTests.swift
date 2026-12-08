@@ -1498,6 +1498,55 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(text("not a complete address", in: window).exists)
   }
 
+  // #3732: Control-clicking a Recent suggestion offers Don’t Suggest This Address and Copy Address;
+  // hiding it leaves To focused with its text, so typing continues the entry.
+  func testDontSuggestAddress() throws {
+    try dontSuggestAddress(appearance: "Light")
+  }
+
+  func testDontSuggestAddressDark() throws {
+    try dontSuggestAddress(appearance: "Dark")
+  }
+
+  private func dontSuggestAddress(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let to = window.textFields["To"]
+    typeRecipient(to, "jo")
+    let row = window.buttons["Jordan Lee, jordan@example.invalid"]
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    let hide = app.menuItems["Don’t Suggest This Address"]
+    XCTAssertTrue(hide.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.menuItems["Copy Address"].exists)
+    // The menu is its own window, so the screen holds it.
+    attach(XCUIScreen.main.screenshot(), "Don’t Suggest This Address menu")
+    hide.click()
+    XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+    XCTAssertEqual(to.value as? String, "jo")
+    app.typeText("r")
+    waitUntil { to.value as? String == "jor" }
+    attach(window.screenshot(), "Don’t Suggest This Address hidden")
+  }
+
   // #2594: Send's menu offers Send Now, which hands the message to the Outbox with no Undo Send
   // Window, so it never waits as "Sending soon".
   func testSendNow() throws {

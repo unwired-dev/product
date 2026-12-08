@@ -1094,6 +1094,25 @@ Command-Return leaves the Draft open; the File menu shows no Send item. Once
 `jordan@example.invalid` is added, Command-Return with Subject focused closes the
 composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
 
+## Mac Don’t Suggest This Address journey
+
+The `testDontSuggestAddress` journey uses the same `registration-performance`
+`Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3732](https://github.com/unwired-dev/product/issues/3732)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDontSuggestAddress
+```
+
+In a New Message, typing `jo` in To suggests Jordan Lee from recent mail.
+Control-clicking that row opens a menu with **Don’t Suggest This Address** and
+**Copy Address**, which it attaches as a screen capture. Choosing Don’t Suggest
+This Address removes the row while To keeps `jo` and its focus: typing `r`
+continues the entry. `testDontSuggestAddressDark` runs it in Dark.
+
 ## Mac response shortcuts journey
 
 The `testResponseShortcuts` journey uses the same

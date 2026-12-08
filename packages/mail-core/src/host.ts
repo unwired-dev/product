@@ -16,6 +16,8 @@ import type { NativeDrafts, NativeDraftSync } from './drafts.ts';
 import type { NativeErrorReporting } from './error-reporting.ts';
 import type { NativeWakes } from './freshness.ts';
 import type {
+  NativeComposePreferenceSync,
+  NativeComposePreferences,
   NativeInboxPreferenceSync,
   NativeInboxPreferences,
   NativeReadingPreferenceSync,
@@ -44,7 +46,7 @@ import type {
 
 import { createBlockedSenders } from './blocked-senders.ts';
 import { rejectionCode } from './diagnostics.ts';
-import { createDrafts } from './drafts.ts';
+import { createDrafts, profileOf } from './drafts.ts';
 import { createErrorReporting } from './error-reporting.ts';
 import { createFreshness, followWakes } from './freshness.ts';
 import { createInboxPreferences } from './inbox-preferences.ts';
@@ -58,6 +60,7 @@ import {
 } from './notifications.ts';
 import { createOutbox } from './outbox.ts';
 import { createPins } from './pins.ts';
+import { mailboxesOf } from './registration-snapshot.ts';
 import { createRegistration } from './registration.ts';
 import { createRemoteContentSettings } from './remote-content.ts';
 import {
@@ -129,6 +132,8 @@ export interface NativeHostModule
     NativeInboxPreferenceSync,
     NativeReadingPreferences,
     NativeReadingPreferenceSync,
+    NativeComposePreferences,
+    NativeComposePreferenceSync,
     NativePins,
     NativePinSync,
     NativeDeliveryClaim,
@@ -461,6 +466,27 @@ export function createHost(
     },
   );
 
+  // Each Mail Profile's compose preferences, such as the addresses its Recent Recipient Suggestions
+  // leave out, kept and synchronized as its Inbox preferences are, in their own file and record.
+  const composePreferences = createInboxPreferences(
+    {
+      openInboxPreferences: () => native().openComposePreferences(),
+      commitInboxPreferences: (owner, expectedRevision, document) =>
+        native().commitComposePreferences(owner, expectedRevision, document),
+    },
+    registration,
+    {
+      removed,
+      adoptKeyRotation: () => registration.adoptKeyRotation(),
+      native: {
+        pullInboxPreferences: (owner, known) =>
+          native().pullComposePreferences(owner, known),
+        pushInboxPreferences: (owner, record) =>
+          native().pushComposePreferences(owner, record),
+      },
+    },
+  );
+
   // One Inbox per Mailbox Connection, from Gmail or Microsoft Graph; each forgets its mail when its
   // connection or owner leaves.
   const gmailMailboxes = createMailboxes(
@@ -701,7 +727,7 @@ export function createHost(
 
   // Messages sent on this device: each waits out the Undo Send Window, is claimed through Convex so no
   // other Trusted Device sends the same Draft, and is handed to Gmail once.
-  const outbox = createOutbox({
+  const delivery = createOutbox({
     drafts,
     mailboxes: gmailMailboxes,
     registration,
@@ -711,7 +737,27 @@ export function createHost(
     requests: unsubscribe,
   });
   // The host's application lifecycle grants execution; constructing stores grants none.
-  outbox.pause();
+  delivery.pause();
+  // Writing to an address again, once Send admits the Draft, suggests it again.
+  const outbox: typeof delivery = {
+    ...delivery,
+    send: async (expected, ...rest) => {
+      const draft = expected();
+      const refusal = await delivery.send(expected, ...rest);
+      if (refusal === undefined) {
+        void composePreferences.restoreSuggestions(
+          profileOf(
+            draft.connection,
+            mailboxesOf(registration.getSnapshot().snapshot),
+          ),
+          [...draft.to, ...draft.cc, ...draft.bcc].map(
+            ({ address }) => address,
+          ),
+        );
+      }
+      return refusal;
+    },
+  };
 
   // This device's remote content policies and the Authorized Remote Content Cache.
   const remoteContent = createRemoteContentSettings({
@@ -749,6 +795,7 @@ export function createHost(
     blockedSenders,
     inboxPreferences,
     readingPreferences,
+    composePreferences,
     pins,
     outbox,
     wakes,

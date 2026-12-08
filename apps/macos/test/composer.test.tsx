@@ -10,6 +10,7 @@ import type { TextStyle, TurboModule } from 'react-native';
 
 import { createMailAssistanceEnablement } from '@private-email/mail-core/assistance-enablement';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
+import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import {
   defaultProfile,
@@ -36,6 +37,7 @@ import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailb
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import { palette } from '@private-email/mail-core/theme';
 import { translationInputLimit } from '@private-email/mail-core/translation';
+import Clipboard from '@react-native-clipboard/clipboard';
 import {
   act,
   fireEvent,
@@ -63,6 +65,7 @@ import type { MailboxList } from '../src/private-storage.ts';
 import type { MailboxView } from '../src/sidebar.tsx';
 
 import { CommandBar, CommandPaletteProvider } from '../src/command-palette.tsx';
+import { ComposePreferencesContext } from '../src/composer.tsx';
 import { DraftComposer } from '../src/evaluation-composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
 import {
@@ -2568,6 +2571,134 @@ describe('composing Drafts', () => {
     ).toBeOnTheScreen();
     await fireEvent(bcc, 'blur');
     expect(screen.queryByLabelText('Recipient suggestions')).toBeNull();
+  });
+
+  it('hides a recent suggestion in its Profile from its menu, and copies its address', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const personal = createSyntheticGmail();
+    personal.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    personal.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    appleContacts.addresses = [
+      { sender: 'Andrea Novak', address: 'andrea@northwind.invalid' },
+    ];
+    appleContacts.granted = true;
+    const kept = { revision: 0, document: null as string | null };
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: 'synthetic-product-account',
+          ...kept,
+        }),
+        commitInboxPreferences: async (owner, revision, document) => {
+          Object.assign(kept, { revision: revision + 1, document });
+          return { owner, revision: kept.revision };
+        },
+      },
+      registration,
+    );
+    const copy = jest.spyOn(Clipboard, 'setString').mockReturnValue(undefined);
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    // The native body reports where each character is drawn.
+    const host: TurboModule &
+      Readonly<Record<string, (...args: never[]) => unknown>> = {
+      addListener: ignore,
+      removeListeners: ignore,
+      guardClose: ignore,
+      forgetComposerTyping: ignore,
+      setComposerIndents: ignore,
+      composerCharacterFrame: async () => ({
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 16,
+      }),
+    };
+    const modules = windowHostWith(host);
+    try {
+      await render(
+        <ComposePreferencesContext value={preferences}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            registration={registration}
+            mailboxes={createMailboxes(
+              syntheticConnections({ [alex]: personal }),
+              registration,
+            )}
+          />
+        </ComposePreferencesContext>,
+      );
+      await press('New Message');
+      const to = screen.getByLabelText('To');
+      await fireEvent.changeText(to, 'an');
+      const anders = await screen.findByRole('button', {
+        name: 'Anders Berg, anders@example.invalid',
+      });
+      // A contact's row has no menu: only suggestions from recent mail can be hidden.
+      expect(
+        assetMenuOf(
+          screen.getByRole('button', {
+            name: 'Andrea Novak, andrea@northwind.invalid',
+          }),
+        ).sections,
+      ).toStrictEqual([]);
+      const menu = assetMenuOf(anders);
+      expect(
+        menu.sections.map(({ items }) => items.map(({ title }) => title)),
+      ).toStrictEqual([['Don’t Suggest This Address'], ['Copy Address']]);
+
+      await act(async () => {
+        menu.onSelect({ nativeEvent: { id: 'copy\nanders@example.invalid' } });
+      });
+      expect(copy).toHaveBeenCalledWith('anders@example.invalid');
+
+      // Hidden, the address is no longer suggested in this Profile; the others stay, and the
+      // field keeps its text.
+      await act(async () => {
+        menu.onSelect({ nativeEvent: { id: 'hide\nanders@example.invalid' } });
+      });
+      expect(
+        screen.queryByRole('button', {
+          name: 'Anders Berg, anders@example.invalid',
+        }),
+      ).toBeNull();
+      expect(
+        screen.getByRole('button', { name: 'Ana Kovač, ana@example.invalid' }),
+      ).toBeOnTheScreen();
+      expect(to).toHaveProp('value', 'an');
+      expect(preferences.hiddenSuggestions(defaultProfile)).toStrictEqual(
+        new Set(['anders@example.invalid']),
+      );
+      // Typed in full, it is still accepted as a recipient.
+      await fireEvent.changeText(to, 'anders@example.invalid, ');
+      expect(
+        screen.getByRole('button', { name: 'To: anders@example.invalid' }),
+      ).toBeOnTheScreen();
+
+      // The body's @ leaves it out too, and offers no menu on its rows.
+      await fireEvent.changeText(to, '');
+      const body = screen.getByLabelText('Message body');
+      for (const text of ['@', '@an']) {
+        await fireEvent.changeText(body, text);
+        await fireEvent(body, 'selectionChange', {
+          nativeEvent: { selection: { start: text.length, end: text.length } },
+        });
+      }
+      const ana = await screen.findByRole('button', {
+        name: 'Ana Kovač, ana@example.invalid',
+      });
+      expect(assetMenuOf(ana).sections).toStrictEqual([]);
+      expect(
+        screen.queryByRole('button', {
+          name: 'Anders Berg, anders@example.invalid',
+        }),
+      ).toBeNull();
+    } finally {
+      modules.mockRestore();
+      copy.mockRestore();
+      appleContacts.granted = false;
+      appleContacts.addresses = [];
+    }
   });
 
   it('suggests Apple Contacts after recent correspondents only once access is granted', async () => {

@@ -87,6 +87,8 @@ export function decodeDiagnostic(error: Schema.SchemaError): string {
           .map((segment) =>
             String(Predicate.isObject(segment) ? segment.key : segment),
           )
+          // A record key can hold an email address, such as a hidden Recipient Suggestion's.
+          .map((segment) => (segment.includes('@') ? '<address>' : segment))
           .join('.'),
   );
   return `invalid at ${[...new Set(paths)].join(', ')}`;

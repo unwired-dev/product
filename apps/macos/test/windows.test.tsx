@@ -3728,7 +3728,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       });
       copy.mockClear();
       await fireEvent(senderText, 'accessibilityAction', {
-        nativeEvent: { actionName: 'copy' },
+        nativeEvent: { actionName: 'Copy Address' },
       });
       expect(copy).toHaveBeenCalledWith('oliver@example.invalid');
       const message = contextMenuOf(sender);
