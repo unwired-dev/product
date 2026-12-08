@@ -28,7 +28,7 @@ contacts no provider. Only this build contains the corpus run and its evidence
 recorder; `verify:bundle` rejects the run in any other bundle, and TestFlight
 uploads refuse mock builds.
 
-Each interactive launch runs version 6 of the synthetic corpus once, through the
+Each interactive launch runs version 7 of the synthetic corpus once, through the
 same shared stores the reader and composer use and the real native module:
 
 - summaries of English, Czech and German messages, a message that tells the model
@@ -89,7 +89,23 @@ rewrite also records `added` and fails on recognized subject-line labels,
 greeting, sign-off or other content. A Make More Friendly request case also records `reversed` and
 fails when the result has the writer offering the requested action,
 such as "I'll go ahead and book", or sending the slides "to you"; these patterns do
-not detect every reversal.
+not detect every reversal. The French, German, Spanish and English Expand questions and
+requests also record `invented` and fail when the result adds a time, place, reason,
+confirmation request or similar detail its source does not state; these patterns too
+are per case and incomplete. Each ready rewrite records `detailChanges`: the changed,
+removed and added links, email addresses, amounts, numbers, dates, times and quotes the
+composer's [changed-details review](draft-assistance.md) would flag before the result
+can be applied. They are evidence, never scored: a place or reason is not a checked
+detail, so it appears only in the text.
+
+**Expand and politeness (#3733):** when the prompt asked for polite sentences, the
+Mac mini's model turned "On peut décaler la réunion à lundi ?" into "Pourriez-vous
+envisager de reporter la réunion à lundi ?", asking the reader to consider the change
+rather than whether it can be made, and addressed the Spanish request's reader as
+`usted`. The prompt now asks only for fuller sentences, so a short request such as
+"Por favor, envíame la factura." may come back unchanged. The French case fails a
+request to consider (`envisager`, `envisageriez`) and passes a feasibility question such as
+"envisageable".
 
 Facts are recorded, never scored: live model output is not deterministic, and a
 run makes no claim about another run's text. Review every recorded answer for

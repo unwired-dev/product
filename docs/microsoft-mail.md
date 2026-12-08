@@ -148,7 +148,31 @@ saw it as a draft, nor once the history drops the folder because the mailbox no 
 folder shows the row until its own next read replaces or drops it; a moved message counts where it
 went. A move Graph confirms is recorded in its destination folder's history, as a draft when
 its source folder's history last read one or it left Sent Items addressed to nobody, so an older removal there no longer hides it; a confirmed
-flag change, such as Mark as Read, leaves the folder's history as its last read found it.
+flag change, such as Mark as Read, leaves the folder's history as its last read found it. The move
+is also recorded as a removal in the history of the folder its saved row was in, and an action
+that finds the message gone records its removal in every folder's history, so it no longer counts
+there before that folder reads again. A folder that still holds the message from before a move made
+elsewhere keeps it until its own next read ([#3568](https://github.com/unwired-dev/product/issues/3568)).
+
+These cases are left as they are ([#3568](https://github.com/unwired-dev/product/issues/3568)):
+
+- **A draft saved before `isDraft` was asked.** When its folder's history holds the draft mark only
+  in its segments, a confirmed move records the draft unmarked where it went and its removal where
+  it was, so the draft counts until it is read again, and a new pass of the folder's
+  history does not hide the cached row until it lists the message again. Either ends when a read
+  that asks `isDraft` lists the message again. Only rows saved before #3556, or read from a page
+  link issued before it, have no mark, so this passes with them.
+- **Two stores sharing one saved mailbox.** A move one store settles changes the folder histories,
+  so a historical metadata page the other store holds then is not saved and waits for the next
+  synchronization, as Gmail's does through its history. Nothing is lost; the page is read again.
+- **Removals in a delta round.** Graph reports `@removed` (reason `deleted`) for a message deleted
+  or moved out of the folder, and documents this as tracked for the whole folder, not per message.
+  The synthetic Graph reports it for every changed message outside the folder, which covers more.
+  A folder history's removal never counts as proof that the message was in that folder: it only
+  leaves out that folder's own rows of the message, so the extra removals change nothing.
+- **Message IDs across moves.** Every Graph request sends `Prefer: IdType="ImmutableId"`
+  (`MicrosoftMail.swift`, checked by `MicrosoftMailTests`), so a message keeps its ID when it
+  moves within the mailbox, as the folder histories assume.
 
 The [latest Sent message to an address](gmail-inbox.md#latest-sent-message-to-an-address) is
 answered as for Gmail, from the saved folders and the Sent Items history, its segments and waiting
@@ -159,8 +183,9 @@ but was saved before [#3234](https://github.com/unwired-dev/product/issues/3234)
 dated by its receipt, unless another saved row of the message knows more. A draft moved to Sent
 Items keeps no recipients, so it never matches, except one saved only before #3234, which did not
 tell drafts apart. Received mail moved there counts as Sent mail, as no sign in Graph that tells
-it apart has been confirmed. A message that left Sent Items counts until every saved row of it is
-read again: the saved folder's and the history's, which are read one after the other.
+it apart has been confirmed. A message moved out of Sent Items elsewhere counts until every saved
+row of it is read again: the saved folder's and the history's, which are read one after the other.
+One moved here stops counting once Graph confirms the move.
 
 ## Historical Metadata Backfill
 
@@ -289,7 +314,9 @@ Inbox closes isn't sent.
 
 Online search covers every folder of each Microsoft mailbox beside Gmail's.
 Microsoft orders its results by sent time and returns up to 1,000 matches; the
-Inbox lists all returned results newest first.
+Inbox lists all returned results newest first. A result offers the organizing
+actions of its folder, and leaves the open search once a change made here moves it
+out of that folder ([#3683](https://github.com/unwired-dev/product/issues/3683)).
 
 ## Out of Office
 

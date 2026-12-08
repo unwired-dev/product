@@ -4136,7 +4136,7 @@ function Editor({
 }) {
   const store = useDraftStore();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
   // The field that takes keyboard focus when the Draft opens: To until it has a recipient, then
   // the body, so a reply is typed at once (#3734).
@@ -4777,7 +4777,7 @@ function Editor({
     }
     const latest = authored.current;
     const applied = applyTemplate(
-      { ...latest, body: textOf(latest.body) },
+      { ...latest, body: textOf(latest.body), locale: settings.locale },
       selectionNow.current,
       template,
     );

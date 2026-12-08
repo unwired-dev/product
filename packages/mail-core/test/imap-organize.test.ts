@@ -1479,6 +1479,373 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('keeps a result moved during a search out of that search', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Trash', ['trash']);
+    imap.deliver('INBOX', { subject: 'Invoice to trash' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    let holding = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      await inbox.organize(result, { kind: 'trash', destination: 'Trash' });
+      release.resolve(undefined);
+      expect(foundMessages(await searching)).toStrictEqual([]);
+      expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
+  it('keeps a result the server moved during a search out of that search before the move is saved', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Trash', ['trash']);
+    imap.deliver('INBOX', { subject: 'Invoice to trash' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const saving = Promise.withResolvers<undefined>();
+    const save = Promise.withResolvers<undefined>();
+    let holding = false;
+    let moved = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+      imapMove: async (...args) => {
+        const answer = await imap.native.imapMove(...args);
+        moved = true;
+        return answer;
+      },
+      commitMailbox: async (...args) => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only saving the move waits.
+        if (moved) {
+          saving.resolve(undefined);
+          await save.promise;
+        }
+        return imap.native.commitMailbox(...args);
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      const organizing = inbox.organize(result, {
+        kind: 'trash',
+        destination: 'Trash',
+      });
+      await saving.promise;
+      release.resolve(undefined);
+      expect(foundMessages(await searching)).toStrictEqual([]);
+      save.resolve(undefined);
+      await organizing;
+    } finally {
+      release.resolve(undefined);
+      save.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
+  it('keeps a move the server confirmed out of a search answering while the session closes', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Trash', ['trash']);
+    imap.deliver('INBOX', { subject: 'Invoice to trash' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const closing = Promise.withResolvers<undefined>();
+    const close = Promise.withResolvers<undefined>();
+    let holding = false;
+    let moved = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+      imapMove: async (...args) => {
+        const answer = await imap.native.imapMove(...args);
+        moved = true;
+        return answer;
+      },
+      imapClose: async (...args) => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the move's session waits.
+        if (moved) {
+          moved = false;
+          closing.resolve(undefined);
+          await close.promise;
+        }
+        return imap.native.imapClose(...args);
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      const organizing = inbox.organize(result, {
+        kind: 'trash',
+        destination: 'Trash',
+      });
+      await closing.promise;
+      release.resolve(undefined);
+      expect(foundMessages(await searching)).toStrictEqual([]);
+      close.resolve(undefined);
+      await organizing;
+    } finally {
+      release.resolve(undefined);
+      close.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
+  it('keeps the read state the server confirmed when an older search answers afterwards', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Cases', ['archive']);
+    imap.deliver('Cases', { subject: 'Invoice to mark read' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    let holding = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      expect(result.unread).toBe(true);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      await inbox.organize(result, { kind: 'read' });
+      release.resolve(undefined);
+      expect(
+        foundMessages(await searching).map(({ unread }) => unread),
+      ).toStrictEqual([false]);
+      expect(ready(inbox.getSnapshot()).found?.[0]?.unread).toBe(false);
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
+  it('keeps each flag the server confirmed when an older search answers afterwards', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Cases', ['archive']);
+    imap.deliver('Cases', { subject: 'Invoice to mark read and star' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    let holding = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      // Both changes come from the same unread row.
+      await Promise.all([
+        inbox.organize(result, { kind: 'read' }),
+        inbox.organize(result, { kind: 'star' }),
+      ]);
+      release.resolve(undefined);
+      const flags = ({ unread, flagged }: ImapMessage) => ({ unread, flagged });
+      expect(foundMessages(await searching).map(flags)).toStrictEqual([
+        { unread: false, flagged: true },
+      ]);
+      expect(ready(inbox.getSnapshot()).found?.map(flags)).toStrictEqual([
+        { unread: false, flagged: true },
+      ]);
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
+  it('shows a flag change to a search result at once, before the server confirms it', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Projects', { subject: 'Invoice found only by search' });
+    let offline = true;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapStore: async (...args) => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- The connection returns later.
+        if (offline) {
+          throw Object.assign(new Error('Offline'), { code: 'offline' });
+        }
+        return imap.native.imapStore(...args);
+      },
+    });
+    try {
+      await inbox.load();
+      const result = first(foundMessages(await inbox.searchGmail('invoice')));
+      await inbox.organize(result, { kind: 'read' });
+      const waiting = ready(inbox.getSnapshot());
+      expect(waiting.pending).toBe(1);
+      expect(waiting.found?.map(({ unread }) => unread)).toStrictEqual([false]);
+      expect(imap.server.changes).toStrictEqual([]);
+      offline = false;
+      await inbox.load();
+      expect(ready(inbox.getSnapshot()).found?.[0]?.unread).toBe(false);
+      expect(imap.server.changes).toHaveLength(1);
+    } finally {
+      inbox.forget();
+    }
+  });
+
+  it('leaves the last owner’s results out of an open search once the Inbox opens another owner’s mailbox', async () => {
+    expect.hasAssertions();
+    const before = createSyntheticImap();
+    const after = createSyntheticImap();
+    before.cache.owner = 'before';
+    after.cache.owner = 'after';
+    after.cache.generation = 'generation-2';
+    before.addFolder('Cases', ['archive']);
+    after.addFolder('Cases', ['archive']);
+    before.deliver('Cases', { subject: 'Invoice for the last owner' });
+    after.deliver('Cases', { subject: 'Receipt for the next owner' });
+    let server = before;
+    const inbox = createImapInbox(
+      new Proxy(before.native, {
+        get: (_native, method: keyof typeof before.native) =>
+          server.native[method],
+      }),
+    );
+    try {
+      await inbox.load();
+      const search = createGmailSearch(
+        [{ id: 'imap', profile: 'default', inbox }],
+        'invoice',
+        { profile: 'default' },
+      );
+      const stop = search.subscribe(() => undefined);
+      await search.search();
+      expect(search.getSnapshot().found?.results).toHaveLength(1);
+      server = after;
+      await inbox.load();
+      expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+      expect(search.getSnapshot().found?.results).toStrictEqual([]);
+      stop();
+    } finally {
+      inbox.forget();
+    }
+  });
+
+  it('never organizes a search result of a connection that since changed owner', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Projects', { subject: 'Invoice found by search' });
+    let account = 'before';
+    const changed = new Set<() => void>();
+    const mailboxes = createMailboxes(
+      syntheticConnections({}, { 'imap-connection': imap.native }),
+      {
+        getSnapshot: () => ({
+          busy: false,
+          failed: false,
+          snapshot: {
+            kind: 'connected',
+            productAccountId: account,
+            signInProvider: 'apple' as const,
+            mailboxes: JSON.stringify([
+              {
+                id: 'imap-connection',
+                address: 'alex@example.invalid',
+                provider: 'imap',
+                imap: {
+                  host: 'imap.example.invalid',
+                  port: 993,
+                  username: 'alex',
+                },
+                state: 'connected',
+              },
+            ]),
+          },
+        }),
+        subscribe: (listener) => {
+          changed.add(listener);
+          return () => changed.delete(listener);
+        },
+      },
+    );
+    await mailboxes.load();
+    const before = imapInbox(mailboxes);
+    const result = first(foundMessages(await before.searchGmail('invoice')));
+    account = 'after';
+    for (const listener of changed) {
+      listener();
+    }
+    const after = imapInbox(mailboxes);
+    expect(after).not.toBe(before);
+    await before.organize(result, { kind: 'read' });
+    expect(imap.server.changes).toStrictEqual([]);
+  });
+
   it('drops a result the server no longer has from the open search, keeping the rest', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

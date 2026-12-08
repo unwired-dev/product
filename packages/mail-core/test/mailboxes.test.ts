@@ -2,10 +2,14 @@ import * as Effect from 'effect/Effect';
 
 import type { ImapInboxState } from '../src/imap-inbox.ts';
 import type { GmailInboxState } from '../src/inbox-store.ts';
-import type { Mailbox, NativeGmailMailboxes } from '../src/mailboxes.ts';
+import type {
+  Mailbox,
+  NativeGmailMailboxes,
+  OnlineSearch,
+} from '../src/mailboxes.ts';
 import type { MailboxConnection } from '../src/registration.ts';
 
-import { gmailAction } from '../src/gmail-actions.ts';
+import { allMail, gmailAction, resultView } from '../src/gmail-actions.ts';
 import {
   createGmailSearch,
   createMailboxes,
@@ -53,6 +57,26 @@ const onlineAnswer = <T>(answer: T | undefined): T => {
     throw new Error('Expected an online search answer');
   }
   return answer;
+};
+
+// A Gmail result of an online search answer, by its ID.
+const gmailResult = (
+  answer:
+    | Readonly<{
+        results: ReadonlyArray<
+          Readonly<{ message: OnlineSearch['results'][number]['message'] }>
+        >;
+      }>
+    | undefined,
+  id: string,
+) => {
+  const message = onlineAnswer(answer).results.find(
+    (result) => result.message.id === id,
+  )?.message;
+  if (message === undefined || !('threadId' in message)) {
+    throw new Error(`Expected Gmail result ${id}`);
+  }
+  return message;
 };
 
 const at = (day: number) => Date.UTC(2026, 8, day);
@@ -803,6 +827,430 @@ describe('mailbox connections and the unified Inbox', () => {
     // The synthetic mailbox pages by offset, so the deletion moved its last match onto the shown page.
     expect(paged).toStrictEqual(ids(after).filter((id) => id !== fromOther));
     expect(onlineAnswer(online.getSnapshot().found).next.size).toBe(0);
+    stop();
+  });
+
+  it('organizes a result outside the Inbox from the open search, showing the change at once, and drops one sent to Trash', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    const starred = gmail.alex.deliver({ subject: 'Invoice kept', at: at(2) });
+    const trashed = gmail.alex.deliver({ subject: 'Invoice old', at: at(1) });
+    gmail.alex.archive(starred);
+    gmail.alex.archive(trashed);
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    expect(ready(inbox.getSnapshot()).messages).toStrictEqual([]);
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    await online.search();
+    const result = (id: string) => gmailResult(online.getSnapshot().found, id);
+    const archived = result(starred);
+    expect(resultView(archived)).toBe(allMail);
+
+    // The row shows the star at once, and keeps it once Gmail confirms it.
+    const starring = inbox.organize(archived, gmailAction.star);
+    expect(result(starred).labels).toContain('STARRED');
+    await starring;
+    expect(gmail.alex.labelsOf(starred)).toContain('STARRED');
+    expect(result(starred).labels).toContain('STARRED');
+
+    // A result sent to Trash leaves the open search once Gmail confirms it; the other stays.
+    await inbox.organize(result(trashed), gmailAction.trash);
+    expect(gmail.alex.labelsOf(trashed)).toContain('TRASH');
+    expect(
+      onlineAnswer(online.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      ),
+    ).toStrictEqual([starred]);
+
+    // Undo returns it to All Mail, and the open search lists it again.
+    await inbox.undo();
+    expect(gmail.alex.labelsOf(trashed)).not.toContain('TRASH');
+    expect(
+      onlineAnswer(online.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      ),
+    ).toStrictEqual([starred, trashed]);
+    stop();
+  });
+
+  it('keeps a result sent to Trash out of a search that listed it before the move and read it after', async () => {
+    expect.hasAssertions();
+    const listed = Promise.withResolvers<undefined>();
+    const reading = Promise.withResolvers<undefined>();
+    let searching = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // Gmail lists the matches at once, and their labels are read only after `reading`.
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search waits.
+        if (searching && query.some(([name]) => name === 'q')) {
+          listed.resolve(undefined);
+          await reading.promise;
+        }
+        return answer;
+      },
+    }));
+    gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    const ids = () =>
+      onlineAnswer(online.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      );
+    searching = true;
+    const answering = online.search();
+    await listed.promise;
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    await inbox.organize(message, gmailAction.trash);
+    reading.resolve(undefined);
+    await answering;
+    expect(ids()).toStrictEqual([]);
+    stop();
+  });
+
+  it('asks Gmail again for a result archived before its search began, once Gmail confirms the move', async () => {
+    expect.hasAssertions();
+    const applied = Promise.withResolvers<undefined>();
+    const confirmed = Promise.withResolvers<undefined>();
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      // Gmail applies the move at once and confirms it only after `confirmed`.
+      gmailModify: async (change, scope) => {
+        const answer = await base.gmailModify(change, scope);
+        applied.resolve(undefined);
+        await confirmed.promise;
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    const archiving = inbox.organize(message, gmailAction.archive);
+    await applied.promise;
+
+    const search = createGmailSearch(shown, 'invoice', everything);
+    const stop = search.subscribe(() => undefined);
+    const searching = search.search();
+    confirmed.resolve(undefined);
+    await archiving;
+    await searching;
+    expect(
+      gmail.alex.requests.filter(({ query }) => query.has('q')),
+    ).toHaveLength(2);
+    expect(
+      onlineAnswer(search.getSnapshot().found).results.map(
+        (result) => result.message.id,
+      ),
+    ).toStrictEqual([id]);
+    stop();
+  });
+
+  it('lists a result restored from Trash during its search, found in the Inbox before Gmail applied the Delete', async () => {
+    expect.hasAssertions();
+    const requested = Promise.withResolvers<undefined>();
+    const applying = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<undefined>();
+    let holding = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      // Gmail receives Delete at once and applies it only after `applying`.
+      gmailModify: async (change, scope) => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only Delete waits.
+        if (change.add.includes('TRASH')) {
+          requested.resolve(undefined);
+          await applying.promise;
+        }
+        return base.gmailModify(change, scope);
+      },
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
+        if (holding && path.startsWith('messages/')) {
+          read.resolve(undefined);
+          await answered.promise;
+        }
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    await inbox.openView('TRASH');
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    const deleting = inbox.organize(message, gmailAction.trash);
+    await requested.promise;
+
+    // Gmail reads the result in the Inbox; the person restores it from the Trash row meanwhile.
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    holding = true;
+    const searching = online.search();
+    await read.promise;
+    holding = false;
+    const trashed = ready(inbox.getSnapshot())
+      .views?.find(({ label }) => label === 'TRASH')
+      ?.messages.find((each) => each.id === id);
+    assert.ok(trashed);
+    const restoring = inbox.organize(trashed, gmailAction.restore('TRASH'));
+    applying.resolve(undefined);
+    await Promise.all([deleting, restoring]);
+    expect(gmail.alex.labelsOf(id)).toContain('INBOX');
+    answered.resolve(undefined);
+    await searching;
+    expect(
+      onlineAnswer(online.getSnapshot().found).results.map(
+        (result) => result.message.id,
+      ),
+    ).toStrictEqual([id]);
+    stop();
+  });
+
+  it('lists a result read during its search in All Mail, where Gmail found it before confirming the Archive', async () => {
+    expect.hasAssertions();
+    const applied = Promise.withResolvers<undefined>();
+    const confirmed = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<undefined>();
+    let holding = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      // Gmail applies Archive at once and confirms it only after `confirmed`.
+      gmailModify: async (change, scope) => {
+        const answer = await base.gmailModify(change, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only Archive waits.
+        if (change.remove.includes('INBOX')) {
+          applied.resolve(undefined);
+          await confirmed.promise;
+        }
+        return answer;
+      },
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
+        if (holding && path.startsWith('messages/')) {
+          read.resolve(undefined);
+          await answered.promise;
+        }
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    await inbox.openView(allMail);
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    const archiving = inbox.organize(message, gmailAction.archive);
+    await applied.promise;
+
+    // Gmail reads the result in All Mail; the person reads it there meanwhile.
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    holding = true;
+    const searching = online.search();
+    await read.promise;
+    holding = false;
+    const archived = ready(inbox.getSnapshot())
+      .views?.find(({ label }) => label === allMail)
+      ?.messages.find((each) => each.id === id);
+    assert.ok(archived);
+    const reading = inbox.readOpened(archived);
+    confirmed.resolve(undefined);
+    await Promise.all([archiving, reading]);
+    answered.resolve(undefined);
+    await searching;
+    expect(
+      onlineAnswer(online.getSnapshot().found).results.map(
+        (result) => result.message.id,
+      ),
+    ).toStrictEqual([id]);
+    stop();
+  });
+
+  it('keeps a result out of its search once it left All Mail, where Gmail read it between two moves not yet confirmed', async () => {
+    expect.hasAssertions();
+    const applied = Promise.withResolvers<undefined>();
+    const confirmed = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<undefined>();
+    let holding = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      // Gmail applies Archive at once and confirms it only after `confirmed`; Delete waits behind it.
+      gmailModify: async (change, scope) => {
+        const answer = await base.gmailModify(change, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only Archive waits.
+        if (!change.add.includes('TRASH') && change.remove.includes('INBOX')) {
+          applied.resolve(undefined);
+          await confirmed.promise;
+        }
+        return answer;
+      },
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
+        if (holding && path.startsWith('messages/')) {
+          read.resolve(undefined);
+          await answered.promise;
+        }
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    await inbox.openView(allMail);
+    await inbox.openView('TRASH');
+    const row = (label: string) =>
+      ready(inbox.getSnapshot())
+        .views?.find((view) => view.label === label)
+        ?.messages.find((each) => each.id === id);
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    const archiving = inbox.organize(message, gmailAction.archive);
+    await applied.promise;
+    const archived = row(allMail);
+    assert.ok(archived);
+    const trashing = inbox.organize(archived, gmailAction.trash);
+
+    // Gmail reads the result in All Mail; the person opens it from Trash meanwhile.
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    holding = true;
+    const searching = online.search();
+    await read.promise;
+    holding = false;
+    const trashed = row('TRASH');
+    assert.ok(trashed);
+    const reading = inbox.readOpened(trashed);
+    confirmed.resolve(undefined);
+    await Promise.all([archiving, trashing, reading]);
+    expect(gmail.alex.labelsOf(id)).toContain('TRASH');
+    answered.resolve(undefined);
+    await searching;
+    expect(onlineAnswer(online.getSnapshot().found).results).toStrictEqual([]);
+    stop();
+  });
+
+  it('keeps a result out of its search once deleted again, where Gmail listed it between a Delete and Restore not yet applied', async () => {
+    expect.hasAssertions();
+    const waiting = Promise.withResolvers<undefined>();
+    const deleted = Promise.withResolvers<undefined>();
+    const listed = Promise.withResolvers<undefined>();
+    const answered = Promise.withResolvers<undefined>();
+    let deletions = 0;
+    let holding = false;
+    const { gmail, mailboxes } = await twoMailboxes((base) => ({
+      ...base,
+      // Gmail applies the first Delete only after `deleted`.
+      gmailModify: async (change, scope) => {
+        deletions += Number(change.add.includes('TRASH'));
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the first Delete waits.
+        if (deletions === 1 && change.add.includes('TRASH')) {
+          waiting.resolve(undefined);
+          await deleted.promise;
+        }
+        return base.gmailModify(change, scope);
+      },
+      gmailRequest: async (path, query, scope) => {
+        const answer = await base.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's listing waits.
+        if (holding && query.some(([name]) => name === 'q')) {
+          holding = false;
+          listed.resolve(undefined);
+          await answered.promise;
+        }
+        return answer;
+      },
+    }));
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    await inbox.openView('TRASH');
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    const deleting = inbox.organize(message, gmailAction.trash);
+    await waiting.promise;
+    const trashed = ready(inbox.getSnapshot())
+      .views?.find((view) => view.label === 'TRASH')
+      ?.messages.find((each) => each.id === id);
+    assert.ok(trashed);
+    const restoring = inbox.organize(trashed, gmailAction.restore('TRASH'));
+
+    // Gmail lists the result in the Inbox; the person deletes it again before Gmail reads it.
+    const online = createGmailSearch(shown, 'invoice', everything);
+    const stop = online.subscribe(() => undefined);
+    holding = true;
+    const searching = online.search();
+    await listed.promise;
+    const restored = ready(inbox.getSnapshot()).messages.find(
+      (each) => each.id === id,
+    );
+    assert.ok(restored);
+    const deletingAgain = inbox.organize(restored, gmailAction.trash);
+    deleted.resolve(undefined);
+    await Promise.all([deleting, restoring, deletingAgain]);
+    expect(gmail.alex.labelsOf(id)).toContain('TRASH');
+    answered.resolve(undefined);
+    await searching;
+    expect(onlineAnswer(online.getSnapshot().found).results).toStrictEqual([]);
+    stop();
+  });
+
+  it('keeps a result archived from one search out of it when another search finds it in All Mail', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    const id = gmail.alex.deliver({ subject: 'Invoice listed', at: at(1) });
+    await mailboxes.load();
+    const shown = mailboxes.getSnapshot();
+    const { inbox } = mailbox(shown, alex);
+    const first = createGmailSearch(shown, 'invoice', everything);
+    const stop = first.subscribe(() => undefined);
+    await first.search();
+    const listed = () =>
+      onlineAnswer(first.getSnapshot().found).results.map(
+        ({ message }) => message.id,
+      );
+    expect(listed()).toStrictEqual([id]);
+
+    await inbox.organize(
+      gmailResult(first.getSnapshot().found, id),
+      gmailAction.archive,
+    );
+    expect(listed()).toStrictEqual([]);
+    const second = createGmailSearch(shown, 'invoice', everything);
+    const stopSecond = second.subscribe(() => undefined);
+    await second.search();
+    expect(resultView(gmailResult(second.getSnapshot().found, id))).toBe(
+      allMail,
+    );
+    expect(listed()).toStrictEqual([]);
+
+    // A forgotten search lists nothing again and asks for no further page.
+    first.forget();
+    await inbox.organize(
+      gmailResult(second.getSnapshot().found, id),
+      gmailAction.star,
+    );
+    expect(first.getSnapshot().found).toBeUndefined();
+    expect(first.more()).toBeUndefined();
+    stopSecond();
     stop();
   });
 

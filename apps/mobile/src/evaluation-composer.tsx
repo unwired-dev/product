@@ -571,7 +571,7 @@ function EvaluationEditor({
   const state = useDrafts();
   const outbox = useOutbox();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const layout = use(ComposerLayoutContext);
   // Page messages and field edits can arrive before React commits an earlier edit or a rebind.
   const authored = useRef(opening);
@@ -976,7 +976,7 @@ function EvaluationEditor({
       }
       const latest = authored.current;
       const applied = applyTemplate(
-        { ...latest, body: textOf(latest.body) },
+        { ...latest, body: textOf(latest.body), locale: settings.locale },
         reported.selection,
         template,
       );
@@ -999,18 +999,54 @@ function EvaluationEditor({
       // fallow-ignore-end code-duplication
     },
   });
-  const afterTemplate = (replaced: number | undefined) => {
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this Undo and Redo of a template’s Subject.
+  // Each template that filled an empty Subject, by the revision its insertion was computed from, so
+  // that the page's Undo of that insertion clears the Subject it gave and its Redo gives it again;
+  // a Subject edited by hand since stays as it is. `applied` while the page shows the insertion.
+  const templateEdits = useRef<
+    Array<{
+      readonly revision: number;
+      readonly subject: string;
+      applied: boolean;
+    }>
+  >([]);
+  const afterTemplate = (
+    next: Readonly<{ replaced?: number; replacements?: readonly number[] }>,
+  ) => {
     const filled = templateSubject.current;
     templateSubject.current = undefined;
-    if (
-      filled !== undefined &&
-      filled.revision === replaced &&
-      filled.subject !== '' &&
-      authored.current.subject.trim() === ''
-    ) {
-      change({ ...authored.current, subject: filled.subject });
+    // A Subject typed or cleared meanwhile stays as it is.
+    if (filled !== undefined && filled.revision === next.replaced) {
+      if (filled.subject !== '' && authored.current.subject.trim() === '') {
+        change({ ...authored.current, subject: filled.subject });
+        templateEdits.current.push({ ...filled, applied: true });
+      }
+      return;
+    }
+    const { replacements } = next;
+    // Only the insertions this Undo or Redo reverted or restored.
+    for (const edit of templateEdits.current.filter(
+      (each) =>
+        replacements !== undefined &&
+        replacements.includes(each.revision) !== each.applied,
+    )) {
+      const latest = authored.current;
+      edit.applied = !edit.applied;
+      if (!edit.applied && latest.subject === edit.subject) {
+        change({ ...latest, subject: '' });
+      } else if (edit.applied && latest.subject.trim() === '') {
+        change({ ...latest, subject: edit.subject });
+      }
     }
   };
+  // A Subject edited by hand is the person's: no later Undo or Redo of a template changes it.
+  const changeFields = (next: Draft) => {
+    if (next.subject !== authored.current.subject) {
+      templateEdits.current = [];
+    }
+    change(next);
+  };
+  // fallow-ignore-end code-duplication
   const menus = usePageMenus(draft, pageState, {
     closing,
     sending,
@@ -1763,7 +1799,7 @@ function EvaluationEditor({
                         { ...next, body: textOf(body) },
                       );
                       afterSlash(next.replaced);
-                      afterTemplate(next.replaced);
+                      afterTemplate(next);
                       afterRecipient(next);
                       if (freeze !== undefined) {
                         paused.current?.(freeze);
@@ -1830,7 +1866,7 @@ function EvaluationEditor({
                 draft={draft}
                 getDraft={getDraft}
                 editable={closing !== 'saving' && !sending}
-                onChange={change}
+                onChange={changeFields}
                 onCaretMove={() => {
                   setOpen(undefined);
                 }}
