@@ -2488,6 +2488,44 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('leaves the last owner’s results out of an open search once the Inbox opens another owner’s mailbox', async () => {
+    expect.hasAssertions();
+    const before = createSyntheticImap();
+    const after = createSyntheticImap();
+    before.cache.owner = 'before';
+    after.cache.owner = 'after';
+    after.cache.generation = 'generation-2';
+    before.addFolder('Cases', ['archive']);
+    after.addFolder('Cases', ['archive']);
+    before.deliver('Cases', { subject: 'Invoice for the last owner' });
+    after.deliver('Cases', { subject: 'Receipt for the next owner' });
+    let server = before;
+    const inbox = createImapInbox(
+      new Proxy(before.native, {
+        get: (_native, method: keyof typeof before.native) =>
+          server.native[method],
+      }),
+    );
+    try {
+      await inbox.load();
+      const search = createGmailSearch(
+        [{ id: 'imap', profile: 'default', inbox }],
+        'invoice',
+        { profile: 'default' },
+      );
+      const stop = search.subscribe(() => undefined);
+      await search.search();
+      expect(search.getSnapshot().found?.results).toHaveLength(1);
+      server = after;
+      await inbox.load();
+      expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+      expect(search.getSnapshot().found?.results).toStrictEqual([]);
+      stop();
+    } finally {
+      inbox.forget();
+    }
+  });
+
   it('drops a result the server no longer has from the open search, keeping the rest', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

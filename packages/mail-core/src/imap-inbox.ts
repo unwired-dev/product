@@ -1622,6 +1622,11 @@ export function createImapInbox(
         : yield* decodeDocument(cache.document).pipe(
             Effect.mapError(malformed),
           );
+    // Another owner's mailbox keeps none of the search results held for the last one.
+    if (opened !== undefined && !sameMailbox(opened, cache)) {
+      found.clear();
+      gone.clear();
+    }
     opened = {
       address: cache.address,
       generation: cache.generation,
