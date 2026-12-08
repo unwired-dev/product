@@ -1658,11 +1658,28 @@ export function createInboxStore(
     { readonly ownership: number; readonly scope: MailboxScope }
   >();
   const listeners = new Set<() => void>();
+  // Searches waiting for changes to reach the provider, woken whenever the Inbox changes or local
+  // work that could send them ends: loads, and organizing until its load.
+  const wakers = new Set<() => void>();
+  let advancing = 0;
+  const wake = () => {
+    for (const waker of wakers) {
+      waker();
+    }
+  };
+  const advance = <T>(work: Promise<T>) => {
+    advancing += 1;
+    return work.finally(() => {
+      advancing -= 1;
+      wake();
+    });
+  };
   const notify = (next: GmailInboxState) => {
     state = next;
     for (const listener of listeners) {
       listener();
     }
+    wake();
   };
   // Messages the Inbox shows can be organized only for the mailbox and owner that showed them.
   const claim = (messages: readonly GmailMessage[]) => {
@@ -4011,40 +4028,42 @@ export function createInboxStore(
     }
     let started = false;
     const requestedFor = ownership;
-    const run = runLogged(
-      foreground.withPermit(
-        Effect.suspend(() => {
-          started = true;
-          if (admit === undefined) {
-            waiting = null;
-          }
-          if (requestedFor !== ownership || admit?.() === false) {
-            return Effect.void;
-          }
-          // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
-          // that shows nothing yet shows its saved mail.
-          if (held()) {
-            if (queued.length > 0) {
-              return persistence.withPermit(save);
+    const run = advance(
+      runLogged(
+        foreground.withPermit(
+          Effect.suspend(() => {
+            started = true;
+            if (admit === undefined) {
+              waiting = null;
             }
-            return state.kind === 'loading'
-              ? savedFrom(native.openMailbox)
-              : adopt;
-          }
-          forgotten = false;
-          authenticationRejected = false;
-          speculativeFailure = false;
-          synchronizations += 1;
-          return queued.length === 0
-            ? synchronize
-            : persistence
-                .withPermit(save)
-                .pipe(
-                  Effect.flatMap((saved) =>
-                    saved ? synchronize : Effect.void,
-                  ),
-                );
-        }),
+            if (requestedFor !== ownership || admit?.() === false) {
+              return Effect.void;
+            }
+            // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
+            // that shows nothing yet shows its saved mail.
+            if (held()) {
+              if (queued.length > 0) {
+                return persistence.withPermit(save);
+              }
+              return state.kind === 'loading'
+                ? savedFrom(native.openMailbox)
+                : adopt;
+            }
+            forgotten = false;
+            authenticationRejected = false;
+            speculativeFailure = false;
+            synchronizations += 1;
+            return queued.length === 0
+              ? synchronize
+              : persistence
+                  .withPermit(save)
+                  .pipe(
+                    Effect.flatMap((saved) =>
+                      saved ? synchronize : Effect.void,
+                    ),
+                  );
+          }),
+        ),
       ),
     );
     // With a free permit, the synchronization has already started.
@@ -4338,32 +4357,27 @@ export function createInboxStore(
   const unsure = (id: string, since: number) =>
     onItsWay(id) ||
     (settledResults.get(id)?.some(({ at }) => at > since) ?? false);
-  // Whether the changes on their way cannot reach the provider for now.
-  const stalled = () =>
-    sync === 'retry' ||
-    sync === 'authentication' ||
-    pause !== undefined ||
-    blockedHead(shown?.document?.pending ?? []) !== undefined;
-  // Waits until `done` holds, checked again whenever the Inbox changes.
+  // Waits until `done` holds, checked again whenever the Inbox changes or local work ends.
   const until = (done: () => boolean) =>
-    Effect.callback<undefined>((wake) => {
+    Effect.callback<undefined>((resolve) => {
       const check = () => {
         if (done()) {
-          listeners.delete(check);
-          wake(Effect.undefined);
+          wakers.delete(check);
+          resolve(Effect.undefined);
         }
       };
-      listeners.add(check);
+      wakers.add(check);
       check();
       return Effect.sync(() => {
-        listeners.delete(check);
+        wakers.delete(check);
       });
     });
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
   // is dropped, and one cannot overwrite what a later read or a change made here observed. A page
-  // with a result the provider may have found before or after a change to it is asked again once
-  // its changes settle; while they cannot reach the provider, that result is left out.
+  // with a result the provider may have found before or after a change to it is asked again, of
+  // the open generation, once such a change settles; one whose change no local work can send now,
+  // as offline, paused or behind a blocked change, is left out.
   const answerPage: (
     scope: MailboxScope,
     request: Readonly<{ query: string; pageToken?: string }>,
@@ -4377,24 +4391,29 @@ export function createInboxStore(
     if (!stillShows(mailbox, reading)) {
       return undefined;
     }
-    const uncertain = new Set(
-      page.messages.filter(({ id }) => unsure(id, since)).map(({ id }) => id),
-    );
-    const settledAll = () => ![...uncertain].some(onItsWay);
-    if (uncertain.size > 0) {
+    const uncertain = () =>
+      page.messages.filter(({ id }) => unsure(id, since)).map(({ id }) => id);
+    if (uncertain().length > 0) {
+      // Waits while local work may still send the changes on their way.
       yield* until(
-        () => !stillShows(mailbox, reading) || settledAll() || stalled(),
+        () =>
+          !stillShows(mailbox, reading) ||
+          !uncertain().some(onItsWay) ||
+          (advancing === 0 && queued.length === 0),
       );
-      if (!stillShows(mailbox, reading)) {
+      const current = opened;
+      if (!stillShows(mailbox, reading) || current === undefined) {
         return undefined;
       }
-      if (settledAll()) {
+      if (uncertain().some((id) => !onItsWay(id))) {
         return yield* readResults((next) =>
-          answerPage(scope, request, { reading, since: next }),
+          answerPage(current, request, { reading, since: next }),
         );
       }
     }
-    const messages = page.messages.filter(({ id }) => !uncertain.has(id));
+    // What is left uncertain waits for changes that cannot reach the provider for now.
+    const left = new Set(uncertain());
+    const messages = page.messages.filter(({ id }) => !left.has(id));
     for (const message of messages) {
       hold(message, since);
     }
@@ -4562,13 +4581,15 @@ export function createInboxStore(
     }
     publish(render());
     // Resolves false when a change rolled back unsaved.
-    return runLogged(persistence.withPermit(save)).then(async (saved) => {
+    const send = async () => {
+      const saved = await runLogged(persistence.withPermit(save));
       // During a usage limit's pause the saved change waits for the next synchronization.
       if (saved && requestedFor === ownership && pause === undefined) {
         await load();
       }
       return !requests.some((request) => rolledBack.has(request));
-    });
+    };
+    return advance(send());
   };
 
   // A failed creation that changed access recovers the Inbox, unless its owner already left. Gmail
