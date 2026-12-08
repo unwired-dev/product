@@ -218,9 +218,10 @@ The [Expo native journey](expo-client.md#validate) opens the palette over a
 reader with larger text and the software keyboard shown, scrolls its last
 command above the keyboard and runs it. The
 [iPhone and iPad keyboard journey](native-journeys.md#iphone-and-ipad-keyboard-and-accessibility-journey)
-narrows the list with a hardware keyboard and runs the command with Return; a
-hardware Escape does not yet close the palette there
-([#849](https://github.com/unwired-dev/product/issues/849)). Keyboard changes
+narrows the list with a hardware keyboard and runs the command with Return;
+Command-period, standing in for Escape, leaves Move to… and then closes the
+palette, also over iPhone's composer sheet
+([#3726](https://github.com/unwired-dev/product/issues/3726)). Keyboard changes
 while it is open and accessibility text sizes remain to be qualified on iPhone
 and iPad; on iPad the query field keeps its 36pt height, so the **esc** key cap
 stops growing at 1.85x to stay inside it
