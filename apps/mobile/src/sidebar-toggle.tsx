@@ -73,6 +73,24 @@ export function SidebarToggle() {
   );
 }
 
+// The display mode the iPad frames draw for the orientation, where UIKit's automatic one differs,
+// once UIKit has placed the side-by-side columns and until the person chooses one.
+function framedMode(
+  displayMode: SplitDisplayMode,
+  placedSideBySide: boolean,
+  portrait: boolean,
+): SplitDisplayMode | undefined {
+  if (displayMode !== 'automatic' || !placedSideBySide) {
+    return undefined;
+  }
+  if (portrait) {
+    return 'oneBesideSecondary';
+  }
+  return Platform.OS === 'ios' && Platform.isPad
+    ? 'twoBesideSecondary'
+    : undefined;
+}
+
 // Side by side, the columns draw their own headers, so the sidebar's toggle is ours: it asks UIKit
 // for the display mode with or without Mailboxes beside the list, and follows each change UIKit
 // makes, such as on rotation.
@@ -124,14 +142,11 @@ export function useSidebarToggle(
   // The iPad frames choose the columns for each orientation: Portrait hides Mailboxes and keeps
   // the list beside the reader, where UIKit would show all three columns; Landscape shows all
   // three, which UIKit's automatic mode leaves out at a launch in Landscape (#3515).
-  const orientationDefault =
-    displayMode === 'automatic' && sideBySide && placed
-      ? portrait
-        ? 'oneBesideSecondary'
-        : Platform.isPad
-          ? 'twoBesideSecondary'
-          : undefined
-      : undefined;
+  const orientationDefault = framedMode(
+    displayMode,
+    sideBySide && placed,
+    portrait,
+  );
   return {
     value: sideBySide ? value : undefined,
     // The Mailboxes column's, which at the accessibility text sizes stays hidden.
