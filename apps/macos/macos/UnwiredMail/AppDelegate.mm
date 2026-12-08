@@ -595,7 +595,8 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
   }
   // All Inboxes and Search are offered in an Inbox window with no open sheet.
-  if (item.action == @selector(showAllInboxes:) || item.action == @selector(searchInbox:)) {
+  if (item.action == @selector(showAllInboxes:) || item.action == @selector(searchInbox:) ||
+      item.action == @selector(showShortcuts:)) {
     NSWindow *window = NSApp.keyWindow;
     return [window.identifier hasPrefix:@"inbox-window-"] && window.sheetParent == nil &&
         window.attachedSheet == nil;
@@ -683,6 +684,13 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 - (void)searchInbox:(id)sender
 {
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSearch" object:NSApp.keyWindow.identifier];
+}
+
+// Help › Keyboard Shortcuts opens the key Inbox window's Keyboard Shortcuts sheet; its JavaScript
+// listens for the window.
+- (void)showShortcuts:(id)sender
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredShortcuts" object:NSApp.keyWindow.identifier];
 }
 
 // View › Zoom In (Command-+ or Command-=), Zoom Out (Command-−) and Actual Size (Command-0) zoom
@@ -994,6 +1002,12 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSMenuItem *next = [windows addItemWithTitle:UnwiredNativeText(@"nextWindow") action:@selector(nextWindow:) keyEquivalent:@"`"];
   next.target = self;
   [windows addItem:[NSMenuItem separatorItem]];
+  NSMenuItem *helpItem = [main addItemWithTitle:UnwiredNativeText(@"help") action:nil keyEquivalent:@""];
+  NSMenu *help = [[NSMenu alloc] initWithTitle:UnwiredNativeText(@"help")];
+  helpItem.submenu = help;
+  NSMenuItem *shortcuts = [help addItemWithTitle:UnwiredNativeText(@"keyboardShortcuts") action:@selector(showShortcuts:) keyEquivalent:@""];
+  shortcuts.target = self;
+
   NSApp.mainMenu = main;
   NSApp.windowsMenu = windows;
 }

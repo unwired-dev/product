@@ -1822,6 +1822,42 @@ describe('mac window selection with the shared mock mailbox', () => {
     }
   });
 
+  it('opens the Keyboard Shortcuts sheet from Help in its own window only and closes it with Done or a click outside', async () => {
+    expect.hasAssertions();
+    const app = await render(
+      <Windows
+        first
+        second
+      />,
+    );
+    const first = within(await app.findByTestId('inbox-window-first'));
+    const second = within(await app.findByTestId('inbox-window-second'));
+    const choose = async (window: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('shortcuts', {
+          window: `inbox-window-${window}`,
+        });
+        await Promise.resolve();
+      });
+    };
+    expect(first.queryByText('Keyboard Shortcuts')).toBeNull();
+    await choose('first');
+    expect(first.getByText('Keyboard Shortcuts')).toBeVisible();
+    expect(second.queryByText('Keyboard Shortcuts')).toBeNull();
+    // Only shortcuts that work are listed, each read with its key names.
+    expect(first.getByLabelText('Reply All, Shift R')).toBeVisible();
+    expect(first.getByLabelText('Send, Command Return')).toBeVisible();
+    expect(first.queryByText('Snooze')).toBeNull();
+    await fireEvent.press(first.getByRole('button', { name: 'Done' }));
+    expect(first.queryByText('Keyboard Shortcuts')).toBeNull();
+    await choose('second');
+    expect(second.getByText('Keyboard Shortcuts')).toBeVisible();
+    await fireEvent.press(
+      second.getByRole('button', { name: 'Close Keyboard Shortcuts' }),
+    );
+    expect(second.queryByText('Keyboard Shortcuts')).toBeNull();
+  });
+
   it('keeps selections independent and preserves the remaining window when another closes', async () => {
     expect.hasAssertions();
     const app = await render(

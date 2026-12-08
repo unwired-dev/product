@@ -200,6 +200,7 @@ Inbox window does.
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam  |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view             |
 | Edit > Select All, Command-A           | Outside text, select every message in the list       |
+| Help > Keyboard Shortcuts              | Open the window's Keyboard Shortcuts sheet           |
 | Shift-click                            | While selecting, select the rows from the last click |
 | Shift-Down, Shift-Up                   | Select the message row below or above the last one   |
 | Escape                                 | While selecting, end selecting as Done does          |
