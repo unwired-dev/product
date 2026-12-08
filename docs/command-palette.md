@@ -80,7 +80,7 @@ results never appear in the palette. The vocabulary lives in the
   palette checks that the same message still offers it; one whose message left
   the reader meanwhile shows No longer available instead of acting on another.
 - Move to… opens its folder or label picker inside the palette; typing narrows
-  it, Back (or Escape on the Mac) returns to the command list, and nothing moves
+  it, Back or Escape returns to the command list, and nothing moves
   until a destination is chosen. On the Mac, V opens the palette straight at
   this picker for the open message, only while the reader offers Move to…
   ([#3446](https://github.com/unwired-dev/product/issues/3446)).
@@ -88,8 +88,8 @@ results never appear in the palette. The vocabulary lives in the
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or
   Escape closes it too and hands focus back to the control that had it. On
-  iPhone and iPad a hardware Escape does not close it yet
-  ([#849](https://github.com/unwired-dev/product/issues/849)). On the
+  iPhone and iPad, a hardware keyboard's Escape or Command-period does this
+  ([#3726](https://github.com/unwired-dev/product/issues/3726)). On the
   Mac, AppKit keeps the window's focused control, so focus returns to an Inbox
   row or a button as well as a text field, and to the command input when it was
   focused. Each opening starts with an empty query.
@@ -218,9 +218,10 @@ The [Expo native journey](expo-client.md#validate) opens the palette over a
 reader with larger text and the software keyboard shown, scrolls its last
 command above the keyboard and runs it. The
 [iPhone and iPad keyboard journey](native-journeys.md#iphone-and-ipad-keyboard-and-accessibility-journey)
-narrows the list with a hardware keyboard and runs the command with Return; a
-hardware Escape does not yet close the palette there
-([#849](https://github.com/unwired-dev/product/issues/849)). Keyboard changes
+narrows the list with a hardware keyboard and runs the command with Return;
+Command-period, standing in for Escape, leaves Move to… and then closes the
+palette, also over iPhone's composer sheet
+([#3726](https://github.com/unwired-dev/product/issues/3726)). Keyboard changes
 while it is open and accessibility text sizes remain to be qualified on iPhone
 and iPad; on iPad the query field keeps its 36pt height, so the **esc** key cap
 stops growing at 1.85x to stay inside it

@@ -1019,6 +1019,15 @@ const openPalette = (header: ReturnType<typeof screen.getByRole>) =>
   });
 // The open palette, apart from the reader's own buttons beneath it.
 const openedPalette = () => within(screen.getByTestId('command-palette'));
+// The native view taking a hardware keyboard's keys around a rendered field.
+const arrowKeysAround = (element: ReturnType<typeof screen.getByRole>) => {
+  let node = element.parent;
+  while (node !== null && node.type !== 'UnwiredArrowKeys') {
+    node = node.parent;
+  }
+  ok(node !== null);
+  return node;
+};
 
 describe('connected Gmail Inbox', () => {
   it('keeps synchronization attention over the list column beside a window-wide bar', async () => {
@@ -3744,6 +3753,42 @@ describe('command palette', () => {
     });
     expect(gmail.labelsOf(oliver)).toContain(labels[59]);
     expect(gmail.labelsOf(oliver)).not.toContain('INBOX');
+  });
+
+  it('leaves the folder choice, then closes the palette, with a hardware Escape', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.createLabel('Travel');
+    const oliver = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
+      }),
+    );
+    await screen.findByRole('button', { name: 'Folders' });
+    await openPalette(
+      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+    );
+    const escape = async (field: string) => {
+      const keys = arrowKeysAround(screen.getByPlaceholderText(field));
+      expect(keys.props.escape).toBe(true);
+      await act(() => {
+        keys.props.onEscape();
+      });
+    };
+    await fireEvent.press(
+      openedPalette().getByRole('button', { name: 'Move to…' }),
+    );
+    await escape('Choose a folder');
+    expect(openedPalette().queryByText('Move 1 message')).toBeNull();
+    expect(screen.getByPlaceholderText('Type a command')).toBeVisible();
+    await escape('Type a command');
+    expect(screen.queryByPlaceholderText('Type a command')).toBeNull();
+    expect(gmail.labelsOf(oliver)).toContain('INBOX');
   });
 
   it('never runs a command on a message that left the reader after the palette opened', async () => {
