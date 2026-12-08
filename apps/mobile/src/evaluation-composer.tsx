@@ -632,7 +632,7 @@ function EvaluationEditor({
   const [refused, setRefused] = useState<SendRefusal>();
   const [noticed, notice] = useNoticeCount();
   const scrollRef = useRef<ScrollViewInstance>(null);
-  useNoticesInView(scrollRef, closing, noticed);
+  useNoticesInView({ scrollRef, closing, noticed });
   const [sending, setSending] = useState(false);
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);

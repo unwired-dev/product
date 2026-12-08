@@ -238,6 +238,16 @@ function isScrollable(
   );
 }
 
+// The content that scrolls `element`.
+function scrollingContent(
+  element: ReturnType<typeof screen.getByText> | null,
+): ReturnType<typeof screen.getByText> {
+  ok(element);
+  return element.type === 'RCTScrollView'
+    ? element
+    : scrollingContent(element.parent);
+}
+
 const ignore = () => undefined;
 // The titles the reader's More menu lists.
 const moreTitles = () =>
@@ -3613,34 +3623,76 @@ describe('composing Drafts', () => {
       registration,
       claims: undefined,
     });
+    // Measurements answer only when the test lets them, as native ones do later; the fields keep
+    // focus.
+    const measured: Array<(...values: number[]) => void> = [];
+    /* oxlint-disable typescript/no-unsafe-type-assertion -- Untyped Jest native method stubs. */
+    jest
+      .spyOn(ScrollView.prototype as never, 'getInnerViewRef')
+      .mockReturnValue({} as never);
+    jest.spyOn(View.prototype as never, 'measureLayout').mockImplementation(((
+      _relative: unknown,
+      success: (...values: number[]) => void,
+    ) => {
+      measured.push(success);
+    }) as never);
+    /* oxlint-enable typescript/no-unsafe-type-assertion */
+    jest.spyOn(TextInput.prototype, 'isFocused').mockReturnValue(true);
+    // Each field and its block measure 620pt down the content.
+    const measure = () => {
+      while (measured.length > 0) {
+        measured.shift()?.(0, 620, 390, 44);
+      }
+    };
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
     try {
       await render(
-        <App
-          drafts={drafts}
-          mailboxes={mailboxes}
-          outbox={outbox}
-          registration={registration}
-        />,
+        <ComposerLayoutContext
+          value={{ size: 'compact', avoidKeyboard: true, top: 0 }}>
+          <App
+            drafts={drafts}
+            mailboxes={mailboxes}
+            outbox={outbox}
+            registration={registration}
+          />
+        </ComposerLayoutContext>,
       );
       await press('New Message');
-      await fireEvent.changeText(
-        await screen.findByLabelText('To'),
-        'sam@example.invalid',
-      );
-      await fireEvent(screen.getByLabelText('To'), 'submitEditing');
-      // The notices head the content, so each one scrolls it back to the top (#3421).
-      const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+      const to = await screen.findByLabelText('To');
+      const content = scrollingContent(to);
+      await fireEvent(content, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 300 } },
+      });
+      await fireEvent(content, 'contentSizeChange', 390, 1200);
+      // A Send without recipients scrolls down to To, which keeps focus.
+      await act(async () => {
+        await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+      });
+      scrollTo.mockClear();
+      measure();
+      expect(scrollTo.mock.lastCall?.[0]?.y).toBeGreaterThan(0);
+      // The notices head the content, so each one scrolls it back to the top, and a reveal of To
+      // still measuring, or a later size change, leaves it there (#3421).
+      await fireEvent(content, 'contentSizeChange', 390, 1240);
       scrollTo.mockClear();
       await choose('Compose actions', 'Discard');
       expect(
         screen.getByText('Discard this Draft? It is deleted from this device.'),
       ).toBeOnTheScreen();
-      expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+      measure();
+      await fireEvent(content, 'contentSizeChange', 390, 1300);
+      measure();
+      expect(scrollTo.mock.calls).toStrictEqual([[{ y: 0 }]]);
       // Asked again while the question shows, it still scrolls back to it.
       scrollTo.mockClear();
       await choose('Compose actions', 'Discard');
       expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
       await press('Keep Editing');
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'sam@example.invalid',
+      );
+      await fireEvent(screen.getByLabelText('To'), 'submitEditing');
       jest.spyOn(outbox, 'send').mockResolvedValue('storage');
       for (const attempt of [1, 2]) {
         scrollTo.mockClear();

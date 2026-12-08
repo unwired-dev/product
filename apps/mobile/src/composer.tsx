@@ -2903,23 +2903,31 @@ export const useNoticeCount = () => useReducer((count: number) => count + 1, 0);
 // The notices head the content that scrolls, which on iPhone puts the fields below the body, so a
 // person at the fields would see nothing change. A failed save or discard (#3295) scrolls the
 // content back to them, and so does each notice `noticed` counts, even when the same one already
-// shows (#3421).
-export function useNoticesInView(
-  scrollRef: RefObject<ScrollViewInstance | null>,
-  closing: Closing | undefined,
-  noticed: number,
-) {
+// shows (#3421). `stopRevealing` ends a recipient field's reveal, which would scroll away again.
+export function useNoticesInView({
+  scrollRef,
+  closing,
+  noticed,
+  stopRevealing,
+}: Readonly<{
+  scrollRef: RefObject<ScrollViewInstance | null>;
+  closing: Closing | undefined;
+  noticed: number;
+  stopRevealing?: () => void;
+}>) {
   const failed = closing === 'blocked' || closing === 'discard-blocked';
   useEffect(() => {
     if (failed) {
+      stopRevealing?.();
       scrollRef.current?.scrollTo({ y: 0 });
     }
-  }, [failed, scrollRef]);
+  }, [failed, scrollRef, stopRevealing]);
   useEffect(() => {
     if (noticed > 0) {
+      stopRevealing?.();
       scrollRef.current?.scrollTo({ y: 0 });
     }
-  }, [noticed, scrollRef]);
+  }, [noticed, scrollRef, stopRevealing]);
 }
 
 // Why the composer stays open, or what it asks before discarding, above the format bar.
@@ -5021,6 +5029,9 @@ function useFieldsBelowBody({
     readonly field: RecipientField;
     readonly draft: Draft;
   }>(undefined);
+  const stopRevealing = useCallback(() => {
+    pending.current = undefined;
+  }, []);
   const inputs = { to: toRef, cc: ccRef, bcc: bccRef };
   const blocks = { to: toBlock, cc: ccBlock, bcc: bccBlock };
   // Focus alone leaves a field that already has it where it is: scroll its entry to the top with
@@ -5040,6 +5051,10 @@ function useFieldsBelowBody({
     }
     input.measureLayout(content, (_x, entryTop) => {
       block.measureLayout(content, (...[, blockTop, , height]) => {
+        // A notice shown or a drag since then ended the reveal.
+        if (pending.current?.field !== field) {
+          return;
+        }
         const shownEnd = visible.current - (pillShown ? pillReserve : 0);
         const y = Math.min(
           entryTop,
@@ -5098,9 +5113,7 @@ function useFieldsBelowBody({
       contentHeight.current = height;
       revealAgain();
     },
-    stopRevealing: () => {
-      pending.current = undefined;
-    },
+    stopRevealing,
     content: filled && {
       minHeight:
         visibleHeight + fieldsHeight + (pillShown ? pillReserve : spacing.s),
@@ -6184,7 +6197,12 @@ function Editor({
     blocked: blocked.blocked,
     saving: closing === 'saving',
   });
-  useNoticesInView(scrollRef, closing, noticed);
+  useNoticesInView({
+    scrollRef,
+    closing,
+    noticed,
+    stopRevealing: below.stopRevealing,
+  });
 
   const sender = (
     <SendingMailbox
