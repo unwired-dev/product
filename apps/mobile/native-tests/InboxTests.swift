@@ -5965,7 +5965,7 @@ final class InboxTests: XCTestCase {
     rotate(app, to: .landscapeLeft)
     let screen = XCUIScreen.main
     // The message rows the list shows, top to bottom, and the one open in the reader.
-    let list = app.descendants(matching: .any)["Messages"]
+    let list = app.descendants(matching: .any)["Inbox messages"].firstMatch
     XCTAssertTrue(list.waitForExistence(timeout: 10))
     let rows = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", ". "))
     func opened() -> String? {

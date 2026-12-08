@@ -1522,19 +1522,33 @@ export function Inbox({
   // The message row last opened, by section and row, as a search can list a message twice: saved
   // and on the server.
   const opened = useRef('');
-  // The row J or K last scrolled to, which a scroll to a row not measured yet tries again.
-  const revealing = useRef<{
-    sectionIndex: number;
-    itemIndex: number;
-    tries: number;
-  }>(undefined);
-  const scrollToRow = ({
-    sectionIndex,
-    itemIndex,
-  }: NonNullable<typeof revealing.current>) => {
+  // The sections the list last rendered, in which a scroll finds its row.
+  const listedSections = useRef(placed);
+  useEffect(() => {
+    listedSections.current = placed;
+  });
+  // The row J or K last scrolled to, by section and row, which a scroll to a row not measured yet
+  // tries again.
+  const revealing = useRef<{ section: string; row: string; tries: number }>(
+    undefined,
+  );
+  // Scrolls that row to the list's middle, unless it left the list. A section's header takes its
+  // first index.
+  const scrollToRow = (pending: NonNullable<typeof revealing.current>) => {
+    const sectionIndex = listedSections.current.findIndex(
+      ({ key }) => key === pending.section,
+    );
+    const itemIndex =
+      listedSections.current[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === pending.row,
+      ) ?? -1;
+    if (itemIndex === -1) {
+      revealing.current = undefined;
+      return;
+    }
     list.current?.scrollToLocation({
       sectionIndex,
-      itemIndex,
+      itemIndex: itemIndex + 1,
       viewPosition: 0.5,
     });
   };
@@ -1593,13 +1607,11 @@ export function Inbox({
       return;
     }
     openRow(target.item, target.section);
-    const sectionIndex = placed.findIndex(({ key }) => key === target.section);
-    const itemIndex =
-      placed[sectionIndex]?.data.findIndex(
-        (row) => rowKey(row) === rowKey(target.item),
-      ) ?? -1;
-    // A section's header takes its first index.
-    revealing.current = { sectionIndex, itemIndex: itemIndex + 1, tries: 0 };
+    revealing.current = {
+      section: target.section,
+      row: rowKey(target.item),
+      tries: 0,
+    };
     scrollToRow(revealing.current);
   };
   const empty = (
