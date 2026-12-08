@@ -92,19 +92,28 @@ const fill = <S extends Readonly<{ text: string }>>(
       ? []
       : [{ start: match.index, end: match.index + match[0].length, value }];
   });
+  // The spans and the variables in them, each walked once in order.
   let from = 0;
+  let next = 0;
   return spans.flatMap((span) => {
     const start = from;
     const end = start + span.text.length;
     from = end;
     let result = '';
     let at = start;
-    for (const each of filled) {
-      if (each.start < end && each.end > at) {
-        result += text.slice(at, Math.max(at, each.start));
-        result += each.start >= start ? each.value : '';
-        at = Math.min(each.end, end);
+    for (
+      let each = filled[next];
+      each !== undefined && each.start < end;
+      each = filled[next]
+    ) {
+      result += text.slice(at, Math.max(at, each.start));
+      result += each.start >= start ? each.value : '';
+      at = Math.min(each.end, end);
+      // A variable that runs on into the next span is finished there.
+      if (each.end > end) {
+        break;
       }
+      next += 1;
     }
     result += text.slice(at, end);
     return result === '' ? [] : [{ ...span, text: result }];
@@ -112,9 +121,9 @@ const fill = <S extends Readonly<{ text: string }>>(
 };
 
 // Applies a template to a Draft as one edit, its built-in variables filled from the Draft, with
-// today's date written in `locale`: its body goes after the selection without replacing authored text, and its subject
-// fills only a Draft without one. Applied to an empty Draft, it gives the template's subject and
-// body.
+// today's date written in `locale`: its body goes after the selection without replacing authored
+// text, and its subject fills only a Draft without one. Applied to an empty Draft, it gives the
+// template's subject and body.
 export const applyTemplate = (
   draft: Readonly<{
     subject: string;

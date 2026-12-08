@@ -1002,7 +1002,7 @@ function EvaluationEditor({
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac repeats this Undo and Redo of a template’s Subject.
   // Each template that filled an empty Subject, by the revision its insertion was computed from, so
   // that the page's Undo of that insertion clears the Subject it gave and its Redo gives it again;
-  // a Subject edited since stays as it is. `applied` while the page shows the insertion.
+  // a Subject edited by hand since stays as it is. `applied` while the page shows the insertion.
   const templateEdits = useRef<
     Array<{
       readonly revision: number;
@@ -1038,6 +1038,13 @@ function EvaluationEditor({
         change({ ...latest, subject: edit.subject });
       }
     }
+  };
+  // A Subject edited by hand is the person's: no later Undo or Redo of a template changes it.
+  const changeFields = (next: Draft) => {
+    if (next.subject !== authored.current.subject) {
+      templateEdits.current = [];
+    }
+    change(next);
   };
   // fallow-ignore-end code-duplication
   const menus = usePageMenus(draft, pageState, {
@@ -1859,7 +1866,7 @@ function EvaluationEditor({
                 draft={draft}
                 getDraft={getDraft}
                 editable={closing !== 'saving' && !sending}
-                onChange={change}
+                onChange={changeFields}
                 onCaretMove={() => {
                   setOpen(undefined);
                 }}

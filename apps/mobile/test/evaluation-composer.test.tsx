@@ -1677,6 +1677,26 @@ describe('the Tiptap evaluation composer', () => {
         replaced: filled,
       });
       expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+      // Nor does the page's Undo and Redo of the earlier insertion give it the template's again.
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, and' }] }],
+        restored: true,
+        replacements: [],
+      });
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+        ],
+        restored: true,
+        replacements: [inserted + 1],
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
       // A table after the selection stays after the inserted text.
       const table = {
         kind: 'table',
