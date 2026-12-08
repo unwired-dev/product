@@ -591,7 +591,10 @@ export function createInboxPreferences(
           next,
         );
     });
-    restoring = restoring.filter((restore) => !due.includes(restore));
+    // Kept for a Profile whose record did not open, until a pass reads it.
+    restoring = restoring.filter(
+      (restore) => !due.includes(restore) || unreadable.has(restore.profile),
+    );
     let conflicted = false;
     for (const { profile, fields } of stored.filter(sendable)) {
       conflicted =

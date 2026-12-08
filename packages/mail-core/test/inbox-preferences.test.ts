@@ -1283,6 +1283,27 @@ describe('synchronized Inbox preferences', () => {
     }).toStrictEqual({ refused: false, phone: new Set(), mac: new Set() });
   });
 
+  it('suggests an address again once its Profile reads, when a Draft to it was admitted while the record did not open', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    vi.setSystemTime(november8 + 1000);
+    await mac.store.hideSuggestion('work', 'ana@example.invalid');
+    await mac.store.synchronize();
+    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockResolvedValueOnce({
+      owner: 'account-1',
+      records: [],
+      unreadable: ['work'],
+    });
+    vi.setSystemTime(november8 + 2000);
+    await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
+    await phone.store.synchronize();
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    for (const device of [mac, phone]) {
+      expect(device.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+    }
+  });
+
   it('changes nothing for a record that does not open or names another Profile, and keeps it', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
