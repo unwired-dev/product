@@ -418,6 +418,59 @@ describe('message list', () => {
     }
   });
 
+  it('opens the next and previous result with Down and Up in the search field', async () => {
+    expect.hasAssertions();
+    const commands = commandEvents();
+    const gmail = createSyntheticGmail();
+    const now = Date.now();
+    gmail.deliver({ subject: 'Found first', at: now - 3000 });
+    gmail.deliver({ subject: 'Found second', at: now - 2000 });
+    gmail.deliver({ subject: 'Unrelated', at: now - 1000 });
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await renderSelecting(inbox);
+      const field = await screen.findByLabelText('Search senders and subjects');
+      await fireEvent.changeText(field, 'Found');
+      await screen.findByRole('button', { name: /Found second/u });
+      // The field keeps the keys it takes, without modifiers, from the caret.
+      expect(field.props.keyDownEvents).toStrictEqual([
+        expect.objectContaining({ key: 'ArrowDown', shiftKey: false }),
+        expect.objectContaining({ key: 'ArrowUp', shiftKey: false }),
+      ]);
+      const key = async (name: string, modifiers = {}) => {
+        await fireEvent(field, 'keyDown', {
+          nativeEvent: { key: name, ...modifiers },
+        });
+      };
+      const opened = () =>
+        ['Found first', 'Found second'].find(
+          (subject) =>
+            screen.queryByRole('button', {
+              selected: true,
+              name: new RegExp(subject, 'u'),
+            }) !== null,
+        );
+      // Up opens nothing, Down the first result, then the next; other keys and modified
+      // arrows open nothing.
+      await key('ArrowUp');
+      expect(opened()).toBeUndefined();
+      await key('ArrowDown', { shiftKey: true });
+      await key('a');
+      expect(opened()).toBeUndefined();
+      await key('ArrowDown');
+      expect(opened()).toBe('Found second');
+      await key('ArrowDown');
+      expect(opened()).toBe('Found first');
+      await key('ArrowUp');
+      expect(opened()).toBe('Found second');
+      expect(field.props.value).toBe('Found');
+    } finally {
+      await cleanup();
+      inbox.forget();
+      commands.mockRestore();
+    }
+  });
+
   it('moves past a message listed both saved and from the mail server', async () => {
     expect.hasAssertions();
     const commands = commandEvents();

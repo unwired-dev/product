@@ -310,6 +310,19 @@ final class WindowTests: XCTestCase {
     app.typeText("jk")
     XCTAssertEqual(search.value as? String, "jk")
     XCTAssertFalse(nextAvailable())
+    // #3745: Down and Up in the search field open the next and previous result and leave the field
+    // focused, here over the whole list once the query is cleared.
+    app.typeKey("a", modifierFlags: .command)
+    app.typeKey(.delete, modifierFlags: [])
+    waitUntil { search.value as? String != "jk" }
+    let held = selectedLabel()
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != held }
+    let above = try XCTUnwrap(selectedLabel())
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label == held }
+    waitForFocus(search)
+    XCTAssertNotEqual(above, held)
   }
 
   // #3576: Shift-Down and Shift-Up (Extend Selection) start selecting from the open message and add

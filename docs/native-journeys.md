@@ -1146,7 +1146,10 @@ With no selection, View's **Next Message** and **Previous Message** are availabl
 selects nothing and J selects one message row. J selects another, K the first again,
 and the menu's Next Message the second. Twelve more presses of J each leave the selected
 row above the floating search bar. After a click into the Inbox search field,
-typing j and k enters "jk" there and both items are unavailable. The list's ends
+typing j and k enters "jk" there and both items are unavailable. With the query
+cleared, Up in the focused field opens the previous message row and Down the next,
+and the field keeps focus
+([#3745](https://github.com/unwired-dev/product/issues/3745)). The list's ends
 and events for another window are covered by Jest.
 
 ## Mac Extend Selection journey
