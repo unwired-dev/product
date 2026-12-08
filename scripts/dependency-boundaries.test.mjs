@@ -77,6 +77,11 @@ test('package boundaries reject deep imports across source scopes and TypeScript
         'export const value = 1;\nexport type Value = number;\n',
       );
     }
+    // Package three is in the workspace but linked nowhere, so importing it stays unresolved.
+    await write(
+      'packages/three/package.json',
+      JSON.stringify({ name: '@fixture/three', exports: './index.ts' }),
+    );
     await write('packages/one/test/fixture.ts', 'export const fixture = 1;\n');
     await write(
       'packages/one/test/public.test.ts',
@@ -163,6 +168,11 @@ test('package boundaries reject deep imports across source scopes and TypeScript
       [
         'packages/two/src/undeclared.ts',
         "import '@fixture/one';\n",
+        'declared-workspace-dependencies',
+      ],
+      [
+        'packages/two/src/unlinked.ts',
+        "import '@fixture/three/extra';\n",
         'declared-workspace-dependencies',
       ],
     ]) {

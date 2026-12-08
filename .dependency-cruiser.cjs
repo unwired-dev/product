@@ -43,6 +43,17 @@ const ENTRY_POINTS = PACKAGES.flatMap(({ folder, manifest }) =>
   ),
 ).join('|');
 /**
+ * A regex for the given packages: their folders, and their names, which an
+ * import keeps when pnpm has not linked the package where it could resolve.
+ *
+ * @param {typeof PACKAGES} packages The packages to match.
+ * @returns {string} The anchored regex.
+ */
+const packagesPattern = (packages) =>
+  `^(${R}/(${packages.map(({ folder }) => literal(folder)).join('|')})/|(${packages
+    .map(({ manifest }) => literal(manifest.name))
+    .join('|')})(/|$))`;
+/**
  * Layering: each package reaches only itself and the workspace packages its
  * package.json declares, so a leaf package that declares none depends on none.
  */
@@ -54,16 +65,21 @@ const LAYERING = PACKAGES.map(({ folder, manifest }) => {
       ...manifest.peerDependencies,
     }),
   );
-  const reachable = PACKAGES.filter(
-    (other) => other.folder === folder || declared.has(other.manifest.name),
-  ).map((other) => literal(other.folder));
   return {
     name: 'declared-workspace-dependencies',
     comment:
       'A package imports only the workspace packages its package.json declares, so a leaf package that declares none depends on none.',
     severity: /** @type {const} */ ('error'),
     from: { path: `^${R}/${literal(folder)}/` },
-    to: { path: `^${R}/`, pathNot: `^${R}/(${reachable.join('|')})/` },
+    to: {
+      path: packagesPattern(PACKAGES),
+      pathNot: packagesPattern(
+        PACKAGES.filter(
+          (other) =>
+            other.folder === folder || declared.has(other.manifest.name),
+        ),
+      ),
+    },
   };
 });
 
