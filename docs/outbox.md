@@ -214,7 +214,10 @@ it.
 - VoiceOver announces each change of where a message stands, and each answer to
   **Check Again** that leaves delivery unknown, once however many Mac windows show
   it. It hears them whichever list the window shows. In the composer, a refused Send, a Draft that could not be saved on Close or Discard, and the
-  Discard question are announced as they appear. Outbox row and Check Again
+  Discard question are announced as they appear. On iPhone and iPad these notices head
+  the composer's scrolled content, so each one, even a refusal that already shows,
+  scrolls the content back to it from the fields below the body
+  ([#3421](https://github.com/unwired-dev/product/issues/3421)). Outbox row and Check Again
   announcements wait for existing speech; the Edit warning, a refused Undo or
   Edit, and composer outcomes announce immediately. A message confirmed in Sent
   leaves the Outbox silently; when **Check Again** finds it there, VoiceOver

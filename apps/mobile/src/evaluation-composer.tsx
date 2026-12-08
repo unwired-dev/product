@@ -20,7 +20,7 @@ import type {
 } from '@private-email/mail-core/semantic-document';
 import type { SendReminder } from '@private-email/mail-core/send-reminders';
 import type { ComponentProps, ReactNode } from 'react';
-import type { ViewInstance } from 'react-native';
+import type { ScrollViewInstance, ViewInstance } from 'react-native';
 
 import {
   commandScript,
@@ -120,6 +120,8 @@ import {
   SlashMenuPanel,
   useBodyRecipients,
   useDraftReminder,
+  useNoticeCount,
+  useNoticesInView,
   useRecoveryJournal,
   useSlashMenu,
   useTemplateItems,
@@ -628,6 +630,9 @@ function EvaluationEditor({
   const [closing, setClosing] = useState<Closing>();
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
+  const [noticed, notice] = useNoticeCount();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  useNoticesInView({ scrollRef, closing, noticed });
   const [sending, setSending] = useState(false);
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
@@ -1338,6 +1343,7 @@ function EvaluationEditor({
   const storeAndSave = async () => {
     if (!finishEntries()) {
       setClosing('recipients');
+      notice();
       return false;
     }
     if (authored.current !== stored.current) {
@@ -1405,6 +1411,7 @@ function EvaluationEditor({
       if (!finishEntries()) {
         setClosing(undefined);
         setRefused('entries');
+        notice();
         return false;
       }
       forget();
@@ -1442,6 +1449,7 @@ function EvaluationEditor({
       }
       setClosing(undefined);
       setRefused(refusal);
+      notice();
       return false;
     });
   // fallow-ignore-end code-duplication
@@ -1620,6 +1628,7 @@ function EvaluationEditor({
             onLayout={() => placeSlash.current?.()}
             style={s.fill}>
             <ScrollView
+              ref={scrollRef}
               onScroll={() => placeSlash.current?.()}
               scrollEventThrottle={16}
               contentContainerStyle={[
