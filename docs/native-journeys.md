@@ -1038,6 +1038,27 @@ keeping selected the Threads storage refuses. The mail-core bulk selection suite
 covers Mark as Read and a change a connection cannot make. No journey covers
 them.
 
+## Mac Keyboard Shortcuts journey
+
+The `testKeyboardShortcuts` and `testKeyboardShortcutsDark` journeys use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3694](https://github.com/unwired-dev/product/issues/3694)):
+
+```sh
+status=0
+for journey in testKeyboardShortcuts testKeyboardShortcutsDark; do
+  mise exec -- pnpm --filter @private-email/macos test:native \
+    "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+    "$journey" || status=1
+done
+test "$status" -eq 0
+```
+
+At the frames' 1280×800 size, the open Help menu is captured as "Help menu" and
+the sheet it opens as "Keyboard Shortcuts", each with the appearance. While it is open, Help offers the item
+disabled. Escape closes it, and so does Done after it opens again.
+
 ## Mac All Inboxes and Search shortcuts journey
 
 The `testAllInboxesAndSearchShortcuts` journey uses the same

@@ -4796,6 +4796,90 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
   }
 
+  // #3694: Help › Keyboard Shortcuts opens the window's sheet, and Help offers it no second time
+  // while it is open; Escape and Done end it. The captures "Help menu" and "Keyboard Shortcuts" are
+  // named with the appearance.
+  func testKeyboardShortcuts() throws {
+    try keyboardShortcuts(appearance: "Light")
+  }
+
+  func testKeyboardShortcutsDark() throws {
+    try keyboardShortcuts(appearance: "Dark")
+  }
+
+  private func keyboardShortcuts(appearance: String) throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    // The frames' 1280×800 window. A drag can end several points short, so a short drag repeats.
+    for _ in 0..<3
+    where abs(window.frame.width - 1280) > 5 || abs(window.frame.height - 800) > 5 {
+      let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -2, dy: -2))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(
+          CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+    let sheet = window.sheets.firstMatch
+    let item = app.menuItems["Keyboard Shortcuts"]
+    func open(capturing: Bool = false) throws {
+      app.menuBars.menuBarItems["Help"].click()
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      // AppKit's Help Search field stays out: Keyboard Shortcuts is Help's only item.
+      XCTAssertEqual(app.menuBars.menuBarItems["Help"].menuItems.count, 1)
+      if capturing {
+        // Only the Help title and its open menu: the rest of the screen shows other apps.
+        let screen = XCUIScreen.main.screenshot().image
+        let image = try XCTUnwrap(screen.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let scale = CGFloat(image.width) / screen.size.width
+        let region = app.menuBars.menuBarItems["Help"].frame.union(item.frame)
+          .insetBy(dx: -12, dy: -2).intersection(CGRect(origin: .zero, size: screen.size))
+        let crop = try XCTUnwrap(
+          image.cropping(
+            to: CGRect(
+              x: region.minX * scale, y: region.minY * scale, width: region.width * scale,
+              height: region.height * scale)))
+        let menu = XCTAttachment(image: NSImage(cgImage: crop, size: region.size))
+        menu.name = "Help menu (\(appearance))"
+        menu.lifetime = .keepAlways
+        add(menu)
+      }
+      item.click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      XCTAssertTrue(text("Keyboard Shortcuts", in: sheet).exists)
+    }
+    try open(capturing: true)
+    let attachment = XCTAttachment(screenshot: window.screenshot())
+    attachment.name = "Keyboard Shortcuts (\(appearance))"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    // VoiceOver reads a row as one text element: its label and its keys.
+    XCTAssertTrue(sheet.staticTexts["Reply All, Shift R"].exists)
+    XCTAssertFalse(sheet.staticTexts["Reply All"].exists)
+    app.menuBars.menuBarItems["Help"].click()
+    XCTAssertTrue(item.waitForExistence(timeout: 10))
+    XCTAssertFalse(item.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey(.escape, modifierFlags: [])
+    waitUntil { !sheet.exists }
+    try open()
+    sheet.buttons["Done"].click()
+    waitUntil { !sheet.exists }
+  }
+
   func testEditFavorites() throws {
     try editFavorites(appearance: "Light")
   }
