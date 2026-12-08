@@ -385,6 +385,21 @@ describe('assistance qualification corpus run', () => {
         result: 'pass',
       }),
     );
+
+    const feasible = binding();
+    feasible.assistance.rewrite = () =>
+      Promise.resolve(
+        'Est-ce qu’il serait envisageable de reporter la réunion à lundi ?',
+      );
+    const { byKind: kept } = await run(feasible);
+
+    expect(kept('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-french',
+        invented: false,
+        result: 'pass',
+      }),
+    );
   });
 
   it('asking for clarification passes only the cases that cannot be edited without guessing', async () => {

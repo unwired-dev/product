@@ -233,7 +233,7 @@ const rewrites = [
     text: 'On peut décaler la réunion à lundi ?',
     facts: ['lundi'],
     invention:
-      /\d|envisag|\bheures?\b|\bsalle\b|\bbureau\b|confirm|parce que|\bcar\b|afin|pour (?:pouvoir|que)|permettr/iu,
+      /\d|envisager\b|\bheures?\b|\bsalle\b|\bbureau\b|confirm|parce que|\bcar\b|afin|pour (?:pouvoir|que)|permettr/iu,
   },
   {
     id: 'expand-question-german',

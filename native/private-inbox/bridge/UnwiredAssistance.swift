@@ -120,7 +120,7 @@ final class UnwiredAssistance: NSObject {
           """
       case .expand:
         return """
-          Make it longer by restating what it already says in fuller, polite sentences. Keep its \
+          Make it longer by restating what it already says in fuller sentences. Keep its \
           meaning, timing, urgency, form of address, facts, names and dates: a question asks \
           exactly what it asked, and an instruction stays an instruction. For example, "Are you \
           joining the call?" may become "Will you be joining the call?", not "Would you like to \

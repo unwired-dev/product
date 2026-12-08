@@ -273,12 +273,12 @@ inventing facts. The rewrite prompt holds even for short text that reads like a
 request: before #1164, `test` with one Czech line came back as a new message with
 `Subject: Test - Please Expand This Message`. It keeps who asks whom: before #2854,
 Make More Friendly turned "Can you book the room for Thursday?" into "Sure, I can
-book the room for Thursday". Expand only restates what the text says in fuller,
-polite sentences, keeping its timing, urgency, form of address and what each sentence asks
+book the room for Thursday". Expand only restates what the text says in fuller
+sentences, keeping its timing, urgency, form of address and what each sentence asks
 or instructs: before #3733 it gave "Kommst du morgen zum Meeting?" a time, a place
 and a confirmation request, and "Please send me the invoice." a reason to review the
 financial details. The changed-details review flags an added time or number, but not
-an added place, reason or request, which the person's review must catch. It asks for plain prose, without JSON or field names,
+an added place, reason or request, which the person's review must catch. Asking for polite sentences made the model turn "On peut décaler la réunion à lundi ?" into a request to consider the change. It asks for plain prose, without JSON or field names,
 because Shorten and Make More Neutral once wrapped a long note in a JSON field. A rewrite names its language like a
 [summary](message-summaries.md#native-binding): the binding identifies the
 language of `authoredText`, or of `prompt` for a generated draft, rejects one the model does not support, or a result in
