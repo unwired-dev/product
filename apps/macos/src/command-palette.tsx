@@ -65,7 +65,6 @@ type MenuEvent =
   | 'clearSelection'
   | 'allInboxes'
   | 'search'
-  | 'shortcuts'
   | 'print'
   | 'sendDraft'
   | 'respond'
@@ -377,7 +376,7 @@ export function useCloseGuard(leave: (quitting: boolean) => Promise<boolean>) {
 
 // While mounted, a menu item chosen in this window runs `run`: View › Refresh (Command-R),
 // File › New Message (Command-N), File › Print… (Command-P), Edit › Undo (Command-Z), the hidden All Inboxes (Command-1) and
-// Search (Command-F), Help › Keyboard Shortcuts, one of View's zoom items or its Next Message (J) and Previous Message (K), or
+// Search (Command-F), one of View's zoom items or its Next Message (J) and Previous Message (K), or
 // File's hidden Reply, Reply All and Forward, which name their `direction`: the zoom, move or
 // response kind, or Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L), which name their
 // action as `direction`, and Edit › Select All (Command-A) outside text.

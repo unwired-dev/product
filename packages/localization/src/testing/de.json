@@ -111,7 +111,6 @@
   "shortcuts": {
     "title": "Tastenkurzbefehle",
     "done": "Fertig",
-    "close": "Tastenkurzbefehle schließen",
     "group": {
       "navigate": "Navigieren",
       "select": "Auswählen",
@@ -136,8 +135,7 @@
       "moveTo": "Bewegen nach …",
       "undo": "Widerrufen",
       "newMessage": "Neue Nachricht",
-      "send": "Senden",
-      "writingTools": "Schreibwerkzeuge"
+      "send": "Senden"
     },
     "key": {
       "command": "Befehlstaste",

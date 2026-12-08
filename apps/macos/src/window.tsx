@@ -62,7 +62,6 @@ import {
 import { listWidth } from './inbox-styles.ts';
 import { Inbox } from './inbox.tsx';
 import { OpenMessageContext, ShowOutboxContext } from './invitation.tsx';
-import { KeyboardShortcuts } from './keyboard-shortcuts.tsx';
 import { useLocalization } from './localization.ts';
 import {
   InboxProvider,
@@ -881,7 +880,6 @@ function WindowContents({
             />
           </View>
         </LinkConfirmationProvider>
-        <KeyboardShortcuts />
       </View>
     </WindowHeightContext>
   );

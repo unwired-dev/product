@@ -1,27 +1,30 @@
 import type { Translate } from '@private-email/localization';
 
-import { radius, spacing } from '@private-email/mail-core/theme';
-import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { spacing } from '@private-email/mail-core/theme';
+import { StyleSheet, View } from 'react-native';
 
-import { useMenuCommand } from './command-palette.tsx';
-import { Button, Glass } from './design.tsx';
+import { Button } from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
+import { windowHost } from './settings-window-client.ts';
 import { textStyles, usePalette } from './theme.ts';
 
 // A key cap's symbol and the name VoiceOver reads for it; a letter key reads as itself.
-const modifiers = {
-  '⌘': 'command',
-  '⇧': 'shift',
-  '⌫': 'delete',
-  '↩': 'return',
-  '↓': 'down',
-  esc: 'escape',
-} as const;
+const modifiers = new Map<
+  string,
+  'command' | 'shift' | 'delete' | 'return' | 'down' | 'escape'
+>([
+  ['⌘', 'command'],
+  ['⇧', 'shift'],
+  ['⌫', 'delete'],
+  ['↩', 'return'],
+  ['↓', 'down'],
+  ['esc', 'escape'],
+]);
 
 // The approved Keyboard Shortcuts sheet's groups, in its order. Only shortcuts that work are
-// listed: its Open Thread (Return) and Snooze (S) rows wait for their behavior.
+// listed: its Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for their
+// behavior.
 const groups = [
   {
     column: 0,
@@ -63,19 +66,12 @@ const groups = [
     rows: [
       ['newMessage', ['⌘', 'N']],
       ['send', ['⌘', '↩']],
-      ['writingTools', ['/']],
     ],
   },
 ] as const;
 
 const styles = StyleSheet.create({
-  layer: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheet: { width: 760, padding: 28, gap: spacing.l },
+  sheet: { padding: 28, gap: spacing.l },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -111,15 +107,14 @@ function Row({
   t,
 }: {
   readonly label: string;
-  readonly keys: readonly (keyof typeof modifiers | string)[];
+  readonly keys: readonly string[];
   readonly t: Translate;
 }) {
   const colors = usePalette();
-  const spoken = keys.map((key) =>
-    key in modifiers
-      ? t(`shortcuts.key.${modifiers[key as keyof typeof modifiers]}`)
-      : key,
-  );
+  const spoken = keys.map((key) => {
+    const name = modifiers.get(key);
+    return name === undefined ? key : t(`shortcuts.key.${name}`);
+  });
   return (
     <View
       accessible
@@ -143,78 +138,67 @@ function Row({
   );
 }
 
-// Help › Keyboard Shortcuts, the window's sheet listing the keys that work in the Inbox. A click
-// outside the sheet, Done or Escape closes it.
-export function KeyboardShortcuts() {
-  const [open, setOpen] = useState(false);
+// Help › Keyboard Shortcuts' sheet on an Inbox window, in its own React root: the keys that work in
+// the Inbox. Done or Escape ends it; AppKit sizes the sheet to it.
+export function KeyboardShortcutsSheet({
+  window,
+}: {
+  readonly window: string;
+}) {
   const colors = usePalette();
   const { t } = useLocalization();
-  useMenuCommand('shortcuts', () => {
-    setOpen(true);
-  });
-  if (!open) {
-    return null;
-  }
-  const close = () => {
-    setOpen(false);
-  };
   return (
-    <View style={styles.layer}>
-      <Pressable
-        accessibilityLabel={t('shortcuts.close')}
-        accessibilityRole="button"
-        onPress={close}
-        style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrimMac }]}
-      />
-      <View style={styles.sheet}>
-        <Glass
-          cornerRadius={radius.alertMac}
-          panel
+    <View
+      // Without a surface of its own, the sheet stays white in Dark (#1923).
+      style={[styles.sheet, { backgroundColor: colors.surfaceContent }]}
+      onLayout={({ nativeEvent }) => {
+        windowHost()?.fitSheet(window, nativeEvent.layout.height);
+      }}>
+      <View style={styles.header}>
+        <Label
+          accessibilityRole="header"
+          style={[styles.title, { color: colors.textPrimary }]}>
+          {t('shortcuts.title')}
+        </Label>
+        <Button
+          isCancel
+          label={t('shortcuts.done')}
+          onPress={() => {
+            windowHost()?.closeSheet(window);
+          }}
         />
-        <View style={styles.header}>
-          <Label
-            accessibilityRole="header"
-            style={[styles.title, { color: colors.textPrimary }]}>
-            {t('shortcuts.title')}
-          </Label>
-          <Button
-            isCancel
-            label={t('shortcuts.done')}
-            onPress={close}
-          />
-        </View>
-        <View style={styles.columns}>
-          {[0, 1].map((column) => (
-            <View
-              key={column}
-              style={styles.column}>
-              {groups
-                .filter((group) => group.column === column)
-                .map(({ group, rows }) => (
-                  <View
-                    key={group}
-                    style={styles.group}>
-                    <Label
-                      accessibilityRole="header"
-                      style={[
-                        styles.groupTitle,
-                        { color: colors.textSecondary },
-                      ]}>
-                      {t(`shortcuts.group.${group}`)}
-                    </Label>
-                    {rows.map(([name, keys]) => (
-                      <Row
-                        key={name}
-                        keys={keys}
-                        label={t(`shortcuts.row.${name}`)}
-                        t={t}
-                      />
-                    ))}
-                  </View>
-                ))}
-            </View>
-          ))}
-        </View>
+      </View>
+      <View style={styles.columns}>
+        {[0, 1].map((column) => (
+          <View
+            key={column}
+            style={styles.column}>
+            {groups
+              .filter((group) => group.column === column)
+              .map(({ group, rows }) => (
+                <View
+                  key={group}
+                  style={styles.group}>
+                  <Label
+                    accessibilityRole="header"
+                    style={[
+                      styles.groupTitle,
+                      { color: colors.textSecondary },
+                    ]}>
+                    {t(`shortcuts.group.${group}`)}
+                  </Label>
+                  {rows.map(([name, keys]) => (
+                    <Row
+                      key={name}
+                      keys={keys}
+                      label={t(`shortcuts.row.${name}`)}
+                      t={t}
+                    />
+                  ))}
+                </View>
+              ))}
+          </View>
+        ))}
       </View>
     </View>
   );

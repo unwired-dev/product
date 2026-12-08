@@ -4796,6 +4796,61 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
   }
 
+  // #3694: Help › Keyboard Shortcuts opens the window's sheet, and Help offers it no second time
+  // while it is open; Escape and Done end it. The capture "Keyboard Shortcuts" is named with the
+  // appearance.
+  func testKeyboardShortcuts() throws {
+    try keyboardShortcuts(appearance: "Light")
+  }
+
+  func testKeyboardShortcutsDark() throws {
+    try keyboardShortcuts(appearance: "Dark")
+  }
+
+  private func keyboardShortcuts(appearance: String) throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    // The frames' 1280×800 window.
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    let sheet = window.sheets.firstMatch
+    let item = app.menuItems["Keyboard Shortcuts"]
+    func open() {
+      app.menuBars.menuBarItems["Help"].click()
+      item.click()
+      XCTAssertTrue(sheet.staticTexts["Keyboard Shortcuts"].waitForExistence(timeout: 10))
+    }
+    open()
+    let attachment = XCTAttachment(screenshot: window.screenshot())
+    attachment.name = "Keyboard Shortcuts (\(appearance))"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    app.menuBars.menuBarItems["Help"].click()
+    XCTAssertTrue(item.waitForExistence(timeout: 10))
+    XCTAssertFalse(item.isEnabled)
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeKey(.escape, modifierFlags: [])
+    waitUntil { !sheet.exists }
+    open()
+    sheet.buttons["Done"].click()
+    waitUntil { !sheet.exists }
+  }
+
   func testEditFavorites() throws {
     try editFavorites(appearance: "Light")
   }

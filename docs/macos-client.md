@@ -200,7 +200,7 @@ Inbox window does.
 | Edit > Undo, Command-Z                 | Undo the Inbox's last move, such as Archive or Spam  |
 | Edit > Cut, Copy, Paste, Select All    | Edit the focused text field or text view             |
 | Edit > Select All, Command-A           | Outside text, select every message in the list       |
-| Help > Keyboard Shortcuts              | Open the window's Keyboard Shortcuts sheet           |
+| Help > Keyboard Shortcuts              | List the Inbox's working shortcuts in a sheet        |
 | Shift-click                            | While selecting, select the rows from the last click |
 | Shift-Down, Shift-Up                   | Select the message row below or above the last one   |
 | Escape                                 | While selecting, end selecting as Done does          |
@@ -327,6 +327,11 @@ nothing while the reader offers no Move to…
 is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
 windows, while a sheet is open and while a text field, text view or web view has
 focus, so the key still types there.
+Help › Keyboard Shortcuts opens the approved Keyboard Shortcuts sheet on the key
+Inbox window, as an AppKit sheet that Done or Escape ends; it is offered only in
+an Inbox window with no open sheet. It lists only shortcuts that work: the
+frames' Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for
+their behavior ([#3694](https://github.com/unwired-dev/product/issues/3694)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.

@@ -226,7 +226,6 @@
   "shortcuts": {
     "title": "Keyboard Shortcuts",
     "done": "Done",
-    "close": "Close Keyboard Shortcuts",
     "group": {
       "navigate": "Navigate",
       "select": "Select",
@@ -251,8 +250,7 @@
       "moveTo": "Move to…",
       "undo": "Undo",
       "newMessage": "New Message",
-      "send": "Send",
-      "writingTools": "Writing Tools"
+      "send": "Send"
     },
     "key": {
       "command": "Command",

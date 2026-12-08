@@ -594,7 +594,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     return UnwiredMessageZoomable(NSApp.mainWindow.identifier) &&
         ![NSApp.keyWindow.firstResponder isKindOfClass:NSText.class];
   }
-  // All Inboxes and Search are offered in an Inbox window with no open sheet.
+  // All Inboxes, Search and Keyboard Shortcuts are offered in an Inbox window with no open sheet.
   if (item.action == @selector(showAllInboxes:) || item.action == @selector(searchInbox:) ||
       item.action == @selector(showShortcuts:)) {
     NSWindow *window = NSApp.keyWindow;
@@ -686,11 +686,11 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredSearch" object:NSApp.keyWindow.identifier];
 }
 
-// Help › Keyboard Shortcuts opens the key Inbox window's Keyboard Shortcuts sheet; its JavaScript
-// listens for the window.
+// Help › Keyboard Shortcuts opens the Keyboard Shortcuts sheet on the key Inbox window.
 - (void)showShortcuts:(id)sender
 {
-  [NSNotificationCenter.defaultCenter postNotificationName:@"UnwiredShortcuts" object:NSApp.keyWindow.identifier];
+  [self openSheetInWindow:NSApp.keyWindow.identifier name:@"shortcuts" width:760 module:@"UnwiredKeyboardShortcuts"
+      properties:@{}];
 }
 
 // View › Zoom In (Command-+ or Command-=), Zoom Out (Command-−) and Actual Size (Command-0) zoom

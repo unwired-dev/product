@@ -34,8 +34,6 @@ NSNotificationName const UnwiredSelectAll = @"UnwiredSelectAll";
 NSNotificationName const UnwiredAllInboxes = @"UnwiredAllInboxes";
 // Command-F, Edit's hidden Search, tells an Inbox window's JavaScript to focus its search field.
 NSNotificationName const UnwiredSearch = @"UnwiredSearch";
-// Help › Keyboard Shortcuts tells an Inbox window's JavaScript to open its Keyboard Shortcuts sheet.
-NSNotificationName const UnwiredShortcuts = @"UnwiredShortcuts";
 // File's hidden Reply (R), Reply All (Shift-R) and Forward (F) tell an Inbox window's JavaScript to
 // respond to its open message.
 NSNotificationName const UnwiredRespond = @"UnwiredRespond";
@@ -314,7 +312,7 @@ RCT_EXPORT_MODULE()
 
 + (BOOL)requiresMainQueueSetup { return YES; }
 - (dispatch_queue_t)methodQueue { return dispatch_get_main_queue(); }
-- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"extendSelection", @"clearSelection", @"allInboxes", @"search", @"shortcuts", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"selectAll", @"indent", @"windowShouldClose", @"settingsClosed"]; }
+- (NSArray<NSString *> *)supportedEvents { return @[@"openCommandPalette", @"refresh", @"zoom", @"print", @"moveSelection", @"extendSelection", @"clearSelection", @"allInboxes", @"search", @"newMessage", @"undo", @"sendDraft", @"respond", @"organize", @"selectAll", @"indent", @"windowShouldClose", @"settingsClosed"]; }
 
 - (void)startObserving
 {
@@ -340,8 +338,6 @@ RCT_EXPORT_MODULE()
       name:UnwiredAllInboxes object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(search:)
       name:UnwiredSearch object:nil];
-  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(shortcuts:)
-      name:UnwiredShortcuts object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(respond:)
       name:UnwiredRespond object:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(newMessage:)
@@ -418,11 +414,6 @@ RCT_EXPORT_MODULE()
 - (void)allInboxes:(NSNotification *)notification
 {
   [self sendEventWithName:@"allInboxes" body:@{@"window": notification.object ?: @""}];
-}
-
-- (void)shortcuts:(NSNotification *)notification
-{
-  [self sendEventWithName:@"shortcuts" body:@{@"window": notification.object ?: @""}];
 }
 
 - (void)search:(NSNotification *)notification
