@@ -1748,7 +1748,17 @@ describe('connected Gmail Inbox', () => {
         screen.findByRole('header', { name: 'Tickets for Lisbon' }),
       ).resolves.toBeVisible();
 
-      // While selecting, the keys are not offered.
+      // While the Command Palette or selecting is open, the keys are not offered.
+      await openPalette(
+        screen.getByRole('header', { name: 'Tickets for Lisbon' }),
+      );
+      expect(screen.queryByTestId('message-keys')).toBeNull();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Close commands' }),
+      );
+      await expect(
+        screen.findByTestId('message-keys'),
+      ).resolves.toBeOnTheScreen();
       await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
       expect(screen.queryByTestId('message-keys')).toBeNull();
     } finally {

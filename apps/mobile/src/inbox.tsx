@@ -65,7 +65,7 @@ import type { useGmailSearch } from './mailbox.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 import type { MailboxView } from './sidebar.tsx';
 
-import { PaletteHint } from './command-palette.tsx';
+import { PaletteHint, useCommandPalette } from './command-palette.tsx';
 import {
   DraftHeading,
   DraftList,
@@ -1522,12 +1522,30 @@ export function Inbox({
   // The message row last opened, by section and row, as a search can list a message twice: saved
   // and on the server.
   const opened = useRef('');
+  // The row J or K last scrolled to, which a scroll to a row not measured yet tries again.
+  const revealing = useRef<{
+    sectionIndex: number;
+    itemIndex: number;
+    tries: number;
+  }>(undefined);
+  const scrollToRow = ({
+    sectionIndex,
+    itemIndex,
+  }: NonNullable<typeof revealing.current>) => {
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex,
+      viewPosition: 0.5,
+    });
+  };
   // Opens a message row as tapping it does; a server result names no folder.
   const openRow = (
     item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
     section: string,
   ) => {
     opened.current = `${section}\n${rowKey(item)}`;
+    // An earlier scroll still trying again no longer moves the list away from this row.
+    revealing.current = undefined;
     motion.interrupt();
     void select({
       mailbox: item.mailbox.id,
@@ -1565,7 +1583,7 @@ export function Inbox({
     if (at === -1 && !next) {
       return;
     }
-    // A message listed twice opens once.
+    // A copy of the open message beside it, saved and on the server, is passed over.
     let to = at === -1 ? 0 : at + step;
     while (isOpen(to)) {
       to += step;
@@ -1581,11 +1599,8 @@ export function Inbox({
         (row) => rowKey(row) === rowKey(target.item),
       ) ?? -1;
     // A section's header takes its first index.
-    list.current?.scrollToLocation({
-      sectionIndex,
-      itemIndex: itemIndex + 1,
-      viewPosition: 0.5,
-    });
+    revealing.current = { sectionIndex, itemIndex: itemIndex + 1, tries: 0 };
+    scrollToRow(revealing.current);
   };
   const empty = (
     <EmptyInbox
@@ -1681,11 +1696,21 @@ export function Inbox({
           </InboxHeading>
           <SectionList
             ref={list}
-            // A far row is not measured yet: scroll near it by the average row height instead.
+            // A far row is not measured yet: scroll near it by the average row height, then try
+            // again once it is.
             onScrollToIndexFailed={({ averageItemLength, index }) => {
               list.current
                 ?.getScrollResponder()
                 ?.scrollTo({ y: averageItemLength * index });
+              const pending = revealing.current;
+              if (pending !== undefined && pending.tries < 10) {
+                pending.tries += 1;
+                setTimeout(() => {
+                  if (revealing.current === pending) {
+                    scrollToRow(pending);
+                  }
+                }, 100);
+              }
             }}
             accessibilityLabel={t('inbox.messages')}
             automaticallyAdjustKeyboardInsets
@@ -2034,7 +2059,7 @@ function besideReader({
   };
 }
 
-// J and K while the list shows beside iPad's reader, outside selecting.
+// J and K while the list shows beside iPad's reader, outside selecting and the Command Palette.
 function MessageKeys({
   beside,
   visible,
@@ -2046,7 +2071,8 @@ function MessageKeys({
   selecting: boolean;
   onMessage: (next: boolean) => void;
 }>) {
-  return beside && visible !== false && !selecting ? (
+  const palette = useCommandPalette();
+  return beside && visible !== false && !selecting && !palette.isOpen ? (
     <ArrowKeys
       testID="message-keys"
       onMessage={onMessage}
