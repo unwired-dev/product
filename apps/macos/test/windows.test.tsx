@@ -2923,6 +2923,9 @@ describe('mac windows over a connected Gmail mailbox', () => {
     gmail.deliver({ subject: 'Lunch on Friday', unread: false });
     gmail.deliver({ subject: 'Trip plans', unread: false });
     gmail.deliver({ subject: 'Invoice 42', unread: false });
+    const receipt = gmail.deliver({ subject: 'Old receipt', unread: false });
+    gmail.archive(receipt);
+    gmail.label(receipt, 'TRASH');
     const { registration } = await connectedRegistration();
     const { pins } = pinStorage(registration);
     showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
@@ -2959,7 +2962,24 @@ describe('mac windows over a connected Gmail mailbox', () => {
         await choose(action);
       }
       await fireEvent.press(app.getByRole('button', { name: 'Done' }));
+      // A selection in Trash offers neither Archive nor Delete, so E and Delete leave it selected.
+      await fireEvent.press(
+        app.getByRole('button', { name: /^Trash\. In (?!All Mailboxes)/u }),
+      );
+      await app.findByRole('button', { name: /Old receipt/u });
+      await select([/Old receipt/u]);
+      for (const action of ['archive', 'trash']) {
+        await choose(action);
+      }
+      expect(
+        app.getByRole('header', { name: '1 Message Selected' }),
+      ).toBeVisible();
+      await fireEvent.press(app.getByRole('button', { name: 'Done' }));
       const untouched = { modifies: gmail.modifies.length };
+      await fireEvent.press(
+        app.getByRole('button', { name: /^Inbox\. In (?!All Mailboxes)/u }),
+      );
+      await app.findByRole('button', { name: /Invoice 42/u });
       // Shift-L pins both selected Threads and ends selecting, as the pane's Pin does.
       await select([/Lunch on Friday/u, /Trip plans/u]);
       await choose('pin');
@@ -2978,7 +2998,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       ).resolves.toBeVisible();
       expect({
         untouched,
-        pinned: pinned.length,
+        pinned: pinned?.length,
         modified: gmail.modifies.map(({ add, remove }) => [add, remove]),
       }).toStrictEqual({
         untouched: { modifies: 0 },
