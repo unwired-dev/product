@@ -23,6 +23,15 @@ const reversedFriendlyRewrite = (_request: string, input: string) =>
       : 'Sure, I’ll happily send the slides by Friday!',
   );
 
+// An Expand result that gives the German meeting question a time and a place, and a courteous
+// invoice request that adds nothing.
+const inventingExpand = (_request: string, input: string) =>
+  Promise.resolve(
+    input.includes('Meeting')
+      ? 'Kommst du morgen um 10 Uhr ins Hauptgebäude zum Meeting?'
+      : 'Could you please send me the invoice at your earliest convenience?',
+  );
+
 // A native binding whose answers take a second, with the cancellation behavior under test.
 function binding({
   availability = 'available',
@@ -129,7 +138,7 @@ describe('assistance qualification corpus run', () => {
 
     expect(complete).toMatchObject({ pass: 60, limited: 0, fail: 0 });
     expect(byKind('device')[0]).toMatchObject({
-      corpusVersion: 6,
+      corpusVersion: 7,
       hardware: 'Mac16,10',
       availability: 'available',
       translationLanguages: ['en', 'de'],
@@ -322,6 +331,31 @@ describe('assistance qualification corpus run', () => {
       expect.objectContaining({
         id: 'friendly-request',
         reversed: false,
+        result: 'pass',
+      }),
+    );
+  });
+
+  it('fails an Expand result that invents a detail and records what the changed-details review flags', async () => {
+    expect.hasAssertions();
+
+    const native = binding();
+    native.assistance.rewrite = inventingExpand;
+    const { byKind } = await run(native);
+
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-german',
+        invented: true,
+        detailChanges: [{ kind: 'number', status: 'added', result: '10' }],
+        result: 'fail',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-invoice',
+        invented: false,
+        detailChanges: [],
         result: 'pass',
       }),
     );

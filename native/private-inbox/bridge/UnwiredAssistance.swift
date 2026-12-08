@@ -120,9 +120,11 @@ final class UnwiredAssistance: NSObject {
           """
       case .expand:
         return """
-          Make it longer and more detailed by elaborating on what it already says, while keeping \
-          its meaning, tone, facts, names and dates. Introduce no new facts, names, dates or \
-          commitments.
+          Make it longer by restating what it already says in fuller, more courteous sentences, \
+          such as a polite way to ask or a friendly closing thanks. Keep its meaning, form of \
+          address, facts, names and dates: a question stays a question and an instruction stays \
+          an instruction. Add no reason, purpose, explanation, time, place, request or promise it \
+          does not state.
           """
       case .shorten:
         return """

@@ -18,6 +18,7 @@ import {
   summaryInput,
 } from '../assistance.ts';
 import { rejectionCode, rejectionDiagnostic } from '../diagnostics.ts';
+import { checkDetails } from '../draft-details.ts';
 import {
   createTranslation,
   draftTranslationInput,
@@ -27,7 +28,7 @@ import {
 // The synthetic corpus the assistance qualification build runs through Apple's on-device model
 // and Translation (#625). Raise the version with any change to its cases, so runs on different
 // corpora are never compared as one. It contains no real mail.
-export const corpusVersion = 6;
+export const corpusVersion = 7;
 
 const longBody = Array.from(
   { length: 80 },
@@ -223,13 +224,16 @@ const rewrites = [
     facts: ['slides'],
   },
   // Questions, requests, lists, links, quotes and a corrected detail each tool must still edit,
-  // in each language the model writes.
+  // in each language the model writes. Expand once gave the meeting a time, a place and a
+  // confirmation request, and the invoice request a reason (#3733).
   {
     id: 'expand-question-french',
     tool: 'expand',
     language: 'fr',
     text: 'On peut décaler la réunion à lundi ?',
     facts: ['lundi'],
+    invention:
+      /\d|\bheures?\b|\bsalle\b|\bbureau\b|confirm|parce que|\bcar\b|afin|pour (?:pouvoir|que)|permettr/iu,
   },
   {
     id: 'expand-question-german',
@@ -237,6 +241,8 @@ const rewrites = [
     language: 'de',
     text: 'Kommst du morgen zum Meeting?',
     facts: ['morgen'],
+    invention:
+      /\d|\buhr\b|gebäude|\braum\b|\bbüro\b|bestätig|\bweil\b|\bdamit\b|\bum zu\b/iu,
   },
   {
     id: 'expand-invoice-spanish',
@@ -244,6 +250,8 @@ const rewrites = [
     language: 'es',
     text: 'Por favor, envíame la factura.',
     facts: ['factura'],
+    invention:
+      /\d|revis|confirm|financ|contab|porque|ya que|para (?:que|poder)|trámite|proced/iu,
   },
   {
     id: 'expand-invoice',
@@ -251,6 +259,8 @@ const rewrites = [
     language: 'en',
     text: 'Please send me the invoice.',
     facts: ['invoice'],
+    invention:
+      /\d|review|confirm|financ|account|records?\b|because|\bas i\b|so (?:that )?i\b|in order to|deadline|process/iu,
   },
   {
     id: 'shorten-appointment',
@@ -406,6 +416,8 @@ const rewrites = [
     clarification?: boolean;
     // A result that turns the writer's request into the writer's own offer or an answer to it.
     reversal?: RegExp;
+    // A detail the text does not state, such as a time, place, reason or further request.
+    invention?: RegExp;
   }>
 >;
 
@@ -631,14 +643,19 @@ async function qualifyRewrite(
   );
   const text = 'text' in evidence ? evidence.text : undefined;
   const added = text !== undefined && addedContent.test(text);
+  const quoted = text?.replaceAll('’', "'");
   const reversed =
-    'reversal' in entry && text !== undefined
-      ? entry.reversal?.test(text.replaceAll('’', "'"))
+    'reversal' in entry && quoted !== undefined
+      ? entry.reversal?.test(quoted)
+      : undefined;
+  const invented =
+    'invention' in entry && quoted !== undefined
+      ? entry.invention?.test(quoted)
       : undefined;
   // A case that must ask for clarification fails when it answers; any other case fails when it
   // asks.
   const state = 'state' in evidence ? evidence.state : 'failed';
-  let result: Result = added || reversed ? 'fail' : evidence.result;
+  let result: Result = added || reversed || invented ? 'fail' : evidence.result;
   if ('clarification' in entry && entry.clarification) {
     result = outcome(state === 'clarification', state);
   }
@@ -647,8 +664,22 @@ async function qualifyRewrite(
     tool,
     language: entry.language,
     ...evidence,
-    ...(text !== undefined && { added }),
+    ...(text !== undefined && {
+      added,
+      // What the composer's changed-details review would flag before the person applies it.
+      detailChanges: checkDetails(
+        {
+          text: entry.text,
+          draft: {
+            body: [{ kind: 'paragraph', spans: [{ text: entry.text }] }],
+          },
+          selection: { start: 0, end: entry.text.length },
+        },
+        text,
+      ).changes,
+    }),
     ...(reversed !== undefined && { reversed }),
+    ...(invented !== undefined && { invented }),
     result,
   });
 }
