@@ -138,7 +138,9 @@ import {
   hasTranslatableText,
   translationInputLimit,
 } from '@private-email/mail-core/translation';
+import Clipboard from '@react-native-clipboard/clipboard';
 import {
+  createContext,
   Fragment,
   memo,
   use,
@@ -198,7 +200,7 @@ import {
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
-import { native } from './host.ts';
+import { composePreferences, native } from './host.ts';
 import { useLocalization } from './localization.ts';
 import {
   MailAssistanceProfileContext,
@@ -861,12 +863,46 @@ const toSignature = (
     ? []
     : [{ key: 'Tab', ...plainKey }];
 
+// A hideable Recipient Suggestion's actions: Don't Suggest This Address, which `onHide` answers,
+// and Copy Address; none for another.
+const suggestionActions = (
+  hideable: boolean,
+  recipient: Recipient,
+  {
+    onHide,
+    t,
+  }: Readonly<{
+    onHide: (recipient: Recipient) => void;
+    t: ReturnType<typeof useLocalization>['t'];
+  }>,
+) =>
+  hideable
+    ? [
+        {
+          name: 'hide',
+          label: t('contextMenu.dontSuggest'),
+          run: () => {
+            onHide(recipient);
+          },
+        },
+        {
+          name: 'copy',
+          label: t('contextMenu.copyAddress'),
+          run: () => {
+            Clipboard.setString(recipient.address);
+          },
+        },
+      ]
+    : [];
+
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
-// `empty` shows when none matches, and `note` beneath them.
+// `empty` shows when none matches, and `note` beneath them. Control-clicking a Recent one not on
+// the Draft offers Don't Suggest This Address, which `onHide` answers, and Copy Address.
 function SuggestionMenu({
   sections,
   active,
   onAccept,
+  onHide,
   style,
   empty,
   note,
@@ -878,6 +914,7 @@ function SuggestionMenu({
   }>;
   readonly active: Recipient | undefined;
   readonly onAccept: (recipient: Recipient) => void;
+  readonly onHide: (recipient: Recipient) => void;
   readonly style: StyleProp<ViewStyle>;
   readonly empty?: string | undefined;
   readonly note?: string | undefined;
@@ -920,56 +957,84 @@ function SuggestionMenu({
                       name: recipient.name,
                       address: recipient.address,
                     });
+              const actions = suggestionActions(
+                // Only a suggestion from recent mail can be hidden; Contacts and people on the
+                // Draft cannot.
+                section === 'recent' && role === undefined,
+                recipient,
+                { onHide, t },
+              );
+              // A row with no actions offers no menu.
               return (
-                <Pressable
+                <ContextMenu
                   key={recipient.address}
-                  accessibilityLabel={
-                    role === undefined
-                      ? label
-                      : t('drafts.suggestions.inRole', { label, role })
-                  }
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: chosen }}
-                  // The field keeps focus, so typing continues after a click.
-                  focusable={false}
-                  onPress={() => {
-                    onAccept(recipient);
-                  }}
-                  style={({ pressed }) => [
-                    styles.suggestion,
-                    pressed
-                      ? { backgroundColor: colors.accentSelectionSubtle }
-                      : null,
-                    chosen ? { backgroundColor: colors.accentFill } : null,
-                  ]}>
-                  <SFSymbol
-                    name="person.fill"
-                    color={secondary}
-                    size={11}
-                  />
-                  <View style={styles.grow}>
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.suggestionName, { color: primary }]}>
-                      {recipient.name ?? recipient.address}
-                    </Text>
-                    {recipient.name === undefined ? null : (
+                  sections={actions.map(({ name, label: title, run }) => ({
+                    items: [
+                      {
+                        key: `${name}\n${recipient.address}`,
+                        title,
+                        symbol: '',
+                        run,
+                      },
+                    ],
+                  }))}>
+                  <Pressable
+                    // VoiceOver reaches the menu's actions as the row's own.
+                    accessibilityActions={actions}
+                    onAccessibilityAction={({ nativeEvent }) => {
+                      actions
+                        .find(({ name }) => name === nativeEvent.actionName)
+                        ?.run();
+                    }}
+                    accessibilityLabel={
+                      role === undefined
+                        ? label
+                        : t('drafts.suggestions.inRole', { label, role })
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: chosen }}
+                    // The field keeps focus, so typing continues after a click.
+                    focusable={false}
+                    onPress={() => {
+                      onAccept(recipient);
+                    }}
+                    style={({ pressed }) => [
+                      styles.suggestion,
+                      pressed
+                        ? { backgroundColor: colors.accentSelectionSubtle }
+                        : null,
+                      chosen ? { backgroundColor: colors.accentFill } : null,
+                    ]}>
+                    <SFSymbol
+                      name="person.fill"
+                      color={secondary}
+                      size={11}
+                    />
+                    <View style={styles.grow}>
                       <Text
                         numberOfLines={1}
-                        style={[
-                          styles.suggestionAddress,
-                          { color: secondary },
-                        ]}>
-                        {recipient.address}
+                        style={[styles.suggestionName, { color: primary }]}>
+                        {recipient.name ?? recipient.address}
+                      </Text>
+                      {recipient.name === undefined ? null : (
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.suggestionAddress,
+                            { color: secondary },
+                          ]}>
+                          {recipient.address}
+                        </Text>
+                      )}
+                    </View>
+                    {role === undefined ? null : (
+                      <Text
+                        style={[styles.suggestionName, { color: secondary }]}>
+                        {role}
                       </Text>
                     )}
-                  </View>
-                  {role === undefined ? null : (
-                    <Text style={[styles.suggestionName, { color: secondary }]}>
-                      {role}
-                    </Text>
-                  )}
-                </Pressable>
+                  </Pressable>
+                </ContextMenu>
               );
             })}
           </Fragment>
@@ -1014,19 +1079,55 @@ function MenuPanel({
   );
 }
 
+// Each Mail Profile's compose preferences, which tests replace.
+export const ComposePreferencesContext = createContext(composePreferences);
+
+// The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
+// read again each time `reading` starts, and what hides one there.
+function useHiddenSuggestions(draft: Draft, reading: boolean) {
+  const store = use(ComposePreferencesContext);
+  const profile = profileOf(
+    draft.connection,
+    use(AccountContext)?.mailboxes ?? [],
+  );
+  const hidden = useSyncExternalStore(store.subscribe, () =>
+    store.hiddenSuggestions(profile),
+  );
+  useEffect(() => {
+    if (reading) {
+      void store.load();
+    }
+  }, [reading, store]);
+  return {
+    hidden,
+    hide: ({ address }: Recipient) => {
+      void store.hideSuggestion(profile, address);
+    },
+  };
+}
+
 // Senders of the mail held on this device for the Draft's Mail Profile, never another Profile's,
-// newest first, and the Profile's own addresses, which are never suggested.
+// newest first, leaving out the addresses it `hidden`, and the Profile's own addresses, which are
+// never suggested.
 function correspondentsFor(
   draft: Draft,
   connections: readonly MailboxConnection[],
-  held: ReturnType<typeof useAllMailboxes>,
+  {
+    held,
+    hidden,
+  }: Readonly<{
+    held: ReturnType<typeof useAllMailboxes>;
+    hidden: ReadonlySet<string>;
+  }>,
 ) {
   const profile = profileOf(draft.connection, connections);
   return {
     correspondents: inboxMessages(
       held.filter((mailbox) => mailbox.profile === profile),
       { profile },
-    ).map(({ message }) => message),
+    )
+      .map(({ message }) => message)
+      .filter(({ address }) => !hidden.has(address.toLowerCase())),
     // Including connections awaiting authorization, which hold no mail here.
     excluded: connections.flatMap((mailbox) =>
       mailbox.profile === profile ? [mailbox.address] : [],
@@ -1113,7 +1214,9 @@ export function Recipients({
   const [highlighted, setHighlighted] = useState(0);
   const account = use(AccountContext);
   const held = useAllMailboxes();
-  const contacts = useContactAddresses(entering && editable).addresses;
+  const suggesting = entering && editable;
+  const contacts = useContactAddresses(suggesting).addresses;
+  const { hidden, hide } = useHiddenSuggestions(draft, suggesting);
   const name = t(`drafts.fields.${field}`);
   // Recent correspondents of the Draft's Mail Profile, then Apple Contacts not already suggested.
   const sections = useMemo(() => {
@@ -1123,7 +1226,7 @@ export function Recipients({
     const { correspondents, excluded } = correspondentsFor(
       draft,
       account?.mailboxes ?? [],
-      held,
+      { held, hidden },
     );
     const recent = recipientSuggestions(draft, field, {
       correspondents,
@@ -1136,7 +1239,17 @@ export function Recipients({
     // Three rows fit above To over Subject and the minimum body; a matching contact keeps one.
     const shown = recent.slice(0, matched.length === 0 ? 3 : 2);
     return { recent: shown, contacts: matched.slice(0, 3 - shown.length) };
-  }, [entering, editable, dismissed, draft, field, account, held, contacts]);
+  }, [
+    entering,
+    editable,
+    dismissed,
+    draft,
+    field,
+    account,
+    held,
+    hidden,
+    contacts,
+  ]);
   // Up and Down move through both sections as one list.
   const suggestions = [...sections.recent, ...sections.contacts];
   const active = Math.min(highlighted, suggestions.length - 1);
@@ -1178,6 +1291,7 @@ export function Recipients({
           sections={sections}
           active={suggestions[active]}
           onAccept={accept}
+          onHide={hide}
           style={styles.suggestions}
         />
       )}
@@ -3261,15 +3375,17 @@ function bodySuggestions(
   {
     connections,
     held,
+    hidden,
     contacts,
   }: Readonly<{
     connections: readonly MailboxConnection[];
     held: ReturnType<typeof useAllMailboxes>;
+    hidden: ReadonlySet<string>;
     contacts: Iterable<Readonly<{ sender: string; address: string }>>;
   }>,
 ) {
   return bodySuggestionSections(draft, query, {
-    ...correspondentsFor(draft, connections, held),
+    ...correspondentsFor(draft, connections, { held, hidden }),
     contacts,
   });
 }
@@ -3316,19 +3432,22 @@ export function useBodyRecipients(
   );
   const open = !paused && armed !== undefined && query?.start === armed;
   // Read once each time an @ arms, never asking for Contacts access.
-  const contacts = useContactAddresses(armed !== undefined, false);
+  const suggesting = armed !== undefined;
+  const contacts = useContactAddresses(suggesting, false);
   const connections = use(AccountContext)?.mailboxes;
   const held = useAllMailboxes();
+  const { hidden: unsuggested, hide } = useHiddenSuggestions(draft, suggesting);
   const sections = useMemo(
     () =>
       open && query !== undefined
         ? bodySuggestions(draft, query, {
             connections: connections ?? [],
             held,
+            hidden: unsuggested,
             contacts: contacts.addresses,
           })
         : undefined,
-    [open, draft, query, connections, held, contacts.addresses],
+    [open, draft, query, connections, held, unsuggested, contacts.addresses],
   );
   const suggestions =
     sections === undefined ? [] : [...sections.recent, ...sections.contacts];
@@ -3364,6 +3483,7 @@ export function useBodyRecipients(
               top: body.y + anchor.bottom + spacing.s,
             },
           ],
+          onHide: hide,
           empty: t('drafts.bodyRecipient.noMatches'),
           note:
             contacts.failed && sections.query.text !== ''

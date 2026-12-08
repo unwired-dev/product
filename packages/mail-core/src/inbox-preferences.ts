@@ -58,6 +58,11 @@ const noSections: Sections = {};
 // so a device that hides one and another that reorders its folders keep both edits.
 const shownField = (connection: string) => `sectionShown:${connection}`;
 const foldersField = (connection: string) => `sectionFolders:${connection}`;
+// Each address the Recent Recipient Suggestions leave out keeps a field of its own, by its lowercase
+// address; false once it shows again, so a device that has not heard of that yet does not hide it.
+const hiddenField = (address: string) =>
+  `hiddenSuggestion:${address.toLowerCase()}`;
+const noAddresses: ReadonlySet<string> = new Set();
 
 // One preference's latest value and when it was chosen, in milliseconds since the epoch. A field
 // this build does not know is kept and published as it was.
@@ -218,6 +223,18 @@ export interface NativeReadingPreferenceSync {
   readonly pushReadingPreferences: NativeInboxPreferenceSync['pushInboxPreferences'];
 }
 
+// Each Mail Profile's compose preferences (ADR 0019's `mail-workflow-preferences:compose`), such as
+// the addresses its Recent Recipient Suggestions leave out: kept and synchronized as the Inbox
+// preferences are, in their own encrypted file and Private Sync record.
+export interface NativeComposePreferences {
+  readonly openComposePreferences: NativeInboxPreferences['openInboxPreferences'];
+  readonly commitComposePreferences: NativeInboxPreferences['commitInboxPreferences'];
+}
+export interface NativeComposePreferenceSync {
+  readonly pullComposePreferences: NativeInboxPreferenceSync['pullInboxPreferences'];
+  readonly pushComposePreferences: NativeInboxPreferenceSync['pushInboxPreferences'];
+}
+
 const report = reportPreference('Inbox preference');
 
 // Each field's later value. At the same instant the greater JSON wins, so devices converge whatever
@@ -311,6 +328,8 @@ export function createInboxPreferences(
   const listeners = new Set<() => void>();
   // Each Profile's sections as last read, kept while its fields stay, so a React snapshot stays equal.
   const sectionsRead = new WeakMap<Fields, Sections>();
+  // Each Profile's hidden suggestions as last read, kept like its sections.
+  const hiddenRead = new WeakMap<Fields, ReadonlySet<string>>();
   // The admitted Product Account, also once its last connection is removed, so that removal
   // forgets its sections at once.
   const signedIn = () => {
@@ -820,6 +839,64 @@ export function createInboxPreferences(
     // Chooses when opening a message of `profile` marks it read, as `setListDensity` does.
     setMarkRead: (profile: string, choice: MarkRead) =>
       choose([profile], 'markRead', choice),
+    // The lowercase addresses `profile`'s Recent Recipient Suggestions leave out, as last read;
+    // none until they are read, while storage cannot read them, or when none was hidden.
+    hiddenSuggestions: (profile: string): ReadonlySet<string> => {
+      if (shown.account !== signedIn()) {
+        return noAddresses;
+      }
+      const fields = fieldsOf(shown.profiles, profile);
+      const hidden =
+        hiddenRead.get(fields) ??
+        new Set(
+          Object.entries(fields).flatMap(([name, { value }]) =>
+            name.startsWith(hiddenField('')) && value === true
+              ? [name.slice(hiddenField('').length)]
+              : [],
+          ),
+        );
+      hiddenRead.set(fields, hidden);
+      return hidden.size === 0 ? noAddresses : hidden;
+    },
+    // Leaves `address` out of `profile`'s Recent Recipient Suggestions, as `setListDensity` chooses.
+    hideSuggestion: (profile: string, address: string) =>
+      choose([profile], hiddenField(address), true),
+    // Suggests again each of `addresses` that `profile` hides, once it is written to again, in one
+    // write that it then publishes; when none is hidden, it writes and publishes nothing.
+    restoreSuggestions: async (
+      profile: string,
+      addresses: readonly string[],
+    ) => {
+      let restored = false;
+      await runLogged(
+        changed(signedIn(), (kept) => {
+          const fields = fieldsOf(kept, profile);
+          const names = Arr.dedupe(addresses.map(hiddenField)).filter(
+            (name) => fields[name]?.value === true,
+          );
+          if (names.length === 0) {
+            return kept;
+          }
+          restored = true;
+          return withFields(kept, profile, {
+            ...fields,
+            ...Object.fromEntries(
+              names.map((name) => [
+                name,
+                {
+                  value: false,
+                  at: Math.max(Date.now(), (fields[name]?.at ?? 0) + 1),
+                  ...(sync === undefined ? {} : { unpublished: true as const }),
+                },
+              ]),
+            ),
+          });
+        }).pipe(Effect.asVoid, Effect.catchTag('DraftStorageFailure', report)),
+      );
+      if (restored) {
+        void synchronize();
+      }
+    },
     // Whether a choice made here for `profile` waits for Private Sync to publish it.
     waiting: (profile: string) =>
       shown.account !== undefined &&

@@ -202,6 +202,21 @@ transport and known native exit gaps.
   iPhone and iPad suggests only the contacts shared with the app. Contacts are read on the device into
   memory and are never saved with the Draft, synchronized or sent anywhere.
   Hardware keyboard Up, Down and Tab on iPad are a later slice.
+- On the Mac, Control-clicking or right-clicking a **Recent** suggestion that is
+  not already on the Draft, in a recipient field or under a body @, opens a menu
+  with **Don’t Suggest This Address** and **Copy Address**; VoiceOver offers both
+  as the row's actions. Don’t Suggest This Address leaves the address out of
+  that Mail Profile's Recent suggestions from then on, on every Trusted Device;
+  the field keeps its text and focus. Contacts suggestions cannot be hidden, and
+  Mail and Contacts are not changed: the address can still be typed, and
+  Contacts may still suggest it. Once Send (or Send Now, or a reply typed into a
+  notification) admits a Draft to the Outbox with the address in To, Cc or Bcc,
+  it is suggested again, also when that send is then undone. The hidden
+  addresses are compose preferences of the Profile (ADR 0019's
+  `mail-workflow-preferences:compose`), kept encrypted on the device and
+  synchronized through Private Sync. iPhone and iPad still suggest hidden
+  addresses, and Settings › Composing does not list them yet
+  ([#1733](https://github.com/unwired-dev/product/issues/1733)).
 - The **Body Recipient Shortcut** adds a person from the body: typing
   @ at a paragraph start or after whitespace in the authored body, also in
   written text, opens Recipient Suggestions under the @. Whitespace, the

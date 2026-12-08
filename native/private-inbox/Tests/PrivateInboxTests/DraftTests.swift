@@ -672,6 +672,55 @@ struct DraftTests {
     #expect(!session.exists("reading-preferences.enc"))
   }
 
+  // Compose preferences are kept like reading preferences, in their own sealed file that the
+  // reading preferences document does not open as.
+  @Test @MainActor func composePreferencesStayEncryptedWithTheirProductAccount() async throws {
+    let session = AssetSession()
+    defer { session.remove() }
+    let (store, cache) = (session.store, session.cache)
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await store.openComposePreferences()
+    }
+    let owner = try await session.owner()
+    let opened = try await store.openComposePreferences()
+    #expect(opened["owner"] as? String == owner && opened["revision"] as? Int == 0)
+    #expect(opened["document"] is NSNull)
+    let document =
+      #"{"profiles":[{"profile":"p","fields":{"hiddenSuggestion:ana@example.invalid":{"value":true,"at":1}}}]}"#
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await store.commitComposePreferences(
+        owner: "another-account", expectedRevision: 0, document: document)
+    }
+    let committed = try await store.commitComposePreferences(
+      owner: owner, expectedRevision: 0, document: document)
+    #expect(committed["revision"] as? Int == 1)
+    await #expect(throws: PrivateInboxError.conflict) {
+      _ = try await store.commitComposePreferences(owner: owner, expectedRevision: 0, document: "{}")
+    }
+    let file = session.directory.appendingPathComponent("compose-preferences.enc")
+    #expect(try Data(contentsOf: file).range(of: Data("ana@example.invalid".utf8)) == nil)
+    #expect(try cache.openReadingPreferenceDocument(owner: owner).document == nil)
+
+    let tmp = session.directory.appendingPathComponent("tmp")
+    let relaunched = PrivateInboxStore(
+      directory: session.directory, service: session.service, attachments: tmp,
+      protectedDataAvailable: { true })
+    #expect(try relaunched.openComposePreferenceDocument(owner: owner) == (1, document))
+
+    // The reading preferences document served in its place does not open.
+    _ = try cache.commitReadingPreferenceDocument(
+      owner: owner, expectedRevision: 0, document: document)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.copyItem(
+      at: session.directory.appendingPathComponent("reading-preferences.enc"), to: file)
+    #expect(throws: PrivateInboxError.invalidStore) {
+      _ = try relaunched.openComposePreferenceDocument(owner: owner)
+    }
+
+    _ = try await store.purge(notice: "signed-out")
+    #expect(!session.exists("compose-preferences.enc"))
+  }
+
   // Sent unsubscribe requests are kept like Pins, in their own sealed file that the Pins document
   // does not open as.
   @Test @MainActor func unsubscribeRequestsStayEncryptedWithTheirProductAccount() async throws {

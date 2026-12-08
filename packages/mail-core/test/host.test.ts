@@ -155,6 +155,12 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
     revision: 0,
     document: null as string | null,
   };
+  // The signed-in account's stored compose preferences.
+  const composeStorage = {
+    owner: 'account-synthetic-product-subject',
+    revision: 0,
+    document: null as string | null,
+  };
   // The signed-in account's stored Inbox preferences; while `locked`, reads reject.
   const preferenceStorage = {
     owner: 'account-synthetic-product-subject',
@@ -257,6 +263,19 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
     pullReadingPreferences: (owner) =>
       Promise.resolve({ owner, records: [], unreadable: [] }),
     pushReadingPreferences: (owner) =>
+      Promise.resolve({ owner, committed: false }),
+    openComposePreferences: () => Promise.resolve({ ...composeStorage }),
+    commitComposePreferences: (owner, expectedRevision, document) => {
+      Object.assign(composeStorage, {
+        owner,
+        revision: expectedRevision + 1,
+        document,
+      });
+      return Promise.resolve({ owner, revision: composeStorage.revision });
+    },
+    pullComposePreferences: (owner) =>
+      Promise.resolve({ owner, records: [], unreadable: [] }),
+    pushComposePreferences: (owner) =>
       Promise.resolve({ owner, committed: false }),
     openPins: () => Promise.resolve({ ...pinStorage }),
     commitPins: (owner, expectedRevision, document) => {
@@ -1151,6 +1170,24 @@ describe('the host assembly', () => {
     ]);
     // The host hears the admission, which iPhone and iPad give background delivery time.
     expect(admitted.count).toBe(1);
+  });
+
+  it('suggests a hidden address again once a message to it is admitted, and only that one', async () => {
+    expect.hasAssertions();
+    const { host, answered, reply } = await replyingHost();
+    const store = host.composePreferences;
+    await store.hideSuggestion(defaultProfile, 'Maya@Example.invalid');
+    await store.hideSuggestion(defaultProfile, 'sam@example.invalid');
+    expect(store.hiddenSuggestions(defaultProfile)).toStrictEqual(
+      new Set(['maya@example.invalid', 'sam@example.invalid']),
+    );
+
+    await reply('reply', answered, 'Thursday works.');
+    await vi.waitFor(() => {
+      expect(store.hiddenSuggestions(defaultProfile)).toStrictEqual(
+        new Set(['sam@example.invalid']),
+      );
+    });
   });
 
   it('returns a typed reply to Drafts on Undo, and otherwise withdraws its notification once the Undo Send Window ends', async () => {

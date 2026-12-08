@@ -1288,6 +1288,34 @@ extension UnwiredRegistration {
     }
   }
 
+  @objc(pullComposePreferences:known:resolver:rejecter:)
+  func pullComposePreferences(
+    _ owner: String, known: [String],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pullComposePreferences", owner: owner, resolve, reject: reject) { _, sync in
+      try await sync.pull(ComposePreferencesRecord.self, known: known)
+    }
+  }
+
+  // `record` carries the Mail Profile's identifier, the record's write count, its JSON and the
+  // revision it replaces.
+  @objc(pushComposePreferences:record:resolver:rejecter:)
+  func pushComposePreferences(
+    _ owner: String, record: [String: Any],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pushComposePreferences", owner: owner, resolve, reject: reject) { _, sync in
+      guard let id = record["id"] as? String, !id.isEmpty, id.count <= 200,
+        let version = (record["version"] as? Double).flatMap({ Int(exactly: $0) }), version >= 1,
+        let preferences = record["preferences"] as? String
+      else { throw RegistrationError.unavailable }
+      return try await sync.push(
+        ComposePreferencesRecord(id: id, version: version, content: preferences),
+        expected: record["expectedUpdatedAt"] as? Double)
+    }
+  }
+
   @objc(pullPins:known:resolver:rejecter:)
   func pullPins(
     _ owner: String, known: [String],
@@ -2207,6 +2235,29 @@ extension UnwiredRegistration {
         throw RegistrationError.unavailable
       }
       return try await $0.commitReadingPreferences(
+        owner: owner, expectedRevision: revision, document: document)
+    }
+  }
+
+  @objc(openComposePreferences:rejecter:)
+  func openComposePreferences(
+    _ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("openComposePreferences", resolve, reject: reject) {
+      try await $0.openComposePreferences()
+    }
+  }
+
+  @objc(commitComposePreferences:expectedRevision:document:resolver:rejecter:)
+  func commitComposePreferences(
+    _ owner: String, expectedRevision: Double, document: String,
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    mailbox("commitComposePreferences", resolve, reject: reject) {
+      guard let revision = Int(exactly: expectedRevision), revision >= 0 else {
+        throw RegistrationError.unavailable
+      }
+      return try await $0.commitComposePreferences(
         owner: owner, expectedRevision: revision, document: document)
     }
   }
