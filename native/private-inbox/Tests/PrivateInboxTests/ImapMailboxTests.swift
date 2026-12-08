@@ -1077,7 +1077,8 @@ extension PrivateInboxTests {
     let probe = try await provider.open(try account("held-probe"), password: password)
     func holding(_ open: Bool, until deadline: ContinuousClock.Instant) async throws -> Bool {
       while ContinuousClock.now < deadline {
-        if try await (probe.examine("INBOX").messages > 0) == open { return true }
+        let seen = try await probe.examine("INBOX").messages > 0
+        if seen == open { return ContinuousClock.now <= deadline }
         try await Task.sleep(for: .milliseconds(50))
       }
       return false
