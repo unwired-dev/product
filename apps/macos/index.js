@@ -6,6 +6,7 @@ import { AppRegistry, TurboModuleRegistry } from 'react-native';
 
 import './src/delivery.ts';
 import { keepGmailFresh } from './src/freshness.ts';
+import { KeyboardShortcutsSheet } from './src/keyboard-shortcuts.tsx';
 import { followNotificationActions, start } from './src/registration.ts';
 import { windowHost } from './src/settings-window-client.ts';
 import {
@@ -26,6 +27,10 @@ AppRegistry.registerComponent(
 AppRegistry.registerComponent(
   'UnwiredBlockDomain',
   () => BlockDomainWindowRoot,
+);
+AppRegistry.registerComponent(
+  'UnwiredKeyboardShortcuts',
+  () => KeyboardShortcutsSheet,
 );
 // Every window's gate shows the Registration and remote content settings the host restores once
 // here.
