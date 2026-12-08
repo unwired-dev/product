@@ -9,6 +9,7 @@ import type {
   ProfileFailure,
   Registration,
   RegistrationScreen,
+  RegistrationSnapshot,
 } from '@private-email/mail-core/registration';
 import type { RemoteContentSettingsStore } from '@private-email/mail-core/remote-content';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
@@ -37,6 +38,7 @@ import type { SettingsDestination } from './settings.tsx';
 import { AccountPage } from './account-page.tsx';
 import { AccountActions, AccountSettings } from './account-settings.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
+import { BlockedSenderSettings } from './blocked-senders.tsx';
 import { Button, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
@@ -418,6 +420,18 @@ function SettingsGateContent({
 
 // Settings, one destination at a time: in the Settings window, or as a connected Inbox's account
 // page while account setup waits.
+// Blocked Senders scrolls as its own list, shown where AccountSettings shows its destinations.
+const blockedSendersList = (
+  destination: SettingsDestination,
+  settings: boolean,
+  snapshot: RegistrationSnapshot,
+) =>
+  destination === 'blockedSenders' &&
+  settings &&
+  snapshot.kind !== 'device-pending' ? (
+    <BlockedSenderSettings profiles={profilesOf(snapshot)} />
+  ) : undefined;
+
 function SettingsPage({
   assistance,
   microsoft,
@@ -480,6 +494,7 @@ function SettingsPage({
         destination={destination}
         detail={trustedDevice.shown}
         onDestination={navigate}
+        list={blockedSendersList(destination, actions.settings, snapshot)}
         accessory={
           <>
             {busy ? (

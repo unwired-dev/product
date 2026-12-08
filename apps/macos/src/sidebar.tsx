@@ -11,14 +11,16 @@ import { sidebarCommands } from '@private-email/mail-core/commands';
 import {
   allInboxes,
   failedFolders,
+  favoriteRow,
   favoriteRows,
+  favoriteView,
   gmailMailbox,
   gmailViewRow,
   inboxChoice,
   mailboxSidebar,
   moveFavorite,
+  showsFavorite,
   toggleFavorite,
-  unifiedRow,
 } from '@private-email/mail-core/mailboxes';
 import {
   profileMenu,
@@ -67,6 +69,7 @@ export type MailboxView = Readonly<{
   mailbox?: string | undefined;
   folder?: string | undefined;
   unified?: UnifiedRole | undefined;
+  pins?: boolean | undefined;
   outbox?: boolean | undefined;
 }>;
 
@@ -429,12 +432,6 @@ function FolderRows({
   });
 }
 
-// A Favorites row's symbol and name.
-const favoriteRow = (t: Translate, row: Favorite) =>
-  row === allInboxes
-    ? { title: t('inbox.allInboxes'), icon: 'tray.2' }
-    : unifiedRow(t, row);
-
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
 // Devices share.
 function useFavorites(profile: string) {
@@ -756,17 +753,15 @@ export function Mailboxes({
   const { entries, change } = useFavorites(profile);
   const rows = favoriteRows(entries);
   const shownRows = rows.filter(({ shown }) => shown);
-  // Hiding the selected Unified Mailbox selects the first row still shown.
+  // Hiding the selected Unified Mailbox or Pins selects the first row still shown.
   const showOrHide = async (row: Favorite) => {
     const after = await change((stored) => toggleFavorite(stored, row));
     if (
-      view.unified === row &&
+      showsFavorite(view, row) &&
       after?.some((entry) => entry.row === row && !entry.shown) === true
     ) {
       const first = after.find(({ shown }) => shown)?.row;
-      onView(
-        first === undefined || first === allInboxes ? {} : { unified: first },
-      );
+      onView(first === undefined ? {} : favoriteView(first));
     }
   };
   // The Outbox follows Sent, or ends Favorites while Sent is hidden.
@@ -788,8 +783,8 @@ export function Mailboxes({
           sidebarCommands(t, {
             // The sidebar has its toggle only while it shows.
             favorites: toggle === undefined ? undefined : edit,
-            unified: (role) => {
-              onView({ unified: role });
+            unified: (row) => {
+              onView(favoriteView(row));
             },
           })
         }
@@ -896,9 +891,9 @@ export function Mailboxes({
                           row: title,
                           mailbox: t('mailboxes.allMailboxes'),
                         })}
-                        selected={view.unified === row}
+                        selected={showsFavorite(view, row)}
                         onPress={() => {
-                          onView({ unified: row });
+                          onView(favoriteView(row));
                         }}
                       />
                     )}

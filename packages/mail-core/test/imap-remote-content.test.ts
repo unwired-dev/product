@@ -221,49 +221,65 @@ describe('imap remote message content', () => {
     reader.release();
   });
 
-  it('closes the reader when fetchRemoteContent reports mailbox-revoked', async () => {
-    expect.hasAssertions();
-    const imap = createSyntheticImap();
-    const photo = 'https://images.example/photo.png';
-    imap.serveRemote(photo, { data: png(4, 3) });
-    imap.deliver('INBOX', {
-      subject: 'Access loss',
-      raw: raw('Access loss', html([photo])),
-    });
-    let removed = false;
-    const shared = createBodyLoads();
-    const inbox = createImapInbox(
-      {
-        ...imap.native,
-        fetchRemoteContent: () =>
-          Promise.reject(
-            Object.assign(new Error('Access lost'), {
-              code: 'mailbox-revoked',
-            }),
-          ),
-      },
-      {
-        shared,
-        removed: () => {
-          removed = true;
+  it.each([
+    {
+      operation: 'fetchRemoteContent',
+      reservedAtFailure: 0,
+    },
+    {
+      operation: 'commitRemoteContent',
+      reservedAtFailure: 1,
+    },
+  ] as const)(
+    'closes the reader when $operation reports mailbox-revoked',
+    async ({ operation, reservedAtFailure }) => {
+      expect.hasAssertions();
+      const imap = createSyntheticImap();
+      const photo = 'https://images.example/photo.png';
+      imap.serveRemote(photo, { data: png(4, 3) });
+      imap.deliver('INBOX', {
+        subject: 'Access loss',
+        raw: raw('Access loss', html([photo])),
+      });
+      let removed = false;
+      let reservedOnEntry = -1;
+      const shared = createBodyLoads();
+      const inbox = createImapInbox(
+        {
+          ...imap.native,
+          [operation]: () => {
+            reservedOnEntry = shared.remoteImages.size;
+            return Promise.reject(
+              Object.assign(new Error('Access lost'), {
+                code: 'mailbox-revoked',
+              }),
+            );
+          },
         },
-      },
-    );
-    await inbox.load();
-    const id = idOf(inbox, 'Access loss');
-    const reader = await read(inbox, id);
-    try {
-      await inbox.loadRemoteImages(id, [photo], true);
-      expect(inbox.getSnapshot().kind).toBe('failed');
-      expect(inbox.messageBody(id)).toBeUndefined();
-      expect(reader.shown).toThrow('Expected a rich body');
-      expect([...shared.images.values()]).toStrictEqual([]);
-      expect([...shared.remoteImages.values()]).toStrictEqual([]);
-      expect(removed).toBe(true);
-    } finally {
-      reader.release();
-      inbox.forget();
-    }
-  });
+        {
+          shared,
+          removed: () => {
+            removed = true;
+          },
+        },
+      );
+      await inbox.load();
+      const id = idOf(inbox, 'Access loss');
+      const reader = await read(inbox, id);
+      try {
+        await inbox.loadRemoteImages(id, [photo], true);
+        expect(reservedOnEntry).toBe(reservedAtFailure);
+        expect(inbox.getSnapshot().kind).toBe('failed');
+        expect(inbox.messageBody(id)).toBeUndefined();
+        expect(reader.shown).toThrow('Expected a rich body');
+        expect([...shared.images.values()]).toStrictEqual([]);
+        expect([...shared.remoteImages.values()]).toStrictEqual([]);
+        expect(removed).toBe(true);
+      } finally {
+        reader.release();
+        inbox.forget();
+      }
+    },
+  );
   /* oxlint-enable vitest/max-expects */
 });

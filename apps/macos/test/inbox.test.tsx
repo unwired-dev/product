@@ -17,8 +17,14 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
 import { useState } from 'react';
-import { DeviceEventEmitter, TurboModuleRegistry } from 'react-native';
+import {
+  AccessibilityInfo,
+  DeviceEventEmitter,
+  TurboModuleRegistry,
+} from 'react-native';
 
 import type { Selection } from '../src/inbox.tsx';
 import type { MailboxView } from '../src/sidebar.tsx';
@@ -36,6 +42,41 @@ const commandEvents = () => {
     .mockImplementation((name) =>
       name === 'UnwiredCommands' ? menu : get(name),
     );
+};
+
+// Holds the first listing of `label` (a non-search `messages` request) until released, and
+// answers online search (`q`) with an empty page so only the folder-loading guard prevents
+// `No Results` before `label` finishes listing.
+const holdFolderListing = (
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  label: string,
+) => {
+  const listingStarted = Deferred.makeUnsafe<undefined>();
+  const releaseListing = Deferred.makeUnsafe<undefined>();
+  let held = false;
+  const { gmailRequest } = gmail.native;
+  gmail.native.gmailRequest = async (path, query, owner) => {
+    const isSearch = query.some(([key]) => key === 'q');
+    const isLabelListing =
+      path === 'messages' &&
+      !isSearch &&
+      query.some(([key, value]) => key === 'labelIds' && value === label);
+    if (isLabelListing && !held) {
+      held = true;
+      Effect.runSync(Deferred.succeed(listingStarted, undefined));
+      await Effect.runPromise(Deferred.await(releaseListing));
+    }
+    if (isSearch) {
+      return { status: 200, body: '{}' };
+    }
+    return gmailRequest(path, query, owner);
+  };
+  return {
+    listingStarted: () => Effect.runPromise(Deferred.await(listingStarted)),
+    release: () => {
+      Effect.runSync(Deferred.succeed(releaseListing, undefined));
+    },
+  };
 };
 
 // A connected Gmail Inbox with one saved message.
@@ -130,6 +171,60 @@ describe('message list', () => {
         screen.queryByRole('button', { name: /Lunch in Split/u }),
       ).toBeNull();
     } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('waits for a folder chosen during a search to list before saying No Results', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const travel = gmail.createLabel('Travel');
+    gmail.deliver({ subject: 'Zagreb itinerary' });
+    const flight = gmail.deliver({ subject: 'Flight to Zagreb' });
+    gmail.setLabel(flight, 'INBOX', false);
+    gmail.setLabel(flight, travel, true);
+    const held = holdFolderListing(gmail, travel);
+    const inbox = createInboxStore(gmail.native);
+    const mailboxes = singleMailbox(inbox, 'work-mailbox');
+    const flightRow = /Flight to Zagreb/u;
+    const show = (view: MailboxView) => (
+      <InboxProvider mailboxes={mailboxes}>
+        <Inbox
+          onSelect={() => undefined}
+          selected={undefined}
+          view={view}
+        />
+      </InboxProvider>
+    );
+    jest
+      .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+      .mockClear();
+    try {
+      const app = await render(show({}));
+      await screen.findByRole('button', { name: /Zagreb itinerary/u });
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'zagreb',
+      );
+      await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
+      await held.listingStarted();
+      // Wait for the empty online search answer to render while the folder's listing is still held.
+      await screen.findByText('Mail servers found no mail matching “zagreb”.');
+      expect(screen.queryByRole('button', { name: flightRow })).toBeNull();
+      expect(screen.queryByText('No Results')).toBeNull();
+      expect(
+        AccessibilityInfo.announceForAccessibilityWithOptions,
+      ).not.toHaveBeenCalledWith('No Results', expect.anything());
+      held.release();
+      await expect(
+        screen.findByRole('button', { name: flightRow }),
+      ).resolves.toBeVisible();
+      expect(
+        AccessibilityInfo.announceForAccessibilityWithOptions,
+      ).not.toHaveBeenCalledWith('No Results', expect.anything());
+    } finally {
+      held.release();
       await cleanup();
       inbox.forget();
     }
@@ -443,6 +538,36 @@ describe('message list', () => {
           /^Limited by Gmail until \d{1,2}:\d{2}/u,
         ),
       ).toBeOnTheScreen();
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('says what stays shown when a mail server search fails for an unnamed reason, and Try Again searches again', async () => {
+    expect.hasAssertions();
+    const { gmail, inbox } = await renderGmailInbox();
+    try {
+      gmail.archive(gmail.deliver({ subject: 'Saved in archive' }));
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'Saved',
+      );
+      // Gmail answers the search with Not Found, a failure the app can't name.
+      gmail.fail({ status: 404 });
+      await expect(
+        screen.findByText(
+          'The mail server search didn’t finish. Mail saved on this device is still shown. Choose Try Again to search again.',
+        ),
+      ).resolves.toBeOnTheScreen();
+      // The saved result stays above the failure.
+      expect(
+        screen.getByRole('button', { name: /Saved mail remains available/u }),
+      ).toBeOnTheScreen();
+      await fireEvent.press(screen.getByRole('button', { name: 'Try Again' }));
+      await expect(
+        screen.findByRole('button', { name: /\. Saved in archive/u }),
+      ).resolves.toBeOnTheScreen();
     } finally {
       await cleanup();
       inbox.forget();

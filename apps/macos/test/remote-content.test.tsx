@@ -601,6 +601,29 @@ describe('remote message content in the reader', () => {
     }
   });
 
+  it('never loads images for a mailbox whose override is Never while the device policy is Always', async () => {
+    expect.hasAssertions();
+    placeDocument();
+    const never = settingsWith(
+      '{"policy":"always","overrides":{"connection-a":"never"}}',
+    );
+    await never.load();
+    const blocked = await openReader(never);
+    try {
+      const webview = await screen.findByTestId('message-webview');
+      await act(() => {
+        fireEvent(webview, 'contentSizeChange', { nativeEvent: measured(0) });
+      });
+      expect(blocked.gmail.remoteFetches).toStrictEqual([]);
+      expect(screen.queryByRole('button', { name: 'Load Images' })).toBeNull();
+      expect(
+        screen.getByText('Images in this message are not loaded.'),
+      ).toBeVisible();
+    } finally {
+      await blocked.app.unmount();
+    }
+  });
+
   it('keeps the text being read in place when Message Zoom crosses the 20,000-point view', async () => {
     expect.hasAssertions();
     placeDocument();

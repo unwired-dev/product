@@ -11,11 +11,15 @@ import type {
 import type { TurboModule } from 'react-native';
 
 import { english } from '@private-email/localization';
+import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
+import { ownerOf } from '@private-email/mail-core/drafts';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import {
   createRegistration,
+  defaultProfile,
   mailboxesOf,
+  profilesOf,
 } from '@private-email/mail-core/registration';
 import {
   createSyntheticGmail,
@@ -42,6 +46,7 @@ import {
   DeviceEventEmitter,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TurboModuleRegistry,
   View,
@@ -50,6 +55,7 @@ import {
 import type { Selection } from '../src/inbox.tsx';
 import type { MailboxView } from '../src/sidebar.tsx';
 
+import { BlockedSendersContext } from '../src/blocked-senders.tsx';
 import { CommandBar, CommandPaletteProvider } from '../src/command-palette.tsx';
 import { Inbox } from '../src/inbox.tsx';
 import { InboxProvider } from '../src/mailbox.tsx';
@@ -332,6 +338,45 @@ const settings = async (destination: string) => {
   });
 };
 
+type Host = Parameters<typeof fireEvent>[0];
+
+// A list's cell, which reports its layout and focus to the list.
+const isCell = (node: Host) =>
+  typeof node.type === 'string' &&
+  node.props.onFocusCapture !== undefined &&
+  node.props.onLayout !== undefined;
+
+const cellsOf = (node: Host): Host[] =>
+  isCell(node)
+    ? [node]
+    : node.children.flatMap((child) =>
+        typeof child === 'string' ? [] : cellsOf(child),
+      );
+
+// Lays out the cells `list` has mounted 40 points tall in order, after the spacers that stand in
+// for the cells it has not, as AppKit would.
+const layOutCells = (list: Host) => {
+  let y = 0;
+  for (const child of cellsOf(list)[0]?.parent?.children ?? []) {
+    if (typeof child !== 'string' && isCell(child)) {
+      fireEvent(child, 'layout', {
+        nativeEvent: { layout: { x: 0, y, width: 600, height: 40 } },
+      });
+      y += 40;
+    } else if (typeof child !== 'string') {
+      y += Number(StyleSheet.flatten(child.props.style)?.height ?? 0);
+    }
+  }
+};
+
+// The scroll view `node` scrolls in.
+const scrollViewOf = (
+  node: Parameters<typeof fireEvent.scroll>[0],
+): Parameters<typeof fireEvent.scroll>[0] =>
+  node.props.onScroll === undefined && node.parent !== null
+    ? scrollViewOf(node.parent)
+    : node;
+
 describe('product registration', () => {
   it('opens a New Message window on the Inbox while setup waits, and closes it on sign-out', async () => {
     expect.hasAssertions();
@@ -471,6 +516,86 @@ describe('product registration', () => {
   });
 
   /* oxlint-enable vitest/max-expects */
+
+  it('chooses Spam and Trash folders for an IMAP connection from the All Mail Inbox notice', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Kept IMAP message' });
+    imap.addFolder('Bulk Mail');
+    imap.addFolder('Deleted Messages');
+    const account = await signedIn();
+    const connection = await connectImap(account, {
+      address: 'alex@example.invalid',
+      host: 'imap.example.invalid',
+      username: 'alex',
+    });
+    const store = createRegistration(account.synthetic.vault);
+    const connections = createMailboxes(
+      syntheticConnections({}, { [connection]: imap.native }),
+      store,
+    );
+    const mailboxes = {
+      ...connections,
+      getSnapshot: connections.getConnections,
+    };
+    await render(
+      <MacWindows
+        store={store}
+        mailboxes={mailboxes}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <InboxProvider mailboxes={mailboxes}>
+            <Shell
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </InboxProvider>
+        </RegistrationGate>
+      </MacWindows>,
+    );
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', {
+          name: 'All Mail. In All Mailboxes',
+        }),
+      );
+    });
+    await expect(
+      screen.findByText('alex@example.invalid isn’t included'),
+    ).resolves.toBeVisible();
+    await act(async () => {
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Choose Folders…' }),
+      );
+    });
+    expect(
+      folderChoiceSheet().getByRole('header', {
+        name: 'Choose Spam and Trash Folders',
+      }),
+    ).toBeVisible();
+    const choose = async (role: string, folder: string) => {
+      await act(async () => {
+        await fireEvent.press(
+          folderChoiceSheet().getByRole('button', { name: role }),
+        );
+      });
+      await chooseMenuItem(folder);
+    };
+    await choose('Spam', 'Bulk Mail');
+    await choose('Trash', 'Deleted Messages');
+    await act(async () => {
+      await fireEvent.press(
+        folderChoiceSheet().getByRole('button', { name: 'Save' }),
+      );
+    });
+    await waitFor(() => {
+      expect(folderChoice()).toBeNull();
+    });
+    expect(mailboxesOf(store.getSnapshot().snapshot)[0]?.folders).toStrictEqual(
+      { junk: 'Bulk Mail', trash: 'Deleted Messages' },
+    );
+  });
 
   it('chooses and changes Spam and Trash folders for an IMAP connection in a sheet from Settings › Email Accounts, asking again for a removed folder', async () => {
     /* oxlint-disable vitest/max-expects -- One journey proves the needed row, the sheet on Settings, the chosen row and a removed folder. */
@@ -839,6 +964,141 @@ describe('product registration', () => {
     }
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('mounts a long Blocked Senders list near its visible part and unblocks a selected row scrolled out of view', async () => {
+    expect.hasAssertions();
+    const { synthetic, setup } = await signedIn();
+    await setup.addMailbox();
+    const store = createRegistration(synthetic.vault);
+    await store.restoreOnce();
+    await store.createProfile('Travel');
+    const [travel] = profilesOf(store.getSnapshot().snapshot);
+    assert.ok(travel !== undefined);
+    const saved = { revision: 0, document: null as string | null };
+    const blocked = createBlockedSenders(
+      {
+        openBlockedSenders: () =>
+          Promise.resolve({
+            owner: ownerOf(store.getSnapshot().snapshot),
+            ...saved,
+          }),
+        commitBlockedSenders: (owner, revision, document) => {
+          Object.assign(saved, { revision: revision + 1, document });
+          return Promise.resolve({ owner, revision: saved.revision });
+        },
+      },
+      store,
+    );
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    for (let at = 0; at < 200; at += 1) {
+      clock.mockReturnValue(now + at);
+      await blocked.block(defaultProfile, `sender${at}@example.invalid`);
+    }
+    clock.mockRestore();
+    // The oldest address is blocked in another Mail Profile too, listed after the first.
+    await blocked.block(travel.id, 'sender0@example.invalid');
+    const mailboxes = gmailMailboxes(store, {
+      [alex]: { native: createSyntheticGmail({ messages: 1 }).native },
+    });
+    await render(
+      <BlockedSendersContext value={blocked}>
+        <MacWindows store={store}>
+          <CommandPaletteProvider windowId="account">
+            <RegistrationGate
+              store={started(store)}
+              preview={false}>
+              <InboxProvider mailboxes={mailboxes}>
+                <Shell
+                  onSelect={() => undefined}
+                  selected={undefined}
+                />
+              </InboxProvider>
+            </RegistrationGate>
+          </CommandPaletteProvider>
+        </MacWindows>
+      </BlockedSendersContext>,
+    );
+    await openAccount();
+    await settings('Blocked Senders');
+    await expect(
+      settingsWindow().findByRole('button', {
+        name: 'sender199@example.invalid',
+      }),
+    ).resolves.toBeVisible();
+    // Only the rows near the top are mounted; the oldest block waits below.
+    expect({
+      mounted:
+        settingsWindow().getAllByRole('button', { name: /^sender\d+@/u })
+          .length < 200,
+      oldest: settingsWindow().queryByRole('button', {
+        name: 'sender0@example.invalid',
+      }),
+    }).toStrictEqual({ mounted: true, oldest: null });
+    const scroll = scrollViewOf(settingsWindow().getByText('Primary Profile'));
+    // 208 items 40 points tall: Primary Profile's name, header, 200 rows and −, then Travel's.
+    const scrollTo = async (y: number) => {
+      await act(() => {
+        fireEvent(scroll, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 600 } },
+        });
+        fireEvent(scroll, 'contentSizeChange', 600, 8320);
+        layOutCells(scroll);
+        fireEvent.scroll(scroll, {
+          nativeEvent: {
+            contentOffset: { x: 0, y },
+            contentSize: { width: 600, height: 8320 },
+            layoutMeasurement: { width: 600, height: 600 },
+          },
+        });
+      });
+      await act(() => {
+        layOutCells(scroll);
+      });
+    };
+    const middle = () =>
+      settingsWindow().queryByRole('button', {
+        name: 'sender101@example.invalid',
+      });
+    // A row in the middle, selected, then scrolled out of view, is the one its card's − unblocks.
+    await scrollTo(4000);
+    await fireEvent.press(
+      await settingsWindow().findByRole('button', {
+        name: 'sender101@example.invalid',
+      }),
+    );
+    await scrollTo(7720);
+    await waitFor(() => {
+      expect({
+        middle: middle(),
+        oldest: settingsWindow().getAllByRole('button', {
+          name: 'sender0@example.invalid',
+        }).length,
+      }).toStrictEqual({ middle: null, oldest: 2 });
+    });
+    await act(async () => {
+      // The first Mail Profile's − ends its addresses, above the other Profile's.
+      const [unblock] = settingsWindow().getAllByRole('button', {
+        name: 'Unblock',
+      });
+      assert.ok(unblock !== undefined);
+      await fireEvent.press(unblock);
+    });
+    await expect(
+      Promise.all([
+        blocked.blockedSenders(defaultProfile),
+        blocked.blockedSenders(travel.id),
+      ]),
+    ).resolves.toStrictEqual([
+      expect.not.arrayContaining([
+        expect.objectContaining({ address: 'sender101@example.invalid' }),
+      ]),
+      [expect.objectContaining({ address: 'sender0@example.invalid' })],
+    ]);
+    await expect(blocked.blockedSenders(defaultProfile)).resolves.toHaveLength(
+      199,
+    );
+  });
 
   it('brings the open Settings window to a requested destination and opens afresh after closing', async () => {
     expect.hasAssertions();

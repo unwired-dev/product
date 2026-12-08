@@ -446,6 +446,16 @@ window has revealed them. Each message counts once, in its latest saved state, n
   concurrent commit replaced is looked for again in the newer document. An Inbox with no saved
   mail, or one that closed or changed its mailbox meanwhile, answers nothing.
 
+`readPinnedThread` reads a pinned Gmail or Microsoft Thread none of whose messages is saved from its
+provider, as [`findThread`](catch-up.md#thread-view) reads the rest of a Thread, and holds its
+messages for the reader until the Inbox closes ([#3713](https://github.com/unwired-dev/product/issues/3713)).
+A Microsoft message Graph named no conversation for is pinned by its own ID, so Graph is asked for
+that message once no conversation has the ID.
+`savedThreadMail` then answers those the provider last answered for that Thread, but Drafts, Spam and Trash,
+still without asking the provider, until a message of the Thread is saved; the saved copies list
+from then on. It resolves `read` once the
+provider answered, also with no such Thread, and `failed` when it could not be read.
+
 `createPinsMailbox` (`@private-email/mail-core/mailboxes`, [#3593](https://github.com/unwired-dev/product/issues/3593))
 puts these answers together for one window: it reads the [Pins](#pins) of the window's mailboxes,
 asks each store for its pinned Threads' saved mail and lists the messages newest first across
@@ -456,7 +466,11 @@ until every mailbox has opened and answered, while the Pins are read, and until 
 Thread's mail has been read; a read again for the same Pins keeps the list meanwhile. No store is read
 before its Pins, so a store that replaces another account's lists nothing by the old Pins. It is
 `failed`, rather than empty, when the Pins or a mailbox's saved mail could not be read, and Pins that
-could not be read are read again as a store changes.
+could not be read are read again as a store changes. For a Gmail or Microsoft mailbox it then asks
+`readPinnedThread` for each pinned Thread with no saved mail, one at a time and once while the window
+follows that mailbox, and reads the saved mail again after each answer; the list is `unlisted` until
+then. A read that failed, as offline, leaves the list as it was and is asked again once the mailbox
+has synchronized since. IMAP mailboxes are not asked.
 
 ### Historical Metadata Backfill
 
@@ -911,8 +925,22 @@ storage refuses changes nothing and says This Thread couldn't be pinned (or unpi
 Pin and Unpin then reaches the account's other Trusted Devices through
 [Private Sync](private-product-sync.md) as the connection's sealed record
 ([#3548](https://github.com/unwired-dev/product/issues/3548)); a change made offline waits on
-this device until Product Sync is back. The Pins mailbox follows in
-[#2084](https://github.com/unwired-dev/product/issues/2084).
+this device until Product Sync is back.
+
+**Pins** is a Favorites row with the `pin` symbol, after **All Inboxes** and before **Sent** on
+the Mac, iPad and iPhone ([#3611](https://github.com/unwired-dev/product/issues/3611), part of
+[#2084](https://github.com/unwired-dev/product/issues/2084)). Edit Favorites shows, hides and moves
+it like the other rows, and an order stored before it gains it after All Inboxes. Choosing it
+lists the [saved mail of the window's pinned Threads](#saved-mail-of-pinned-threads) from every
+mailbox of the Profile, newest first; each row names its mailbox and offers the actions of the
+folder or view it is in, and a Pin or Unpin changes the list at once. Until the Pins and every
+mailbox have answered the list is not yet listed, and when either could not be read it says
+Pins couldn't be read on this device, rather than showing an empty list. A pinned Gmail or
+Microsoft Thread this device has not saved, such as one pinned on another device that is older than
+the downloaded history, is [read from its provider](#saved-mail-of-pinned-threads) and lists with the
+rest. Empty, it says the Threads you pin will appear there. The saved messages it
+lists are held for the reader, as search results are, so each opens. A window or
+scene that showed Pins shows it again after a relaunch.
 
 ## Reading messages
 

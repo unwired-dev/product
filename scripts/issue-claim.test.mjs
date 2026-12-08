@@ -21,11 +21,31 @@ const branch = 't3/claim-test';
 // A fake `gh` over a JSON issue store; `--jq` filters run through the real jq.
 const fakeGh = String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const file = process.env.FAKE_GH_STORE;
-const store = JSON.parse(fs.readFileSync(file, 'utf8'));
+let store = JSON.parse(fs.readFileSync(file, 'utf8'));
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
+const here = process.cwd();
+// store.stall: before the claim in worktree .worktree posts a comment starting
+// with .comment, claims of the same issue in the .run worktrees run to the end,
+// in order; store.results records their exit statuses.
+if (args[0] === 'issue' && args[1] === 'comment' && store.stall?.worktree === here && flag('--body').startsWith(store.stall.comment)) {
+  const { run } = store.stall;
+  delete store.stall;
+  fs.writeFileSync(file, JSON.stringify(store));
+  for (const cwd of run) {
+    const { status } = spawnSync(process.env.ISSUE_CLAIM, ['claim', args[2]], { cwd });
+    const next = JSON.parse(fs.readFileSync(file, 'utf8'));
+    next.results = { ...next.results, [cwd]: status };
+    fs.writeFileSync(file, JSON.stringify(next));
+  }
+  store = JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+// store.frozen[worktree]: that worktree's first .reads API reads see .issues,
+// the issues as it read them before other claims changed them.
+const view = store.frozen?.[here];
+const issues = args[0] === 'api' && view?.reads > 0 && view.reads-- ? view.issues : store.issues;
 const out = (value) => {
   const json = JSON.stringify(value);
   const filter = args.includes('--jq') ? flag('--jq') : undefined;
@@ -33,7 +53,7 @@ const out = (value) => {
 };
 // An issue answers only in its own repository (owner/repo unless it names one).
 const issue = (number, repo) => {
-  const it = store.issues[number];
+  const it = issues[number];
   return it && (it.repo ?? 'owner/repo') === repo ? it : process.exit(1);
 };
 if (store.failReads > 0 && args[0] === 'api' && store.writes >= store.failAfterWrites) {
@@ -58,10 +78,15 @@ else if (args[0] === 'api') {
     store.hideLastCommentReads -= 1;
     bodies = bodies.slice(0, -1);
   }
-  // Comments are a second apart from store.postedAt, by default now.
+  // Comments are a second apart from store.postedAt, by default now, and
+  // numbered from 1; those from index store.recentFrom on are dated now.
   const postedAt = Date.parse(store.postedAt ?? new Date().toISOString());
   const pages = bodies.map((body, index) => [
-    { body, created_at: new Date(postedAt + index * 1000).toISOString().replace(/\.\d+Z$/, 'Z') },
+    {
+      id: index + 1,
+      body,
+      created_at: new Date(index >= (store.recentFrom ?? Infinity) ? Date.now() : postedAt + index * 1000).toISOString().replace(/\.\d+Z$/, 'Z'),
+    },
   ]);
   if (comments) {
     if (!args.includes('--paginate')) out(pages[0] ?? []);
@@ -76,7 +101,7 @@ else if (args[0] === 'api') {
     state: it.state,
     labels: it.labels.map((name) => ({ name })),
     parent_issue_url: it.parent
-      ? 'https://api.github.com/repos/' + (store.issues[it.parent].repo ?? 'owner/repo') + '/issues/' + it.parent
+      ? 'https://api.github.com/repos/' + (issues[it.parent].repo ?? 'owner/repo') + '/issues/' + it.parent
       : null,
   });
   }
@@ -96,7 +121,7 @@ else if (args[0] === 'api') {
   // store.labelOnClaim: a later parallel claim adds the label right after this claim posts.
   if (store.labelOnClaim && flag('--body').startsWith('Claimed on branch')) it.labels.push('in progress');
   // store.reclaim is a retired owner's claim marker, reposted right after it is retired.
-  if (store.reclaim && flag('--body').includes('issue-release')) {
+  if (store.reclaim && flag('--body').includes('issue-retire')) {
     it.comments.push(store.reclaim);
     delete store.reclaim;
   }
@@ -130,13 +155,12 @@ function run({ directory }, store, ...args) {
     env: {
       ...process.env,
       FAKE_GH_STORE: storeFile,
+      ISSUE_CLAIM: script,
       PATH: `${directory}:${process.env.PATH}`,
     },
   });
-  return {
-    ...result,
-    issues: parseJson(readFileSync(storeFile, 'utf8')).issues,
-  };
+  const { issues, results } = parseJson(readFileSync(storeFile, 'utf8'));
+  return { ...result, issues, results };
 }
 
 const open = (fields = {}) => ({
@@ -610,4 +634,73 @@ test('a claim reads the label after the comments that show a stale release', (t)
   const result = run(repo, { labelOnCommentsRead: true, issues }, 'claim', '7');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claimed by other work/u);
+});
+
+test('an owner with an old and a recent claim comment is not stale', (t) => {
+  const repo = checkout(t);
+  // A retried claim whose first read missed its own marker posted it again.
+  const claimed = open({
+    comments: [marker('claim', other), marker('claim', other)],
+  });
+  const result = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', recentFrom: 1, issues: { 7: claimed } },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7], claimed);
+});
+
+test('a delayed stale retirement leaves the claim its owner posts later', (t) => {
+  const [a, b, c] = [checkout(t), checkout(t), checkout(t)];
+  // A's unlabelled claim is stale. B and C both read it as stale. B retires it,
+  // its label recheck passes, and it stalls before posting its own claim. A
+  // claims again, then C posts its delayed retirement. B resumes.
+  const issues = { 7: open({ comments: [marker('claim', a.owner)] }) };
+  const result = run(
+    b,
+    {
+      postedAt: '2026-01-01T00:00:00Z',
+      stall: {
+        worktree: b.directory,
+        comment: 'Claimed on branch',
+        run: [a.directory, c.directory],
+      },
+      // C reads the issue and its comments before B retires A's claim.
+      frozen: { [c.directory]: { reads: 3, issues: structuredClone(issues) } },
+      issues,
+    },
+    'claim',
+    '7',
+  );
+  assert.deepEqual(result.results, { [a.directory]: 0, [c.directory]: 1 });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7].labels, ['in progress']);
+  const retire = '<!-- issue-retire {"comment":1} -->';
+  assert.deepEqual(
+    result.issues[7].comments.map((body) =>
+      [
+        retire,
+        marker('claim', a.owner),
+        marker('claim', b.owner),
+        marker('release', b.owner),
+      ].findIndex((m) => body.includes(m)),
+    ),
+    // A's claim, B's retirement, A's new claim, C's late retirement, B's
+    // claim and its withdrawal.
+    [1, 0, 1, 0, 2, 3],
+  );
+  const release = run(
+    a,
+    { issues: result.issues },
+    'release',
+    '7',
+    '--outcome',
+    'merged',
+  );
+  assert.equal(release.status, 0, release.stderr);
+  assert.deepEqual(release.issues[7].labels, []);
 });

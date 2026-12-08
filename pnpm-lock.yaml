@@ -331,6 +331,9 @@ importers:
       '@effect/tsgo':
         specifier: 'catalog:'
         version: 0.73.2
+      '@private-email/localization':
+        specifier: workspace:*
+        version: link:packages/localization
       '@rajzik/oxfmt-config':
         specifier: 'catalog:'
         version: 4.0.4

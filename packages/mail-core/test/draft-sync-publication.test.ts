@@ -73,7 +73,7 @@ const confirmation = (
 const changeHeld = async (
   drafts: ReturnType<typeof createDrafts>,
   id: string,
-  action: 'discard' | 'edit',
+  action: 'discard' | 'edit' | 'revert',
 ) => {
   if (action === 'discard') {
     await drafts.discard(id);
@@ -82,43 +82,57 @@ const changeHeld = async (
       ready(drafts.getSnapshot()).drafts.find((draft) => draft.id === id),
       'held Draft',
     );
-    await drafts.update({ ...before, subject: 'After' }, before);
+    await drafts.update(
+      { ...before, subject: action === 'revert' ? 'Before' : 'After' },
+      before,
+    );
   }
 };
 
 describe('draft publication recovery', () => {
-  it('recovers a confirmed update rejected before commit after a local discard and relaunch', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const phone = await device(server);
-    const id = present(await phone.drafts.create(alex), 'a Draft');
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Before' },
-      phone.draft(id),
-    );
-    await phone.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Attempted' },
-      phone.draft(id),
-    );
-    const held = vi
-      .spyOn(present(phone.storage.sync, 'Draft sync'), 'pushDraft')
-      .mockRejectedValueOnce(
-        Object.assign(new Error('Unavailable'), { code: 'unavailable' }),
+  it.each([
+    { action: 'discard', expected: [] },
+    {
+      action: 'revert',
+      expected: [{ subject: 'Before', conflict: undefined }],
+    },
+  ] as const)(
+    'recovers a confirmed update rejected before commit after a local $action and relaunch',
+    async ({ action, expected }) => {
+      expect.hasAssertions();
+      const server = createSyntheticProductSync();
+      const phone = await device(server);
+      const id = present(await phone.drafts.create(alex), 'a Draft');
+      await phone.drafts.update(
+        { ...phone.draft(id), subject: 'Before' },
+        phone.draft(id),
       );
-    try {
       await phone.drafts.sync();
-    } finally {
-      held.mockRestore();
-    }
-    await changeHeld(phone.drafts, id, 'discard');
-    await phone.relaunch();
-    await phone.drafts.sync();
-    const mac = await device(server);
-    await mac.drafts.sync();
-    expect(phone.list()).toStrictEqual(mac.list());
-    expect(phone.list()).toStrictEqual([]);
-  });
+      await phone.drafts.update(
+        { ...phone.draft(id), subject: 'Attempted' },
+        phone.draft(id),
+      );
+      const held = vi
+        .spyOn(present(phone.storage.sync, 'Draft sync'), 'pushDraft')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('Unavailable'), { code: 'unavailable' }),
+        );
+      try {
+        await phone.drafts.sync();
+      } finally {
+        held.mockRestore();
+      }
+      await changeHeld(phone.drafts, id, action);
+      await phone.relaunch();
+      await phone.drafts.sync();
+      const mac = await device(server);
+      await mac.drafts.sync();
+      expect(phone.list()).toStrictEqual(mac.list());
+      expect(
+        phone.list().map(({ subject, conflict }) => ({ subject, conflict })),
+      ).toStrictEqual(expected);
+    },
+  );
 
   it('keeps a shared-store Discard when its tombstone beats the held confirmed update', async () => {
     expect.hasAssertions();
@@ -596,5 +610,37 @@ describe('draft publication recovery', () => {
       original: 'Second',
       copy: retained,
     });
+  });
+
+  it('does not publish without its durable intent after a local storage CAS rebase', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const earlier = present(await phone.drafts.create(alex), 'earlier Draft');
+    await phone.drafts.sync();
+    const id = present(await phone.drafts.create(alex), 'new Draft');
+    await phone.drafts.update(
+      { ...phone.draft(id), subject: 'First' },
+      phone.draft(id),
+    );
+    server.setReachable(false);
+    const other = await writer(phone);
+    const before = present(
+      ready(other.getSnapshot()).drafts.find((draft) => draft.id === id),
+      'other Draft',
+    );
+    await other.update({ ...before, subject: 'Second' }, before);
+    server.setReachable(true);
+    server.loseNextReply();
+    await phone.drafts.sync();
+    await phone.drafts.discard(id);
+    await phone.relaunch();
+    await phone.drafts.sync();
+    const mac = await device(server);
+    await mac.drafts.sync();
+    expect({
+      local: phone.list().map((draft) => draft.id),
+      remote: mac.list().map((draft) => draft.id),
+    }).toStrictEqual({ local: [earlier], remote: [earlier] });
   });
 });

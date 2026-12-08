@@ -3,6 +3,15 @@ import { createErrorReporting } from '@private-email/mail-core/error-reporting';
 import { reportingFixture as fixture } from './error-reporting-fixture.ts';
 
 /* oxlint-disable vitest/max-expects -- Each journey proves the full consent/deletion boundary through the public store. */
+const retryDeleteRequests =
+  (
+    original: ReturnType<typeof fixture>['native']['errorReportingRequest'],
+  ): ReturnType<typeof fixture>['native']['errorReportingRequest'] =>
+  async (operation, body, generation) =>
+    operation === 'delete'
+      ? { status: 'retry' }
+      : original(operation, body, generation);
+
 describe('installation error reporting at the protected native boundary', () => {
   it('collects only after opt-in and transmits a safe exception projection with bounded breadcrumbs', async () => {
     expect.hasAssertions();
@@ -50,18 +59,22 @@ describe('installation error reporting at the protected native boundary', () => 
   it('admits a startup error with a previously enabled snapshot and stops once disabled', async () => {
     expect.hasAssertions();
     const host = fixture({ enabled: true });
+    const request = vi.spyOn(host.native, 'errorReportingRequest');
     const store = createErrorReporting(host.native, host.state());
     try {
       store.capture(new TypeError('Invalid time value'));
       await store.load();
       expect(
-        host.requests.filter((request) => request.operation === 'capture'),
+        request.mock.calls.filter(([operation]) => operation === 'capture'),
+      ).toHaveLength(1);
+      expect(
+        host.requests.filter((entry) => entry.operation === 'capture'),
       ).toHaveLength(1);
       await store.setEnabled(false);
       store.capture(new TypeError('Invalid time value'));
       await store.refresh();
       expect(
-        host.requests.filter((request) => request.operation === 'capture'),
+        request.mock.calls.filter(([operation]) => operation === 'capture'),
       ).toHaveLength(1);
     } finally {
       store.dispose();
@@ -93,17 +106,20 @@ describe('installation error reporting at the protected native boundary', () => 
     }
   });
 
-  it.each(['missing', 'pending'])(
+  it.each(['missing', 'unavailable', 'invalid', 'pending', 'invalid-document'])(
     'discards startup errors for a %s snapshot instead of buffering them',
     async (kind) => {
       expect.hasAssertions();
       const host = fixture({ enabled: true });
       const initial: Record<string, unknown> = {
         missing: undefined,
+        unavailable: { ...host.state(), available: false },
+        invalid: { ...host.state(), enabled: 'true' },
         pending: {
           ...host.state(),
           document: '{"version":1,"queue":[],"deletion":"pending"}',
         },
+        'invalid-document': { ...host.state(), document: 'not JSON' },
       };
       const store = createErrorReporting(host.native, initial[kind]);
       try {
@@ -434,6 +450,34 @@ describe('installation error reporting at the protected native boundary', () => 
           ['delete', 'capture'].includes(request.operation),
         ),
       ).toStrictEqual([]);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('keeps server deletion failures retryable without describing them as offline', async () => {
+    expect.hasAssertions();
+    const host = fixture();
+    let store = createErrorReporting(host.native);
+    try {
+      await store.load();
+      await store.setEnabled(true);
+      const original = host.native.errorReportingRequest;
+      host.native.errorReportingRequest = retryDeleteRequests(original);
+      await store.deleteReports();
+      expect(store.getSnapshot()).toMatchObject({
+        kind: 'deleting',
+        phase: 'failed',
+      });
+      store.dispose();
+      store = createErrorReporting(host.native);
+      host.native.errorReportingRequest = original;
+      host.complete();
+      await store.load();
+      expect(store.getSnapshot()).toMatchObject({
+        enabled: false,
+        deletion: 'complete',
+      });
     } finally {
       store.dispose();
     }

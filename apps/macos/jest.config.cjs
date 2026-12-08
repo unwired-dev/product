@@ -3,6 +3,7 @@ module.exports = {
   testTimeout: 30_000,
   testMatch: ['<rootDir>/test/**/*.test.tsx'],
   setupFiles: ['<rootDir>/test/native-registration.cjs'],
+  setupFilesAfterEnv: ['<rootDir>/test/timeouts.cjs'],
   moduleNameMapper: {
     '^@react-native-clipboard/clipboard$':
       '@react-native-clipboard/clipboard/jest/clipboard-mock.js',

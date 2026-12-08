@@ -13,12 +13,23 @@ import {
 import { syntheticConnections } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { createUnsubscribe } from '@private-email/mail-core/unsubscribe';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
 
 import type { SettingsDestination } from '../src/settings.tsx';
 
-import { InboxProvider, MailboxScope } from '../src/mailbox.tsx';
+import {
+  InboxProvider,
+  MailboxScope,
+  useOutboxEntries,
+} from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
+import { OutboxRow, useOutboxActions } from '../src/outbox.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { UnsubscribeContext } from '../src/unsubscribe.tsx';
 
@@ -29,6 +40,23 @@ const to = 'leave@alza.example';
 
 // The controlled clock every journey runs on.
 const clock = { now: 0 };
+
+// Renders Outbox rows alongside the reader so a test can drive Outbox buttons like Check Again.
+function OutboxEntries() {
+  const entries = useOutboxEntries();
+  const { actions } = useOutboxActions(() => Promise.resolve());
+  return (
+    <>
+      {entries.map((entry) => (
+        <OutboxRow
+          key={entry.id}
+          entry={entry}
+          actions={actions}
+        />
+      ))}
+    </>
+  );
+}
 
 // A device whose iCloud Mail mailbox, with an outgoing server when `smtp`, received a newsletter
 // that unsubscribes only by email, with a Mailing List Identity when `listed`. With `sentFirst`,
@@ -164,11 +192,13 @@ async function device({ smtp = true, listed = true, sentFirst = false } = {}) {
                 receivedAt: clock.now,
               }}
             />
+            <OutboxEntries />
           </MailboxScope>
         </InboxProvider>
       </UnsubscribeContext>
     </AccountContext>
   );
+
   // Opens the message, as again after `close`.
   const view = { unmount: async () => undefined as unknown };
   const open = async () => {
@@ -204,6 +234,15 @@ async function device({ smtp = true, listed = true, sentFirst = false } = {}) {
     );
   return { imap, outbox, opened, signIns, deliver, recorded, open, close };
 }
+
+// The one entry the Outbox or SMTP mock holds.
+const waiting = <E,>(entries: readonly E[]) => {
+  const [entry] = entries;
+  if (entry === undefined) {
+    throw new Error('Expected a recorded entry');
+  }
+  return entry;
+};
 
 const press = async (name: string) => {
   const button = await screen.findByRole('button', { name });
@@ -277,6 +316,36 @@ describe('the reader’s mailto: Unsubscribe on the Mac', () => {
     });
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('updates an open reader from unknown to confirmed when Check Again finds the request in Sent', async () => {
+    expect.hasAssertions();
+    const mail = await device();
+    await confirm();
+    mail.imap.smtp.lost = true;
+    await mail.deliver();
+    await expect(
+      screen.findByRole('button', { name: 'Try Again' }),
+    ).resolves.toBeOnTheScreen();
+    await screen.findByRole('button', { name: 'Check Again' });
+    const accepted = waiting(mail.imap.smtp.accepted);
+    mail.imap.deliver('Sent', {
+      subject: 'unsubscribe',
+      raw: accepted.raw,
+    });
+    await press('Check Again');
+    await waitFor(() => {
+      expect(mail.outbox.getSnapshot()).toStrictEqual([]);
+    });
+    await expect(
+      screen.findByText('Unsubscribe request sent'),
+    ).resolves.toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        `Emailed to ${to} on Nov 24. It’s in Sent. If their mail keeps coming after 14 days, you can try again.`,
+      ),
+    ).toBeOnTheScreen();
+    expect(mail.imap.smtp.accepted).toHaveLength(1);
+  });
 
   it('says why a receive-only mailbox cannot send, and never uses another address', async () => {
     expect.hasAssertions();

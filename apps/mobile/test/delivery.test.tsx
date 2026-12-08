@@ -43,8 +43,6 @@ jest.mock('expo-background-task', () => ({
 }));
 
 // Each journey loads the mobile entry afresh.
-jest.setTimeout(10_000);
-
 type Lifecycle = 'active' | 'inactive' | 'background';
 
 const present = <T,>(value: T | undefined): T => {

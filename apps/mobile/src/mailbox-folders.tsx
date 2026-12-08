@@ -2,16 +2,20 @@ import type { UnifiedRole } from '@private-email/mail-core/mailboxes';
 
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
+  createPinsMailbox,
   createUnifiedMailboxRetention,
+  favoriteRow,
   folderListing,
   gmailMailbox,
   inboxUnlisted,
   listedFolder,
   notIncludedDetail,
+  pinsMailbox,
   unifiedFolders,
   unifiedRow,
 } from '@private-email/mail-core/mailboxes';
 import {
+  use,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,6 +27,7 @@ import type { InboxMailbox } from './private-storage.ts';
 import type { MailboxView } from './sidebar.tsx';
 
 import { useLocalization } from './localization.ts';
+import { PinsContext } from './pins.tsx';
 
 const noSubscription = () => () => undefined;
 
@@ -122,8 +127,8 @@ function useRetainedView(mailbox: InboxMailbox | undefined, folder: string) {
   }, [store, folder]);
 }
 
-// The list a window shows: the Unified Mailbox it chose, or else its chosen mailbox's folder.
-// `folderOf` names the folder or view a row is listed in, which its actions are those of.
+// The list a window shows: the Unified Mailbox or Pins it chose, or else its chosen mailbox's
+// folder. `folderOf` names the folder or view a row is listed in, which its actions are those of.
 export function useListedMailbox<E>(
   shown: readonly InboxMailbox[],
   // The Inbox entries listed when no other folder is chosen.
@@ -137,16 +142,33 @@ export function useListedMailbox<E>(
   const chosen = useMailboxFolder(shown, inbox, options);
   const role = options.view.unified;
   const unified = useUnifiedMailbox(shown, role);
+  const pins = usePinsMailbox(shown, options.view.pins === true);
+  const listedEntries = pins?.entries ?? unified?.entries;
   const rowFolder = useMemo(
     () =>
       new Map(
-        unified?.entries.map(({ mailbox, message, folder }) => [
+        listedEntries?.map(({ mailbox, message, folder }) => [
           `${mailbox.id}\n${message.id}`,
           folder,
         ]),
       ),
-    [unified],
+    [listedEntries],
   );
+  const folderOf = (mailbox: string, id: string) =>
+    rowFolder.get(`${mailbox}\n${id}`) ?? inboxFolder;
+  if (options.view.pins === true) {
+    return {
+      ...chosen,
+      title: favoriteRow(t, pinsMailbox).title,
+      listed: pins?.entries ?? [],
+      unlisted: pins?.unlisted ?? true,
+      failure: pins?.failed === true ? t('pins.listFailed') : undefined,
+      // Pins lists every saved message of its Threads at once.
+      showOlder: () => undefined,
+      missing: [],
+      folderOf,
+    };
+  }
   if (role === undefined || unified === undefined) {
     return {
       ...chosen,
@@ -174,8 +196,7 @@ export function useListedMailbox<E>(
       mailbox,
       detail: notIncludedDetail(mailbox, role),
     })),
-    folderOf: (mailbox: string, id: string) =>
-      rowFolder.get(`${mailbox}\n${id}`) ?? inboxFolder,
+    folderOf,
   };
 }
 
@@ -200,4 +221,31 @@ function useUnifiedMailbox(
     [retained],
   );
   return role === undefined ? undefined : retained.listed(mailboxes, role);
+}
+
+// The window's Pins: the saved mail of its mailboxes' pinned Threads while `chosen`, followed as
+// Pins and the stores change. Undefined while it is not chosen or has not started.
+function usePinsMailbox(mailboxes: readonly InboxMailbox[], chosen: boolean) {
+  const store = use(PinsContext);
+  const [, changed] = useReducer((count: number) => count + 1, 0);
+  const pins = useMemo(
+    () =>
+      chosen ? createPinsMailbox<InboxMailbox>(store, changed) : undefined,
+    [store, changed, chosen],
+  );
+  useLayoutEffect(() => {
+    if (pins === undefined) {
+      return;
+    }
+    // A mailbox that left the window leaves the list at once.
+    pins.update(mailboxes);
+    changed();
+  }, [pins, mailboxes]);
+  useLayoutEffect(
+    () => () => {
+      pins?.dispose();
+    },
+    [pins],
+  );
+  return pins?.listed(mailboxes);
 }

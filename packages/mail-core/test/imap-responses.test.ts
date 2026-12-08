@@ -474,13 +474,19 @@ describe('answering IMAP mail', () => {
     );
   });
 
-  it('preserves access recovery after locked while completing an older body', async () => {
-    expect.hasAssertions();
-    const reopened = await reopenOlder('locked');
-    expect(reopened.inbox).toMatchObject({ kind: 'locked' });
-    expect(reopened.body?.kind).not.toBe('ready');
-    expect(reopened.answered).toBeUndefined();
-  });
+  it.each([
+    { failure: 'locked', expected: { kind: 'locked' } },
+    { failure: 'mailbox-revoked', expected: { kind: 'failed' } },
+  ] as const)(
+    'preserves access recovery after $failure while completing an older body',
+    async ({ failure, expected }) => {
+      expect.hasAssertions();
+      const reopened = await reopenOlder(failure);
+      expect(reopened.inbox).toMatchObject(expected);
+      expect(reopened.body?.kind).not.toBe('ready');
+      expect(reopened.answered).toBeUndefined();
+    },
+  );
 
   it('answers nothing once a new UIDVALIDITY supersedes the opened message', async () => {
     expect.hasAssertions();

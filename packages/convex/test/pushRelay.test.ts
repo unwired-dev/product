@@ -3394,7 +3394,7 @@ describe('gmail push relay', () => {
   });
 
   it('rejects mailbox ownership for another Google subject or a malformed proof', async () => {
-    expect.assertions(4);
+    expect.assertions(5);
 
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_784_000_000_000);
     const t = convexTest(schema, modules);
@@ -3437,21 +3437,16 @@ describe('gmail push relay', () => {
     const [victimHeader, victimClaims, victimSignature] = victimProof({}).split(
       '.',
     );
-    // Only the unknown key identifier refreshes the signing keys, which arrive malformed.
-    googleSigningKeyFetch.mockResolvedValueOnce(
-      Response.json({ keys: 'not-a-key-set' }),
-    );
     const malformedProofOutcomes = await Promise.allSettled(
       [
         victimProof({ claims: { email_verified: false } }),
         victimProof({ claims: { exp: 1_783_999_999 } }),
         `${Buffer.from('not-json').toString('base64url')}.${victimClaims}.${victimSignature}`,
         `${victimHeader}.${victimClaims}.not!base64url`,
-        victimProof({ keyId: 'rotated-google-key' }),
       ].map(verifyVictimWatch),
     );
     expect(malformedProofOutcomes).toStrictEqual(
-      Array.from({ length: 5 }, () => ({
+      Array.from({ length: 4 }, () => ({
         reason: expect.objectContaining({
           message: expect.stringContaining(
             'Gmail mailbox ownership proof rejected',
@@ -3460,6 +3455,15 @@ describe('gmail push relay', () => {
         status: 'rejected',
       })),
     );
+    // Once the cached signing keys expire, an unknown key identifier refreshes
+    // them, and they arrive malformed.
+    nowSpy.mockReturnValue(4_000_000_000_000);
+    googleSigningKeyFetch.mockResolvedValueOnce(
+      Response.json({ keys: 'not-a-key-set' }),
+    );
+    await expect(
+      verifyVictimWatch(victimProof({ keyId: 'rotated-google-key' })),
+    ).rejects.toThrow('Gmail mailbox ownership proof rejected');
     nowSpy.mockReturnValue(1_784_000_600_001);
 
     await expect(
@@ -3648,6 +3652,99 @@ describe('gmail push relay', () => {
     }
   });
 
+  it('authenticates a Gmail push by its Pub/Sub OIDC token', async () => {
+    expect.assertions(5);
+
+    const audience = 'https://deployment.convex.site/gmail/push';
+    const serviceAccount = 'gmail-push@project.iam.gserviceaccount.com';
+    const pushToken = (
+      overrides: Parameters<typeof createGoogleIdentityToken>[2] = {},
+    ): string =>
+      createGoogleIdentityToken(serviceAccount, '111111111111111111111', {
+        ...overrides,
+        claims: { aud: audience, ...overrides.claims },
+      });
+    const body = JSON.stringify({
+      message: {
+        data: btoa(
+          JSON.stringify({
+            emailAddress: 'matching@example.com',
+            historyId: 'history-123',
+          }),
+        ),
+      },
+    });
+    vi.stubEnv('GMAIL_PUSH_AUDIENCE', audience);
+    vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', serviceAccount);
+    vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', '');
+    vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
+    try {
+      const t = convexTest(schema, modules);
+      const push = async (
+        headers: Readonly<Record<string, string>>,
+        path = '/gmail/push',
+      ): Promise<number> => {
+        const response = await t.fetch(path, { body, headers, method: 'POST' });
+        return response.status;
+      };
+
+      await expect(
+        push({ authorization: `Bearer ${pushToken()}` }),
+      ).resolves.toBe(204);
+      // An unknown key id within a minute of the last fetch is refused unfetched.
+      const fetches = googleSigningKeyFetch.mock.calls.length;
+
+      const tampered = pushToken().replace(/\.(?<signature>[^.]+)$/u, '.AAAA');
+      await expect(
+        Promise.all(
+          [
+            {},
+            ...[
+              'Bearer',
+              `Basic ${pushToken()}`,
+              `Bearer ${pushToken()} extra`,
+              `Bearer ${tampered}`,
+              `Bearer ${pushToken({ keyId: 'unknown-key' })}`,
+              `Bearer ${pushToken({ claims: { exp: 1 } })}`,
+              `Bearer ${pushToken({ claims: { aud: 'gmail-client-id' } })}`,
+              `Bearer ${pushToken({ claims: { iss: 'https://issuer.example' } })}`,
+              `Bearer ${pushToken({ claims: { email: 'other@project.iam.gserviceaccount.com' } })}`,
+              `Bearer ${pushToken({ claims: { email_verified: false } })}`,
+            ].map((authorization) => ({ authorization })),
+          ].map(async (headers) => push(headers)),
+        ),
+      ).resolves.toStrictEqual(Array.from({ length: 11 }, () => 401));
+      expect(googleSigningKeyFetch).toHaveBeenCalledTimes(fetches);
+
+      // During the rollout the query-string token still admits a push without a
+      // bearer token, but never one whose bearer token fails.
+      vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', 'push-secret');
+      const errors = vi.spyOn(console, 'error').mockReturnValue();
+      const statuses = await Promise.all([
+        push({}, '/gmail/push?token=push-secret'),
+        push(
+          { authorization: `Bearer ${pushToken({ claims: { exp: 1 } })}` },
+          '/gmail/push?token=push-secret',
+        ),
+      ]);
+      const logs = errors.mock.calls.map(String);
+      errors.mockRestore();
+      expect({ logs, statuses }).toStrictEqual({
+        logs: [
+          expect.stringContaining('Gmail push used the query-string token'),
+        ],
+        statuses: [204, 401],
+      });
+
+      vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', '');
+      await expect(
+        push({ authorization: `Bearer ${pushToken()}` }),
+      ).resolves.toBe(401);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('verifies a pending Gmail watch from a numeric-history HTTP notification', async () => {
     expect.assertions(3);
 
@@ -3701,8 +3798,8 @@ describe('gmail push relay', () => {
     }
   });
 
-  it('sends content-free background requests and handles APNs 410 Unregistered, 400 BadDeviceToken, and 400 BadPriority rejections', async () => {
-    expect.assertions(10);
+  it('sends content-free background requests and handles APNs 410 Unregistered, 400 BadDeviceToken, 400 DeviceTokenNotForTopic, and 400 BadPriority rejections', async () => {
+    expect.assertions(12);
 
     apnsMock.closedRequests = 0;
     apnsMock.connections.length = 0;
@@ -3813,6 +3910,15 @@ describe('gmail push relay', () => {
           providerAccountIdentifier: 'bad-token-gmail',
           prunedToken: undefined,
           reason: 'BadDeviceToken',
+          remainingRecipients: [],
+          status: 400,
+        },
+        {
+          deviceIdentifier: 'bad-device-topic',
+          emailAddress: 'bad-topic@example.com',
+          providerAccountIdentifier: 'bad-topic-gmail',
+          prunedToken: undefined,
+          reason: 'DeviceTokenNotForTopic',
           remainingRecipients: [],
           status: 400,
         },
@@ -4284,12 +4390,16 @@ describe('gmail push relay', () => {
     );
 
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          {
+            clientStateDigest,
+            subscriptionId: 'graph-preconfirmation-subscription',
+          },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-preconfirmation-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: true });
+    ).resolves.toStrictEqual({ accepted: 1 });
     const staged = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
@@ -4318,6 +4428,93 @@ describe('gmail push relay', () => {
     ).resolves.toMatchObject({
       apnsToken: apnsToken('graph-preconfirmation-token'),
       routeId: route.routeId,
+    });
+  });
+
+  it("enqueues one request's Microsoft Graph notifications together, refusing a foreign client state and an oversized batch", async () => {
+    expect.assertions(2);
+    // Scheduled deliveries stay queued, so the schedule can be read.
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
+    const t = convexTest(schema, modules);
+    const asUser = t.withIdentity(appleIdentity);
+    const device = await connectTrusted(t, asUser, {
+      deviceIdentifier: 'graph-batch-device',
+      platform: 'ios',
+    });
+    await asUser.mutation(api.pushRelay.registerDevice, {
+      apnsEnvironment: 'sandbox',
+      apnsToken: apnsToken('graph-batch-token'),
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const digest = (state: string) =>
+      createHash('sha256').update(state).digest('hex');
+    const clientStateDigest = digest('graph-batch-state');
+    const route = await asUser.mutation(
+      api.pushRelay.prepareMicrosoftGraphRoute,
+      {
+        clientStateDigest,
+        opaqueConnectionId: 'opaque-graph-batch',
+        trustedDeviceId: device.trustedDeviceId,
+      },
+    );
+    await asUser.mutation(api.pushRelay.confirmMicrosoftGraphRoute, {
+      clientStateDigest,
+      expiresAt: Date.now() + 60_000,
+      routeId: route.routeId,
+      subscriptionId: 'graph-batch-subscription',
+      trustedDeviceId: device.trustedDeviceId,
+    });
+    const active = {
+      clientStateDigest,
+      subscriptionId: 'graph-batch-subscription',
+    };
+
+    await expect(
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: Array.from({ length: 101 }, () => active),
+        routeId: route.routeId,
+      }),
+    ).rejects.toThrow('Too many Microsoft Graph notifications');
+    const accepted = await t.mutation(
+      internal.pushRelay.enqueueMicrosoftGraphWakeups,
+      {
+        notifications: [
+          active,
+          { ...active, clientStateDigest: digest('another-route-state') },
+          { ...active, subscriptionId: 'graph-batch-other-subscription' },
+          active,
+        ],
+        routeId: route.routeId,
+      },
+    );
+    const wakeups = await t.run((ctx) =>
+      ctx.db.query('microsoftGraphWakeupStates').collect(),
+    );
+    const jobs = await t.run((ctx) =>
+      ctx.db.system.query('_scheduled_functions').collect(),
+    );
+
+    expect({
+      accepted,
+      deliveries: jobs
+        .filter(({ name }) => name === 'apns:deliverMicrosoftGraphWakeup')
+        .map(({ args }) => args[0]),
+      wakeups: wakeups.map(({ routeId, subscriptionId }) => ({
+        routeId,
+        subscriptionId,
+      })),
+    }).toStrictEqual({
+      accepted: { accepted: 2 },
+      deliveries: [
+        { routeId: route.routeId, scheduledAt: wakeups[0]!.scheduledAt },
+      ],
+      wakeups: [
+        { routeId: route.routeId, subscriptionId: 'graph-batch-subscription' },
+      ],
     });
   });
 
@@ -4358,10 +4555,11 @@ describe('gmail push relay', () => {
       subscriptionId: 'graph-lease-subscription',
       trustedDeviceId: device.trustedDeviceId,
     });
-    await t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-      clientStateDigest,
+    await t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+      notifications: [
+        { clientStateDigest, subscriptionId: 'graph-lease-subscription' },
+      ],
       routeId: route.routeId,
-      subscriptionId: 'graph-lease-subscription',
     });
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
@@ -4447,10 +4645,11 @@ describe('gmail push relay', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     const notify = () =>
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          { clientStateDigest, subscriptionId: 'graph-overtaken-subscription' },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-overtaken-subscription',
       });
     await notify();
     const wakeup = await t.run((ctx) =>
@@ -4511,14 +4710,15 @@ describe('gmail push relay', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     const pending = await t.mutation(
-      internal.pushRelay.enqueueMicrosoftGraphWakeup,
+      internal.pushRelay.enqueueMicrosoftGraphWakeups,
       {
-        clientStateDigest,
+        notifications: [
+          { clientStateDigest, subscriptionId: 'graph-deleting-subscription' },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-deleting-subscription',
       },
     );
-    expect(pending).toStrictEqual({ accepted: true });
+    expect(pending).toStrictEqual({ accepted: 1 });
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
@@ -4535,12 +4735,13 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          { clientStateDigest, subscriptionId: 'graph-deleting-subscription' },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-deleting-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: false });
+    ).resolves.toStrictEqual({ accepted: 0 });
     await expect(
       t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
         routeId: route.routeId,
@@ -4585,12 +4786,16 @@ describe('gmail push relay', () => {
       trustedDeviceId: device.trustedDeviceId,
     });
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          {
+            clientStateDigest,
+            subscriptionId: 'graph-tombstoned-subscription',
+          },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-tombstoned-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: true });
+    ).resolves.toStrictEqual({ accepted: 1 });
     const wakeup = await t.run((ctx) =>
       ctx.db.query('microsoftGraphWakeupStates').unique(),
     );
@@ -4609,12 +4814,16 @@ describe('gmail push relay', () => {
     });
 
     await expect(
-      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-        clientStateDigest,
+      t.mutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+        notifications: [
+          {
+            clientStateDigest,
+            subscriptionId: 'graph-tombstoned-subscription',
+          },
+        ],
         routeId: route.routeId,
-        subscriptionId: 'graph-tombstoned-subscription',
       }),
-    ).resolves.toStrictEqual({ accepted: false });
+    ).resolves.toStrictEqual({ accepted: 0 });
     await expect(
       t.mutation(internal.pushRelay.claimMicrosoftGraphWakeup, {
         routeId: route.routeId,

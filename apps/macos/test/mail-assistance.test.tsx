@@ -467,7 +467,16 @@ describe('account settings availability', () => {
     ).not.toBeOnTheScreen();
   });
 
-  it('fails closed on a malformed native availability result and can retry', async () => {
+  it.each([
+    {
+      name: 'a rejected native availability check',
+      fail: () => Promise.reject(new Error('unavailable')),
+    },
+    {
+      name: 'a malformed native availability result',
+      fail: () => Promise.resolve({ unexpected: 'available' }),
+    },
+  ])('fails closed on $name and can retry', async ({ fail }) => {
     expect.hasAssertions();
     const owner = 'synthetic-account';
     const enablement = createMailAssistanceEnablement({
@@ -478,9 +487,7 @@ describe('account settings availability', () => {
     });
     await enablement.load(owner);
     const assistance = scriptedAssistance();
-    const availability = jest.fn<Promise<unknown>, []>(() =>
-      Promise.resolve({ unexpected: 'available' }),
-    );
+    const availability = jest.fn<Promise<unknown>, []>(fail);
     const native: NativeAssistance = {
       ...assistance.native,
       availability,
@@ -574,6 +581,23 @@ describe('private Cloud consent and readiness', () => {
       await Promise.resolve();
     });
   };
+
+  it('keeps Private Cloud off until that Profile’s Mail Assistance is on', async () => {
+    expect.hasAssertions();
+    await setUp();
+    // Work has no Mail Assistance Enablement, so its Private Cloud switch cannot turn on.
+    expect(
+      screen.getByRole('switch', { name: 'Use Private Cloud for Work' }).props,
+    ).toHaveProperty('disabled', true);
+    expect(
+      screen.getByText('Turn on Mail Assistance above to use Private Cloud.'),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Off by default. Applies only to Primary Profile on this Mac.',
+      ),
+    ).toBeVisible();
+  });
 
   it('turns on only after confirmation and checks nothing', async () => {
     expect.hasAssertions();

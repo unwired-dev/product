@@ -1151,35 +1151,51 @@ describe('organizing IMAP mail', () => {
     expect(ready(reopened.getSnapshot()).pending).toBe(0);
   });
 
-  it('preserves the source when resuming a copied move after destination UIDVALIDITY changed', async () => {
-    expect.hasAssertions();
-    const imap = organizedServer();
-    imap.server.copyOnly = true;
-    imap.deliver('INBOX', { subject: 'Hello' });
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapExpunge: interruptDeletion(imap.native),
-    });
-    await inbox.load();
-    await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
-      kind: 'archive',
-      destination: 'Archive',
-    });
-    expect(ready(inbox.getSnapshot()).pending).toBe(1);
-    inbox.forget();
-    imap.renumber('Archive');
+  it.each([
+    {
+      name: 'destination UIDVALIDITY changed',
+      corrupt: (imap: ReturnType<typeof organizedServer>) => {
+        imap.renumber('Archive');
+      },
+    },
+    {
+      name: 'copied UID disappeared without renumbering',
+      corrupt: (imap: ReturnType<typeof organizedServer>) => {
+        imap.expunge('Archive', 1);
+      },
+    },
+  ])(
+    'preserves the source when resuming a copied move after $name',
+    async ({ corrupt }) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.server.copyOnly = true;
+      imap.deliver('INBOX', { subject: 'Hello' });
+      const inbox = createImapInbox({
+        ...imap.native,
+        imapExpunge: interruptDeletion(imap.native),
+      });
+      await inbox.load();
+      await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+      expect(ready(inbox.getSnapshot()).pending).toBe(1);
+      inbox.forget();
+      corrupt(imap);
 
-    const reopened = createImapInbox(imap.native);
-    await reopened.load();
-    expect(ready(reopened.getSnapshot())).toMatchObject({
-      pending: 0,
-      notice: { kind: 'rejected' },
-    });
-    expect(subjects(reopened.getSnapshot())).toStrictEqual(['Hello']);
-    expect(imap.server.changes).toStrictEqual(['copy INBOX 1 Archive']);
-    expect(imap.server.sessions.size).toBe(0);
-    reopened.forget();
-  });
+      const reopened = createImapInbox(imap.native);
+      await reopened.load();
+      expect(ready(reopened.getSnapshot())).toMatchObject({
+        pending: 0,
+        notice: { kind: 'rejected' },
+      });
+      expect(subjects(reopened.getSnapshot())).toStrictEqual(['Hello']);
+      expect(imap.server.changes).toStrictEqual(['copy INBOX 1 Archive']);
+      expect(imap.server.sessions.size).toBe(0);
+      reopened.forget();
+    },
+  );
 
   it('never treats an external deletion after an interrupted move as proof of its destination', async () => {
     expect.hasAssertions();
@@ -1218,6 +1234,7 @@ describe('organizing IMAP mail', () => {
     await inbox.load();
     expect(imap.server.changes).toStrictEqual([]);
     expect(ready(inbox.getSnapshot())).toMatchObject({
+      messages: [],
       pending: 0,
       notice: { kind: 'rejected', action: { kind: 'archive' } },
       undo: false,

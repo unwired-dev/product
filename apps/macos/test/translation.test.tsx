@@ -1,11 +1,17 @@
 import type { NativeTranslation } from '@private-email/mail-core/translation';
 
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import { singleMailbox } from '@private-email/mail-core/mailboxes';
+import { createPersistentInbox } from '@private-email/mail-core/persistent-inbox';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createMockMailSession } from '@private-email/mail-core/testing/mock-session';
+import { makeMockInboxStorage } from '@private-email/mail-core/testing/mock-storage';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 
+import { InboxProvider } from '../src/mailbox.tsx';
 import { MessageBody } from '../src/message-body.tsx';
+import { MessageDetail } from '../src/message-detail.tsx';
 import { TranslationContext } from '../src/translation.tsx';
 import { chooseMenuItem, dismissMenu, menuItems } from './native-menu.ts';
 
@@ -312,6 +318,52 @@ describe('on-device translation in the reader', () => {
         screen.findByText('Please confirm the venue by Friday.'),
       ).resolves.toBeOnTheScreen();
       expect(screen.queryByText('Mittagessen am Dienstag?')).toBeNull();
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('forgets a pending translation when the same message ID switches to another mailbox store', async () => {
+    expect.hasAssertions();
+    const { native, asked, cancelled } = scriptedTranslation();
+    const firstStore = createPersistentInbox(
+      makeMockInboxStorage(),
+      createMockMailSession('open-read-relaunch').mail.list,
+    );
+    const secondStore = createPersistentInbox(
+      makeMockInboxStorage(),
+      createMockMailSession('open-read-relaunch').mail.list,
+    );
+    await firstStore.load();
+    await secondStore.load();
+    const first = singleMailbox(firstStore, 'preview');
+    const second = singleMailbox(secondStore, 'preview');
+    const reader = (mailboxes: typeof first) => (
+      <TranslationContext value={native}>
+        <InboxProvider mailboxes={mailboxes}>
+          <MessageDetail
+            mailbox="preview"
+            id="studio-review"
+          />
+        </InboxProvider>
+      </TranslationContext>
+    );
+    // Persistent preview stores render MessageTranslation synchronously without a loading gap,
+    // so MessageTranslation stays mounted across the store switch and only its `source` key resets it.
+    const app = await render(reader(first));
+    try {
+      await translateInto('German');
+      await screen.findByLabelText('Cancel translation');
+      await app.rerender(reader(second));
+      expect(cancelled).toStrictEqual([asked[0]?.request]);
+      asked[0]?.answer.resolve({
+        source: 'en',
+        text: 'Eine fremde Übersetzung.',
+      });
+      await expect(
+        screen.findByLabelText('Translate this message'),
+      ).resolves.toBeOnTheScreen();
+      expect(screen.queryByText('Eine fremde Übersetzung.')).toBeNull();
     } finally {
       await app.unmount();
     }

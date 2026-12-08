@@ -431,6 +431,27 @@ describe('product registration', () => {
     }
   });
 
+  it("starts an empty form for another IMAP provider chosen on iPad's Add a Mailbox sheet (#3185)", async () => {
+    expect.hasAssertions();
+    const { press, close } = await openAddMailboxSheet();
+    try {
+      await press('Other IMAP Account');
+      await press('Continue');
+      await act(async () => {
+        await fireEvent.changeText(
+          screen.getByLabelText('Password'),
+          'other-provider-password',
+        );
+      });
+      await press('Add Account…');
+      await press('iCloud Mail');
+      await press('Continue');
+      expect(screen.getByLabelText('Password')).toHaveDisplayValue('');
+    } finally {
+      await close();
+    }
+  });
+
   it("connects Gmail from iPad's Add a Mailbox sheet, which a Cancel resets to Gmail (#3185)", async () => {
     expect.hasAssertions();
     const { synthetic, press, close } = await openAddMailboxSheet();

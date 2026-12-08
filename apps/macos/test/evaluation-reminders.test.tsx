@@ -163,25 +163,41 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     }
   });
 
-  it('removes the reminder of a Draft it removes with Don’t Save', async () => {
-    expect.hasAssertions();
-    const sender = await device();
-    try {
-      await open(sender);
-      await remindTomorrow();
-      await simulatedPage().typed('Never mind');
-      await press('Close');
-      await answer('Don’t Save');
-      await waitFor(() => {
-        expect(screen.queryByTestId('message-webview')).toBeNull();
-      });
-      await act(async () => {
-        await expect(
-          sender.reminders.reminders(defaultProfile),
-        ).resolves.toStrictEqual([]);
-      });
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
+  it.each([
+    {
+      how: 'Send',
+      leave: async () => {
+        await press('Send');
+      },
+    },
+    {
+      how: 'Don’t Save',
+      leave: async () => {
+        await simulatedPage().typed('Never mind');
+        await press('Close');
+        await answer('Don’t Save');
+      },
+    },
+  ])(
+    'removes the reminder of a Draft it removes with $how',
+    async ({ leave }) => {
+      expect.hasAssertions();
+      const sender = await device();
+      try {
+        await open(sender);
+        await remindTomorrow();
+        await leave();
+        await waitFor(() => {
+          expect(screen.queryByTestId('message-webview')).toBeNull();
+        });
+        await act(async () => {
+          await expect(
+            sender.reminders.reminders(defaultProfile),
+          ).resolves.toStrictEqual([]);
+        });
+      } finally {
+        sender.outbox.dispose();
+      }
+    },
+  );
 });

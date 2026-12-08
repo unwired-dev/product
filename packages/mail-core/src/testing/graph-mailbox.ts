@@ -204,13 +204,14 @@ export function createSyntheticGraph({
     readonly conversation?: string;
   } = {}) => {
     nextId += 1;
+    const received = new Date(at);
     // Graph IDs are long URL-safe base64 text.
     const id = `AAMkAGI2-${String(nextId).padStart(4, '0')}_x=`;
     messages.set(id, {
       id,
       conversationId: conversation ?? `conversation-${nextId}`,
-      receivedDateTime: new Date(at).toISOString().replace('.000Z', 'Z'),
-      receivedAt: at,
+      receivedDateTime: received.toISOString().replace('.000Z', 'Z'),
+      receivedAt: received.getTime(),
       subject,
       bodyPreview: preview,
       from,
@@ -598,7 +599,7 @@ export function createSyntheticGraph({
           parentFolderId: folderId(found.folder),
         });
   };
-  // Where a message is, as organizing reads it back.
+  // Where a message is, as organizing reads it back, with the other fields asked for.
   const placementRead = (url: URL) => {
     if (url.searchParams.get('$select')?.includes('parentFolderId') !== true) {
       return undefined;
@@ -606,7 +607,9 @@ export function createSyntheticGraph({
     const found = messages.get(
       decodeURIComponent(url.pathname.split('/').at(-1) ?? ''),
     );
-    return found === undefined ? notFound() : respond(placement(found));
+    return found === undefined
+      ? notFound()
+      : respond({ ...selected(url, found), ...placement(found) });
   };
   // Graph's search of every folder: each quoted word must appear in the sender, subject or preview.
   const searchPage = (url: URL) => {

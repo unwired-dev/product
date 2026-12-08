@@ -457,6 +457,7 @@
     "spam": "Spam",
     "trash": "Trash",
     "sent": "Sent",
+    "pins": "Pins",
     "starred": "Starred",
     "allMailboxes": "All Mailboxes",
     "notIncluded": "{{mailbox}} isn’t included",
@@ -1846,6 +1847,7 @@
       "search": "find filter",
       "favorites": "sidebar customize show hide reorder mailboxes",
       "inbox": "home mail messages back",
+      "pinsMailbox": "pinned mailbox threads",
       "sentMailbox": "sent mailbox outgoing",
       "archiveMailbox": "archive mailbox archived",
       "allMailMailbox": "all mail mailbox everything",
@@ -2184,6 +2186,8 @@
     "listCount_other": "{{count}} messages in this Inbox in the last 30 days."
   },
   "pins": {
+    "listFailed": "Pins couldn’t be read on this device. They’re read again when your mail next updates.",
+    "emptyDetail": "Threads you pin will appear here.",
     "pinFailed": "This Thread couldn’t be pinned",
     "unpinFailed": "This Thread couldn’t be unpinned",
     "tryAgain": "The change wasn’t saved on this device, so nothing changed. Try again.",

@@ -439,7 +439,10 @@ describe('the Tiptap evaluation composer', () => {
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
   });
 
-  it.each([['save', ['Edited after import']]] as const)(
+  it.each([
+    ['save', ['Edited after import']],
+    ['delete', []],
+  ] as const)(
     'keeps the saved baseline current when an import finishes before %s',
     async (action, subjects) => {
       expect.hasAssertions();

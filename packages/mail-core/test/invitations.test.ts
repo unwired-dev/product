@@ -845,6 +845,51 @@ describe('meeting invitations', () => {
     close();
   });
 
+  it('reads an Outlook meeting request’s calendar without decoding the file beside it', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ address: me });
+    const id = graph.deliver({ calendar: calendar(meeting) });
+    // Each byte of a decoded part is one character before it is re-encoded.
+    const file = '\0'.repeat(3 * 1024 * 1024);
+    const inbox = createInboxStore(
+      {
+        ...graph.native,
+        // Outlook's MIME carries the message's files beside its calendar.
+        graphRequest: async (url, owner) => {
+          const reply = await graph.native.graphRequest(url, owner);
+          return {
+            ...reply,
+            body: reply.body.replace(
+              '--meeting--',
+              [
+                '--meeting',
+                'Content-Type: application/pdf; name="deck.pdf"',
+                'Content-Disposition: attachment; filename="deck.pdf"',
+                'Content-Transfer-Encoding: base64',
+                '',
+                btoa(file),
+                '--meeting--',
+              ].join('\r\n'),
+            ),
+          };
+        },
+      },
+      { provider: 'microsoft-graph' },
+    );
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    const decoded = vi.spyOn(Uint8Array, 'from');
+    try {
+      const invitation = await invitationIn(inbox, id);
+
+      expect(invitation.uid).toBe('roadmap-42@northwind.example');
+      expect(decoded).not.toHaveBeenCalledWith(file, expect.any(Function));
+    } finally {
+      decoded.mockRestore();
+      close();
+    }
+  });
+
   it('asks again for a revised meeting after answering the earlier one', async () => {
     expect.hasAssertions();
     const { gmail, invitation, responses, close } = await invited();
@@ -1185,6 +1230,22 @@ describe('meeting invitations', () => {
       kind: 'refused',
       choice: 'accepted',
     });
+
+    close();
+  });
+
+  it('keeps an unknown delivery when responding again cannot be recorded', async () => {
+    expect.hasAssertions();
+    const { gmail, invitation, responses, close } = await invited();
+    gmail.failSend({ code: 'delivery-unknown' });
+    await responses.respond(invitation, 'accepted', english);
+    const unknown = responses.state(invitation);
+    gmail.failCommit('storage-unavailable');
+
+    await responses.respondAgain(invitation, 'declined', english);
+
+    expect(gmail.sends).toHaveLength(0);
+    expect(responses.state(invitation)).toStrictEqual(unknown);
 
     close();
   });

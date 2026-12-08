@@ -37,6 +37,23 @@ export const threadMail = <M extends Row>(
   messages: Arr.sort(saved.rows(segments).filter(saved.keeps), newest),
 });
 
+// Whether a Gmail or Microsoft message is a Draft, which a Thread's mail never lists.
+const isDraft = (message: GmailMessage) =>
+  labelsOf(message).includes('DRAFT') || message.draft === true;
+
+// The `saved` messages with the `held` ones but Drafts, Spam and Trash, newest first.
+export const withHeldThreads = (
+  saved: readonly GmailMessage[],
+  held: readonly GmailMessage[],
+) => {
+  const added = held.filter(
+    (message) =>
+      !isDraft(message) &&
+      !labelsOf(message).some((label) => label === 'SPAM' || label === 'TRASH'),
+  );
+  return added.length === 0 ? saved : Arr.sort([...saved, ...added], newest);
+};
+
 // Each message once, in its latest state, unless `drops` that state, as a Draft's.
 const latest = <M extends Row>(
   rows: readonly M[],
@@ -98,8 +115,7 @@ export const savedThreads = (
           ...cachedIn(historyOf('INBOX'), segments, messages),
         ],
         (message) =>
-          labelsOf(message).includes('DRAFT') ||
-          message.draft === true ||
+          isDraft(message) ||
           (microsoft &&
             labelsOf(message).includes('SENT') &&
             message.recipients?.length === 0),
