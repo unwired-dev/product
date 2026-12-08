@@ -192,7 +192,7 @@ const storage = (server?: SyntheticProductSync) => {
       registration,
       sync === undefined ? undefined : { native: sync },
     );
-  return { state, store: relaunch(), relaunch, sync };
+  return { state, native, store: relaunch(), relaunch, sync };
 };
 
 describe('stored Inbox preferences', () => {
@@ -1201,6 +1201,43 @@ describe('synchronized Inbox preferences', () => {
     for (const device of [mac, phone]) {
       expect(device.store.hiddenSuggestions('work')).toStrictEqual(
         new Set(['lee@example.invalid']),
+      );
+    }
+  });
+
+  it('keeps a hide this device did not show when a Draft was admitted, whatever the clocks say', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    // Offline, the phone admits a Draft to Ana, then hides her once its clock went back.
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 5000);
+    await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
+    vi.setSystemTime(november8 + 4000);
+    await phone.store.hideSuggestion('work', 'ana@example.invalid');
+    server.setReachable(true);
+
+    // The Mac hides Lee; the phone, its clock behind, admits a Draft to him while it stores that.
+    vi.setSystemTime(november8 + 4500);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    await mac.store.synchronize();
+    vi.setSystemTime(november8 + 4000);
+    const commit = phone.native.commitInboxPreferences;
+    const admitted: Array<Promise<void>> = [];
+    vi.spyOn(phone.native, 'commitInboxPreferences').mockImplementationOnce(
+      (...args) => {
+        admitted.push(
+          phone.store.restoreSuggestions('work', ['lee@example.invalid']),
+        );
+        return commit(...args);
+      },
+    );
+    await phone.store.synchronize();
+    await Promise.all(admitted);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    for (const device of [mac, phone]) {
+      expect(device.store.hiddenSuggestions('work')).toStrictEqual(
+        new Set(['ana@example.invalid', 'lee@example.invalid']),
       );
     }
   });
