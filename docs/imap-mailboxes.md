@@ -743,8 +743,9 @@ attribute is bounded by SwiftMail's 1 MiB response buffer, and each reply by its
 
 Closing a session also closes its connection at once: in SwiftMail 1.18,
 cancelling an active command closes its transport, and disconnecting no longer
-waits for that command. The product's proof that a closed session stops its
-command on the wire is [#1184](https://github.com/unwired-dev/product/issues/1184). The hosted
+waits for that command. The hosted TLS test proves it on the wire: the fixture
+never answers a SELECT, and closing that session ends its connection within
+seconds ([#1184](https://github.com/unwired-dev/product/issues/1184)). The hosted
 close-answers-at-once cases, including a session closed during IDLE, use a
 controlled `ImapSession`.
 

@@ -135,6 +135,9 @@ const assertResumed = (command, { large, sparse }) => {
 // Set while a stalled source that has sent its first bytes stays open, so each test attempt
 // observes its own transfer; `stalled-probe` sees it as one message.
 let stalling = false;
+// Set while Held's SELECT waits for a reply the server never sends; `held-probe` sees it as one
+// message.
+let holding = false;
 // Namespace-shift's server drops its first session after refusing the shared LIST, and its next
 // session no longer reports the shared namespace. Only a NAMESPACE that session answers after its
 // LIST counts: SwiftMail's reconnect inside a command leaves its own namespaces unchanged.
@@ -308,10 +311,13 @@ const refuseList = (socket, tag, user) => {
 // The user name a LOGIN presents, which chooses the synthetic server's variation.
 const userOf = (command) =>
   /^LOGIN "?(?<name>[\w-]+)"? /u.exec(command)?.groups?.name ?? '';
-// The probe's Inbox is empty until the stalled source has started.
+// A probe's Inbox is empty until its stalled source or held SELECT has started.
 const existsOf = ({ large, user }) => {
   if (large) {
     return 500;
+  }
+  if (user === 'held-probe') {
+    return holding ? 1 : 0;
   }
   return user === 'stalled-probe' && !stalling ? 0 : 1;
 };
@@ -321,6 +327,15 @@ const selectFolder = (socket, session, { tag, command }) => {
   if (gone.test(command)) {
     operations.add('gone');
     socket.write(`${tag} NO Mailbox does not exist\r\n`);
+    return;
+  }
+  if (/(?:^|[ "])Held"?$/u.test(command)) {
+    // Never answers: the command ends only when the client closes its session.
+    holding = true;
+    socket.once('close', () => {
+      holding = false;
+      operations.add('held-closed');
+    });
     return;
   }
   const writable = command.startsWith('SELECT ');
@@ -701,6 +716,7 @@ process.on('SIGTERM', () => {
       'folder-flood',
       'gone',
       'headers-split',
+      'held-closed',
       'history-fetch',
       'history-known',
       'history-search',
