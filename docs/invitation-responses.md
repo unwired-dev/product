@@ -148,9 +148,10 @@ through the Gmail journey above, sent directly through the owning connection.
 
 - Outlook files a meeting request or cancellation as an event message, whose
   Graph JSON carries no calendar text, so opening one also reads its MIME and
-  takes its calendar part as for Gmail. A meeting message whose attachments
-  exceed 4 MiB, or whose MIME holds no calendar part that fits, opens without a
-  card. A calendar attached as an ordinary file is read as for Gmail.
+  takes its calendar part as for Gmail, decoding no other part of that MIME
+  ([#3428](https://github.com/unwired-dev/product/issues/3428)). A meeting
+  message whose attachments exceed 4 MiB, or whose MIME holds no calendar part
+  that fits, opens without a card. A calendar attached as an ordinary file is read as for Gmail.
 - Exchange names a meeting's time zone by its Windows ID, such as `Pacific
   Standard Time`; the card reads it as the matching IANA zone from CLDR's
   `windowsZones.xml`, as for any invitation that names one.
@@ -293,9 +294,10 @@ mail server** for a reviewed provider, **The mail server** for any other.
   revision that moved the meeting after an earlier answer, and the message an
   older revision's **Show Latest** opens.
 - The same suite reads an Outlook meeting request from its MIME through a
-  synthetic Graph mailbox, answers it and finds a lost send in Sent Items by its
-  Message-ID; each app's `test/invitation.test.tsx` answers an Outlook.com
-  invitation in the reader and names Outlook.com.
+  synthetic Graph mailbox without decoding the file beside its calendar, answers
+  it and finds a lost send in Sent Items by its Message-ID; each app's
+  `test/invitation.test.tsx` answers an Outlook.com invitation in the reader and
+  names Outlook.com.
 - `packages/mail-core/test/imap-invitations.test.ts` reads an IMAP invitation's
   calendar part from a synthetic IMAP server, and
   `packages/mail-core/test/imap-invitation-responses.test.ts` drives IMAP

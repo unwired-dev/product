@@ -72,7 +72,7 @@ import {
   rejectedGrant,
   SyncFailure,
 } from './mailbox-read.ts';
-import { calendarPart, partText } from './message-body.ts';
+import { calendarPart, calendarType, partText } from './message-body.ts';
 import {
   decodeGraphAttachments,
   decodeGraphAutomaticReplies,
@@ -689,7 +689,8 @@ export function createGraphReader(
     id: string,
   ) {
     const mime = yield* graphGet(scope)(graphMime(id), decodeMime);
-    const tree = parseMime(new TextEncoder().encode(mime));
+    // Only calendar parts are decoded, not the attachments beside them.
+    const tree = parseMime(new TextEncoder().encode(mime), calendarType);
     const part = tree === undefined ? undefined : calendarPart(tree);
     const text =
       part === undefined
