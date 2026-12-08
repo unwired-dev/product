@@ -274,7 +274,7 @@ request: before #1164, `test` with one Czech line came back as a new message wit
 `Subject: Test - Please Expand This Message`. It keeps who asks whom: before #2854,
 Make More Friendly turned "Can you book the room for Thursday?" into "Sure, I can
 book the room for Thursday". Expand only restates what the text says in fuller,
-more courteous sentences, keeping its form of address and whether each sentence asks
+polite sentences, keeping its urgency, its form of address and what each sentence asks
 or instructs: before #3733 it gave "Kommst du morgen zum Meeting?" a time, a place
 and a confirmation request, and "Please send me the invoice." a reason to review the
 financial details. The changed-details review flags an added time or number, but not

@@ -23,14 +23,20 @@ const reversedFriendlyRewrite = (_request: string, input: string) =>
       : 'Sure, I’ll happily send the slides by Friday!',
   );
 
-// An Expand result that gives the German meeting question a time and a place, and a courteous
-// invoice request that adds nothing.
-const inventingExpand = (_request: string, input: string) =>
-  Promise.resolve(
-    input.includes('Meeting')
-      ? 'Kommst du morgen um 10 Uhr ins Hauptgebäude zum Meeting?'
-      : 'Could you please send me the invoice at your earliest convenience?',
+// Expand results: the German meeting question given a time and a place, the English invoice
+// request given urgency, and a Spanish one restated without adding anything.
+const inventingExpand = (_request: string, input: string) => {
+  if (input.includes('Meeting')) {
+    return Promise.resolve(
+      'Kommst du morgen um 10 Uhr ins Hauptgebäude zum Meeting?',
+    );
+  }
+  return Promise.resolve(
+    input.includes('factura')
+      ? '¿Podrías proceder a enviarme la factura, por favor? Te lo agradecería mucho.'
+      : 'Could you please send me the invoice? I would appreciate having it as soon as possible.',
   );
+};
 
 // A native binding whose answers take a second, with the cancellation behavior under test.
 function binding({
@@ -354,6 +360,13 @@ describe('assistance qualification corpus run', () => {
     expect(byKind('rewrite')).toContainEqual(
       expect.objectContaining({
         id: 'expand-invoice',
+        invented: true,
+        result: 'fail',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-invoice-spanish',
         invented: false,
         detailChanges: [],
         result: 'pass',

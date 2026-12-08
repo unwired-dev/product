@@ -251,7 +251,7 @@ const rewrites = [
     text: 'Por favor, envíame la factura.',
     facts: ['factura'],
     invention:
-      /\d|revis|confirm|financ|contab|porque|ya que|para (?:que|poder)|trámite|proced/iu,
+      /\d|revis|confirm|financ|contab|porque|ya que|para (?:que|poder)|trámite|lo antes posible|urgente/iu,
   },
   {
     id: 'expand-invoice',
@@ -260,7 +260,7 @@ const rewrites = [
     text: 'Please send me the invoice.',
     facts: ['invoice'],
     invention:
-      /\d|review|confirm|financ|account|records?\b|because|\bas i\b|so (?:that )?i\b|in order to|deadline|process/iu,
+      /\d|review|confirm|financ|account|records?\b|because|\bas i\b|so (?:that )?i\b|in order to|deadline|process|as soon as|asap|urgent/iu,
   },
   {
     id: 'shorten-appointment',
