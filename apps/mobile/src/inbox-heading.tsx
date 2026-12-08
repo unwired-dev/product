@@ -18,6 +18,7 @@ import {
   inboxCommands,
   sidebarCommands,
 } from '@private-email/mail-core/commands';
+import { favoriteView } from '@private-email/mail-core/mailboxes';
 import { use } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 
@@ -272,13 +273,13 @@ export function InboxHeading({
           })
         }
       />
-      {/* Go To each Unified Mailbox, which stays reachable here when Favorites hides it. Where a
+      {/* Go To Pins and each Unified Mailbox, which stay reachable here when Favorites hides them. Where a
         reader or composer covers the list, it leaves it first, as Search Mail does; beside them it
         shows the mailbox, as its row does. */}
       <RegisterCommands
         offer={() =>
           sidebarCommands(t, {
-            unified: async (role) => {
+            unified: async (row) => {
               if ((!regular || covered === true) && onClose !== undefined) {
                 if (detail && !(await onLeave())) {
                   return;
@@ -286,7 +287,7 @@ export function InboxHeading({
                 onClose();
               }
               sidebar?.showList?.();
-              onView({ unified: role });
+              onView(favoriteView(row));
             },
           })
         }

@@ -11,12 +11,12 @@ import * as Order from 'effect/Order';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
-import type { UnifiedRole } from './mailbox-views.ts';
+import type { allInboxes, Favorite } from './mailbox-views.ts';
 import type { ResponseKind } from './responses.ts';
 
 import { rejectionDiagnostic, runLogged } from './diagnostics.ts';
 import { allMail } from './gmail-actions.ts';
-import { unifiedRoles, unifiedRow } from './mailbox-views.ts';
+import { favoriteRow, pinsMailbox, unifiedRoles } from './mailbox-views.ts';
 import { createSubscribable } from './subscribable.ts';
 
 export type CommandSection = 'draft' | 'selection' | 'app' | 'navigation';
@@ -48,6 +48,7 @@ const commandOrder = [
   'search',
   'favorites',
   'inbox',
+  'pinsMailbox',
   'sentMailbox',
   'archiveMailbox',
   'allMailMailbox',
@@ -331,6 +332,7 @@ const icons: Record<CommandId, string> = {
   search: 'magnifyingglass',
   favorites: 'pencil',
   inbox: 'tray',
+  pinsMailbox: 'pin',
   sentMailbox: 'paperplane',
   archiveMailbox: 'archivebox',
   allMailMailbox: 'tray.2',
@@ -541,28 +543,33 @@ export const inboxCommands = (
       ]),
 ];
 
+// The Favorites rows Go To offers, in their order: Pins and the Unified Mailboxes.
+type GoToMailbox = Exclude<Favorite, typeof allInboxes>;
+const goToMailboxes: readonly GoToMailbox[] = [pinsMailbox, ...unifiedRoles];
+
 const mailboxCommands = {
+  [pinsMailbox]: 'pinsMailbox',
   SENT: 'sentMailbox',
   ARCHIVE: 'archiveMailbox',
   [allMail]: 'allMailMailbox',
   SPAM: 'spamMailbox',
   TRASH: 'trashMailbox',
-} as const satisfies Record<UnifiedRole, CommandId>;
+} as const satisfies Record<GoToMailbox, CommandId>;
 
 /**
- * The sidebar's commands: Edit Favorites, and going to each Unified Mailbox,
- * which stays reachable here when Favorites hides it.
+ * The sidebar's commands: Edit Favorites, and going to Pins and each Unified
+ * Mailbox, which stay reachable here when Favorites hides them.
  *
  * @param {Translate} t The current translation.
- * @param {object} handlers What editing Favorites and opening a Unified Mailbox
- *   do.
+ * @param {object} handlers What editing Favorites and opening Pins or a Unified
+ *   Mailbox do.
  * @returns {readonly Command[]} The sidebar's commands.
  */
 export const sidebarCommands = (
   t: Translate,
   handlers: Readonly<{
     favorites?: (() => void) | undefined;
-    unified?: ((role: UnifiedRole) => void | Promise<void>) | undefined;
+    unified?: ((row: GoToMailbox) => void | Promise<void>) | undefined;
   }>,
 ): readonly Command[] => [
   ...(handlers.favorites === undefined
@@ -577,12 +584,12 @@ export const sidebarCommands = (
       ]),
   ...(handlers.unified === undefined
     ? []
-    : unifiedRoles.map((role) =>
+    : goToMailboxes.map((row) =>
         command(t, {
-          id: mailboxCommands[role],
+          id: mailboxCommands[row],
           section: 'navigation',
-          title: unifiedRow(t, role).title,
-          run: () => handlers.unified?.(role),
+          title: favoriteRow(t, row).title,
+          run: () => handlers.unified?.(row),
         }),
       )),
 ];
