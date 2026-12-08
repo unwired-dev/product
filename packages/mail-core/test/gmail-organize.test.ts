@@ -287,6 +287,41 @@ const holdingBodyAndRemoval = (
   };
 };
 
+const exposesFirstOwner = (
+  snapshot: ReturnType<ReturnType<typeof createInboxStore>['getSnapshot']>,
+) =>
+  snapshot.kind === 'ready' &&
+  (snapshot.notice !== undefined ||
+    snapshot.messages.some(
+      (message) => message.subject === 'Private first-owner subject',
+    ));
+
+const loseNextCommitReply = (
+  native: ReturnType<typeof createSyntheticGmail>['native'],
+) => {
+  let loseReply = false;
+  return {
+    native: {
+      ...native,
+      commitMailbox: async (
+        ...args: Parameters<typeof native.commitMailbox>
+      ) => {
+        const reply = await native.commitMailbox(...args);
+        if (loseReply) {
+          loseReply = false;
+          throw Object.assign(new Error('Synthetic interruption'), {
+            code: 'unavailable',
+          });
+        }
+        return reply;
+      },
+    },
+    loseNext: () => {
+      loseReply = true;
+    },
+  };
+};
+
 describe('organizing Gmail mail', () => {
   it('isolates the label catalog after switching the synthetic mailbox', async () => {
     expect.hasAssertions();
@@ -1211,6 +1246,35 @@ describe('organizing Gmail mail', () => {
     ).toHaveLength(1);
   });
 
+  it('keeps refusal feedback when durable settlement loses its reply', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 1 });
+    const label = gmail.createLabel('Receipts');
+    const { native, interruptRead } = interruptingNextRead(gmail.native);
+    const wrapped = loseNextCommitReply(native);
+    const inbox = createInboxStore(wrapped.native);
+    await inbox.load();
+    const target = required(
+      ready(inbox.getSnapshot()).messages[0],
+      'the message',
+    );
+    gmail.deleteLabel(label);
+    interruptRead();
+    await inbox.organize(target, gmailAction.label(label));
+    expect(ready(inbox.getSnapshot()).sync).toBe('retry');
+    wrapped.loseNext();
+    await inbox.load();
+    expect(inbox.getSnapshot().kind).toBe('failed');
+    await inbox.load();
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected', action: { kind: 'label' } },
+    });
+    expect(
+      gmail.modifies.filter(({ add }) => add.includes(label)),
+    ).toHaveLength(1);
+  });
+
   it('does not carry a late refusal commit into another mailbox after forgetting its owner', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
@@ -1246,11 +1310,20 @@ describe('organizing Gmail mail', () => {
     const settling = inbox.load();
     await entered.promise;
     inbox.forget();
-    gmail.reselect('second-owner@example.invalid');
-    gmail.deliver({ subject: 'Second owner message' });
-    const reopened = inbox.load();
-    released.resolve(undefined);
-    await Promise.all([settling, reopened]);
+    const seen: Array<ReturnType<typeof inbox.getSnapshot>> = [];
+    const unsubscribe = inbox.subscribe(() => {
+      seen.push(inbox.getSnapshot());
+    });
+    try {
+      gmail.reselect('second-owner@example.invalid');
+      gmail.deliver({ subject: 'Second owner message' });
+      const reopened = inbox.load();
+      released.resolve(undefined);
+      await Promise.all([settling, reopened]);
+    } finally {
+      unsubscribe();
+    }
+    expect(seen.some(exposesFirstOwner)).toBe(false);
     expect(ready(inbox.getSnapshot())).toMatchObject({
       address: 'second-owner@example.invalid',
       pending: 0,

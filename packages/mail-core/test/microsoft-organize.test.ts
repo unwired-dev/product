@@ -456,34 +456,43 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(message(authorized, kept).labels).toStrictEqual(['INBOX', 'UNREAD']);
   });
 
-  it('writes no categories while the Graph read before the change is about another message', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph({ messages: 0 });
-    const target = graph.deliver({ categories: ['Travel'] });
-    const inbox = await opened(graph);
-    const [finance = ''] = categoryLabels(['Finance']);
-    // The change's first Graph request reads the message's categories.
-    const read = vi.spyOn(graph.native, 'graphRequest');
-    read.mockResolvedValueOnce({
-      status: 200,
-      body: JSON.stringify({
-        id: 'AAMkOther=',
-        parentFolderId: 'AQMkFolder-inbox=',
-        isRead: false,
-        categories: ['Other'],
-      }),
-    });
+  it.each([
+    { reply: 'omits categories', fields: {} },
+    {
+      reply: 'is about another message',
+      fields: { id: 'AAMkOther=', categories: ['Other'] },
+    },
+  ])(
+    'writes no categories while the Graph read before the change $reply',
+    async ({ fields }) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph({ messages: 0 });
+      const target = graph.deliver({ categories: ['Travel'] });
+      const inbox = await opened(graph);
+      const [finance = ''] = categoryLabels(['Finance']);
+      // The change's first Graph request reads the message's categories.
+      const read = vi.spyOn(graph.native, 'graphRequest');
+      read.mockResolvedValueOnce({
+        status: 200,
+        body: JSON.stringify({
+          id: target,
+          parentFolderId: 'AQMkFolder-inbox=',
+          isRead: false,
+          ...fields,
+        }),
+      });
 
-    await inbox.organize(message(inbox, target), gmailAction.label(finance));
-    expect(ready(inbox.getSnapshot())).toMatchObject({
-      pending: 1,
-      sync: 'retry',
-    });
-    expect(graph.modifies).toStrictEqual([]);
-    const relaunched = await opened(graph);
-    expect(ready(relaunched.getSnapshot()).pending).toBe(0);
-    expect(graph.categoriesOf(target)).toStrictEqual(['Travel', 'Finance']);
-  });
+      await inbox.organize(message(inbox, target), gmailAction.label(finance));
+      expect(ready(inbox.getSnapshot())).toMatchObject({
+        pending: 1,
+        sync: 'retry',
+      });
+      expect(graph.modifies).toStrictEqual([]);
+      const relaunched = await opened(graph);
+      expect(ready(relaunched.getSnapshot()).pending).toBe(0);
+      expect(graph.categoriesOf(target)).toStrictEqual(['Travel', 'Finance']);
+    },
+  );
 
   it('refuses a category change Outlook could not store without holding back later changes', async () => {
     expect.hasAssertions();

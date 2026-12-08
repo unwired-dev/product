@@ -2239,7 +2239,7 @@ describe('composing Drafts', () => {
     ok(initial);
     const otherWriter = createDrafts(storage.native, registration);
     await otherWriter.load();
-    const moves: string[] = [];
+    const moves: Array<readonly [string, string]> = [];
     const editor = (name: string) => (
       <View testID={name}>
         <App
@@ -2247,7 +2247,7 @@ describe('composing Drafts', () => {
           registration={registration}
           initialDraft={id}
           onRebind={(copy) => {
-            moves.push(copy);
+            moves.push([name, copy]);
           }}
         />
       </View>
@@ -2260,9 +2260,16 @@ describe('composing Drafts', () => {
     );
     const first = within(screen.getByTestId('first'));
     const second = within(screen.getByTestId('second'));
+    const RecoveryDocument = Schema.fromJsonString(
+      Schema.Struct({
+        version: Schema.Struct({ subject: Schema.String }),
+      }),
+    );
     const journaled = (subject: string) =>
-      [...storage.recoveryRecords().values()].some(({ document }) =>
-        document.includes(subject),
+      [...storage.recoveryRecords().values()].some(
+        ({ document }) =>
+          Schema.decodeSync(RecoveryDocument)(document).version.subject ===
+          subject,
       );
     await journalImmediately(async () => {
       await fireEvent.changeText(first.getByLabelText('Subject'), 'First');
@@ -2295,9 +2302,12 @@ describe('composing Drafts', () => {
     await act(async () => {
       await drafts.save();
     });
-    const [copy] = moves;
+    const copy = moves[0]?.[1];
     ok(copy);
-    expect(moves).toStrictEqual([copy, copy]);
+    expect(moves).toHaveLength(2);
+    expect(
+      new Set(moves.map(([name, target]) => `${name}:${target}`)),
+    ).toStrictEqual(new Set([`first:${copy}`, `second:${copy}`]));
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual(
       expect.arrayContaining([
         expect.objectContaining({ id, subject: 'Other writer' }),
@@ -4664,6 +4674,7 @@ describe('composing Drafts', () => {
       await act(async () => {
         DeviceEventEmitter.emit('windowShouldClose', {
           window: 'inbox-window-composer',
+          quitting: true,
         });
       });
       await answer('Don’t Save');
@@ -5080,14 +5091,20 @@ describe('composing Drafts', () => {
       name: 'New Message',
     });
     // Storage is slow, so the first Draft is still being created at the second press.
+    const create = jest.spyOn(drafts, 'create');
     storage.hold();
-    await fireEvent.press(newMessage);
-    // The first press has left the Inbox and is waiting for its Draft to be saved.
-    await fireEvent.press(newMessage);
+    await act(async () => {
+      // Both presses land before React renders the disabled state, so the ref guard blocks the second.
+      await fireEvent.press(newMessage);
+      await fireEvent.press(newMessage);
+    });
     await act(async () => {
       storage.release();
       await drafts.save();
     });
+    expect(create.mock.calls.map(([mailbox]) => mailbox.address)).toStrictEqual(
+      ['alex@example.invalid'],
+    );
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
   });
 
@@ -5887,7 +5904,10 @@ describe('composing Drafts', () => {
     await expect(writingToolsItem('Rewrite')).resolves.toBeDefined();
   });
 
-  it.each([{ profiles: ['default', 'personal'], offered: true }])(
+  it.each([
+    { profiles: ['default'], offered: false },
+    { profiles: ['default', 'personal'], offered: true },
+  ])(
     'applies the sender Profile’s consent and retires its request on a move with destination consent $offered',
     async ({ profiles, offered }) => {
       expect.hasAssertions();
@@ -6583,6 +6603,18 @@ describe('adding files and images to a Draft', () => {
     // Leaving the reader deleted its download; the Draft keeps its own copy of the bytes.
     expect(gmail.savedFiles.size).toBe(0);
     expect(storage.assets()).toHaveLength(1);
+    const attachment = draftsOf(drafts.getSnapshot())[0]?.attachments?.[0];
+    ok(
+      attachment?.state === 'complete',
+      'Expected the stored Draft attachment',
+    );
+    expect(
+      storage.bytesOf(
+        'synthetic-product-account',
+        attachment.id,
+        attachment.digest,
+      ),
+    ).toStrictEqual(new Uint8Array(Buffer.from('%PDF invoice')));
   });
 
   it('discards a picker result when its composer closed while choosing', async () => {

@@ -1,5 +1,10 @@
 const { TextDecoder } = require('node:util');
+const { configure } = require('@testing-library/react-native');
 const { Animated, Modal } = require('react-native');
+
+// Parallel Jest workers and concurrent Turbo tasks contend for CPU on CI runners, so
+// give waitFor/findBy enough headroom to match jest.config.cjs's testTimeout.
+configure({ asyncUtilTimeout: 5000 });
 
 // The preset installs Expo's UTF-8-only decoder beside Node's Buffer, a pairing no device has;
 // @exodus/bytes then trusts it as native and fails to load. Packaged builds verify device decoding.

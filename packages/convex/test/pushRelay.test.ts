@@ -3701,8 +3701,8 @@ describe('gmail push relay', () => {
     }
   });
 
-  it('sends content-free background requests and handles APNs 410 Unregistered, 400 BadDeviceToken, and 400 BadPriority rejections', async () => {
-    expect.assertions(10);
+  it('sends content-free background requests and handles APNs 410 Unregistered, 400 BadDeviceToken, 400 DeviceTokenNotForTopic, and 400 BadPriority rejections', async () => {
+    expect.assertions(12);
 
     apnsMock.closedRequests = 0;
     apnsMock.connections.length = 0;
@@ -3813,6 +3813,15 @@ describe('gmail push relay', () => {
           providerAccountIdentifier: 'bad-token-gmail',
           prunedToken: undefined,
           reason: 'BadDeviceToken',
+          remainingRecipients: [],
+          status: 400,
+        },
+        {
+          deviceIdentifier: 'bad-device-topic',
+          emailAddress: 'bad-topic@example.com',
+          providerAccountIdentifier: 'bad-topic-gmail',
+          prunedToken: undefined,
+          reason: 'DeviceTokenNotForTopic',
           remainingRecipients: [],
           status: 400,
         },

@@ -1090,6 +1090,7 @@ describe('the isolated rich reader', () => {
         ],
       },
     });
+    const { gmailRequest } = gmail.native;
     const imageReply = answerImages(gmail);
     Object.assign(imageReply, reply);
     const first = createInboxStore(gmail.native);
@@ -1104,6 +1105,14 @@ describe('the isolated rich reader', () => {
     expect(rich(await read(reopened, id)).document).toContain('Cached text');
     expect(reopened.getSnapshot()).toMatchObject({ sync: 'current' });
     expect(gmail.cachedBodies().get(id)).toBe(cached);
+
+    gmail.native.gmailRequest = gmailRequest;
+    const retried = createInboxStore(gmail.native);
+    await retried.load();
+    expect(rich(await read(retried, id)).document).toContain(
+      'data:image/png;base64,',
+    );
+    expect(retried.getSnapshot()).toMatchObject({ sync: 'current' });
   });
 
   it('does not restore a closed reader or its image reservation after authorization refresh', async () => {

@@ -102,8 +102,6 @@ import {
 } from './writing-tools.ts';
 
 // Allow cold component rendering even when a focused run skips the first test.
-jest.setTimeout(10_000);
-
 const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -7630,7 +7628,10 @@ describe('composing Drafts', () => {
     expect(writingTool('Rewrite the message body')).toBeDefined();
   });
 
-  it.each([{ profiles: ['default', 'personal'], offered: true }])(
+  it.each([
+    { profiles: ['default'], offered: false },
+    { profiles: ['default', 'personal'], offered: true },
+  ])(
     'applies the sender Profile’s consent and retires its request on a move with destination consent $offered',
     async ({ profiles, offered }) => {
       expect.hasAssertions();

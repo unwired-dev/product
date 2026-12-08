@@ -43,6 +43,9 @@ const gmailMailbox = async () => {
     openSpam: () => inbox.openView('SPAM'),
     reported: () => gmail.labelsOf(inboxMessage).includes('SPAM'),
     returned: () => gmail.labelsOf(spam).includes('INBOX'),
+    restoredToSpam: async () =>
+      gmail.labelsOf(spam).includes('SPAM') &&
+      !gmail.labelsOf(spam).includes('INBOX'),
   };
 };
 
@@ -63,6 +66,15 @@ const imapMailbox = async (roles: string[]) => {
     openSpam: () => inbox.openFolder('Junk'),
     reported: () => imap.server.changes.at(-1) === `move INBOX ${uid} Junk`,
     returned: () => imap.server.changes.at(-1) === `move Junk ${junk} INBOX`,
+    restoredToSpam: async () => {
+      await inbox.openFolder('Junk');
+      const listed = inbox.folder('Junk');
+      return (
+        /^move INBOX \d+ Junk$/u.test(imap.server.changes.at(-1) ?? '') &&
+        listed.kind === 'ready' &&
+        listed.messages.some(({ subject }) => subject === 'Seed catalogue')
+      );
+    },
   };
 };
 
@@ -136,68 +148,84 @@ describe('moving to Spam from the Mac reader', () => {
   const titles = () => menuItems().map(({ title }) => title);
 
   /* oxlint-disable vitest/max-expects -- Each journey proves one connection's way to Spam and back. */
-  it('lists Move to Spam first after Print… and Export as PDF… in More for Gmail, and Not Spam in Spam', async () => {
-    expect.hasAssertions();
-    const rest = ['Labels', 'Message Zoom…'];
-    const first = await gmailMailbox();
-    const open = await reader(first, first.inboxMessage);
-    await open.more();
-    expect(titles()).toStrictEqual([
-      'Print…',
-      'Export as PDF…',
-      'Move to Spam',
-      ...rest,
-    ]);
-    expect(menuItems()[2]).toMatchObject({ symbol: 'xmark.bin' });
-    expect(screen.queryByRole('button', { name: 'Move to Spam' })).toBeNull();
-    await chooseMenuItem('Move to Spam');
-    await waitFor(() => {
-      expect(first.reported()).toBe(true);
-    });
-    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
-    expect(open.onClose).toHaveBeenCalledTimes(1);
-    await undoInPill('Reported as spam: “Lunch on Friday”.');
-    await waitFor(() => {
-      expect({ reported: first.reported() }).toStrictEqual({
-        reported: false,
+  it.each([
+    {
+      provider: 'Gmail',
+      mailbox: gmailMailbox,
+      rest: ['Labels', 'Message Zoom…'],
+    },
+    {
+      provider: 'IMAP',
+      mailbox: () => imapMailbox(['junk']),
+      rest: ['Message Zoom…'],
+    },
+  ])(
+    'lists Move to Spam first after Print… and Export as PDF… in More for $provider, and Not Spam in Spam',
+    async ({ mailbox, rest }) => {
+      expect.hasAssertions();
+      const first = await mailbox();
+      const open = await reader(first, first.inboxMessage);
+      await open.more();
+      expect(titles()).toStrictEqual([
+        'Print…',
+        'Export as PDF…',
+        'Move to Spam',
+        ...rest,
+      ]);
+      expect(menuItems()[2]).toMatchObject({ symbol: 'xmark.bin' });
+      expect(screen.queryByRole('button', { name: 'Move to Spam' })).toBeNull();
+      await chooseMenuItem('Move to Spam');
+      await waitFor(() => {
+        expect(first.reported()).toBe(true);
       });
-    });
-    await open.app.unmount();
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(open.onClose).toHaveBeenCalledTimes(1);
+      await undoInPill('Reported as spam: “Lunch on Friday”.');
+      await waitFor(() => {
+        expect({ reported: first.reported() }).toStrictEqual({
+          reported: false,
+        });
+      });
+      await open.app.unmount();
 
-    const second = await gmailMailbox();
-    await act(async () => {
-      await second.openSpam();
-    });
-    const spam = await reader(second, second.spam, second.folder);
-    await spam.more();
-    expect(titles()).toStrictEqual([
-      'Print…',
-      'Export as PDF…',
-      'Not Spam',
-      ...rest,
-    ]);
-    expect(screen.queryByRole('button', { name: 'Move to Inbox' })).toBeNull();
-    await chooseMenuItem('Not Spam');
-    await waitFor(() => {
-      expect(second.returned()).toBe(true);
-    });
-    // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
-    expect(spam.onClose).toHaveBeenCalledTimes(1);
-    await undoInPill('Moved back to the Inbox: “Seed catalogue”.');
-    await waitFor(() => {
-      expect({ returned: second.returned() }).toStrictEqual({
-        returned: false,
+      const second = await mailbox();
+      await act(async () => {
+        await second.openSpam();
       });
-    });
-    // An Undo says so in the pill too, and offers none of its own.
-    await expect(
-      within(screen.getByTestId('pill')).findByText(
-        'Moved back to Spam: “Seed catalogue”.',
-      ),
-    ).resolves.toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-    await spam.app.unmount();
-  });
+      const spam = await reader(second, second.spam, second.folder);
+      await spam.more();
+      expect(titles()).toStrictEqual([
+        'Print…',
+        'Export as PDF…',
+        'Not Spam',
+        ...rest,
+      ]);
+      expect(
+        screen.queryByRole('button', { name: 'Move to Inbox' }),
+      ).toBeNull();
+      await chooseMenuItem('Not Spam');
+      await waitFor(() => {
+        expect(second.returned()).toBe(true);
+      });
+      // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+      expect(spam.onClose).toHaveBeenCalledTimes(1);
+      await undoInPill('Moved back to the Inbox: “Seed catalogue”.');
+      await waitFor(() => {
+        expect({ returned: second.returned() }).toStrictEqual({
+          returned: false,
+        });
+      });
+      await expect(second.restoredToSpam()).resolves.toBe(true);
+      // An Undo says so in the pill too, and offers none of its own.
+      await expect(
+        within(screen.getByTestId('pill')).findByText(
+          'Moved back to Spam: “Seed catalogue”.',
+        ),
+      ).resolves.toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      await spam.app.unmount();
+    },
+  );
 
   /* oxlint-enable vitest/max-expects */
 

@@ -517,6 +517,86 @@ describe('product registration', () => {
 
   /* oxlint-enable vitest/max-expects */
 
+  it('chooses Spam and Trash folders for an IMAP connection from the All Mail Inbox notice', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Kept IMAP message' });
+    imap.addFolder('Bulk Mail');
+    imap.addFolder('Deleted Messages');
+    const account = await signedIn();
+    const connection = await connectImap(account, {
+      address: 'alex@example.invalid',
+      host: 'imap.example.invalid',
+      username: 'alex',
+    });
+    const store = createRegistration(account.synthetic.vault);
+    const connections = createMailboxes(
+      syntheticConnections({}, { [connection]: imap.native }),
+      store,
+    );
+    const mailboxes = {
+      ...connections,
+      getSnapshot: connections.getConnections,
+    };
+    await render(
+      <MacWindows
+        store={store}
+        mailboxes={mailboxes}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <InboxProvider mailboxes={mailboxes}>
+            <Shell
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </InboxProvider>
+        </RegistrationGate>
+      </MacWindows>,
+    );
+    await act(async () => {
+      await fireEvent.press(
+        await screen.findByRole('button', {
+          name: 'All Mail. In All Mailboxes',
+        }),
+      );
+    });
+    await expect(
+      screen.findByText('alex@example.invalid isn’t included'),
+    ).resolves.toBeVisible();
+    await act(async () => {
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Choose Folders…' }),
+      );
+    });
+    expect(
+      folderChoiceSheet().getByRole('header', {
+        name: 'Choose Spam and Trash Folders',
+      }),
+    ).toBeVisible();
+    const choose = async (role: string, folder: string) => {
+      await act(async () => {
+        await fireEvent.press(
+          folderChoiceSheet().getByRole('button', { name: role }),
+        );
+      });
+      await chooseMenuItem(folder);
+    };
+    await choose('Spam', 'Bulk Mail');
+    await choose('Trash', 'Deleted Messages');
+    await act(async () => {
+      await fireEvent.press(
+        folderChoiceSheet().getByRole('button', { name: 'Save' }),
+      );
+    });
+    await waitFor(() => {
+      expect(folderChoice()).toBeNull();
+    });
+    expect(mailboxesOf(store.getSnapshot().snapshot)[0]?.folders).toStrictEqual(
+      { junk: 'Bulk Mail', trash: 'Deleted Messages' },
+    );
+  });
+
   it('chooses and changes Spam and Trash folders for an IMAP connection in a sheet from Settings › Email Accounts, asking again for a removed folder', async () => {
     /* oxlint-disable vitest/max-expects -- One journey proves the needed row, the sheet on Settings, the chosen row and a removed folder. */
     expect.hasAssertions();
