@@ -54,15 +54,14 @@ a Draft to the Outbox with it in To, Cc or Bcc, on any device; an Undo Send does
 not hide it again. The device suggests those recipients again at once, also
 offline, by writing `false` over every hide it has stored before that admission,
 in storage's order rather than by clock, stamped with the admission time or just
-after that hide when the hide's stamp is at or after it. Once it has pulled the Profile's
-latest record it does the same, stamped with the admission time, for a hide
-another device made before the admission; if storage refuses the first write,
-which is reported like any refused choice, only this second rule applies. A hide made here since is stamped
-after each admission it follows, so it stands whatever the clock says, and
-ordinary sends write nothing. As for every preference, choices that two
-devices make before either hears of the other's go by their stamps. A hide
-another device publishes after the admitting device's pull stands.
-Recipients
-waiting for that pull are held in memory for the account that sent, so a
-relaunch before it forgets them. Contacts suggestions and the address book are
-never changed.
+after that hide when the hide's stamp is at or after it. Once it has pulled the
+Profile's latest record it does the same, stamped with the admission time, for a
+hide another device made before the admission; if storage refuses the first write,
+which is reported like any refused choice, only this second rule applies. A hide
+made here since is stamped after each admission it follows, so it stands whatever
+the clock says, and ordinary sends write nothing. As for every preference, choices
+that two devices make before either hears of the other's go by their stamps. A
+hide another device publishes after the admitting device's pull stands. Recipients
+waiting for that pull are held in memory for the account that sent, so a relaunch
+before it forgets them. Contacts suggestions and the address book are never
+changed.
