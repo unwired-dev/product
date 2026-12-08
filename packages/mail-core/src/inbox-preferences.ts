@@ -520,7 +520,7 @@ export function createInboxPreferences(
 
   // `profiles` with each address hidden before a Draft to it was admitted, by `due`, shown again as of
   // that admission, so a hide made since stands; at admission itself, every hide this device holds
-  // was made before it, whatever its clock says.
+  // was made before it, whatever its clock says, though a later-stamped one it published returns.
   const restored = (
     profiles: readonly ProfilePreferences[],
     due: typeof restoring,
@@ -535,7 +535,7 @@ export function createInboxPreferences(
             ...fields,
             [name]: {
               value: false,
-              at: Math.max(at, field.at + 1),
+              at,
               ...(sync === undefined ? {} : { unpublished: true as const }),
             },
           })

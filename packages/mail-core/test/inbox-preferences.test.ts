@@ -1169,18 +1169,32 @@ describe('synchronized Inbox preferences', () => {
     expect(mac.store.hiddenSuggestions('work')).toStrictEqual(new Set());
   });
 
-  it('suggests a hidden address again here at once when a Draft to it is admitted offline, even after the clock went back', async () => {
+  it('suggests a hidden address again here at once when a Draft to it is admitted offline, even after the clock went back, while a hide made since stands', async () => {
     expect.hasAssertions();
-    const { server, phone } = devices();
+    const { server, mac, phone } = devices();
+    server.setReachable(false);
     vi.setSystemTime(november8 + 5000);
     await phone.store.hideSuggestion('work', 'ana@example.invalid');
-    server.setReachable(false);
+    await phone.store.hideSuggestion('work', 'lee@example.invalid');
     vi.setSystemTime(november8 + 4000);
-    await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
+    await phone.store.restoreSuggestions('work', [
+      'ana@example.invalid',
+      'lee@example.invalid',
+    ]);
     expect(phone.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+
+    // The Mac hides Lee after that admission, by the phone's clock.
     server.setReachable(true);
+    vi.setSystemTime(november8 + 4500);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    await mac.store.synchronize();
     await phone.store.synchronize();
-    expect(phone.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+    await mac.store.synchronize();
+    for (const device of [mac, phone]) {
+      expect(device.store.hiddenSuggestions('work')).toStrictEqual(
+        new Set(['lee@example.invalid']),
+      );
+    }
   });
 
   it('changes nothing for a record that does not open or names another Profile, and keeps it', async () => {
