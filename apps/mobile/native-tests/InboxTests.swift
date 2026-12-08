@@ -4930,9 +4930,9 @@ final class InboxTests: XCTestCase {
 
     // iPad (#2424): the Inbox with a Thread and its summary open, in landscape as drawn.
     if pad {
-      launchInGerman()
-      // #3515: launched in landscape, the split view hides Mailboxes; rotating there shows it.
+      // #3515: launched in landscape, Mailboxes shows beside the list.
       XCUIDevice.shared.orientation = .landscapeLeft
+      launchInGerman()
       waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
       // Search first, beside the empty reader its frames draw.
       search()

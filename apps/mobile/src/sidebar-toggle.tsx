@@ -121,10 +121,15 @@ export function useSidebarToggle(
           },
     [largeText, inList, shown],
   );
-  // The iPad Portrait frames hide Mailboxes and keep the list beside the reader, where UIKit
-  // would show all three columns.
-  const portraitDefault =
-    displayMode === 'automatic' && sideBySide && portrait && placed;
+  // Each orientation's frames choose the columns: Portrait hides Mailboxes and keeps the list
+  // beside the reader, where UIKit would show all three columns; Landscape shows all three, which
+  // UIKit's automatic mode leaves out at a launch in Landscape (#3515).
+  const orientationDefault =
+    displayMode === 'automatic' && sideBySide && placed
+      ? portrait
+        ? 'oneBesideSecondary'
+        : 'twoBesideSecondary'
+      : undefined;
   return {
     value: sideBySide ? value : undefined,
     // The Mailboxes column's, which at the accessibility text sizes stays hidden.
@@ -135,23 +140,23 @@ export function useSidebarToggle(
       setListed(false);
     },
     displayMode:
-      portraitDefault || (largeText && sideBySide && placed)
+      largeText && sideBySide && placed
         ? 'oneBesideSecondary'
-        : displayMode,
+        : (orientationDefault ?? displayMode),
     follow: (next: string) => {
       setPlaced(true);
       setShown(next.startsWith('two'));
-      // Once the person has chosen a mode, by the toggle or by a swipe that leaves the Portrait
-      // default, record the one UIKit reports, so the next toggle always asks for a change; until
-      // then UIKit keeps choosing for the orientation. The largest text sizes' hidden Mailboxes
-      // are not a choice, so returning from them keeps the one made before.
+      // Once the person has chosen a mode, by the toggle or by a swipe that leaves the
+      // orientation's default, record the one UIKit reports, so the next toggle always asks for a
+      // change; until then the orientation chooses. The largest text sizes' hidden Mailboxes are
+      // not a choice, so returning from them keeps the one made before.
       if (
         !largeText &&
         (next === 'oneBesideSecondary' || next === 'twoBesideSecondary')
       ) {
         setDisplayMode((mode) =>
           mode === 'automatic' &&
-          !(portraitDefault && next === 'twoBesideSecondary')
+          (orientationDefault === undefined || next === orientationDefault)
             ? mode
             : next,
         );
