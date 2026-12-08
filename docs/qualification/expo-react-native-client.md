@@ -11,6 +11,27 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPhone and iPad hardware Escape in the Command Palette, 2026-12-08
+
+[#3726](https://github.com/unwired-dev/product/issues/3726), a slice of
+[#849](https://github.com/unwired-dev/product/issues/849), adds Command-period steps to the
+[iPhone and iPad keyboard journey](../native-journeys.md#iphone-and-ipad-keyboard-and-accessibility-journey).
+It ran on a `registration-performance` Release Simulator build of `103d9d833` (the palette code
+of the final revision) with Xcode 27.2 (`27B52`) and macOS 27.2.1, in Dark, on iPhone 18 Pro and
+iPad Pro 11-inch (M5).
+
+- On both devices Command-period in Move to… returned to the commands, Return on a query with
+  no match kept the query focused, the next Command-period closed the palette, and over the
+  reply Command-period closed the palette Command-K opened (on iPhone, the sheet's).
+- Neither journey ran to the end. Both stopped later, at the link editor's Undo, which did not
+  bring back Add Link ([#3699](https://github.com/unwired-dev/product/issues/3699)). The iPhone's
+  first run stopped earlier, at Reply, where Return was dropped under a 1-minute host load of
+  about 30 ([#1510](https://github.com/unwired-dev/product/issues/1510)).
+- iPad reached these steps only with the audits' findings permitted locally: its Inbox audit
+  fails on the **Select** button ([#3727](https://github.com/unwired-dev/product/issues/3727)).
+- Escape itself is not delivered by XCUITest on the iOS 27 simulator; UIKit sends Command-period
+  to the same key command.
+
 ## iPad Filters popover in landscape, 2026-12-06
 
 [#3132](https://github.com/unwired-dev/product/issues/3132) ran `testPopoverDismissal` on
