@@ -4291,8 +4291,8 @@ final class InboxTests: XCTestCase {
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
 
-    // Reply from the palette opens a Draft with nothing focused. Typing extends its subject, Tab
-    // moves on to the recipients, and the body takes typing once touched.
+    // Reply from the palette opens a Draft with its body focused (#3748). Typing in Subject extends
+    // it, Tab moves on to the recipients, and the body takes typing once touched.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
     submit("Reply", into: query, in: app)
@@ -6535,7 +6535,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 30))
     let phone = UIDevice.current.userInterfaceIdiom == .phone
     let composer = app.otherElements["composer-overlay"]
-    let body = composer.textViews
+    // iPhone's sheet does not list the body under the overlay.
+    let body = app.textViews
       .matching(NSPredicate(format: "label BEGINSWITH %@", "Message body")).firstMatch
     let keyboard = app.keyboards.firstMatch
     app.buttons["New Message"].tap()
