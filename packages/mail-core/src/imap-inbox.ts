@@ -1195,13 +1195,18 @@ export function createImapInbox(
   // UIDVALIDITY, so a search answer that still lists one was read before the change.
   // ponytail: grows with the moves confirmed while the Inbox is open.
   const gone = new Set<string>();
-  // Searches under way, and each message the server confirmed a change to meanwhile, as it now
-  // is, with when it was confirmed; a search that began before keeps the confirmed state.
+  // Searches under way, and each flag change the server confirmed meanwhile, by message, with
+  // when it was confirmed; a search that began before applies the later ones to its answer.
   let searches = 0;
   let confirmations = 0;
   const confirmed = new Map<
     string,
-    Readonly<{ at: number; message: ImapMessage }>
+    ReadonlyArray<
+      Readonly<{
+        at: number;
+        action: Exclude<ImapPending['action'], { destination: string }>;
+      }>
+    >
   >();
   // Fences the server's answer to a change as soon as it is known, before the session closes or
   // the answer is saved: a message it moved or removed leaves the held results for good.
@@ -1213,12 +1218,16 @@ export function createImapInbox(
     if (retained === undefined) {
       gone.add(change.message.id);
       found.delete(change.message.id);
-    } else if (searches > 0) {
+    } else if (
+      searches > 0 &&
+      answer.outcome === 'stored' &&
+      !moves(change.action)
+    ) {
       confirmations += 1;
-      confirmed.set(change.message.id, {
-        at: confirmations,
-        message: retained,
-      });
+      confirmed.set(change.message.id, [
+        ...(confirmed.get(change.message.id) ?? []),
+        { at: confirmations, action: change.action },
+      ]);
     }
   };
   // Saved and queued changes not withdrawn, the same array while none of them changes.
@@ -1556,7 +1565,9 @@ export function createImapInbox(
       kind: 'ready',
       address: opened.address,
       messages: projected(messages, changes()),
-      ...(found.size === 0 ? {} : { found: [...found.values()] }),
+      ...(found.size === 0
+        ? {}
+        : { found: [...found.values()].map(projectMessage) }),
       status: shownStatus,
       ...(synchronizedAt === undefined ? {} : { synchronizedAt }),
       folders: roleFolders(document.folders),
@@ -3863,12 +3874,14 @@ export function createImapInbox(
               ),
             )
             .filter(({ id }) => !gone.has(id))
-            .map((message) => {
-              const latest = confirmed.get(message.id);
-              return latest !== undefined && latest.at > since
-                ? latest.message
-                : message;
-            }),
+            .map((message) =>
+              (confirmed.get(message.id) ?? [])
+                .filter(({ at }) => at > since)
+                .reduce(
+                  (shown, { action }) => withFlag(shown, action),
+                  message,
+                ),
+            ),
         );
         for (const message of messages) {
           found.set(message.id, message);
