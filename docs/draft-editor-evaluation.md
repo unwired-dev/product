@@ -286,7 +286,10 @@ the current composer's:
   Matches** only Escape. A click or tap chooses too. A choice replaces the query
   in the reported body revision as one page edit and adds a person not yet on the
   Draft to To once the page reports that edit; one **Undo** restores the query and
-  removes only that person, and **Redo** applies both again.
+  removes only that person, and **Redo** applies both again. An `@` or `/` that
+  the host's own replacement inserts, such as a link's text, a writing tool's
+  result, a template or a recipient choice, opens neither menu
+  ([#3538](https://github.com/unwired-dev/product/issues/3538)).
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays
