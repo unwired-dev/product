@@ -52,6 +52,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1522,9 +1523,9 @@ export function Inbox({
   // The message row last opened, by section and row, as a search can list a message twice: saved
   // and on the server.
   const opened = useRef('');
-  // The sections the list last rendered, in which a scroll finds its row.
+  // The sections the list last rendered, in which a scroll finds its row, kept before a retry can run.
   const listedSections = useRef(placed);
-  useEffect(() => {
+  useLayoutEffect(() => {
     listedSections.current = placed;
   });
   // The row J or K last scrolled to, by section and row, which a scroll to a row not measured yet

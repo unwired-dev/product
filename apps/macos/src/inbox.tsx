@@ -1281,9 +1281,9 @@ export function Inbox({
     >(null);
   // The message rows shown, by section and row, which Next Message and Previous Message measure.
   const rendered = useRef(new Map<string, HostInstance>());
-  // The sections the list last rendered, in which a scroll finds its row.
+  // The sections the list last rendered, in which a scroll finds its row, kept before a retry can run.
   const listedSections = useRef(placed);
-  useEffect(() => {
+  useLayoutEffect(() => {
     listedSections.current = placed;
   });
   // The row last scrolled to, by section and row, which a scroll to a row not measured yet tries
