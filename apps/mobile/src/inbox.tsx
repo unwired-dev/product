@@ -1520,6 +1520,7 @@ export function Inbox({
     pinned,
   });
   useSelectionPane(selection.pane);
+  // fallow-ignore-start code-duplication -- The Mac's Inbox opens and scrolls to rows for J and K the same way: the apps share no UI package.
   // The message row last opened, by section and row, as a search can list a message twice: saved
   // and on the server.
   const opened = useRef('');
@@ -1570,6 +1571,7 @@ export function Inbox({
         : selectionOf(item.mailbox.id, item.message.id)),
     });
   };
+  // fallow-ignore-end code-duplication
   // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
   // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
   // first.
@@ -1711,6 +1713,7 @@ export function Inbox({
             ref={list}
             // A far row is not measured yet: scroll near it by the average row height, then try
             // again once it is.
+            // fallow-ignore-start code-duplication -- The Mac's Inbox list retries the same way: the apps share no UI package.
             onScrollToIndexFailed={({ averageItemLength, index }) => {
               list.current
                 ?.getScrollResponder()
@@ -1725,6 +1728,7 @@ export function Inbox({
                 }, 100);
               }
             }}
+            // fallow-ignore-end code-duplication
             accessibilityLabel={t('inbox.messages')}
             automaticallyAdjustKeyboardInsets
             // One tap on a result or a mail server search action acts while the search field has focus (#2549).
