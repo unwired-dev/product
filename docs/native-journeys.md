@@ -1043,9 +1043,11 @@ The `testKeyboardShortcuts` and `testKeyboardShortcutsDark` journeys use the sam
 ([#3694](https://github.com/unwired-dev/product/issues/3694)):
 
 ```sh
-mise exec -- pnpm --filter @private-email/macos test:native \
-  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
-  testKeyboardShortcuts testKeyboardShortcutsDark
+for journey in testKeyboardShortcuts testKeyboardShortcutsDark; do
+  mise exec -- pnpm --filter @private-email/macos test:native \
+    "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+    "$journey"
+done
 ```
 
 At the frames' 1280×800 size, Help › Keyboard Shortcuts opens the sheet, captured
