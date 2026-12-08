@@ -284,6 +284,9 @@ final class WindowTests: XCTestCase {
     ).firstMatch
     XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
     app.typeText("Keyboard reply")
+    XCTAssertTrue(
+      window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
+        .firstMatch.waitForExistence(timeout: 10))
     app.typeKey(.return, modifierFlags: .command)
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
     // The message waits out its Undo Send Window in the Outbox.
