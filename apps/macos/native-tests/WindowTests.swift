@@ -4828,6 +4828,8 @@ final class WindowTests: XCTestCase {
       thenDragTo: corner.withOffset(
         CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
       withVelocity: .slow, thenHoldForDuration: 0.5)
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
     let sheet = window.sheets.firstMatch
     let item = app.menuItems["Keyboard Shortcuts"]
     func open() {
@@ -4843,6 +4845,7 @@ final class WindowTests: XCTestCase {
     add(attachment)
     // VoiceOver reads a row as one text element: its label and its keys.
     XCTAssertTrue(sheet.staticTexts["Reply All, Shift R"].exists)
+    XCTAssertFalse(sheet.staticTexts["Reply All"].exists)
     app.menuBars.menuBarItems["Help"].click()
     XCTAssertTrue(item.waitForExistence(timeout: 10))
     XCTAssertFalse(item.isEnabled)

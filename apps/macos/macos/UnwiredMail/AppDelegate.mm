@@ -1010,7 +1010,9 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 
   NSApp.mainMenu = main;
   NSApp.windowsMenu = windows;
-  NSApp.helpMenu = help;
+  // An off-menu Help menu keeps AppKit from adding its Search field, which the approved Help menu
+  // frame does not draw.
+  NSApp.helpMenu = [NSMenu new];
 }
 
 #if UNWIRED_NATIVE_TESTING
