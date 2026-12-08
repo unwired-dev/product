@@ -270,10 +270,25 @@ final class WindowTests: XCTestCase {
     waitForFocus(to)
     window.buttons["Close"].click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
-    // Forward has no recipient either.
+    // A reply has its recipient, so J, R, typing and Command-Return answer the message without the
+    // pointer.
     app.typeKey("j", modifierFlags: [])
     let reply = window.buttons["Reply"]
     XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+    let focusedBody = window.textViews.matching(
+      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
+    ).firstMatch
+    XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
+    app.typeText("Keyboard reply")
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+    // Forward has no recipient, so To takes focus.
     waitUntil { reply.isEnabled }
     app.typeKey("f", modifierFlags: [])
     XCTAssertTrue(subject.waitForExistence(timeout: 30))
@@ -286,25 +301,15 @@ final class WindowTests: XCTestCase {
       XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
     }
     closeUnsaved()
-    // A reply has its recipient, so typing goes into its body at once, whether the Command Palette
-    // or R starts it.
-    let focusedBody = window.textViews.matching(
-      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
-    ).firstMatch
+    // A reply the Command Palette starts takes focus in its body too, and so does the saved reply
+    // when it reopens.
     waitUntil { reply.isEnabled }
     runCommand("Reply", in: app)
     XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
-    closeUnsaved()
-    waitUntil { reply.isEnabled }
-    app.typeKey("r", modifierFlags: [])
-    XCTAssertTrue(subject.waitForExistence(timeout: 30))
-    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
-    XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
-    app.typeText("Keyboard reply")
-    let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
+    app.typeText("Saved reply")
+    let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Saved reply"))
       .firstMatch
     XCTAssertTrue(typed.waitForExistence(timeout: 10))
-    // The saved reply reopens with the caret in its body too.
     window.buttons["Close"].click()
     let save = window.sheets.firstMatch.buttons["Save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
@@ -316,11 +321,6 @@ final class WindowTests: XCTestCase {
     draft.click()
     XCTAssertTrue(typed.waitForExistence(timeout: 30))
     waitForFocus(typed)
-    app.typeText(" sent")
-    app.typeKey(.return, modifierFlags: .command)
-    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
-    // The message waits out its Undo Send Window in the Outbox.
-    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
   }
 
   // #3436: View › Next Message (J) and Previous Message (K) step through the list's messages, and

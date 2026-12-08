@@ -1125,11 +1125,11 @@ mise exec -- pnpm --filter @private-email/macos test:native \
   testComposerOpeningFocus
 ```
 
-New Message, and F after J opens the first message, each give **To** keyboard
-focus. Reply from the Command Palette, and then R, give the Reply's body focus, so
-typed text lands there without a click.
-After Close and Save, the reopened Draft focuses its body again, and
-Command-Return sends it to the **Outbox**.
+New Message gives **To** keyboard focus. J, R, typing and Command-Return then
+answer the first message without the pointer, sending the reply to the
+**Outbox**. F gives the Forward's **To** focus, and a Reply from the Command
+Palette focuses its body; after Close and Save, the reopened Draft focuses its
+body again.
 
 ## Mac Next Message journey
 
