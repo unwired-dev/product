@@ -158,6 +158,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -2895,6 +2896,32 @@ export function SendButton({
   );
 }
 
+// Counts the Discard questions and Save Draft's or Send's refusals a composer showed, for
+// useNoticesInView.
+export const useNoticeCount = () => useReducer((count: number) => count + 1, 0);
+
+// The notices head the content that scrolls, which on iPhone puts the fields below the body, so a
+// person at the fields would see nothing change. A failed save or discard (#3295) scrolls the
+// content back to them, and so does each notice `noticed` counts, even when the same one already
+// shows (#3421).
+export function useNoticesInView(
+  scrollRef: RefObject<ScrollViewInstance | null>,
+  closing: Closing | undefined,
+  noticed: number,
+) {
+  const failed = closing === 'blocked' || closing === 'discard-blocked';
+  useEffect(() => {
+    if (failed) {
+      scrollRef.current?.scrollTo({ y: 0 });
+    }
+  }, [failed, scrollRef]);
+  useEffect(() => {
+    if (noticed > 0) {
+      scrollRef.current?.scrollTo({ y: 0 });
+    }
+  }, [noticed, scrollRef]);
+}
+
 // Why the composer stays open, or what it asks before discarding, above the format bar.
 export function ComposerNotices({
   closing,
@@ -5269,6 +5296,7 @@ function Editor({
   const asked = useRef(false);
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
+  const [noticed, notice] = useNoticeCount();
   // iPad keeps the format bar at the top; iPhone floats its controls above the keyboard, and its
   // Format panel takes the keyboard's place.
   const layout = use(ComposerLayoutContext);
@@ -5933,6 +5961,7 @@ function Editor({
     do {
       if (!finishEntries()) {
         setClosing('recipients');
+        notice();
         return false;
       }
       const kept = storeShown();
@@ -5958,6 +5987,7 @@ function Editor({
     }
     if (!finishEntries()) {
       setClosing('recipients');
+      notice();
       return;
     }
     lifetime.current.finishing += 1;
@@ -6053,6 +6083,7 @@ function Editor({
       if (!finishEntries()) {
         setClosing(undefined);
         setRefused('entries');
+        notice();
         return false;
       }
       const previous = authored.current;
@@ -6092,6 +6123,7 @@ function Editor({
       discarded.current = false;
       setClosing(undefined);
       setRefused(refusal);
+      notice();
       setSending(false);
       return false;
     });
@@ -6152,13 +6184,7 @@ function Editor({
     blocked: blocked.blocked,
     saving: closing === 'saving',
   });
-  // A failed save or discard offers Try Again in the notice that heads the content. On iPhone the
-  // fields below the body can have scrolled it out of view, so it scrolls back into view (#3295).
-  useEffect(() => {
-    if (closing === 'blocked' || closing === 'discard-blocked') {
-      scrollRef.current?.scrollTo({ y: 0 });
-    }
-  }, [closing, scrollRef]);
+  useNoticesInView(scrollRef, closing, noticed);
 
   const sender = (
     <SendingMailbox
@@ -6228,6 +6254,7 @@ function Editor({
   const discardAsked = () => {
     if (!sendingNow.current && lifetime.current.finishing === 0) {
       setClosing('discard');
+      notice();
     }
   };
   const writingTools = (

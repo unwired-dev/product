@@ -3596,6 +3596,70 @@ describe('composing Drafts', () => {
     ]);
   });
 
+  it('scrolls back to the Discard question and each Send refusal from the fields below the body', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    const mailboxes = createMailboxes(
+      syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+      registration,
+    );
+    const outbox = createOutbox({
+      drafts,
+      mailboxes,
+      registration,
+      claims: undefined,
+    });
+    try {
+      await render(
+        <App
+          drafts={drafts}
+          mailboxes={mailboxes}
+          outbox={outbox}
+          registration={registration}
+        />,
+      );
+      await press('New Message');
+      await fireEvent.changeText(
+        await screen.findByLabelText('To'),
+        'sam@example.invalid',
+      );
+      await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      // The notices head the content, so each one scrolls it back to the top (#3421).
+      const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+      scrollTo.mockClear();
+      await choose('Compose actions', 'Discard');
+      expect(
+        screen.getByText('Discard this Draft? It is deleted from this device.'),
+      ).toBeOnTheScreen();
+      expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+      // Asked again while the question shows, it still scrolls back to it.
+      scrollTo.mockClear();
+      await choose('Compose actions', 'Discard');
+      expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+      await press('Keep Editing');
+      jest.spyOn(outbox, 'send').mockResolvedValue('storage');
+      for (const attempt of [1, 2]) {
+        scrollTo.mockClear();
+        await press('Send');
+        await expect(
+          screen.findByRole('alert', {
+            name: 'This message wasn’t sent. It stays open. Choose Send to try again.',
+          }),
+        ).resolves.toBeOnTheScreen();
+        expect([attempt, scrollTo.mock.calls]).toStrictEqual([
+          attempt,
+          [[{ y: 0 }]],
+        ]);
+      }
+    } finally {
+      outbox.dispose();
+    }
+  });
+
   it('removes the recovery record once a refused Send stores the version shown', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

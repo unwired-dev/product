@@ -31,6 +31,7 @@ import {
   Alert,
   DeviceEventEmitter,
   Keyboard,
+  ScrollView,
 } from 'react-native';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
@@ -370,10 +371,18 @@ describe('the Tiptap evaluation composer', () => {
     // Send without recipients stays open with its reason, and the shown version is stored.
     await press('New Message');
     await simulatedPage().typed('Hello');
+    // The reason heads the content, which scrolls back to it on each refusal, even when the same
+    // reason already shows (#3421).
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+    scrollTo.mockClear();
     await press('Send');
     expect(
       screen.getByText('Add a recipient before sending.'),
     ).toBeOnTheScreen();
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+    scrollTo.mockClear();
+    await press('Send');
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Hello' }] },
     ]);
@@ -389,12 +398,16 @@ describe('the Tiptap evaluation composer', () => {
     jest
       .spyOn(drafts, 'discard')
       .mockRejectedValueOnce(new Error('Storage refused'));
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+    scrollTo.mockClear();
     await chooseClose('Delete Draft');
     expect(
       screen.getByText(
         'This Draft wasn’t discarded, so it stays open. Choose Try again to discard it, or keep editing.',
       ),
     ).toBeOnTheScreen();
+    // The notice heads the content, which scrolls back to show it (#3421).
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
     await press('Try Again');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
