@@ -2,7 +2,7 @@ import type { Translate } from '@private-email/localization';
 
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Button } from './design.tsx';
+import { Button, SFSymbol } from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { windowHost } from './settings-window-client.ts';
@@ -98,6 +98,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   keyText: textStyles.subheadlineEmphasized,
+  // The frames' Return key cap draws the SF Symbol in a 15pt slot.
+  returnSymbol: { width: 15, height: 14 },
 });
 
 function Row({
@@ -127,9 +129,19 @@ function Row({
           <View
             key={key}
             style={[styles.key, { backgroundColor: colors.fillQuiet }]}>
-            <Text style={[styles.keyText, { color: colors.textPrimary }]}>
-              {key}
-            </Text>
+            {key === '↩' ? (
+              <SFSymbol
+                name="return"
+                color={colors.textPrimary}
+                size={11}
+                semibold
+                style={styles.returnSymbol}
+              />
+            ) : (
+              <Text style={[styles.keyText, { color: colors.textPrimary }]}>
+                {key}
+              </Text>
+            )}
           </View>
         ))}
       </View>
