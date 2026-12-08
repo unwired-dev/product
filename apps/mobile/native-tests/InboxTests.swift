@@ -5968,11 +5968,14 @@ final class InboxTests: XCTestCase {
     let list = app.descendants(matching: .any)["Inbox messages"].firstMatch
     XCTAssertTrue(list.waitForExistence(timeout: 10))
     let rows = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", ". "))
+    // Opening a row reads its message, which drops the label's leading "Unread. ".
+    func read(_ label: String) -> String { label.replacingOccurrences(of: "Unread. ", with: "") }
     func opened() -> String? {
-      rows.matching(NSPredicate(format: "selected == true")).allElementsBoundByIndex.first?.label
+      rows.matching(NSPredicate(format: "selected == true")).allElementsBoundByIndex.first
+        .map { read($0.label) }
     }
-    let first = rows.element(boundBy: 0).label
-    let second = rows.element(boundBy: 1).label
+    let first = read(rows.element(boundBy: 0).label)
+    let second = read(rows.element(boundBy: 1).label)
     XCTAssertNil(opened())
     // K with no message open does nothing; J opens the first message, then the one below.
     press("k", in: app)
