@@ -4076,7 +4076,7 @@ describe('pinning', () => {
 
   // A Thread of two Gmail messages, its first open in the reader, with `devicePins` storage.
   async function openThread(
-    options: Omit<Parameters<typeof renderConnected>[2], 'pinsFor'> = {},
+    options: Readonly<{ windowBar?: ReturnType<typeof createWindowBar> }> = {},
   ) {
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
     const first = gmail.deliver({

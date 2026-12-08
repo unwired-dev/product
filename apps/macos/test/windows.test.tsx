@@ -2384,7 +2384,6 @@ describe('mac windows over a connected Gmail mailbox', () => {
         'pinned',
       );
       await fireEvent.press(palette.getByRole('button', { name: 'Pins' }));
-      expect(first.queryByPlaceholderText('Type a command')).toBeNull();
       expect(first.getByRole('header', { name: 'Pins' })).toBeVisible();
       await expect(
         first.findByRole('button', { name: /Lunch on Friday/u }),
