@@ -876,9 +876,11 @@ describe('organizing Microsoft mail through Graph', () => {
       gmailAction.trash,
     );
     await change.applied;
-    await searching.searchGmail('quarterly');
+    // The later search is asked again once Graph confirms the move.
+    const later = searching.searchGmail('quarterly');
     change.release();
     await trashing;
+    await later;
     expect(
       ready(searching.getSnapshot()).found?.find(({ id }) => id === archived)
         ?.labels,

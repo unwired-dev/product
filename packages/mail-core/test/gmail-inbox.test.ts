@@ -504,6 +504,24 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(ready(inbox.getSnapshot()).found?.[0]?.labels).toContain('TRASH');
   });
 
+  it('leaves a result out of a search while its change cannot reach Gmail', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Invoice waiting' });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const [message] = ready(inbox.getSnapshot()).messages;
+    assert.ok(message);
+    gmail.failModify({ code: 'unavailable' });
+    await inbox.organize(message, gmailAction.archive);
+    expect(ready(inbox.getSnapshot()).pending).toBe(1);
+
+    await expect(inbox.searchGmail('Invoice')).resolves.toMatchObject({
+      kind: 'found',
+      messages: [],
+    });
+  });
+
   it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
