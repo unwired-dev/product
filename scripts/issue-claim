@@ -54,15 +54,19 @@ bodies() {
   jq -r '.[].body' <<<"$1"
 }
 
-# A jq function over comments: the claims with no matching release or
-# retirement, as {owner, id, at} in the order they claimed, where id and at are
-# the claim comment's. A release cancels its owner's claim; a retirement only the
-# claim comment it names, so a claim its owner posts later stays.
+# A jq function over comments: the active claims, one {owner, ids, at} per
+# owner in the order they claimed, where ids are the owner's claim comments with
+# no matching release or retirement and at is the newest one's date. A release
+# cancels its owner's claim comments; a retirement only the comment it names, so
+# a claim its owner posts later stays.
 claims='def claims: reduce (.[] | . as $c | .body
     | capture("<!-- issue-(?<kind>claim|release|retire) (?<arg>\\{.*?\\}) -->"; "g") | .id = $c.id | .at = $c.created_at) as $m
-  ([]; if $m.kind == "claim" then (if any(.[]; .owner == $m.arg) then . else . + [{owner: $m.arg, id: $m.id, at: $m.at}] end)
+  ([]; if $m.kind == "claim" then . + [{owner: $m.arg, id: $m.id, at: $m.at}]
     elif $m.kind == "release" then map(select(.owner != $m.arg))
-    else (($m.arg | fromjson? | .comment?) // null) as $retired | map(select(.id != $retired)) end);'
+    else (($m.arg | fromjson? | .comment?) // null) as $retired | map(select(.id != $retired)) end)
+  | reduce .[] as $c ([]; if any(.[]; .owner == $c.owner)
+    then map(if .owner == $c.owner then .ids += [$c.id] | .at = $c.at else . end)
+    else . + [{owner: $c.owner, ids: [$c.id], at: $c.at}] end);'
 
 # Prints the owners of active claims, one JSON object per line, in the order they claimed.
 active_claims() {
@@ -89,8 +93,8 @@ state=$(read_issue)
 IFS='|' read -r issue_state parent labelled <<<"$state"
 mine=false
 grep -qxF "$owner" <<<"$(active_claims "$before")" && mine=true
-# The other active claims' comment ids and dates.
-others=$(jq -r --arg owner "$owner" "$claims"' claims[] | select(.owner != $owner) | "\(.id) \(.at)"' <<<"$before")
+# The other active claims' newest dates and comment ids.
+others=$(jq -r --arg owner "$owner" "$claims"' claims[] | select(.owner != $owner) | "\(.at) \(.ids | join(" "))"' <<<"$before")
 
 case $command in
   claim)
@@ -103,16 +107,18 @@ case $command in
     # adding its label, which takes seconds.
     retired=false
     if [[ $mode == takeover || ( $mode != parallel && $mine == false ) ]]; then
-      # A retirement names the claim comment this claim inspected, so a claim
+      # A retirement names each claim comment this claim inspected, so a claim
       # its owner posts after that read stays active.
-      while read -r id at; do
-        [[ -n $id ]] || continue
+      while read -r at ids; do
+        [[ -n $at ]] || continue
         if [[ $mode != takeover ]]; then
           [[ $(jq -n --arg at "$at" '$at | fromdateiso8601 < now - 600') == true ]] ||
             fail "#$issue is being claimed concurrently by other work"
           retired=true
         fi
-        post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-retire {\"comment\":$id} -->" ""
+        for id in $ids; do
+          post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-retire {\"comment\":$id} -->" ""
+        done
       done <<<"$others"
       # A label added since the first read is a concurrent claim, such as a
       # retired owner retrying. Restoring its marker could race further claims,

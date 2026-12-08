@@ -79,10 +79,14 @@ else if (args[0] === 'api') {
     bodies = bodies.slice(0, -1);
   }
   // Comments are a second apart from store.postedAt, by default now, and
-  // numbered from 1.
+  // numbered from 1; those from index store.recentFrom on are dated now.
   const postedAt = Date.parse(store.postedAt ?? new Date().toISOString());
   const pages = bodies.map((body, index) => [
-    { id: index + 1, body, created_at: new Date(postedAt + index * 1000).toISOString().replace(/\.\d+Z$/, 'Z') },
+    {
+      id: index + 1,
+      body,
+      created_at: new Date(index >= (store.recentFrom ?? Infinity) ? Date.now() : postedAt + index * 1000).toISOString().replace(/\.\d+Z$/, 'Z'),
+    },
   ]);
   if (comments) {
     if (!args.includes('--paginate')) out(pages[0] ?? []);
@@ -630,6 +634,23 @@ test('a claim reads the label after the comments that show a stale release', (t)
   const result = run(repo, { labelOnCommentsRead: true, issues }, 'claim', '7');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claimed by other work/u);
+});
+
+test('an owner with an old and a recent claim comment is not stale', (t) => {
+  const repo = checkout(t);
+  // A retried claim whose first read missed its own marker posted it again.
+  const claimed = open({
+    comments: [marker('claim', other), marker('claim', other)],
+  });
+  const result = run(
+    repo,
+    { postedAt: '2026-01-01T00:00:00Z', recentFrom: 1, issues: { 7: claimed } },
+    'claim',
+    '7',
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /claimed concurrently/u);
+  assert.deepEqual(result.issues[7], claimed);
 });
 
 test('a delayed stale retirement leaves the claim its owner posts later', (t) => {

@@ -192,6 +192,11 @@ test('a retirement cancels only the claim comment it names', (t) => {
         comments: [claim('t3/old', 9), retire(1, 8), claim('t3/old', 6)],
         events: [labelled],
       }),
+      // So does a second claim comment the retirement did not name.
+      9: claimed({
+        comments: [claim('t3/old', 9), claim('t3/old', 7), retire(1, 6)],
+        events: [labelled],
+      }),
     },
     prs: [{ headRefName: 't3/old', closingIssuesReferences: [] }],
   };
@@ -199,6 +204,7 @@ test('a retirement cancels only the claim comment it names', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /#7: flagged/u);
   assert.match(result.stdout, /#8: open pull request/u);
+  assert.match(result.stdout, /#9: open pull request/u);
 });
 
 test('--days sets the threshold', (t) => {
