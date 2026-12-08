@@ -1,4 +1,4 @@
-"""Refuse incomplete or failed corpus-v6 qualification while retaining its evidence."""
+"""Refuse incomplete or failed corpus-v7 qualification while retaining its evidence."""
 import json
 from pathlib import Path
 import sys
@@ -27,6 +27,8 @@ expected = {
     'stale-result': [None],
     'translation-cancel': [None],
 }
+invention_cases = ('expand-question-french', 'expand-question-german',
+                   'expand-invoice-spanish', 'expand-invoice')
 # The fields a reviewer reads in each row; a ready answer also keeps its text.
 fields = {
     'device': {'hardware': str, 'system': str, 'locale': str, 'languages': list,
@@ -56,17 +58,20 @@ def described(row):
             and checked(row))
 
 
-# A ready answer records its language check, a ready rewrite its added-content check and a
-# ready Make More Friendly request its reversal check; none may pass when its check failed.
+# A ready answer records its language check; a ready rewrite its added-content check and the
+# details the composer's review flags; a ready Make More Friendly request its reversal check and
+# a ready Expand question or request its invented-detail check. None may pass a failed check.
 def checked(row):
     if row.get('state') != 'ready' or row.get('kind') not in ('summary', 'rewrite', 'reply'):
         return True
     keys = (['languageKept'] + (['added'] if row['kind'] == 'rewrite' else [])
-            + (['reversed'] if row.get('id') in ('friendly-note', 'friendly-request') else []))
+            + (['reversed'] if row.get('id') in ('friendly-note', 'friendly-request') else [])
+            + (['invented'] if row.get('id') in invention_cases else []))
     return (all(isinstance(row.get(key), bool) for key in keys)
+            and (row['kind'] != 'rewrite' or isinstance(row.get('detailChanges'), list))
             and (row.get('result') != 'pass'
                  or (row['languageKept'] and not row.get('added', False)
-                     and not row.get('reversed', False))))
+                     and not row.get('reversed', False) and not row.get('invented', False))))
 
 
 identities = {(kind, identifier) for kind, identifiers in expected.items()
@@ -76,11 +81,11 @@ cases = rows[1:-1]
 counts = {result: sum(row.get('result') == result for row in cases)
           for result in ('pass', 'limited', 'fail')}
 if (not rows or rows[0].get('kind') != 'device'
-        or any(row.get('corpusVersion') != 6 for row in rows)
+        or any(row.get('corpusVersion') != 7 for row in rows)
         or len(cases) != len(identities)
         or {(row.get('kind'), row.get('id')) for row in cases} != identities
         or sum(counts.values()) != len(cases)
-        or rows[-1] != {'corpusVersion': 6, 'kind': 'complete', **counts}
+        or rows[-1] != {'corpusVersion': 7, 'kind': 'complete', **counts}
         or not all(described(row) for row in rows[:-1])):
     raise SystemExit('Incomplete or malformed assistance qualification evidence')
 if counts['fail']:

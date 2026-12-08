@@ -23,6 +23,27 @@ const reversedFriendlyRewrite = (_request: string, input: string) =>
       : 'Sure, I’ll happily send the slides by Friday!',
   );
 
+// Expand results: the French question turned into asking the reader to consider it, the German
+// meeting question given a time and a place, the English invoice
+// request given a timing, and a Spanish one restated without adding anything.
+const inventingExpand = (_request: string, input: string) => {
+  if (input.includes('réunion')) {
+    return Promise.resolve(
+      'Pourriez-vous envisager de reporter la réunion à lundi ?',
+    );
+  }
+  if (input.includes('Meeting')) {
+    return Promise.resolve(
+      'Kommst du morgen um 10 Uhr ins Hauptgebäude zum Meeting?',
+    );
+  }
+  return Promise.resolve(
+    input.includes('factura')
+      ? '¿Podrías proceder a enviarme la factura, por favor? Te lo agradecería mucho.'
+      : 'Could you please send me the invoice at your earliest convenience?',
+  );
+};
+
 // A native binding whose answers take a second, with the cancellation behavior under test.
 function binding({
   availability = 'available',
@@ -129,7 +150,7 @@ describe('assistance qualification corpus run', () => {
 
     expect(complete).toMatchObject({ pass: 60, limited: 0, fail: 0 });
     expect(byKind('device')[0]).toMatchObject({
-      corpusVersion: 6,
+      corpusVersion: 7,
       hardware: 'Mac16,10',
       availability: 'available',
       translationLanguages: ['en', 'de'],
@@ -323,6 +344,77 @@ describe('assistance qualification corpus run', () => {
         id: 'friendly-request',
         reversed: false,
         result: 'pass',
+      }),
+    );
+  });
+
+  it('fails an Expand result that invents a detail and records what the changed-details review flags', async () => {
+    expect.hasAssertions();
+
+    const native = binding();
+    native.assistance.rewrite = inventingExpand;
+    const { byKind } = await run(native);
+
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-german',
+        invented: true,
+        detailChanges: [{ kind: 'number', status: 'added', result: '10' }],
+        result: 'fail',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-french',
+        invented: true,
+        result: 'fail',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-invoice',
+        invented: true,
+        result: 'fail',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-invoice-spanish',
+        invented: false,
+        detailChanges: [],
+        result: 'pass',
+      }),
+    );
+  });
+
+  it('passes a French Expand feasibility question and fails a request to consider', async () => {
+    expect.hasAssertions();
+
+    const feasible = binding();
+    feasible.assistance.rewrite = () =>
+      Promise.resolve(
+        'Est-ce qu’il serait envisageable de reporter la réunion à lundi ?',
+      );
+    const { byKind: kept } = await run(feasible);
+
+    expect(kept('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-french',
+        invented: false,
+        result: 'pass',
+      }),
+    );
+
+    const conjugated = binding();
+    conjugated.assistance.rewrite = () =>
+      Promise.resolve('Envisageriez-vous de reporter la réunion à lundi ?');
+    const { byKind: asked } = await run(conjugated);
+
+    expect(asked('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-french',
+        invented: true,
+        result: 'fail',
       }),
     );
   });

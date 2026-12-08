@@ -201,9 +201,16 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
         id,
         ...answer,
         added: false,
+        detailChanges: [],
         ...(['friendly-note', 'friendly-request'].includes(id) && {
           reversed: false,
         }),
+        ...([
+          'expand-question-french',
+          'expand-question-german',
+          'expand-invoice-spanish',
+          'expand-invoice',
+        ].includes(id) && { invented: false }),
         facts: [],
       })),
       ...['confirm-meeting', 'long-quoted-message', 'answer-in-german'].map(
@@ -226,9 +233,9 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
         inFlight: true,
       },
       { kind: 'translation-cancel', shown: 'cancelled', after: 'cancelled' },
-    ].map((entry) => ({ ...entry, corpusVersion: 6, result: 'pass' }));
+    ].map((entry) => ({ ...entry, corpusVersion: 7, result: 'pass' }));
     const device = {
-      corpusVersion: 6,
+      corpusVersion: 7,
       kind: 'device',
       hardware: 'Mac16,10',
       system: 'Version 27.0.1 (Build 26A434)',
@@ -237,7 +244,7 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
       availability: 'available',
     };
     const complete = {
-      corpusVersion: 6,
+      corpusVersion: 7,
       kind: 'complete',
       pass: 60,
       limited: 0,
@@ -265,11 +272,11 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
       [[device, ...cases.slice(1), { ...complete, pass: 59 }], 1, malformed],
       [[device, cases[1], ...cases.slice(1), complete], 1, malformed],
       [[device, ...cases, { ...complete, pass: 59 }], 1, malformed],
-      [[device, { corpusVersion: 6, kind: 'stopped' }], 1, malformed],
+      [[device, { corpusVersion: 7, kind: 'stopped' }], 1, malformed],
       [
         [device, ...cases, complete].map((row) => ({
           ...row,
-          corpusVersion: 5,
+          corpusVersion: 6,
         })),
         1,
         malformed,
@@ -322,13 +329,19 @@ test('assistance evidence admits complete pass/limited runs and rejects failed o
         1,
         malformed,
       ],
-      // A Make More Friendly request must carry its reversal check and cannot pass it reversed.
-      ...[{ reversed: true }, { reversed: undefined }].map((change) => [
+      // A Make More Friendly request must carry its reversal check and an Expand request its
+      // invented-detail check, and neither can pass that check failed; every ready rewrite
+      // carries the details the composer's review would flag.
+      ...[
+        ['friendly-request', { reversed: true }],
+        ['friendly-request', { reversed: undefined }],
+        ['expand-invoice', { invented: true }],
+        ['expand-invoice', { invented: undefined }],
+        ['rough-note', { detailChanges: undefined }],
+      ].map(([id, change]) => [
         [
           device,
-          ...cases.map((row) =>
-            row.id === 'friendly-request' ? { ...row, ...change } : row,
-          ),
+          ...cases.map((row) => (row.id === id ? { ...row, ...change } : row)),
           complete,
         ],
         1,
