@@ -55,12 +55,23 @@ const imaged: SemanticDocument = [
 const line = (text: string): SemanticDocument => [
   { kind: 'paragraph', spans: [{ text }] },
 ];
+// A Draft to Anna Novak from Mara.
+const draft: Parameters<typeof applyTemplate>[0] = {
+  subject: '',
+  body: emptyDocument,
+  from: 'mara@example.invalid',
+  locale: 'en-US',
+  to: [
+    { name: 'Novak, Anna Marie', address: 'anna@example.invalid' },
+    { name: 'Ben', address: 'ben@example.invalid' },
+  ],
+};
 
 describe('the Mail Template model', () => {
   it('gives an empty Draft the template subject and exactly its body', () => {
     expect.hasAssertions();
     const { subject, edit } = applyTemplate(
-      { subject: '', body: emptyDocument },
+      draft,
       { start: 0, end: 0 },
       template,
     );
@@ -75,7 +86,7 @@ describe('the Mail Template model', () => {
     const body = line('Hello there');
     // "there" is selected: the template goes after it.
     const { subject, edit } = applyTemplate(
-      { subject: 'Re: March', body },
+      { ...draft, subject: 'Re: March', body },
       { start: 6, end: 11 },
       template,
     );
@@ -84,7 +95,7 @@ describe('the Mail Template model', () => {
 
     // Inside a line, the line splits around the template.
     const split = applyTemplate(
-      { subject: '', body },
+      { ...draft, body },
       { start: 5, end: 5 },
       template,
     ).edit;
@@ -96,6 +107,128 @@ describe('the Mail Template model', () => {
     expect(
       displayOf(split.document).text.slice(0, split.selection?.start),
     ).toBe('Hello\nReminder\n• Pay here');
+  });
+
+  it('fills the built-in variables the Draft answers, keeping their formatting', () => {
+    expect.hasAssertions();
+    const variables: MailTemplate = {
+      name: 'Pilot follow-up',
+      subject: 'Plan for {First Name}',
+      body: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Hi ' },
+            { text: '{First Name}', marks: ['bold'] },
+            { text: ' ({Full Name}),' },
+          ],
+        },
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Reply to {Profile Email} by ' },
+            { text: "{Today's Date}", link: 'https://example.invalid/plan' },
+          ],
+        },
+        {
+          kind: 'paragraph',
+          spans: [{ text: 'Best, {My Name}. Starts {Start date}.' }],
+        },
+      ],
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 8, 12));
+    const { subject, edit } = applyTemplate(
+      draft,
+      { start: 0, end: 0 },
+      variables,
+    );
+    vi.useRealTimers();
+    expect(subject).toBe('Plan for Anna');
+    expect(edit.document).toStrictEqual([
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: 'Hi ' },
+          { text: 'Anna', marks: ['bold'] },
+          { text: ' (Novak, Anna Marie),' },
+        ],
+      },
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: 'Reply to mara@example.invalid by ' },
+          { text: 'December 8, 2026', link: 'https://example.invalid/plan' },
+        ],
+      },
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'Best, {My Name}. Starts {Start date}.' }],
+      },
+    ]);
+  });
+
+  it('leaves a variable without a value as written and never reads a value as a variable', () => {
+    expect.hasAssertions();
+    const greeting: MailTemplate = {
+      name: 'Greeting',
+      subject: '',
+      body: line('Hi {First Name} {Full Name}'),
+    };
+    const apply = (to: (typeof draft)['to']) =>
+      applyTemplate(
+        { ...draft, subject: 'Kept', to },
+        { start: 0, end: 0 },
+        greeting,
+      );
+    expect(apply([]).edit.document).toStrictEqual(
+      line('Hi {First Name} {Full Name}'),
+    );
+    expect(
+      apply([{ address: 'anna@example.invalid' }]).edit.document,
+    ).toStrictEqual(line('Hi {First Name} {Full Name}'));
+    const literal = apply([
+      { name: '{Full Name}', address: 'anna@example.invalid' },
+    ]);
+    expect(literal.subject).toBe('Kept');
+    expect(literal.edit.document).toStrictEqual(line('Hi {Full {Full Name}'));
+  });
+
+  it('fills a variable split between formats, keeps doubled braces and other names, and keeps a value on one line', () => {
+    expect.hasAssertions();
+    const tricky: MailTemplate = {
+      name: 'Tricky',
+      subject: '{{Full Name}} {Full Name} {constructor}',
+      body: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Hi {First' },
+            { text: ' Name}', marks: ['bold'] },
+            { text: '! {Profile Email} {toString} {__proto__}' },
+          ],
+        },
+      ],
+    };
+    const { subject, edit } = applyTemplate(
+      {
+        ...draft,
+        from: '',
+        to: [{ name: 'Anna\r\nNovak', address: 'anna@example.invalid' }],
+      },
+      { start: 0, end: 0 },
+      tricky,
+    );
+    expect(subject).toBe('{{Full Name}} Anna Novak {constructor}');
+    expect(edit.document).toStrictEqual([
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: 'Hi Anna' },
+          { text: '! {Profile Email} {toString} {__proto__}' },
+        ],
+      },
+    ]);
   });
 });
 

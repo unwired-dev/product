@@ -464,6 +464,58 @@ describe('the saved Microsoft mail of some Threads', () => {
     ]);
   });
 
+  it('counts no message a confirmed move took out of its folder before that folder reads again', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const pinned = graph.deliver({ at: day(1), conversation: 'pinned' });
+    const inboxReads = refusingOnce(
+      graph.native,
+      "mailfolders('inbox')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(inboxReads.native, 'microsoft-graph'),
+    );
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([
+      pinned,
+    ]);
+    const state = inbox.getSnapshot();
+    assert.ok(state.kind === 'ready');
+    inboxReads.refuse();
+    await inbox.organize(state.messages[0]!, gmailAction.trash);
+    expect(graph.folderOf(pinned)).toBe('deleteditems');
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+  });
+
+  it('counts no message an action found Graph no longer has, in any folder', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const pinned = graph.deliver({
+      at: day(1),
+      conversation: 'pinned',
+      folder: 'archive',
+    });
+    const archive = refusingOnce(
+      graph.native,
+      "mailfolders('archive')/messages/delta",
+    );
+    const inbox = await synchronized(
+      createInbox(archive.native, 'microsoft-graph'),
+    );
+    // Moved in Outlook; Archive's history misses the move, so it still holds the message.
+    graph.move(pinned, 'inbox');
+    archive.refuse();
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(inboxIds(inbox.getSnapshot())).toStrictEqual([pinned]);
+    });
+    graph.purge(pinned);
+    const state = inbox.getSnapshot();
+    assert.ok(state.kind === 'ready');
+    await inbox.organize(state.messages[0]!, gmailAction.read);
+    expect(inboxIds(inbox.getSnapshot())).toStrictEqual([]);
+    expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
+  });
+
   it('counts no cached row its folder history listed as a draft', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

@@ -567,8 +567,8 @@ unavailable while it has the caret.
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
 of [#850](https://github.com/unwired-dev/product/issues/850)). A blank name or a
-body with an Inline Image is refused; a template holds no recipients, attachments,
-signatures or placeholders. Applying one to a Draft is one edit that one Undo
+body with an Inline Image is refused; a template holds no recipients, attachments
+or signatures. Applying one to a Draft is one edit that one Undo
 reverts. Its body goes after the selection, which stays, with the caret after the
 template. On an empty paragraph, the template's blocks replace it. Elsewhere a
 one-paragraph template joins the line at the caret, and other templates split the
@@ -577,6 +577,20 @@ Marks and links stay as the template has them, and the blocks it adds keep their
 kinds and alignment. The template's
 subject fills only a Draft without one. A new Draft from a template is the same
 on an empty Draft.
+
+A template writes a variable as its name in braces, such as `{First Name}`
+([#3724](https://github.com/unwired-dev/product/issues/3724), a first slice of
+[#1714](https://github.com/unwired-dev/product/issues/1714)). Applying it fills the
+built-in variables the Draft answers, in the subject it gives and in the body:
+`{First Name}` and `{Full Name}` from the name of the Draft's first To recipient
+(First Name is its first word, or for "Family, Given" the first word after the
+comma), `{Profile Email}` from the From address and `{Today’s Date}` with today's
+date in the app's language, written in full. A filled value is plain text with
+the formatting of the variable it replaces, and is never read as another
+variable. A variable with no value, such as First Name with no named To
+recipient, stays as written, and so do `{My Name}`, which has no source yet,
+variables people add themselves and a name in doubled braces, such as
+`{{First Name}}`.
 
 Each Mail Profile's templates are stored on this device
 ([#2035](https://github.com/unwired-dev/product/issues/2035)): `save` adds a

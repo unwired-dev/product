@@ -4254,7 +4254,7 @@ function Editor({
 }) {
   const store = useDraftStore();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
   const bodyID = `composer-body${useId()}`;
   // The body shows marks for typing before JavaScript renders them (ComposerFormatting.m); a
@@ -4891,7 +4891,7 @@ function Editor({
     }
     const latest = authored.current;
     const applied = applyTemplate(
-      { ...latest, body: textOf(latest.body) },
+      { ...latest, body: textOf(latest.body), locale: settings.locale },
       selectionNow.current,
       template,
     );

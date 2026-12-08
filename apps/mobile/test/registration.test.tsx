@@ -1120,6 +1120,22 @@ describe('product registration', () => {
       'search Projects',
       'search Clients/Acme',
     ]);
+    // The result offers its folder's actions, and Mark as Read reaches the server there.
+    const filed = screen.getByRole('button', { name: /Filed invoice/u });
+    expect(filed).toHaveProp('accessibilityActions', [
+      { name: 'pin', label: 'Pin' },
+      { name: 'read', label: 'Mark as Read' },
+      { name: 'archive', label: 'Archive' },
+      { name: 'trash', label: 'Delete' },
+    ]);
+    await act(async () => {
+      await fireEvent(filed, 'accessibilityAction', {
+        nativeEvent: { actionName: 'read' },
+      });
+    });
+    await waitFor(() => {
+      expect(imap.server.changes.at(-1)).toMatch(/^read Projects \d+$/u);
+    });
   });
   /* oxlint-enable vitest/max-expects */
 

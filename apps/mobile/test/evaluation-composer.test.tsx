@@ -1630,6 +1630,30 @@ describe('the Tiptap evaluation composer', () => {
         'value',
         'Lease signing on Thursday',
       );
+      // The page's Undo of the insertion clears the Subject it gave, and its Redo gives it again.
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, and' }] }],
+        restored: true,
+        replacements: [],
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+        ],
+        restored: true,
+        replacements: [inserted + 1],
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp(
+        'value',
+        'Lease signing on Thursday',
+      );
       // A Subject cleared while an insertion into a Draft with one waits stays empty, and no
       // other template is inserted meanwhile.
       const filled = revision();
@@ -1651,6 +1675,26 @@ describe('the Tiptap evaluation composer', () => {
           { kind: 'paragraph', spans: [{ text: 'Two' }] },
         ],
         replaced: filled,
+      });
+      expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
+      // Nor does the page's Undo and Redo of the earlier insertion give it the template's again.
+      await report({
+        document: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, and' }] }],
+        restored: true,
+        replacements: [],
+      });
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Hi Tomáš, ' },
+              { text: 'Thursday works', marks: ['bold'] },
+            ],
+          },
+        ],
+        restored: true,
+        replacements: [inserted + 1],
       });
       expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
       // A table after the selection stays after the inserted text.

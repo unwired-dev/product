@@ -33,7 +33,7 @@ import {
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   listedMessage,
-  viewMessage,
+  readerMessage,
 } from '@private-email/mail-core/inbox-store';
 import { gmailViewName } from '@private-email/mail-core/mailboxes';
 import { radius, spacing } from '@private-email/mail-core/theme';
@@ -830,18 +830,20 @@ function GmailMessageActions({
   ) {
     return null;
   }
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad pick the reader's message the same way.
   // A label or folder the provider removed falls back to the Inbox, as the list does.
-  const view = gmailViewName(state, opened, provider);
-  const message = viewMessage(state, id, view);
-  // Mail outside the view, such as an archived message opened from search, can only be zoomed and,
-  // as an online result, pinned.
+  // A mail server result the view does not list offers the actions of the place it is in.
+  const { message, view } = readerMessage(state, id, {
+    view: gmailViewName(state, opened, provider),
+    provider,
+  });
+  // fallow-ignore-end code-duplication
+  // Other mail outside the view can only be zoomed.
   if (message === undefined) {
-    const result = state.found?.find((item) => item.id === id);
     return (
       <Toolbar
         ref={anchor}
         actions={[]}
-        pin={result === undefined ? undefined : pinFor(result)}
         more={[]}>
         {children}
       </Toolbar>

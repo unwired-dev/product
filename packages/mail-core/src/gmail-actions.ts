@@ -277,6 +277,26 @@ export const gmailActionCopy = (
 export const canOrganize = (message: GmailMessage) =>
   message.labels !== undefined;
 
+// The view a mail server result is in, whose actions it offers: the Inbox, Spam or Trash, else
+// Gmail's All Mail or the one Microsoft folder that holds it.
+export const resultView = (
+  message: GmailMessage,
+  provider: MailProvider = 'gmail',
+) => {
+  const labels = labelsOf(message);
+  const place = ['INBOX', 'SPAM', 'TRASH'].find((label) =>
+    labels.includes(label),
+  );
+  if (place !== undefined || provider === 'gmail') {
+    return place ?? allMail;
+  }
+  return (
+    labels.find(
+      (label) => label !== 'UNREAD' && !label.startsWith('CATEGORY_'),
+    ) ?? allMail
+  );
+};
+
 // Whether an action takes a message shown in `view` out of it.
 export const leavesView = (
   view: string,

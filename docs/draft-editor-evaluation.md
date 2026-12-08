@@ -204,7 +204,9 @@ the current composer's:
   in the iPhone **Add files** menu. A template's body goes in after the selection
   the page reported, ahead of any table after it, as one edit that one **Undo**
   reverts. Its subject fills only an empty **Subject**, once the page reports that
-  the insertion made the edit, and that **Undo** leaves it. Another template
+  the insertion made the edit; **Undo** of the insertion clears that Subject
+  and **Redo** gives it again, unless the Subject was edited by hand since
+  ([#3724](https://github.com/unwired-dev/product/issues/3724)). Another template
   chosen before that report is not inserted. The templates are
   unavailable while the selection is in a table. **New Template from This
   Message…** saves the Subject and the body the page last reported, refusing
@@ -215,8 +217,9 @@ the current composer's:
   body goes in after the selection the page reported, ahead of any table after
   it, as one edit that one **Undo** reverts; a / it inserts does not open the
   Slash Command Menu. Its subject fills only an empty
-  **Subject**, once the page reports that the insertion made the edit, and that
-  **Undo** leaves it. A template chosen while that report, or the report of
+  **Subject**, once the page reports that the insertion made the edit; **Undo**
+  of the insertion clears that Subject and **Redo** gives it again, unless the
+  Subject was edited by hand since. A template chosen while that report, or the report of
   another replacement such as a link edit, is still awaited is not inserted. **Templates** is unavailable while the selection is in a table.
   **New Template from This Message…** saves the Subject and the body the page
   last reported, refusing images and tables as the current composer does. The
@@ -286,7 +289,10 @@ the current composer's:
   Matches** only Escape. A click or tap chooses too. A choice replaces the query
   in the reported body revision as one page edit and adds a person not yet on the
   Draft to To once the page reports that edit; one **Undo** restores the query and
-  removes only that person, and **Redo** applies both again.
+  removes only that person, and **Redo** applies both again. An `@` or `/` that
+  the host's own replacement inserts, such as a link's text, a writing tool's
+  result, a template or a recipient choice, opens neither menu
+  ([#3538](https://github.com/unwired-dev/product/issues/3538)).
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays

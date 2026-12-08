@@ -1260,6 +1260,36 @@ describe('the Tiptap evaluation composer', () => {
       expect(injectedScripts.at(-2)).toContain('"type":"replace"');
       await typeEach('Hi Ana, @', 'x');
       expect(anders()).toBeNull();
+
+      // A link whose text is @ is the editor's own replacement, not typing, so it opens nothing.
+      await report({
+        document: [paragraph('Read today')],
+        selection: { start: 5, end: 10 },
+      });
+      await press('Add Link');
+      await fireEvent.changeText(screen.getByLabelText('Text'), '@');
+      await fireEvent.changeText(
+        screen.getByLabelText('Link'),
+        'https://docs.example.invalid',
+      );
+      const linked = revision();
+      await press('Apply');
+      expect(lastCommand()).toContain(`"revision":${linked}`);
+      await report({
+        document: [
+          {
+            kind: 'paragraph',
+            spans: [
+              { text: 'Read ' },
+              { text: '@', link: 'https://docs.example.invalid' },
+            ],
+          },
+        ],
+        selection: { start: 6, end: 6 },
+        caret,
+        replaced: linked,
+      });
+      expect(menu()).toBeNull();
     } finally {
       appleContacts.granted = false;
       appleContacts.addresses = [];

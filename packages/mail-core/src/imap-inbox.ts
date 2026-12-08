@@ -1192,6 +1192,45 @@ export function createImapInbox(
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
+  // Messages a confirmed change moved or removed. A server never reuses a UID within its
+  // UIDVALIDITY, so a search answer that still lists one was read before the change.
+  // ponytail: grows with the moves confirmed while the Inbox is open.
+  const gone = new Set<string>();
+  // Searches under way, and each flag change the server confirmed meanwhile, by message, with
+  // when it was confirmed; a search that began before applies the later ones to its answer.
+  let searches = 0;
+  let confirmations = 0;
+  const confirmed = new Map<
+    string,
+    ReadonlyArray<
+      Readonly<{
+        at: number;
+        action: Exclude<ImapPending['action'], { destination: string }>;
+      }>
+    >
+  >();
+  // Fences the server's answer to a change as soon as it is known, before the session closes or
+  // the answer is saved: a message it moved or removed leaves the held results for good.
+  const confirm = (change: ImapPending, answer: Answer) => {
+    if (answer.outcome === 'refused' || answer.outcome === 'copied') {
+      return;
+    }
+    const [retained] = settledMessages([change.message], change, answer);
+    if (retained === undefined) {
+      gone.add(change.message.id);
+      found.delete(change.message.id);
+    } else if (
+      searches > 0 &&
+      answer.outcome === 'stored' &&
+      !moves(change.action)
+    ) {
+      confirmations += 1;
+      confirmed.set(change.message.id, [
+        ...(confirmed.get(change.message.id) ?? []),
+        { at: confirmations, action: change.action },
+      ]);
+    }
+  };
   // Saved and queued changes not withdrawn, the same array while none of them changes.
   let changeList: Readonly<{
     durable: readonly ImapPending[] | undefined;
@@ -1527,7 +1566,9 @@ export function createImapInbox(
       kind: 'ready',
       address: opened.address,
       messages: projected(messages, changes()),
-      ...(found.size === 0 ? {} : { found: [...found.values()] }),
+      ...(found.size === 0
+        ? {}
+        : { found: [...found.values()].map(projectMessage) }),
       status: shownStatus,
       ...(synchronizedAt === undefined ? {} : { synchronizedAt }),
       folders: roleFolders(document.folders),
@@ -1582,6 +1623,11 @@ export function createImapInbox(
         : yield* decodeDocument(cache.document).pipe(
             Effect.mapError(malformed),
           );
+    // Another owner's mailbox keeps none of the search results held for the last one.
+    if (opened !== undefined && !sameMailbox(opened, cache)) {
+      found.clear();
+      gone.clear();
+    }
     opened = {
       address: cache.address,
       generation: cache.generation,
@@ -2138,6 +2184,7 @@ export function createImapInbox(
       document = undefined;
       folderViews.clear();
       found.clear();
+      gone.clear();
       selectionReference = undefined;
       discardAttachments();
       remoteContent.releaseAll();
@@ -2304,7 +2351,13 @@ export function createImapInbox(
           return { outcome: 'stored' } as const;
         }
         return yield* relocate(action.destination);
-      }),
+      }).pipe(
+        Effect.tap((answer) =>
+          Effect.sync(() => {
+            confirm(head, answer);
+          }),
+        ),
+      ),
     );
 
   // Sends one saved change; an unmapped move remains recorded if its result is uncertain. Resolves
@@ -3808,6 +3861,16 @@ export function createImapInbox(
         if (scope === undefined || document === undefined) {
           return { kind: 'unavailable', reason: 'failed' } as const;
         }
+        searches += 1;
+        const since = confirmations;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            searches -= 1;
+            if (searches === 0) {
+              confirmed.clear();
+            }
+          }),
+        );
         const folders = searchedFolders(roleFolders(document.folders));
         const asked = folders.slice(0, searchFolderLimit);
         const searched = Arr.getSomes(
@@ -3833,6 +3896,15 @@ export function createImapInbox(
               addressed(folder, matches).map((match) =>
                 listedMessage(folder, uidValidity, match),
               ),
+            )
+            .filter(({ id }) => !gone.has(id))
+            .map((message) =>
+              (confirmed.get(message.id) ?? [])
+                .filter(({ at }) => at > since)
+                .reduce(
+                  (shown, { action }) => withFlag(shown, action),
+                  message,
+                ),
             ),
         );
         for (const message of messages) {
@@ -3848,6 +3920,7 @@ export function createImapInbox(
             searched.some(({ more }) => more),
         } as const;
       }).pipe(
+        Effect.scoped,
         Effect.catchTag(
           'ImapFailure',
           (failure): Effect.Effect<ImapSearchPage> => {
@@ -4386,6 +4459,7 @@ export function createImapInbox(
       reservations.clear();
       limited.clear();
       found.clear();
+      gone.clear();
       selectionReference = undefined;
       queued = [];
       withdrawals = new Set();

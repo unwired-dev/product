@@ -34,7 +34,7 @@ import type {
 import type { Registration } from './registration.ts';
 
 import { logNote, rejectionCode } from './diagnostics.ts';
-import { gmailAction } from './gmail-actions.ts';
+import { gmailAction, inView, labelsOf, resultView } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
 import { createImapInbox, createImapReceipts } from './imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from './inbox-store.ts';
@@ -1521,23 +1521,35 @@ const imapSearchScope = (folders: readonly ImapFolder[] | undefined) =>
 // How long the query must stay unchanged before the mail servers are asked, so typing asks nothing.
 const onlineSearchPause = 500;
 
+// Whether a held result is still in the place a search answer found it. The IMAP Inbox itself
+// drops a result it moved, so only Gmail and Microsoft results are compared.
+const inFoundPlace = (
+  answer: GmailMessage | ImapMessage,
+  held: GmailMessage | ImapMessage,
+  provider: MailProvider | undefined,
+) =>
+  !('threadId' in answer && 'threadId' in held) ||
+  inView(resultView(answer, provider), labelsOf(held));
+
 // One view's online search. This composes Promise-returning Inbox actions without another Effect
 // run. Replacing the view's query or scope replaces this store, so an old answer cannot reappear.
 // Only the scope's own ready mailboxes are asked, once the store has been listened to for the
 // pause and only while the field's latest text still matches, and it reads as searching from the
 // start, so nothing claims no matches meanwhile. A
-// result stays listed while its Inbox still holds it, so one the provider confirmed deleted leaves
-// the open search.
+// result stays listed while its Inbox still holds it in the place this search found it, so one the
+// provider confirmed deleted, or a change made here moved away, leaves the open search until Undo
+// returns it; it shows the changes made to it here.
 export function createGmailSearch<
   M extends Readonly<{
     id: string;
     address?: string | undefined;
+    provider?: MailProvider | undefined;
     profile: string;
     inbox: Readonly<{
       getSnapshot: () => Readonly<{
         kind: string;
         folders?: readonly ImapFolder[];
-        found?: ReadonlyArray<Readonly<{ id: string }>>;
+        found?: ReadonlyArray<GmailMessage | ImapMessage>;
       }>;
       subscribe: (listener: () => void) => () => void;
       searchGmail?: Searchable['inbox']['searchGmail'];
@@ -1576,23 +1588,45 @@ export function createGmailSearch<
       listener();
     }
   };
+  // The providers' answer, before its results are held to what each Inbox now holds, so a result
+  // that leaves and returns, as after Undo, is listed again.
+  let answered: OnlineSearch<M & Searchable> | undefined = undefined;
+  // Each result as its Inbox now holds it, with the changes made to it here.
   const held = (found: OnlineSearch<M & Searchable>) => {
-    const ids = new Map(
+    const holding = new Map(
       mailboxes.map(({ id, inbox }) => [
         id,
-        new Set(inbox.getSnapshot().found?.map((message) => message.id)),
+        new Map(
+          inbox.getSnapshot().found?.map((message) => [message.id, message]),
+        ),
       ]),
     );
-    const results = found.results.filter(({ mailbox, message }) =>
-      ids.get(mailbox.id)?.has(message.id),
-    );
-    return results.length === found.results.length
+    const results = found.results.flatMap((result) => {
+      const message = holding.get(result.mailbox.id)?.get(result.message.id);
+      if (
+        message === undefined ||
+        !inFoundPlace(result.message, message, result.mailbox.provider)
+      ) {
+        return [];
+      }
+      return message === result.message ? [result] : [{ ...result, message }];
+    });
+    return results.length === found.results.length &&
+      results.every((result, index) => result === found.results[index])
       ? found
       : { ...found, results };
   };
+  // Lists the answer's results again only when the Inbox holds a different set of them.
   const prune = () => {
-    const found = state.found === undefined ? undefined : held(state.found);
-    if (found !== undefined && found !== state.found) {
+    const listed = state.found?.results;
+    const found = answered === undefined ? undefined : held(answered);
+    if (
+      found !== undefined &&
+      (found.results.length !== listed?.length ||
+        found.results.some(
+          ({ message }, index) => message !== listed[index]?.message,
+        ))
+    ) {
       publish({ ...state, found });
     }
   };
@@ -1611,12 +1645,14 @@ export function createGmailSearch<
     request += 1;
     const mine = request;
     asking = true;
-    publish({ searching: true, ...(previous && { found: previous }) });
+    answered = previous;
+    publish({ searching: true, ...(previous && { found: held(previous) }) });
     // A deletion confirmed while a page loads still drops its earlier result.
-    const found = held(await searchGmail(mailboxes, query, previous));
+    const next = await searchGmail(mailboxes, query, previous);
     if (mine === request) {
       asking = false;
-      publish({ searching: false, found });
+      answered = next;
+      publish({ searching: false, found: held(next) });
     }
   };
   const pauseThenAsk = () => {
@@ -1684,11 +1720,12 @@ export function createGmailSearch<
       }
     },
     search: () => run(),
-    more: () => (state.found === undefined ? undefined : run(state.found)),
+    more: () => (answered === undefined ? undefined : run(answered)),
     forget: () => {
       wait();
       request += 1;
       asking = false;
+      answered = undefined;
       publish({ searching: false });
     },
   };

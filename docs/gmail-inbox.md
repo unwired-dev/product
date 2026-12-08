@@ -294,10 +294,14 @@ Servers** and **Try Again** are system buttons
   access. A result outside every cached view keeps its metadata and body in memory
   while that mailbox's Inbox is open, without writing them to the encrypted cache.
   A result also listed in a cached view opens and caches as that listed message.
-  Gmail and Microsoft results offer organizing actions only when also listed in the Inbox,
-  using Inbox actions even when the search started from another view. A result
-  outside the Inbox shows no organizing actions; its row and reader still offer **Pin**,
-  which needs no provider access.
+  Each result's row and reader offer **Pin** and the organizing actions of the place
+  the result is in, whatever view the search started from: the Inbox's for mail in the
+  Inbox, Restore for mail in Spam or Trash, All Mail's for other Gmail mail (no Archive), and its
+  folder's for Microsoft and IMAP mail. Opening a result marks it read, as opening listed mail
+  does. A change shows at once and is saved and sent like any organizing change; the
+  row then shows what the mail server confirmed, and a result the change takes out of the
+  place it was found in, such as one deleted or reported as spam, leaves the open search
+  ([#3683](https://github.com/unwired-dev/product/issues/3683)).
 - **Failures.** Each mailbox that Gmail could not search says why, naming the mailbox
   when the view holds several, while the other mailboxes' results and the saved
   results stay: no connection, a refused grant, which also offers **Allow Gmail
@@ -711,8 +715,8 @@ a refusal of it is announced, and both leave the latest notice and its **Undo** 
 Each opening marks the message once, even when two windows show it, so **Mark as Unread**
 stands while it stays open. A Thread reader marks only the message it opened. A read that
 rolls back because only the saved Inbox opens is asked again once Gmail access verifies.
-An online search result outside every cached view offers no organizing actions, so opening
-it leaves it unread. Prefetch, body downloads and notifications leave read state alone.
+An online search result outside every cached view offers the actions of the place it is in, so
+opening it follows the same setting. Prefetch, body downloads and notifications leave read state alone.
 
 Settings › Reading › **Mark as Read** offers one pop-up per Mail Profile, the Primary Profile
 first, because Settings has no Profile of its own. **Immediately**, the default, marks a message as
