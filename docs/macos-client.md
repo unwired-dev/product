@@ -266,7 +266,7 @@ undoes Archive and Delete as their Undo notice does. They carry no Command, so
 they work only in an Inbox window with no open sheet and no focused text field,
 text view or web view (a formatted message body or the Draft editor page),
 which keep the keys for typing. Their Edit menu items are hidden, as the
-approved menu frames draw none; the Keyboard Shortcuts sheet will list them
+approved menu frames draw none; the Keyboard Shortcuts sheet lists them
 ([#3444](https://github.com/unwired-dev/product/issues/3444)).
 The app registers `mailto:`. Opening a `mailto:` link opens a new Inbox window
 of the Startup Profile, whose New Message starts a Draft from the
@@ -282,14 +282,14 @@ even when Favorites is collapsed. Command-F focuses the key Inbox window's searc
 Palette's Search Mail command does: a Draft that hides the field reveals it
 first, and it does nothing until the Inbox can search. Both work only in an
 Inbox window with no open sheet. Their Edit and View menu items are hidden, as
-the approved menu frames draw neither; the Keyboard Shortcuts sheet will list
+the approved menu frames draw neither; the Keyboard Shortcuts sheet lists
 them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
 Command-Return sends the key window's open Draft, in an Inbox window's composer
 or a New Message window, as its Send button does: the same checks run first, and
 it does nothing while that Send is unavailable or no Draft is open. It works from
 any of the composer's fields and is unavailable while a sheet is open on the
 window. Its File menu item is hidden, as the approved menu frames draw none; the
-Keyboard Shortcuts sheet will list it
+Keyboard Shortcuts sheet lists it
 ([#3440](https://github.com/unwired-dev/product/issues/3440)).
 R, Shift-R and F start a Reply, Reply All or Forward to the key Inbox window's
 open message exactly as its reader toolbar buttons do, and do nothing while the
@@ -318,7 +318,7 @@ it. AppKit sends no menu item Escape as a key equivalent, so the app takes it
 from its key events rather than from a menu item. Both are available only in an
 Inbox window with no open sheet and no focused text field, text view or web
 view. Extend Selection's View menu items are hidden, as the approved menu frames
-draw none; the Keyboard Shortcuts sheet will list both
+draw none; the Keyboard Shortcuts sheet lists Shift-Down
 ([#3576](https://github.com/unwired-dev/product/issues/3576)).
 V opens the key Inbox window's Command Palette at its Move to… folder choice
 for the open message, exactly as the palette's Move to… command does, and does

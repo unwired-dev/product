@@ -4833,13 +4833,16 @@ final class WindowTests: XCTestCase {
     func open() {
       app.menuBars.menuBarItems["Help"].click()
       item.click()
-      XCTAssertTrue(sheet.staticTexts["Keyboard Shortcuts"].waitForExistence(timeout: 10))
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      XCTAssertTrue(text("Keyboard Shortcuts", in: sheet).exists)
     }
     open()
     let attachment = XCTAttachment(screenshot: window.screenshot())
     attachment.name = "Keyboard Shortcuts (\(appearance))"
     attachment.lifetime = .keepAlways
     add(attachment)
+    // VoiceOver reads a row as one text element: its label and its keys.
+    XCTAssertTrue(sheet.staticTexts["Reply All, Shift R"].exists)
     app.menuBars.menuBarItems["Help"].click()
     XCTAssertTrue(item.waitForExistence(timeout: 10))
     XCTAssertFalse(item.isEnabled)

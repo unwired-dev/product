@@ -1,7 +1,6 @@
 import type { Translate } from '@private-email/localization';
 
-import { spacing } from '@private-email/mail-core/theme';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from './design.tsx';
 import { Label } from './label.tsx';
@@ -71,7 +70,7 @@ const groups = [
 ] as const;
 
 const styles = StyleSheet.create({
-  sheet: { padding: 28, gap: spacing.l },
+  sheet: { padding: 28, gap: 14 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -116,21 +115,21 @@ function Row({
     return name === undefined ? key : t(`shortcuts.key.${name}`);
   });
   return (
+    // One text element VoiceOver reads as the label and its keys.
     <View
       accessible
+      accessibilityRole="text"
       accessibilityLabel={`${label}, ${spoken.join(' ')}`}
       style={styles.row}>
-      <Label style={[styles.label, { color: colors.textPrimary }]}>
-        {label}
-      </Label>
+      <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
       <View style={styles.keys}>
         {keys.map((key) => (
           <View
             key={key}
             style={[styles.key, { backgroundColor: colors.fillQuiet }]}>
-            <Label style={[styles.keyText, { color: colors.textPrimary }]}>
+            <Text style={[styles.keyText, { color: colors.textPrimary }]}>
               {key}
-            </Label>
+            </Text>
           </View>
         ))}
       </View>
@@ -162,7 +161,7 @@ export function KeyboardShortcutsSheet({
         </Label>
         <Button
           isCancel
-          label={t('shortcuts.done')}
+          label={t('common.done')}
           onPress={() => {
             windowHost()?.closeSheet(window);
           }}

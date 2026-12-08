@@ -877,7 +877,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   newItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   newItem.target = self;
   // Reply (R), Reply All (Shift-R) and Forward (F) are hidden: the approved menu frames draw none,
-  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. Without a modifier they are
+  // and the Keyboard Shortcuts sheet lists them. Without a modifier they are
   // offered only outside typing: see validateMenuItem:.
   for (NSArray<NSString *> *response in @[@[@"reply", @"r"], @[@"replyAll", @"R"], @[@"forward", @"f"]]) {
     NSMenuItem *item = [file addItemWithTitle:UnwiredNativeText(response[0]) action:@selector(respond:) keyEquivalent:response[1]];
@@ -892,7 +892,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSMenuItem *print = [file addItemWithTitle:UnwiredNativeText(@"print") action:@selector(printMessage:) keyEquivalent:@"p"];
   print.target = self;
   // Send (Command-Return) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts
-  // sheet (a later #849 slice) lists it.
+  // sheet lists it.
   NSMenuItem *send = [file addItemWithTitle:UnwiredNativeText(@"send") action:@selector(sendDraft:) keyEquivalent:@"\r"];
   send.target = self;
   send.hidden = YES;
@@ -912,7 +912,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   [edit addItemWithTitle:UnwiredNativeText(@"paste") action:@selector(paste:) keyEquivalent:@"v"];
   [edit addItemWithTitle:UnwiredNativeText(@"selectAll") action:@selector(selectAll:) keyEquivalent:@"a"];
   // Archive (E), Delete (Delete) and Pin (Shift-L) are hidden: the approved menu frames draw none,
-  // and the Keyboard Shortcuts sheet (a later #849 slice) lists them. They carry no Command, so
+  // and the Keyboard Shortcuts sheet lists them. They carry no Command, so
   // they are offered only outside text: see validateMenuItem:.
   NSString *backspace = [NSString stringWithFormat:@"%C", (unichar)NSBackspaceCharacter];
   for (NSArray *organize in @[@[@"archive", @"e", @0], @[@"delete", backspace, @0],
@@ -926,7 +926,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.allowsKeyEquivalentWhenHidden = YES;
   }
   // Search (Command-F) and View's All Inboxes (Command-1) are hidden: the approved menu frames
-  // draw neither, and the Keyboard Shortcuts sheet (a later #849 slice) lists them.
+  // draw neither, and the Keyboard Shortcuts sheet lists them.
   NSMenuItem *search = [edit addItemWithTitle:UnwiredNativeText(@"search") action:@selector(searchInbox:) keyEquivalent:@"f"];
   search.target = self;
   search.hidden = YES;
@@ -946,7 +946,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   NSMenuItem *commands = [view addItemWithTitle:UnwiredNativeText(@"commands") action:@selector(showCommands:) keyEquivalent:@"k"];
   commands.target = self;
   // Move to… (V) is hidden: the approved menu frames draw none, and the Keyboard Shortcuts sheet
-  // (a later #849 slice) lists it. Without a modifier it is offered only outside typing: see
+  // lists it. Without a modifier it is offered only outside typing: see
   // validateMenuItem:.
   NSMenuItem *move = [view addItemWithTitle:UnwiredNativeText(@"moveTo") action:@selector(chooseMoveDestination:) keyEquivalent:@"v"];
   move.keyEquivalentModifierMask = 0;
@@ -968,7 +968,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
     item.representedObject = move[2];
   }
   // Extend Selection (Shift-Down, Shift-Up) is hidden: the approved menu frames draw none, and the
-  // Keyboard Shortcuts sheet (a later #849 slice) lists it. It is offered only outside typing: see
+  // Keyboard Shortcuts sheet lists it. It is offered only outside typing: see
   // validateMenuItem:.
   for (NSArray *extend in @[@[@(NSDownArrowFunctionKey), @"next"], @[@(NSUpArrowFunctionKey), @"previous"]]) {
     NSString *key = [NSString stringWithFormat:@"%C", (unichar)[extend[0] unsignedShortValue]];
@@ -1010,6 +1010,7 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
 
   NSApp.mainMenu = main;
   NSApp.windowsMenu = windows;
+  NSApp.helpMenu = help;
 }
 
 #if UNWIRED_NATIVE_TESTING
