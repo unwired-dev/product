@@ -4275,6 +4275,10 @@ final class InboxTests: XCTestCase {
     waitForFocus(app.textFields["Choose a folder"])
     app.typeKey(".", modifierFlags: .command)
     waitForFocus(query)
+    // Return on a query nothing matches keeps the field focused, so Escape still reaches it.
+    press(" none", in: app)
+    press("\n", in: app)
+    waitForFocus(query)
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
 

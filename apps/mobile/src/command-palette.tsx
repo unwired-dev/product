@@ -894,6 +894,8 @@ function Palette({
                 placeholderTextColor={colors.textSecondary}
                 ref={input}
                 returnKeyType="go"
+                // Return with nothing to run keeps the query focused, and with it Escape.
+                submitBehavior="submit"
                 style={[styles.input, { color: colors.textPrimary }]}
                 value={choosing === undefined ? query : choiceQuery}
               />
