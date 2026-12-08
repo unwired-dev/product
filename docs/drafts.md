@@ -213,7 +213,8 @@ transport and known native exit gaps.
   (or Send Now, or a reply typed into a notification) admits a Draft to the
   Outbox with the address in To, Cc or Bcc, it is suggested again, also when
   that send is then undone; the device first pulls the Profile's latest choices,
-  so a hide it has yet to receive is undone too. The hidden addresses are
+  so a hide it has yet to receive is undone too, while a hide made after the send
+  stands. The hidden addresses are
   compose preferences of the Profile (ADR 0019's
   `mail-workflow-preferences:compose`), kept encrypted on the device and
   synchronized through Private Sync. Body @ rows, iPhone and iPad offer no menu

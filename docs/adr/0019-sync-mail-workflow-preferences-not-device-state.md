@@ -51,8 +51,10 @@ preference records; the compose fields listed above join it as they ship.
 
 A hidden address returns once Send, Send Now or a typed notification reply admits
 a Draft to the Outbox with it in To, Cc or Bcc, on any device; an Undo Send does
-not hide it again. The device pulls the Profile's record first, so a hide it has
-not yet received is undone too; only an address that is hidden is written, so
-ordinary sends write nothing, except that when the pull fails each recipient not
-already shown is marked shown, so a hide made elsewhere before the send cannot
-win later. Contacts suggestions and the address book are never changed.
+not hide it again. The device suggests those recipients again once it has
+pulled the Profile's latest record, also when it was offline at admission, and
+writes `false`, stamped with the admission time, only for an address hidden
+before that admission: a hide another device made first is undone, a hide made
+since stands, and ordinary sends write nothing. Recipients waiting for that pull
+are held in memory for the account that sent, so a relaunch before it forgets
+them. Contacts suggestions and the address book are never changed.

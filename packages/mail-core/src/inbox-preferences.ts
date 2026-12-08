@@ -350,6 +350,11 @@ export function createInboxPreferences(
   // The Profiles the last pass asked Private Sync about for `account`, and those whose records it
   // could not read, once a pass merged what it pulled and no other device's write overtook it;
   // none since a pass failed or was overtaken.
+  // Recipients of Drafts admitted to the Outbox, by account, Profile, lowercase address and when,
+  // waiting for a pass that has pulled their Profile's latest choices to suggest them again.
+  let restoring: ReadonlyArray<
+    Readonly<{ account: string; profile: string; address: string; at: number }>
+  > = [];
   let pulled:
     | Readonly<{
         account: string;
@@ -513,6 +518,28 @@ export function createInboxPreferences(
     return !pushed.committed;
   });
 
+  // `profiles` with each address hidden before a Draft to it was admitted, by `due`, shown again as of
+  // that admission, so a hide made since stands.
+  const restored = (
+    profiles: readonly ProfilePreferences[],
+    due: typeof restoring,
+  ) =>
+    due.reduce((all, { profile, address, at }) => {
+      const fields = fieldsOf(all, profile);
+      const name = hiddenField(address);
+      const field = fields[name];
+      return field?.value === true && field.at < at
+        ? withFields(all, profile, {
+            ...fields,
+            [name]: {
+              value: false,
+              at,
+              ...(sync === undefined ? {} : { unpublished: true as const }),
+            },
+          })
+        : all;
+    }, profiles);
+
   // One pass: merges every Profile's record into this device's preferences, then writes by
   // compare-and-set each record the merge changed. A Profile whose record does not open here keeps
   // its record. Resolves whether another device's write won meanwhile.
@@ -541,12 +568,18 @@ export function createInboxPreferences(
     const sendable = (kept: ProfilePreferences) =>
       !unreadable.has(kept.profile) && publishable(kept.profile);
     // Marks what it publishes before publishing it, so a later pass knows it for this device's own.
+    const due = restoring.filter((restore) => restore.account === account);
     const stored = yield* changed(account, (profiles) => {
-      const next = records.reduce((all, { id, fields }) => {
-        const local = fieldsOf(all, id);
-        const adopted = merged(local, fields);
-        return sameFields(local, adopted) ? all : withFields(all, id, adopted);
-      }, profiles);
+      const next = restored(
+        records.reduce((all, { id, fields }) => {
+          const local = fieldsOf(all, id);
+          const adopted = merged(local, fields);
+          return sameFields(local, adopted)
+            ? all
+            : withFields(all, id, adopted);
+        }, profiles),
+        due,
+      );
       return next
         .filter((kept) => sendable(kept) && unsent(kept.fields))
         .reduce(
@@ -555,6 +588,7 @@ export function createInboxPreferences(
           next,
         );
     });
+    restoring = restoring.filter((restore) => !due.includes(restore));
     let conflicted = false;
     for (const { profile, fields } of stored.filter(sendable)) {
       conflicted =
@@ -861,48 +895,34 @@ export function createInboxPreferences(
     // Leaves `address` out of `profile`'s Recent Recipient Suggestions, as `setListDensity` chooses.
     hideSuggestion: (profile: string, address: string) =>
       choose([profile], hiddenField(address), true),
-    // Suggests again each of `addresses` that `profile` hides, once it is written to again, in one
-    // write that it then publishes; when none is hidden, it writes and publishes nothing. It pulls
-    // first, so a hide another device published is undone too; when that pull fails, an address
-    // this device does not hide may be hidden on another, so it is marked shown as well.
+    // Suggests again each of `addresses` that `profile` hid before a Draft to them was admitted to
+    // the Outbox now, in one write that it then publishes; once a pass has pulled the Profile's
+    // latest choices, so a hide another device made first is undone too and one made since stands.
+    // Without a hide to undo, it writes nothing.
     restoreSuggestions: async (
       profile: string,
       addresses: readonly string[],
     ) => {
-      await synchronize();
       const account = signedIn();
-      const uncertain = sync !== undefined && pulled?.account !== account;
-      let restored = false;
-      await runLogged(
-        changed(account, (kept) => {
-          const fields = fieldsOf(kept, profile);
-          const names = Arr.dedupe(addresses.map(hiddenField)).filter((name) =>
-            uncertain
-              ? fields[name]?.value !== false
-              : fields[name]?.value === true,
-          );
-          if (names.length === 0) {
-            return kept;
-          }
-          restored = true;
-          return withFields(kept, profile, {
-            ...fields,
-            ...Object.fromEntries(
-              names.map((name) => [
-                name,
-                {
-                  value: false,
-                  at: Math.max(Date.now(), (fields[name]?.at ?? 0) + 1),
-                  ...(sync === undefined ? {} : { unpublished: true as const }),
-                },
-              ]),
-            ),
-          });
-        }).pipe(Effect.asVoid, Effect.catchTag('DraftStorageFailure', report)),
-      );
-      if (restored) {
-        void synchronize();
+      if (account === undefined) {
+        return;
       }
+      const at = Date.now();
+      const due = Arr.dedupe(
+        addresses.map((address) => address.toLowerCase()),
+      ).map((address) => ({ account, profile, address, at }));
+      restoring = [...restoring, ...due];
+      if (sync !== undefined) {
+        await synchronize();
+        return;
+      }
+      restoring = restoring.filter((restore) => !due.includes(restore));
+      await runLogged(
+        changed(account, (profiles) => restored(profiles, due)).pipe(
+          Effect.asVoid,
+          Effect.catchTag('DraftStorageFailure', report),
+        ),
+      );
     },
     // Whether a choice made here for `profile` waits for Private Sync to publish it.
     waiting: (profile: string) =>

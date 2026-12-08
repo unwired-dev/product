@@ -1076,43 +1076,62 @@ describe('synchronized Inbox preferences', () => {
     }
   });
 
-  it('suggests an address again on a device that has yet to pull its hide, also from a send made offline, and writes nothing for an address never hidden', async () => {
+  it('suggests an address again once a Draft to it is admitted, on a device that has yet to pull its hide, also from a send made offline, while a hide made since stands and an address never hidden is not written', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
+    const written = () => JSON.stringify(phone.state.document);
     await mac.store.hideSuggestion('work', 'Ana@example.invalid');
     await mac.store.hideSuggestion('work', 'sam@example.invalid');
     await mac.store.synchronize();
-    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(
-      new Set(['ana@example.invalid', 'sam@example.invalid']),
-    );
 
     // The phone has not pulled either hide when its message to Ana is admitted.
     vi.setSystemTime(november8 + 1000);
     await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
-    await phone.store.synchronize();
     await mac.store.synchronize();
     expect(mac.store.hiddenSuggestions('work')).toStrictEqual(
       new Set(['sam@example.invalid']),
     );
-    const { commits } = phone.state;
     await phone.store.restoreSuggestions('work', ['zoe@example.invalid']);
-    expect(phone.state.commits).toBe(commits);
+    expect(written()).not.toContain('zoe@');
 
-    // The Mac hides Lee; offline, the phone sends to Lee before it hears of that.
+    // The Mac hides Ana again and Lee; offline, the phone sends to both and to Kim, who was never
+    // hidden, before it hears of that. Then the Mac hides Sam's colleague Max after those sends.
     vi.setSystemTime(november8 + 2000);
+    await mac.store.hideSuggestion('work', 'ana@example.invalid');
     await mac.store.hideSuggestion('work', 'lee@example.invalid');
     await mac.store.synchronize();
     server.setReachable(false);
     vi.setSystemTime(november8 + 3000);
-    await phone.store.restoreSuggestions('work', ['lee@example.invalid']);
+    await phone.store.restoreSuggestions('work', [
+      'ana@example.invalid',
+      'lee@example.invalid',
+      'kim@example.invalid',
+      'max@example.invalid',
+    ]);
     server.setReachable(true);
+    vi.setSystemTime(november8 + 4000);
+    await mac.store.hideSuggestion('work', 'max@example.invalid');
+    await mac.store.synchronize();
     await phone.store.synchronize();
     await mac.store.synchronize();
-    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(
-      new Set(['sam@example.invalid']),
-    );
+    for (const device of [mac, phone]) {
+      expect(device.store.hiddenSuggestions('work')).toStrictEqual(
+        new Set(['sam@example.invalid', 'max@example.invalid']),
+      );
+    }
+    expect(written()).not.toContain('kim@');
+
+    // A send admitted for one account suggests nothing again in the account signed in after it.
+    server.setReachable(false);
+    await phone.store.restoreSuggestions('work', ['sam@example.invalid']);
+    phone.state.account = 'account-2';
+    server.setReachable(true);
+    await phone.store.synchronize();
+    expect(phone.state.owner).toBe('account-1');
+    phone.state.account = 'account-1';
+    await phone.store.synchronize();
     expect(phone.store.hiddenSuggestions('work')).toStrictEqual(
-      new Set(['sam@example.invalid']),
+      new Set(['max@example.invalid']),
     );
   });
 
