@@ -3649,7 +3649,7 @@ describe('gmail push relay', () => {
   });
 
   it('authenticates a Gmail push by its Pub/Sub OIDC token', async () => {
-    expect.assertions(4);
+    expect.assertions(5);
 
     const audience = 'https://deployment.convex.site/gmail/push';
     const serviceAccount = 'gmail-push@project.iam.gserviceaccount.com';
@@ -3687,6 +3687,8 @@ describe('gmail push relay', () => {
       await expect(
         push({ authorization: `Bearer ${pushToken()}` }),
       ).resolves.toBe(204);
+      // An unknown key id within a minute of the last fetch is refused unfetched.
+      const fetches = googleSigningKeyFetch.mock.calls.length;
 
       const tampered = pushToken().replace(/\.(?<signature>[^.]+)$/u, '.AAAA');
       await expect(
@@ -3708,6 +3710,7 @@ describe('gmail push relay', () => {
           ].map(async (headers) => push(headers)),
         ),
       ).resolves.toStrictEqual(Array.from({ length: 11 }, () => 401));
+      expect(googleSigningKeyFetch).toHaveBeenCalledTimes(fetches);
 
       // During the rollout the query-string token still admits a push without a
       // bearer token, but never one whose bearer token fails.

@@ -103,9 +103,11 @@ const googleJWKSetUrl = 'https://www.googleapis.com/oauth2/v3/certs';
 const googleSigningKeyFallbackLifetimeMs = 5 * 60 * 1000;
 const googleSigningKeyMaximumLifetimeMs = 24 * 60 * 60 * 1000;
 const googleSigningKeyFetchTimeoutMs = 10 * 1000;
+const googleSigningKeyRefreshCooldownMs = 60 * 1000;
 
 type CachedGoogleSigningKeys = Readonly<{
   expiresAt: number;
+  fetchedAt: number;
   keys: ReadonlyMap<string, JWK>;
 }>;
 
@@ -258,26 +260,26 @@ const fetchGoogleSigningKeys = Effect.gen(function* () {
   const keys = yield* googleSigningKeys(body);
   const refreshed: CachedGoogleSigningKeys = {
     expiresAt: fetchedAt + googleSigningKeyLifetimeMs(response),
+    fetchedAt,
     keys,
   };
   return refreshed;
 });
 
-function cachedGoogleSigningKey(keyId: string, now: number): JWK | undefined {
-  const cached = cachedGoogleSigningKeys;
-  return cached === null || cached.expiresAt <= now
-    ? undefined
-    : cached.keys.get(keyId);
-}
-
-// Signing keys are cached for the isolate until Google's cache lifetime ends.
+// Signing keys are cached for the isolate until Google's cache lifetime ends. An
+// unknown key id refreshes them at most once a minute, so the public Gmail push
+// endpoint cannot make every forged token fetch Google's keys.
 const googleSigningKey = Effect.fnUntraced(function* (keyId: string) {
-  const cachedKey = cachedGoogleSigningKey(
-    keyId,
-    yield* Clock.currentTimeMillis,
-  );
-  if (cachedKey !== undefined) {
-    return cachedKey;
+  const now = yield* Clock.currentTimeMillis;
+  const cached = cachedGoogleSigningKeys;
+  if (cached !== null && cached.expiresAt > now) {
+    const cachedKey = cached.keys.get(keyId);
+    if (cachedKey !== undefined) {
+      return cachedKey;
+    }
+    if (now - cached.fetchedAt < googleSigningKeyRefreshCooldownMs) {
+      return yield* proofRejected();
+    }
   }
   const refreshed = yield* fetchGoogleSigningKeys;
   cachedGoogleSigningKeys = refreshed;

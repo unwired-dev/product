@@ -168,16 +168,19 @@ Pub/Sub signs each push with a Google OIDC token in its `Authorization` header.
 The relay accepts a push only when Google's current keys verify that token's
 signature, its issuer is Google, it has not expired, its audience is
 `GMAIL_PUSH_AUDIENCE` and its verified `email` is `GMAIL_PUSH_SERVICE_ACCOUNT`.
-Any other `Authorization` header is refused, as is every push while either
-setting is missing.
+Any other `Authorization` header is refused, as is every push with one while
+either setting is missing.
 
 Deployments that still push to `/gmail/push?token=<token>` move off that shared
 token without losing deliveries:
 
-1. Set `GMAIL_PUSH_SERVICE_ACCOUNT` to the service account Pub/Sub signs as, and
-   `GMAIL_PUSH_AUDIENCE` to the endpoint without its query string,
-   `https://<deployment>.convex.site/gmail/push`. The account needs no roles;
-   whoever runs step 2 needs `iam.serviceAccounts.actAs` on it.
+1. Deploy this relay with `GMAIL_PUSH_VERIFICATION_TOKEN` still set. Set
+   `GMAIL_PUSH_SERVICE_ACCOUNT` to the service account Pub/Sub signs as, in the
+   subscription's project, and `GMAIL_PUSH_AUDIENCE` to the endpoint without its
+   query string, `https://<deployment>.convex.site/gmail/push`. The Pub/Sub
+   service agent needs `iam.serviceAccounts.getOpenIdToken` on that account, and
+   whoever runs step 2 needs `iam.serviceAccounts.actAs` on it; see Google's
+   [prerequisites](https://docs.cloud.google.com/pubsub/docs/create-push-subscription#prerequisites_for_enabling_authentication).
 2. Point the subscription at the authenticated endpoint:
 
    ```sh
